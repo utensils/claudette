@@ -5,6 +5,8 @@
 pub(crate) mod agent_tools;
 mod done_workers;
 pub(crate) mod host;
+#[cfg(test)]
+pub(crate) use host::{Host as TestRunHost, fake::FakeHost};
 pub mod insights;
 pub mod ipc;
 mod lead_ceiling;
@@ -21,6 +23,7 @@ pub mod review_loop;
 mod run_identity;
 pub mod stall;
 pub mod start;
+mod started_by;
 pub(crate) mod state_machine;
 pub(crate) mod subagent_prompts;
 pub mod supervisor;

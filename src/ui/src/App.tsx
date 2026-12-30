@@ -22,6 +22,7 @@ import { useChatSessionCreatedEvent } from "./hooks/useChatSessionCreatedEvent";
 import { useWorkspaceScmLinkSync } from "./hooks/useWorkspaceScmLinkSync";
 import { useRemoteConnectionLifecycle } from "./hooks/useRemoteConnectionLifecycle";
 import { useAppSettingSync } from "./hooks/useAppSettingSync";
+import { useLocalServerPairing } from "./hooks/useLocalServerPairing";
 import {
   hydratePersistedViewState,
   useViewTogglePersistence,
@@ -131,6 +132,7 @@ function App() {
   useChatSessionCreatedEvent();
   useWorkspaceScmLinkSync();
   useRemoteConnectionLifecycle();
+  useLocalServerPairing();
   useCiAutoFixSession();
   useAppSettingSync();
 

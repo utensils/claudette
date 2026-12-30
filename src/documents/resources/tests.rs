@@ -7,7 +7,7 @@ use super::*;
 use crate::db::Database;
 use crate::db::test_support::{make_repo, make_workspace};
 use crate::documents::blob::RESOURCES_SUFFIX;
-use crate::documents::protocol::{self, DocumentHtmlSource, DocumentRef, ServePolicy};
+use crate::documents::protocol::{self, DocumentHtmlSource, DocumentRef, Namespace, ServePolicy};
 use crate::documents::serve_source::StoreDocuments;
 use crate::documents::store::DocumentStore;
 use crate::documents::{csp, settings};
@@ -544,6 +544,7 @@ fn hostile_file_content_cannot_leave_the_injected_element() {
     let html = protocol::inject_bridge_with_resources(
         "<html><body><p>x</p></body></html>",
         DocumentRef {
+            namespace: Namespace::Documents,
             document_id: ID,
             version: 1,
         },
@@ -823,8 +824,9 @@ fn a_version_without_a_sidecar_serves_as_before() {
         protocol::inject_bridge(
             &page("<p>old</p>"),
             DocumentRef {
+                namespace: Namespace::Documents,
                 document_id: &id,
-                version: 1
+                version: 1,
             }
         )
     );
@@ -912,6 +914,36 @@ fn export_inlines_the_resources() {
         .unwrap();
     assert!(out.html.contains("data-claudette-block-resources"));
     assert!(out.html.contains("Mon,120"));
+}
+
+/// The form pages publish (D96): the same export, minus the resources.
+#[test]
+fn export_without_resources_leaves_them_out_and_keeps_the_policy() {
+    let e = env();
+    let id = e
+        .store()
+        .create(
+            &new_doc(&page(&table("data/latency.csv"))),
+            &origin(Some("w1")),
+        )
+        .unwrap()
+        .document
+        .id;
+    let with = e.store().export_html(&id, None).unwrap();
+    let without = e.store().export_html_without_resources(&id, None).unwrap();
+    assert!(with.html.contains("data-claudette-block-resources"));
+    assert!(with.html.contains("Mon,120"));
+    assert!(!without.html.contains("data-claudette-block-resources"));
+    assert!(!without.html.contains("Mon,120"));
+    assert!(without.html.contains("<cd-table"));
+    assert_eq!(without.file_name, with.file_name);
+    // Apart from the resources, the two are the same bytes: one byte order
+    // mark, then the meta policy for the allowlist in Settings.
+    let stored = e.store().get_version(&id, None).unwrap().html;
+    assert_eq!(
+        without.html,
+        crate::documents::export::with_meta_csp(&stored, &settings::cdn_allowlist(&e.db))
+    );
 }
 
 #[test]

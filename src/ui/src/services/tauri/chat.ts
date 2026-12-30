@@ -42,6 +42,8 @@ export function sendChatMessage(
   backendId?: string,
   attachments?: AttachmentInput[],
   messageId?: string,
+  /** The app sends this by itself: it is not saved as the owner's words. */
+  appSent?: boolean,
 ): Promise<void> {
   return invoke("send_chat_message", {
     sessionId,
@@ -58,6 +60,7 @@ export function sendChatMessage(
     disable1mContext: disable1mContext ?? null,
     backendId: backendId ?? null,
     attachments: attachments ?? null,
+    appSent: appSent ?? null,
   });
 }
 
@@ -67,6 +70,7 @@ export function steerQueuedChatMessage(
   mentionedFiles?: string[],
   attachments?: AttachmentInput[],
   messageId?: string,
+  appSent?: boolean,
 ): Promise<ConversationCheckpoint | null> {
   return viaSession(
     sessionId,
@@ -84,6 +88,7 @@ export function steerQueuedChatMessage(
         content,
         mentionedFiles: mentionedFiles ?? null,
         attachments: attachments ?? null,
+        appSent: appSent ?? null,
       }),
   );
 }

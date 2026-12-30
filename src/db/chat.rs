@@ -5,6 +5,8 @@
 //! are idiomatic Rust; the public method paths resolve identically to a
 //! single-block layout.
 
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::model::{
@@ -38,12 +40,38 @@ impl Database {
 
     #[allow(dead_code)]
     pub fn insert_chat_message(&self, msg: &ChatMessage) -> Result<(), rusqlite::Error> {
+        self.insert_message(msg, false)
+    }
+
+    /// Save a user message the app sent by itself, so that it is never taken
+    /// for the owner's ([`Self::app_sent_message_ids`]).
+    pub fn insert_app_sent_message(&self, msg: &ChatMessage) -> Result<(), rusqlite::Error> {
+        self.insert_message(msg, true)
+    }
+
+    /// The messages of a chat that the app sent by itself: a scheduled task,
+    /// a review note, a Monitor event, a factory brief, a teammate's prompt, a
+    /// CI auto-fix, or a send from an agent's shell.
+    pub fn app_sent_message_ids(
+        &self,
+        chat_session_id: &str,
+    ) -> Result<HashSet<String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM chat_messages
+              WHERE chat_session_id = ?1
+                AND (app_sent <> 0 OR scheduled_task_id IS NOT NULL)",
+        )?;
+        let ids = stmt.query_map(params![chat_session_id], |row| row.get(0))?;
+        ids.collect()
+    }
+
+    fn insert_message(&self, msg: &ChatMessage, app_sent: bool) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO chat_messages (
                 id, workspace_id, chat_session_id, role, content, cost_usd, duration_ms, thinking,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                scheduled_task_id
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                scheduled_task_id, app_sent
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 msg.id,
                 msg.workspace_id,
@@ -58,6 +86,7 @@ impl Database {
                 msg.cache_read_tokens,
                 msg.cache_creation_tokens,
                 msg.scheduled_task_id,
+                i64::from(app_sent),
             ],
         )?;
         Ok(())
@@ -151,6 +180,7 @@ impl Database {
             cache_read_tokens: row.get(11)?,
             cache_creation_tokens: row.get(12)?,
             scheduled_task_id: row.get(13)?,
+            author: None,
         })
     }
 
@@ -211,6 +241,17 @@ impl Database {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params![chat_session_id], Self::parse_chat_message_row)?;
         rows.collect()
+    }
+
+    /// The chat session holding message `id`, if the message exists.
+    pub fn chat_session_of_message(&self, id: &str) -> Result<Option<String>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT chat_session_id FROM chat_messages WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
     }
 
     pub fn last_chat_message_id_for_session(

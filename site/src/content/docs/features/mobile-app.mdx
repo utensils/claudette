@@ -6,15 +6,30 @@ description: Pair your iPhone with a running Claudette desktop or headless serve
 Claudette ships a first-party iOS client (built with Tauri 2 Mobile) that pairs with a running Claudette desktop or a headless `claudette-server` and lets you drive chat sessions from your phone — browse workspaces, send prompts, watch agents stream replies, answer `AskUserQuestion` prompts, and approve `ExitPlanMode` plans.
 
 :::note[Status]
-The mobile app is being built incrementally. The iOS foundation — pair, browse, chat, and approve over WSS — has landed on `main`; Phase 5+ work (on-device build packaging, Keychain storage) is still being assembled. This page describes the design and pairing flow that's currently shipping — see the [project tracker](https://github.com/utensils/Claudette/pulls) for live status.
+The mobile app is being built incrementally. The iOS foundation — pair, browse, chat, and approve over WSS — is in place, the app builds for the simulator, and maintainers can publish builds to TestFlight testers with a workflow (see [Building the iOS app](#building-the-ios-app)). It is not on the App Store. The same app also builds and runs on Android (see [Building the Android app](#building-the-android-app)); there is no published Android build. See the [project tracker](https://github.com/utensils/Claudette/pulls) for live status.
 :::
 
 ## What's there today
 
 - **Encrypted WebSocket transport** — same WSS + TOFU-pinned TLS the desktop's remote-workspace feature uses (see [Remote Workspaces](/claudette/features/remote-workspaces/)). No protocol changes on the wire.
 - **Persistent CLI session per chat** — the server keeps a long-lived `claude` subprocess alive across turns with stdin piped, so the mobile app can write `control_response` lines back to answer `AskUserQuestion` and approve `ExitPlanMode`.
-- **QR pairing** — the desktop's **Share this machine** modal renders the connection string as a QR code. Open the iOS app, tap **Scan to pair**, point at the QR, done.
-- **Headless server support** — works against both the GUI's embedded server and a standalone `claudette-server` daemon. For headless deployments, the iOS app's **Advanced** entry lets you paste a connection string by hand instead of scanning.
+- **QR pairing** — the desktop's **Share this machine** modal renders the connection string as a QR code. Open the iOS app, tap **Scan QR code**, point at the QR, done. The first time, iOS asks for camera access.
+- **Headless server support** — works against both the GUI's embedded server and a standalone `claudette-server` daemon. For headless deployments, the iOS app's **Enter a code instead** lets you paste a connection string by hand instead of scanning.
+
+## Workspaces, changes, new tasks and usage
+
+The tabs under **Inbox** (see the screens the app has today):
+
+- **Workspaces** lists the paired machine's workspaces by repository under **Active** (an agent is running or something waits on you), **Recent** and **Archived**, with one line of state each. Tap a row to open its chat. **Stop**, **Archive** and **Restore** are on a swipe and in the row's **⋯** menu, which is the way to reach them with VoiceOver; Stop and Archive ask first. Archiving removes the workspace's worktree only when git allows it: a worktree with uncommitted changes can stay on disk, and Restore then fails with the host's reason. Archiving needs the Operator role, stopping an agent the Approver role. Live agent state needs a host with the inbox; without it every row reads as idle.
+- **Changes** (from a row's **⋯** menu): the files a workspace changed with a unified hunk view, its commits, and the pull request's checks. Untracked files are marked **New** instead of line counts. **Comment** sends a chat message that quotes the hunk on screen. **Open PR** asks the desktop to open the pull request (Operator role, desktop only) and then shows it; if the branch already has one, that one is shown. The phone never edits files or merges.
+- **The chat's Plan and Model chips** show the session's plan mode and model, and a message from the phone applies what the chips show, so a plain message keeps the session in plan mode on its model. The desktop reports what the session's last turn ran with, Plan off once a plan is approved there or on the phone, and a plan mode or model you pick in the desktop toolbar. Before each message the phone checks again (for up to 1.5 seconds; if the desktop is slower, the message goes with what the chips show). A chip you change on the phone wins until that message is sent; the other chip still follows the desktop. Hunk comments from Changes also keep the session's plan mode and model. After the desktop restarts it knows nothing about a session until its next turn, and an older desktop never reports: then the chips show what this phone started or last sent the session with, or **Plan off** and **Default model** for a session it has not sent to.
+- **New task** starts a workspace and sends its first message: pick the repository and model, choose whether the agent plans first (the model list is the same as in the chat's model sheet), describe the task and attach up to four photos from the library. Photos are sent with their metadata, including location if the photo has it, so remove it first if that matters. It needs the Operator role.
+- **Usage** shows today or the last 30 days (cost, sessions, success, tokens), cost by model, and the plan-limit windows with their reset times. It is the owner's: a paired phone with a lower role sees why, not the numbers.
+  - **Cost by model** splits the same cost as the dashboard's Cost tile, so the models add up to it. Cost from turns that recorded no model, from before Claudette recorded per-turn usage, and from workspaces deleted before then shows as **No model recorded**. Codex and Antigravity costs are estimates, and both the Cost tile and this split count them. A model whose cost Claudette can't tell, such as a local one, is not listed; the desktop's **Usage by model** panel in Analytics shows it. It needs a desktop or `claudette-server` with this release.
+- **Factories** lists the factories on a paired desktop and, for each one, the task counts per stage, the budget (spent against the limit), what waits on you, and the runs in flight with their role and model. It reads and decides only: there is no pause, create or edit. The tab appears only when the desktop supports it, so it is absent on `claudette-server` and on an older desktop.
+  - **Deciding** needs the Owner role. An approval has **Approve merge**; a lead's ask has **Done** and **Reply** (the same labels as the desktop, and Reply sends your note); a review loop's ask shows what its review rounds have cost so far (when the desktop reports it) and offers the answers the loop allows, such as **Run another round**, **Accept as is** or **Take over**. Other roles see the same cards read-only. A question from a run and a budget limit are shown but not answered here.
+  - If the desktop says a decision was already made (another device, the desktop, or an earlier send from this phone), the phone says so and refreshes the view. Any other error is shown on the card and nothing is marked done.
+  - The view refreshes shortly after the desktop reports a change, when you return to the app and when the connection comes back. While offline it keeps what it last loaded and says when that was. "Today's" spend uses the phone's own midnight.
 
 ## Pairing flow
 
@@ -22,42 +37,264 @@ The mobile app is being built incrementally. The iOS foundation — pair, browse
 
 1. On the desktop, click **Share this machine** in the sidebar. The desktop starts serving on port 7683 (inside the app itself, so the phone drives the same sessions you see on the desktop) and shows a connection string of the form `claudette://hostname:7683/<pairing-token>`.
 2. The same modal now shows that string as a QR code.
-3. On the iPhone, open **Claudette**, tap **Scan to pair**, and point the camera at the QR. The app reads the host, port, and one-time pairing token, opens a WSS connection, exchanges the pairing token for a long-lived session token, and persists the session token in the app's sandboxed data directory (iOS Data Protection encrypts the sandbox at rest). Migrating to the iOS Keychain via a custom Swift plugin is on the follow-up list — see [What the iOS app cannot do today](#what-the-ios-app-cannot-do-today).
-4. The phone navigates to the workspace list. Tap a workspace to open it; tap a chat session to start sending prompts.
+3. On the iPhone, open **Claudette**, tap **Scan QR code**, and point the camera at the QR. The app reads the host, port, and single-use pairing token, opens a WSS connection, exchanges the pairing token for a long-lived session token, and keeps the session token and the server's pinned certificate fingerprint in the iOS Keychain. The server's name and address are kept in the app's data directory.
+4. The phone opens the **Inbox**, which lists everything on your paired machines that is waiting for you: questions, permission requests and plans to approve. Tap an item to answer it or open its chat. Answering from the Inbox works as it does from the chat: a question the agent marked optional shows **Optional** and can be sent empty, and **Allow once** picks the agent's allow-once option when it offers both allow once and always allow, as the desktop's Approve does. A permission request from Claude shows all of what you would approve: the whole command, or for another tool everything the agent sent it. One from Codex or another agent shows the command or file and any security warning; its working directory and the text of an edit are on the desktop only. From a desktop older than this release, the Inbox treats every question as required.
 
-The pairing token stays valid until it is regenerated, so the same QR pairs additional devices. To stop new devices from pairing (and revoke every paired device), regenerate it with `claudette-server regenerate-token`.
+### Staying connected
+
+The phone keeps each paired server connected on its own. If the connection drops (the server restarts, the network changes, or iOS suspends the app), or the server can't be reached when you open it (no network, or the computer is asleep), the app reconnects at once, then waits a little longer between each failed try, up to 30 seconds, and keeps trying. A connection that drops again right after connecting is treated as a failed try, so it doesn't reconnect in a tight loop. When you bring the app back to the foreground it checks every connection straight away rather than waiting for the next try, and refreshes what it shows after reconnecting. A request made while a server is not connected fails at once instead of being queued and sent later.
+
+If the server refuses the phone (it was revoked, the pairing was reset, or the server's certificate changed), the app stops trying and asks you to pair again.
+
+The pairing token is single use: once your phone pairs, that QR code stops working and the desktop shows a new one for the next device. The device pairs with the role chosen under **New devices pair as** (Owner unless you changed it); see [Roles](/claudette/features/remote-workspaces/#roles). To revoke one device, use **Revoke** in the **Share this machine** modal or `claudette-server revoke <id>`; to revoke every paired device, use **Reset pairing** or `claudette-server regenerate-token`.
 
 ### Option B — Pair with a headless server
 
 If you're running `claudette-server` on a Linux VM or Mac mini without a GUI, there's no desktop modal to scan. Use one of:
 
-- **Copy-paste** — start the server and copy the printed `claudette://...` connection string. On the iPhone, tap **Scan to pair** → **Advanced** → **Enter connection string** and paste it.
-- **`claudette-server show-connection-string`** — prints the current string without restarting the server. Paste it into the iOS app's Advanced entry.
+- **Copy-paste** — start the server and copy the printed `claudette://...` connection string. On the iPhone, tap **Enter a code instead** and paste it.
+- **`claudette-server show-connection-string`** — prints the current string without restarting the server. Paste it under **Enter a code instead** in the iOS app.
 - **mDNS** — if your phone and the server are on the same Wi-Fi network, the server's mDNS advertisement (`_claudette._tcp.local.`) will surface in a future iOS app update under **Nearby**. Until that lands, use copy-paste.
 
 See [Remote Workspaces — Headless Server](/claudette/features/remote-workspaces/#headless-server-standalone) for the full headless install + run flow.
+
+## Over a relay
+
+If you run a relay (an optional, self-hosted service; see [Relay](/claudette/features/relay/) for its status), the phone can join your relay account and open your machines from anywhere, not only from the same network. Hosts without the relay, including older Claudette versions, keep pairing the way described above; nothing about QR pairing changes.
+
+:::note[Where the key is kept]
+Relay support needs a secure place for the phone's device key. On iPhone that is the iOS Keychain; on Android it is the Android Keystore. The key is never written to a plain file instead.
+:::
+
+### Add the phone to your account
+
+You add the phone from a device that is already in the account, usually your desktop.
+
+1. On the desktop, open **Settings → Relay → Add a device → Show a code**. It shows a QR code and a code to type.
+2. On the phone, tap **Scan QR code** on the first screen (the same button as for pairing; the app tells the two kinds of QR code apart) or open **Add this phone to your relay account** and scan there.
+3. The phone shows its fingerprint. Check that the desktop's request shows the same fingerprint, then approve it on the desktop.
+4. The phone opens **Your machines**.
+
+Without a camera, open **Add this phone to your relay account**, enter the relay address and the code from **Settings → Relay → Add a device → Show a code** on the desktop, and tap **Use code**. After the desktop approves, the phone shows the account fingerprint: tap **They match** only if the desktop shows the same one. **They don't match** stops the enrolment and the phone trusts nothing.
+
+If your relay offers single sign-on, enter its address and tap **Sign in with single sign-on**. Open the link the phone shows in your browser (or tap **Copy link** and paste it there), check that the page shows the same code, and sign in. The phone then asks your other devices to approve it, as above. An account with no devices yet must be set up on a desktop first: a phone cannot be the first device of an account.
+
+### Open a machine
+
+**Your machines** lists the desktops and servers in your account, each marked **online**, **online, not accepting sessions** or **offline**. Tap an online machine to open it; from there the workspace, chat and approval screens work as for a paired server. Tapping the machine's name at the top ends the relayed session and returns to the first screen.
+
+The machine's name at the top shows whether the session is up. Unlike a paired server, a relayed machine is not reconnected on its own. If the session ends, or it no longer answers when you bring the app back to the foreground, the phone shows **Disconnected**, says why when it knows, keeps what it had loaded, and offers **Connect again**:
+
+- **The connection was lost**: the network went away, the machine went to sleep, or iOS suspended the app.
+- **The machine ended the session**: someone ended it there, or Claudette quit.
+- **This phone was removed from your account**, or **access was revoked**.
+- **The relay served an older device list than the machine has already seen**: nothing was trusted, and the relay may be misbehaving.
+- **Your device list couldn't be fetched** to check this phone: try again.
+
+The reason comes from the machine or the relay and is only shown. It never removes the relay from the phone, signs you out or changes what the phone trusts.
+
+The session is end-to-end encrypted between the phone and that machine with their device keys; the relay forwards bytes it cannot read. The machine treats the phone as one of your own devices.
+
+### Turn the relay off
+
+**Turn off the relay on this phone** on the machines list ends any relayed session and stops the phone from contacting the relay. The phone stays in your account: **Turn the relay on** resumes without adding it again. To remove the phone from the account, revoke it from another device in the account.
+
+### Wake-ups when an agent needs you
+
+When a relay offers push, a machine in your account can wake your phone when one of its agents asks a question, wants a plan approved or needs a tool approved. The phone then reconnects to the relay and reopens the machine you used last, so the question is waiting when you look.
+
+- **Nothing is in the push.** It carries only a marker that says "wake up": no workspace, chat, machine, question or name. Apple or Google, who deliver it, learn only that the relay's app got a push. The phone finds out what is waiting by connecting, as at any other time.
+- **Only your own phones.** A machine can wake only the devices of its own relay account. Teammates and people you gave access to are never woken by it, so a wake never tells them that a workspace exists or that something happened in it.
+- **At most once a minute** per phone, and not while the phone is already connected.
+- **Up to 10 devices per relay account** can have wake-ups on. To add another, turn wake-ups off on one you no longer use, or remove it from the account.
+- **Off until you turn it on.** The app asks for notification permission only when you turn wake-ups on, never at launch. Turning the relay off on the phone, removing it, or revoking the phone from another device stops the wake-ups.
+
+**Not available yet.** The app's iOS and Android side that asks for permission and receives the wake is not built, so there is no switch for it in the app yet. The relay and the machines already support it. Real delivery through Apple's and Google's push services has not been tested.
+
+### When the relay needs attention
+
+If the phone's relay key is gone (for example after moving to a new iPhone or restoring a backup: the key never leaves the phone it was made on, and the relay data is not backed up), or the phone was revoked from your account, the relay screen says so and offers **Remove relay from this phone**. That clears the phone's relay data and makes a new key, so you can add the phone again as above. Scanning another account's code while the phone is already in an account offers the same, as **Remove relay from this phone and add it again**.
+
+:::caution[Revoke the old entry]
+Reinstalling the app, moving to a new phone, or removing the relay from the phone always leaves the old device entry in your account. Revoke it from another device in the account (on the desktop, in **Settings → Relay**). Until you do, the account still lists the old key.
+:::
 
 ## Security model
 
 - TLS 1.2+ with a self-signed certificate; the iOS app pins the certificate fingerprint on first pair (TOFU — Trust On First Use). If the fingerprint changes on a later connection (server reinstalled, MITM, IP reuse), the app refuses to connect and displays the mismatch.
 - **What TOFU does and doesn't protect on the first pair**: pinning the fingerprint protects every connection *after* the initial pair. The initial pair itself happens with `expected_fingerprint = None` — the app accepts whatever cert is presented and pins it. If an attacker sits between your phone and the server during that first connection (e.g. malicious Wi-Fi), they can substitute their own cert and the app will trust it forever. The pairing token in the QR is the out-of-band authenticator that closes this gap — an attacker can't produce the same token without seeing the QR — but for that to hold, the QR scan must happen over a trusted channel (your own screen, not a screen-share or photo of the QR posted publicly). Treat the QR like a password during pairing.
-- The pairing token is a 32-byte cryptographically random value, base64-encoded. It's transmitted once over the already-encrypted WSS to exchange for a session token; the session token is the long-lived credential persisted in the app's sandboxed data directory (iOS Data Protection encrypts at rest).
-- Regenerating the pairing token (`claudette-server regenerate-token`) revokes all existing session tokens — useful if you lose your phone.
-- The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. (When the Keychain plugin lands as a follow-up, credentials move there for the additional "survives uninstall" property.)
+- The pairing token is a 32-byte cryptographically random value, base64-encoded, and single use: the first device to present it pairs, and the server replaces it at once, so a photo of a used QR code can't pair another device. It's transmitted once over the already-encrypted WSS to exchange for a session token; the session token is the long-lived credential, kept in the iOS Keychain together with the server's pinned certificate fingerprint. It is readable only after the phone was first unlocked since it started, and is never restored onto another phone from a backup: after restoring onto a new phone, pair with each server again. An app updated from a version that kept session tokens in its data directory moves them into the Keychain the first time it lists your paired servers, and removes them from the file.
+- **Relay credentials.** The phone's relay device key and relay tokens are kept in the iOS Keychain, readable only after the phone was first unlocked since it started, and never restored onto another phone from a backup. The relay address and the account's verified device list are kept in the app's data directory, excluded from backups; they are not secret.
+- If you lose your phone, revoke just that device (**Revoke** in the Share modal, or `claudette-server revoke <id>`). Regenerating the pairing token (`claudette-server regenerate-token`) revokes all existing session tokens.
+- The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. Keychain items can outlive an uninstall. A reinstalled app has no record of its old pairings, so it never uses their session tokens; the relay key in the Keychain can also outlive an uninstall, but a reinstalled app never reuses it: it makes a new key (see [When the relay needs attention](#when-the-relay-needs-attention)).
+
+## Photo limits on the desktop
+
+The phone attaches photos in **New task**. The desktop checks each photo before the agent sees it:
+
+- Only PNG, JPEG, GIF and WebP images are accepted, judged by the image data itself, not by the file's name or the type the phone reports. Other files, including SVG and HEIC, are refused with an error.
+- Each photo can be at most 3.75 MB, with at most 4 photos and 9 MB in total per message. Larger photos are refused rather than split, so the phone shrinks them before sending.
+- The desktop names the photos itself (`photo-1.jpg`, ...) and keeps them with the chat message in its database, like an image pasted on the desktop. They are deleted along with the message.
+- Photo metadata is not removed: EXIF data, including the GPS location a camera may record, is stored with the message and sent to the model provider along with the image.
+- If the connection drops while a message is sending and the phone sends it again, the desktop recognizes the repeat and doesn't send the message twice. If the first send failed, the repeat sends it for real; if the first is still in progress, the repeat is asked to try again in a moment.
+
+Only the desktop app accepts photos for now. A headless server doesn't, and the phone hides the option when connected to one.
 
 ## What the iOS app cannot do today
 
 These are tracked but intentionally out of scope for the first release:
 
 - **No agent runtime on the phone.** All `claude` subprocesses run on the paired desktop or server — the phone is a thin remote-control client. (This is what makes a single-codebase Tauri Mobile build feasible.)
-- **No diff viewer / terminal / file editor / voice.** These desktop features stay on the desktop; the mobile app focuses on chat.
-- **No factory views.** [Factories](/claudette/features/factories/) have no board or controls on the phone. You can still chat in a factory worker's or the lead's session.
-- **No file-mention attachments.** Sending images, screenshots, or files alongside a prompt isn't wired yet.
-- **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen.
-- **No App Store / TestFlight distribution yet.** First release ships via local Xcode install to your own paired iPhone.
+- **No terminal / file editor / voice.** These desktop features stay on the desktop. The phone reads diffs (see **Changes**) but never edits files, and has no in-app voice capture.
+- **Factories are read and decide only.** The phone shows [factories](/claudette/features/factories/) and answers their owner decisions, but cannot create, pause or edit one, raise a budget or open a pull request from a decision. You can still chat in a factory worker's or the lead's session.
+- **Photos only.** **New task** attaches photos from the library; other files and `@`-mentions are not wired.
+- **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen. Relay wake-ups (see [Wake-ups when an agent needs you](#wake-ups-when-an-agent-needs-you)) are supported by the relay and the machines, but the app's native side is not built yet.
+- **No App Store release.** Maintainers can publish builds to TestFlight testers; see [Building the iOS app](#building-the-ios-app).
+
+## Building the iOS app
+
+This section is for contributors and maintainers. The app's source is `src-mobile/` (Rust and the Tauri shell) and `src/ui-mobile/` (the screens); [`src-mobile/README.md`](https://github.com/utensils/Claudette/blob/main/src-mobile/README.md) has the details.
+
+### In the simulator
+
+On a Mac with Xcode, with no Apple Developer account:
+
+```bash
+make setup           # once: toolchain, including the pinned Tauri CLI
+make ios-setup       # once: iOS Rust targets and front-end dependencies; checks xcodegen, cocoapods, libimobiledevice
+make ios-sim-build   # generates the Xcode project if needed and builds a debug simulator app
+make ios-sim-run     # boots a simulator, installs and launches the app
+```
+
+The simulator has no camera, so pair with **Enter a code instead**.
+
+### Version and build number
+
+The version testers see (`CFBundleShortVersionString`) is the `version` in `src-mobile/Cargo.toml`, the same as the desktop app's, without any pre-release suffix. The build number (`CFBundleVersion`) is a plain integer that must be higher than any build already uploaded for that version. The TestFlight workflow uses its run number, so every run gets the next number. Upload only through the workflow: a build uploaded by hand with a higher number would make later runs' uploads fail until the run number passes it.
+
+### TestFlight
+
+The **TestFlight** workflow (`.github/workflows/testflight.yml`) builds the app on a macOS runner and can upload it to App Store Connect, where it appears in TestFlight once Apple has processed it. It only runs when started by hand: **Actions → TestFlight → Run workflow**, which GitHub offers once the workflow file is on the default branch (`main`). It has two inputs:
+
+- **ref**: the branch, tag or commit to build (default `main`). The build uses that ref's scripts and toolchain pins (`mise.toml`).
+- **mode**:
+  - `simulator` (the default): an unsigned debug simulator build, attached to the run for three days. It uses no secrets and needs no approval, so it is how to check that the app builds. A build that installs on a real iPhone needs signing.
+  - `testflight-dry-run`: a release build signed for App Store Connect and checked, but not uploaded. The signed IPA is not attached, because it contains the team ID; the run's log and summary show what was checked.
+  - `testflight`: the same, then uploaded to TestFlight.
+
+It signs automatically with an App Store Connect API key: Xcode gets the distribution certificate and provisioning profile from Apple during the build, so no certificate or profile is stored.
+
+#### One-time setup (owner)
+
+1. In App Store Connect, create the app record for the bundle ID `dev.claudette.mobile`, and an API key with Admin access (Users and Access → Integrations), which Tauri's iOS signing guide requires for automatic signing.
+2. In the repository, create an environment named `testflight` (**Settings → Environments → New environment**) and add yourself under **Required reviewers**. Do this before anyone starts a `testflight-dry-run` or `testflight` run: if the environment does not exist yet, GitHub creates an unprotected `testflight` environment for that run, with no reviewer.
+3. Under the environment's **Deployment branches and tags**, choose **Selected branches and tags** and allow `main` only. This is recommended: it limits which runs of the workflow can use the environment.
+4. Add these four secrets to that environment, not as repository secrets:
+
+| Secret | What it holds |
+|---|---|
+| `APPLE_DEVELOPMENT_TEAM` | The Apple team ID (10 characters, developer.apple.com → Membership). |
+| `APPLE_API_ISSUER` | The issuer ID shown above the keys table in App Store Connect → Users and Access → Integrations. |
+| `APPLE_API_KEY_ID` | The key ID of the API key (10 characters). |
+| `APPLE_API_PRIVATE_KEY` | The full contents of that key's `.p8` file, including the `BEGIN` and `END` lines. Apple lets you download it only once. |
+
+5. Delete any repository secrets (**Settings → Secrets and variables → Actions**) with these four names. Any workflow job can read repository secrets without the environment's approval, so a copy there would bypass the reviewer.
+
+#### What a run does
+
+- A `simulator` run starts at once. Its job has no access to the environment or its secrets.
+- Every run first resolves **ref** to one commit and shows the ref and the commit SHA in the run's summary. All later steps build exactly that commit, even if the branch moves.
+- A `testflight-dry-run` or `testflight` run waits until a required reviewer approves it (**Review deployments** on the run). Before approving, check that the commit SHA in the run's summary is the one you mean to sign. Only then does the job start and receive the secrets. Its first step, before any code from the ref runs, checks that all four secrets are set and well formed (for example, no trailing newline) and names any that are missing or malformed, without showing their values.
+- It then checks the IPA's version, build number, bundle ID, export-compliance setting, code signature, and that its provisioning profile is an App Store one for this team and bundle ID, and uploads it in `testflight` mode. The run's summary shows the version and build number.
+- The signed job does not use the build cache, so nothing a build of another ref left behind can reach a signed build.
+
+The run attaches its build log for seven days. In a signed run, the team ID, key ID and issuer ID are first replaced with `***`; if any of them, or any part of the key, would remain, the log is not attached. The key file exists only in the runner's temporary directory during the run and is deleted at the end, whether the run succeeded or not. The app declares that it uses only exempt encryption (`ITSAppUsesNonExemptEncryption` is `false`), so App Store Connect does not ask the export-compliance questions for each build.
+
+Only one signed run goes at a time; another waits for it. **A re-run reuses its run's build number**, and App Store Connect rejects a build number it has already received, so re-run only a run that did not upload; otherwise start a new run.
+
+## Building the Android app
+
+This section is for contributors and maintainers. Android uses the same source as iOS (`src-mobile/` and `src/ui-mobile/`), the same version, and the same icon; [`src-mobile/README.md`](https://github.com/utensils/Claudette/blob/main/src-mobile/README.md) has the details.
+
+### On an emulator or a phone
+
+On macOS or Linux, with a JDK (17 or later) and the Android SDK, and no Google account or signing setup:
+
+```bash
+make setup            # once: toolchain, including the pinned Tauri CLI
+make android-setup    # once: Android Rust targets and front-end dependencies; checks the JDK, SDK and NDK
+make android-build    # generates the Gradle project if needed and builds a debug APK
+make android-run      # installs and launches it on the connected emulator or phone
+make android-smoke    # installs and launches it, then fails unless the app shows, its QR scanner opens and nothing crashes
+```
+
+`make android-setup` names any Android SDK package that is missing, with the `sdkmanager` command to install it; `scripts/android.sh sdk-packages` prints the exact versions the build is pinned to. An emulator's camera cannot see your screen, so pair with **Enter a code instead**; from an emulator, the computer it runs on is `10.0.2.2`.
+
+### What works on Android
+
+Pairing with a QR code or a pasted code, the relay, and everything after them work as on iPhone. What differs is where secrets are kept:
+
+- **Session tokens, the relay device key and relay tokens are in the Android Keystore's keeping.** Each is encrypted with a key that the Keystore creates and never hands out, and stored in the app's private storage, which other apps cannot read. No lock-screen prompt is needed to read them, so the app can reconnect by itself, as on iPhone.
+- **Nothing is backed up or transferred.** The app turns Android's backup and device-to-device transfer off, so as on iPhone a secret never leaves the phone: after moving to a new phone, pair with each server and add the phone to your relay account again.
+- **Uninstalling removes everything**, including the Keystore key. On iPhone, Keychain items can outlive an uninstall.
+
+Relay connections check the relay's certificate against Android's own trust store, the same one the browser uses.
+
+The app asks for the camera when you tap **Scan QR code**, and for nothing else. It targets Android 16 (API level 36): an app that targets Android 17 needs a new permission, with its own prompt, to reach computers on the local network, and the app does not ask for it yet.
+
+### Version and version code
+
+The version testers see (`versionName`) is the `version` in `src-mobile/Cargo.toml`, the same as the desktop and iOS apps. The version code is a plain integer that must grow with every release: Android will not install a lower one over a higher one. The Android workflow uses its run number.
+
+### Android workflow
+
+The **Android** workflow (`.github/workflows/android.yml`) builds the app on a Linux runner. It only runs when started by hand: **Actions → Android → Run workflow**, which GitHub offers once the workflow file is on the default branch (`main`). It has two inputs:
+
+- **ref**: the branch, tag or commit to build (default `main`). The build uses that ref's scripts and toolchain pins.
+- **mode**:
+  - `debug` (the default): a debug APK for phones and emulators, launched once on an emulator to check that it starts, and attached to the run for three days. It uses no secrets and needs no approval. Install it with `adb install -r Claudette-debug.apk`.
+  - `release`: a release APK, which installs directly on a phone, and an AAB, the file Google Play takes. Both are signed with the release keystore and checked, the APK is launched once on an emulator with its QR scanner opened, and both are attached to the run for 30 days.
+
+Nothing is uploaded to Google Play. Play accepts a new app's first bundle only through the Play Console, so the AAB from a `release` run is the file to upload there by hand.
+
+Pull requests also build a release APK, signed with a throwaway key, and launch it on an emulator, opening its QR scanner (the **Mobile (Android)** check). A change that breaks the Android build, stops the app from starting, or crashes the scanner fails before it merges.
+
+#### One-time setup (owner)
+
+1. Create the release keystore, and keep the file and its password somewhere safe. Every update must be signed with the same key: a phone refuses an update signed with another, and without the key the only way forward is for testers to uninstall and reinstall.
+
+   ```bash
+   keytool -genkeypair -v -keystore claudette-release.jks -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias claudette
+   ```
+
+2. In the repository, create an environment named `android-release` (**Settings → Environments → New environment**) and add yourself under **Required reviewers**. Do this before anyone starts a `release` run: if the environment does not exist yet, GitHub creates an unprotected one for that run, with no reviewer.
+3. Under the environment's **Deployment branches and tags**, choose **Selected branches and tags** and allow `main` only.
+4. Add these four secrets to that environment, not as repository secrets:
+
+| Secret | What it holds |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | The keystore file, base64-encoded: the output of `base64 -i claudette-release.jks`. |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore's password. |
+| `ANDROID_KEY_ALIAS` | The alias of the key (`claudette` in the command above). |
+| `ANDROID_KEY_PASSWORD` | The key's password. A PKCS12 keystore, which the command above creates, has one password for both. |
+
+5. Delete any repository secrets (**Settings → Secrets and variables → Actions**) with these four names. Any workflow job can read repository secrets without the environment's approval, so a copy there would bypass the reviewer.
+
+#### What a run does
+
+- A `debug` run starts at once. Its job has no access to the environment or its secrets.
+- Every run first resolves **ref** to one commit and shows the ref and the commit SHA in the run's summary. All later steps build exactly that commit, even if the branch moves.
+- A `release` run waits until a required reviewer approves it (**Review deployments** on the run). Before approving, check that the commit SHA in the run's summary is the one you mean to sign. Only then does the job start and receive the secrets. Its first step, before any code from the ref runs, checks that all four secrets are set and well formed and names any that are missing or malformed, without showing their values.
+- The app is built unsigned and signed afterwards, so the build itself, including every tool it runs, never has the keystore's password.
+- It then checks the signed files: version, version code, application ID, the Android versions it supports and targets, that it asks only for the permissions the repository allows, that backups are off, that it is not debuggable, that it is signed by the keystore's certificate, and that its native libraries support 16 KB memory pages, which Google Play requires. The run's summary shows the version, the version code and the certificate's fingerprint.
+- The signed job does not use the build cache, so nothing a build of another ref left behind can reach a signed build.
+
+The run attaches its build log for seven days; in a signed run, only after checking that neither password is in it. The keystore file exists only in the runner's temporary directory during the run and is deleted at the end, whether the run succeeded or not.
+
+Only one signed run goes at a time; another waits for it. A re-run reuses its run's version code.
 
 ## Privacy implications
 
 The mobile app inherits the same single-account contract as desktop sharing — agents on the server run under the server machine's Claude credentials, not the phone's. The [Pro/Max account-sharing note on Remote Workspaces](/claudette/features/remote-workspaces/) applies identically: pair only your own devices to a server tied to your own subscription.
 
-Camera access is requested only when you tap **Scan to pair**. The QR scan happens entirely on-device — the camera frame is never transmitted off the phone.
+Camera access is requested only when you tap **Scan QR code**. The QR scan happens entirely on-device — the camera frame is never transmitted off the phone.

@@ -141,6 +141,8 @@ export default defineConfig({
             { slug: 'features/remote-workspaces' },
             { slug: 'features/mobile-app' },
             { slug: 'features/cli-client' },
+            { slug: 'features/relay' },
+            { slug: 'features/sharing-documents' },
           ],
         },
         {

@@ -208,6 +208,16 @@ describe("FactoryHeader", () => {
     expect(container.querySelector('[data-testid="wakes-held"]')).toBeNull();
   });
 
+  it("says a paused factory paused because the person who started it lost access", async () => {
+    const note = () => container.querySelector('[data-testid="paused-starter-removed"]');
+    await render(makeSnapshot({}, { status: "paused", pause_reason: "starter_removed" }));
+    expect(note()?.textContent).toBe("header.paused_starter_removed");
+    await render(makeSnapshot({}, { status: "paused" }));
+    expect(note()).toBeNull();
+    await render(makeSnapshot({}, { status: "active", pause_reason: "starter_removed" }));
+    expect(note()).toBeNull();
+  });
+
   it("says the budget is reached, the lead is not woken, and how to raise it", async () => {
     const held = makeSnapshot({}, { budget_wakes_held: true });
     held.spend = { ...held.spend, allowed: false, blocked_by: "over_budget", spent_usd: 12, budget_usd: 10 };

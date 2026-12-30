@@ -6,8 +6,10 @@ import {
   LINK_WINDOW_MS,
   LINKS_PER_WINDOW,
   MESSAGES_PER_SECOND,
+  RECEIVED_FRAME_ACCEPTS,
   createRateLimiter,
   documentFrameSrc,
+  type DocumentNamespace,
   choiceActivation,
   hasUserActivation,
   isOpenLinkAttempt,
@@ -75,6 +77,15 @@ export interface DocumentFrameProps {
    * sandbox are the same either way.
    */
   interactive?: boolean;
+  /**
+   * `"received"` loads a document received through the relay (D82) from its
+   * own namespace; `documentId` is then the received id. Same sandbox and
+   * message checks, and then only the kinds in `RECEIVED_FRAME_ACCEPTS` are
+   * acted on (D97): the frame reports its height, while selections, Choose
+   * picks and links are dropped, so `onSelection`, `onChoice` and
+   * `onOpenLink` are never called and no link confirmation is shown.
+   */
+  namespace?: DocumentNamespace;
 }
 
 /**
@@ -94,14 +105,15 @@ export function DocumentFrame({
   onOpenLink,
   onChoice,
   interactive = true,
+  namespace = "documents",
 }: DocumentFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [pendingLink, setPendingLink] = useState<string | null>(null);
   const pendingLinkRef = useRef<string | null>(null);
   const src = useMemo(
-    () => documentFrameSrc(documentId, version, getHotkeyPlatform()),
-    [documentId, version],
+    () => documentFrameSrc(documentId, version, getHotkeyPlatform(), namespace),
+    [documentId, version, namespace],
   );
 
   // Keep the latest callbacks without re-subscribing on every render.
@@ -130,6 +142,9 @@ export function DocumentFrame({
       const linkAllowed = isOpenLinkAttempt(event.data) ? links.allow() : false;
       const message = parseDocumentFrameMessage(event, frameWindow, mounted);
       if (message === null) return;
+      // A received document is someone else's content: its frame is heard
+      // only for the kinds on the allowlist (D97), whatever the caller passed.
+      if (namespace === "received" && !RECEIVED_FRAME_ACCEPTS[message.kind]) return;
       switch (message.kind) {
         case "height":
           setHeight(message.height);
@@ -178,7 +193,7 @@ export function DocumentFrame({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [documentId, version, interactive]);
+  }, [documentId, version, interactive, namespace]);
 
   const closeLink = () => {
     pendingLinkRef.current = null;

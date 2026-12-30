@@ -195,6 +195,10 @@ pub enum FactoryError {
         /// Whether the ask offers "run one more round".
         offered: bool,
     },
+    /// The person the factory would run for (whoever creates or resumes it,
+    /// or for an agent, its last starter) no longer has access to the whole
+    /// machine.
+    StarterWithoutAccess,
 }
 
 /// The serializable form of a [`FactoryError`] for the CLI, IPC and MCP
@@ -242,6 +246,7 @@ impl FactoryError {
             Self::ReviewRoundCap { .. } => "review_round_cap",
             Self::ReviewLoopNotWaiting { .. } => "review_loop_not_waiting",
             Self::ReviewLoopAskNeedsAnswer { .. } => "review_loop_ask_needs_answer",
+            Self::StarterWithoutAccess => "starter_without_access",
         }
     }
 
@@ -279,6 +284,7 @@ impl FactoryError {
         "review_round_cap",
         "review_loop_not_waiting",
         "review_loop_ask_needs_answer",
+        "starter_without_access",
     ];
 
     pub fn to_body(&self) -> FactoryErrorBody {
@@ -469,6 +475,10 @@ impl std::fmt::Display for FactoryError {
                  answer it instead of marking it done: {}",
                 super::review_rounds::resolve::answer_command(factory_id, task_id, *offered)
             ),
+            Self::StarterWithoutAccess => f.write_str(
+                "the person starting this factory, or who last started it, no longer has \
+                 access to this machine; the owner can resume it",
+            ),
         }
     }
 }
@@ -556,6 +566,7 @@ mod tests {
                 "review_round_cap",
                 "review_loop_not_waiting",
                 "review_loop_ask_needs_answer",
+                "starter_without_access",
             ]
         );
         let mut codes = FactoryError::CODES.to_vec();
