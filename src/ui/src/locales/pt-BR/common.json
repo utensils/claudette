@@ -187,5 +187,11 @@
   "palette_cmd_open_claudette_chat": "Abrir Claudette Chat",
   "palette_cmd_open_claudette_chat_desc": "Abrir o assistente efêmero em tela cheia",
   "palette_cmd_toggle_claudette_chat_drawer": "Alternar gaveta do Claudette Chat",
-  "palette_cmd_toggle_claudette_chat_drawer_desc": "Mostrar ou ocultar a gaveta lateral ao lado do workspace"
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "Mostrar ou ocultar a gaveta lateral ao lado do workspace",
+  "palette_cmd_open_workflows": "Open Workflows",
+  "palette_cmd_open_workflows_desc": "View, edit, and share multi-step workflows and Lua policies",
+  "palette_cmd_export_bundle": "Export Bots, Workflows & Factories",
+  "palette_cmd_export_bundle_desc": "Save or copy a portable JSON bundle of bots, workflows, recipes, and factory blueprints",
+  "palette_cmd_import_bundle": "Import Bots, Workflows & Factories",
+  "palette_cmd_import_bundle_desc": "Import a Claudette bundle JSON file or paste JSON to add bots, workflows, recipes, or factory blueprints"
 }

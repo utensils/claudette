@@ -147,6 +147,7 @@ pub(crate) async fn dispatch_app_chat_tool(
         tools::LIST_ROUTINES => tool_list_routines(db_path, arguments),
         tools::LIST_FACTORIES => tool_list_factories(db_path, arguments),
         tools::LIST_RECIPES => tool_list_recipes(db_path),
+        tools::LIST_WORKFLOWS => tool_list_workflows(db_path, arguments),
         tools::LIST_SETTINGS => tool_list_settings(db_path, arguments),
         tools::CREATE_WORKSPACE => tool_create_workspace(app, db_path, arguments).await,
         tools::SEND_PROMPT => tool_send_prompt(app, db_path, arguments).await,
@@ -154,6 +155,7 @@ pub(crate) async fn dispatch_app_chat_tool(
         tools::MANAGE_ROUTINE => tool_manage_routine(app, db_path, arguments).await,
         tools::VALIDATE_WORKFLOW => tool_validate_workflow(db_path, arguments),
         tools::SAVE_RECIPE_TEMPLATE => tool_save_recipe_template(db_path, arguments),
+        tools::SAVE_WORKFLOW => tool_save_workflow(db_path, arguments),
         tools::PROPOSE_FACTORY => tool_propose_factory(app, db_path, app_chat, arguments).await,
         tools::UPDATE_SETTING => tool_update_setting(app, db_path, arguments).await,
         _ => BridgeResponse::err(format!("Unknown Claudette Chat tool: {name}")),
@@ -1246,6 +1248,63 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
                 "name": name.trim(),
                 "template_count": list.len(),
                 "has_workflow_lua": has_workflow_lua,
+            }),
+        ),
+        Err(err) => BridgeResponse::err(err.to_string()),
+    }
+}
+
+fn tool_list_workflows(db_path: &Path, arguments: Value) -> BridgeResponse {
+    let db = match open_db(db_path) {
+        Ok(db) => db,
+        Err(resp) => return resp,
+    };
+    let repo_id = arguments
+        .get("repository_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match claudette::workflow::catalog::list(&db, repo_id) {
+        Ok(list) => {
+            let count = list.workflows.len();
+            BridgeResponse::data(
+                format!("Found {count} workflow definition(s)."),
+                serde_json::to_value(list).unwrap_or_else(|_| json!({})),
+            )
+        }
+        Err(err) => BridgeResponse::err(err.to_string()),
+    }
+}
+
+fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
+    let db = match open_db(db_path) {
+        Ok(db) => db,
+        Err(resp) => return resp,
+    };
+    let def_val = match arguments.get("definition") {
+        Some(v) if v.is_object() => v.clone(),
+        _ => return BridgeResponse::err("definition must be a workflow JSON object"),
+    };
+    let def: claudette::workflow::format::Definition = match serde_json::from_value(def_val) {
+        Ok(d) => d,
+        Err(err) => return BridgeResponse::err(format!("invalid workflow definition: {err}")),
+    };
+    let issues = claudette::workflow::catalog::validate_definition(&def);
+    if !issues.is_empty() {
+        let msgs: Vec<String> = issues.iter().map(ToString::to_string).collect();
+        return BridgeResponse::err(format!("workflow failed validation: {}", msgs.join("; ")));
+    }
+    let step_count = def.steps.len();
+    match claudette::workflow::catalog::upsert(&db, def) {
+        Ok(saved) => BridgeResponse::data(
+            format!(
+                "Saved workflow {:?} ({step_count} steps). View or edit it in Settings → Workflows.",
+                saved.id
+            ),
+            json!({
+                "saved": true,
+                "id": saved.id,
+                "step_count": step_count,
             }),
         ),
         Err(err) => BridgeResponse::err(err.to_string()),

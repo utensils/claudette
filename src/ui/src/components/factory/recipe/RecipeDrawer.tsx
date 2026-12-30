@@ -238,6 +238,21 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
               <button
                 type="button"
                 className={styles.btn}
+                data-field="drawer.export"
+                onClick={() => {
+                  onClose();
+                  useAppStore.getState().openModal("exportBundle", {
+                    selection: {
+                      inline_recipe: { name: `${factory.name} recipe`, recipe: draft },
+                    },
+                  });
+                }}
+              >
+                {t("drawer.export", "Export")}
+              </button>
+              <button
+                type="button"
+                className={styles.btn}
                 data-field="drawer.discard"
                 disabled={!dirty || saving}
                 onClick={() => {

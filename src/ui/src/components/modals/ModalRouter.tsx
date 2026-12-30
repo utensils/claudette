@@ -22,14 +22,23 @@ import { UsageModal } from "../usage/UsageModal";
 import { MetricDetailModal } from "../metrics/detail/MetricDetailModal";
 import { METRIC_DETAIL_MODAL } from "../metrics/detail/types";
 import { LazyFactoryView, lazyView } from "../factory/lazyView";
+import type { ExportSelection } from "../../types/bundle";
 
 // Loaded only when someone opens it.
 const SetupFactorySheet = lazyView(() =>
   import("./SetupFactorySheet").then((m) => m.SetupFactorySheet),
 );
+const BundleExportModal = lazyView(() =>
+  import("../settings/bundle/BundleExportModal").then((m) => m.BundleExportModal),
+);
+const BundleImportModal = lazyView(() =>
+  import("../settings/bundle/BundleImportModal").then((m) => m.BundleImportModal),
+);
 
 export function ModalRouter() {
   const activeModal = useAppStore((s) => s.activeModal);
+  const modalData = useAppStore((s) => s.modalData);
+  const closeModal = useAppStore((s) => s.closeModal);
 
   switch (activeModal) {
     case "addRepo":
@@ -78,6 +87,21 @@ export function ModalRouter() {
       return (
         <LazyFactoryView views={[SetupFactorySheet]}>
           <SetupFactorySheet />
+        </LazyFactoryView>
+      );
+    case "exportBundle":
+      return (
+        <LazyFactoryView views={[BundleExportModal]}>
+          <BundleExportModal
+            initialSelection={modalData.selection as ExportSelection | undefined}
+            onClose={closeModal}
+          />
+        </LazyFactoryView>
+      );
+    case "importBundle":
+      return (
+        <LazyFactoryView views={[BundleImportModal]}>
+          <BundleImportModal onClose={closeModal} />
         </LazyFactoryView>
       );
     default:

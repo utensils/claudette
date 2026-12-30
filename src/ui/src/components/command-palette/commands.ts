@@ -570,6 +570,50 @@ export function buildCommands(ctx: CommandContext): Command[] {
     execute: () => { ctx.openSettings(); ctx.close(); },
   });
   cmds.push({
+    id: "open-workflows",
+    name: i18n.t("palette_cmd_open_workflows", "Open Workflows"),
+    description: i18n.t(
+      "palette_cmd_open_workflows_desc",
+      "View, edit, and share multi-step workflows and Lua policies",
+    ),
+    category: "settings",
+    icon: "workflow",
+    keywords: ["workflow", "workflows", "lua", "steps", "bots", "factory"],
+    execute: () => { ctx.openSettings("workflows"); ctx.close(); },
+  });
+  cmds.push({
+    id: "export-bundle",
+    name: i18n.t("palette_cmd_export_bundle", "Export Bots, Workflows & Factories"),
+    description: i18n.t(
+      "palette_cmd_export_bundle_desc",
+      "Save or copy a portable JSON bundle of bots, workflows, recipes, and factory blueprints",
+    ),
+    category: "settings",
+    icon: "share",
+    keywords: ["export", "share", "bundle", "bots", "workflows", "factories", "recipes"],
+    execute: () => {
+      ctx.openModal("exportBundle", {
+        selection: ctx.currentRepoId ? { repository_id: ctx.currentRepoId } : {},
+      });
+      ctx.close();
+    },
+  });
+  cmds.push({
+    id: "import-bundle",
+    name: i18n.t("palette_cmd_import_bundle", "Import Bots, Workflows & Factories"),
+    description: i18n.t(
+      "palette_cmd_import_bundle_desc",
+      "Import a Claudette bundle JSON file or paste JSON to add bots, workflows, recipes, or factory blueprints",
+    ),
+    category: "settings",
+    icon: "folder-open",
+    keywords: ["import", "bundle", "bots", "workflows", "factories", "recipes", "json"],
+    execute: () => {
+      ctx.openModal("importBundle");
+      ctx.close();
+    },
+  });
+  cmds.push({
     id: "open-usage",
     name: i18n.t("palette_cmd_open_usage"),
     category: "settings",

@@ -26,6 +26,7 @@
 //! chat shows.
 
 pub mod bot_tools;
+pub mod catalog;
 pub mod combine;
 pub mod engine;
 pub mod error;

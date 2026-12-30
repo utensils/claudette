@@ -59,7 +59,8 @@
     "integration_branch_title": "集成分支：{{branch}}",
     "open_pr": "打开 PR",
     "open_pr_aria": "打开工厂拉取请求",
-    "open_pr_number_aria": "打开工厂 PR #{{number}}"
+    "open_pr_number_aria": "打开工厂 PR #{{number}}",
+    "export": "Export"
   },
   "blocked": {
     "not_active": "新工作不会开始:工厂当前为{{status}}。",

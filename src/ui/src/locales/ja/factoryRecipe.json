@@ -146,7 +146,8 @@
     "validation_error": "レシピを確認できませんでした: {{message}}",
     "restored": "以前の未保存の変更を復元しました。",
     "changed_elsewhere": "このレシピは別の場所(CLI または別のウィンドウ)で変更されました。それらの変更を上書きしないよう、保存は無効になっています。",
-    "reload": "再読み込み"
+    "reload": "再読み込み",
+    "export": "Export"
   },
   "settings": {
     "title": "ファクトリー",
@@ -186,5 +187,18 @@
   "reviewer": {
     "same_as_role": "ロールと同じ",
     "same_as_role_hint": "下のロールのプロンプトを使います。"
+  },
+  "lua": {
+    "title": "Lua workflow policy",
+    "badge": "Lua policy",
+    "none": "None configured",
+    "hint": "Optional sandboxed Luau script returning guidance, roles, select_worker, select_review, or after_review hooks.",
+    "source_label": "Luau policy source",
+    "insert_starter": "Insert starter policy",
+    "simulate": "Dry-run simulate",
+    "simulating": "Simulating…",
+    "clear": "Remove policy",
+    "ask_chat": "Design in Claudette Chat",
+    "valid": "Valid Luau policy"
   }
 }

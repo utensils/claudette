@@ -68,7 +68,7 @@ describe("FactoryHeader start for a draft", () => {
 
   it("offers Start, and resumes, for a paused factory that never started", async () => {
     await render("paused", true);
-    expect(actions()).toEqual(["header.start", "header.complete"]);
+    expect(actions()).toEqual(["header.start", "header.complete", "header.export"]);
     await act(async () => {
       container.querySelector<HTMLButtonElement>("button")!.click();
     });
@@ -77,21 +77,21 @@ describe("FactoryHeader start for a draft", () => {
 
   it("offers Resume, not Start, for a paused factory that has run", async () => {
     await render("paused", false);
-    expect(actions()).toEqual(["header.resume", "header.complete"]);
+    expect(actions()).toEqual(["header.resume", "header.complete", "header.export"]);
     await render("paused", undefined);
-    expect(actions()).toEqual(["header.resume", "header.complete"]);
+    expect(actions()).toEqual(["header.resume", "header.complete", "header.export"]);
   });
 
   it("never offers Start for an archived or completed factory, even with the flag set", async () => {
     for (const status of ["archived", "completed"] as const) {
       await render(status, true);
-      expect(actions(), status).toEqual([]);
+      expect(actions(), status).toEqual(["header.export"]);
     }
   });
 
   it("offers Pause, not Start, for an active factory", async () => {
     await render("active", true);
-    expect(actions()).toEqual(["header.pause", "header.complete"]);
+    expect(actions()).toEqual(["header.pause", "header.complete", "header.export"]);
   });
 
   it("a double click on Start resumes exactly once", async () => {

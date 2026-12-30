@@ -1,0 +1,1064 @@
+//! Workflow catalog: saved app workflows, built-in starter workflows, and
+//! repository workflow files (`.claudette/workflows/*.json`), plus read-only
+//! discovery of a repository's Lua workflow policy (`.claudette/workflow.lua`
+//! or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`).
+//!
+//! Mirrors `crate::bots`:
+//! - App workflows live in `app_settings` under [`APP_WORKFLOWS_SETTING_KEY`],
+//!   storing each entry as a raw JSON value so entries written by newer app
+//!   versions survive unrelated edits.
+//! - Precedence is `app` > `builtin` > `repository` (case-insensitive on `id`).
+//! - Generic settings writers must call [`refuse_reserved_setting`] so paired
+//!   clients or untrusted callers cannot overwrite saved workflows directly.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use serde_json::value::RawValue;
+
+use super::error::DefinitionError;
+use super::format::{
+    Access, AgentsStep, Combine, Defaults, Definition, EndStep, FORMAT_VERSION, FailurePolicy,
+    GateStep, Outcomes, Report, ScmStep, Step, Wait,
+};
+use super::validate::Workflow;
+use crate::db::Database;
+use crate::factory::lua_workflow::{LuaWorkflowSummary, validate_lua_workflow};
+use crate::model::TaskStage;
+
+/// App setting holding user-saved app workflow definitions as a JSON array.
+pub const APP_WORKFLOWS_SETTING_KEY: &str = "app_workflows";
+
+/// Repo-relative directory scanned for repository workflow JSON files.
+pub const REPO_WORKFLOWS_DIR: &str = ".claudette/workflows";
+
+/// Maximum size of a single repository workflow JSON file (512 KiB).
+const MAX_REPO_WORKFLOW_BYTES: u64 = 512 * 1024;
+
+/// Maximum length of a workflow identifier.
+pub const MAX_WORKFLOW_ID_LEN: usize = 80;
+
+/// Where a workflow definition comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowSource {
+    App,
+    Builtin,
+    Repository,
+}
+
+/// One workflow entry in the catalog, usable or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListedWorkflow {
+    pub source: WorkflowSource,
+    pub id: String,
+    pub definition: Option<Definition>,
+    pub raw_json: Option<String>,
+    pub issues: Vec<DefinitionError>,
+    pub shadowed_by: Option<WorkflowSource>,
+    pub origin_path: Option<String>,
+}
+
+impl ListedWorkflow {
+    pub fn usable(&self) -> Option<&Definition> {
+        if self.issues.is_empty() {
+            self.definition.as_ref()
+        } else {
+            None
+        }
+    }
+}
+
+/// Read-only view of a repository's factory Lua workflow policy, when present.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepoLuaWorkflowInfo {
+    /// Where the policy came from: `".claudette/workflow.lua"`, `"factory.workflow"`,
+    /// or `"factory.workflow_lua"`.
+    pub origin: String,
+    /// Repo-relative path when loaded from a file.
+    pub path: Option<String>,
+    pub source: String,
+    pub summary: Option<LuaWorkflowSummary>,
+    pub error: Option<String>,
+}
+
+/// All workflows visible for a repository (or app + built-in when no repository
+/// is selected).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct WorkflowList {
+    pub workflows: Vec<ListedWorkflow>,
+    pub repository_problem: Option<String>,
+    pub repository_lua_workflow: Option<RepoLuaWorkflowInfo>,
+}
+
+impl WorkflowList {
+    pub fn find(&self, id: &str) -> Option<&ListedWorkflow> {
+        let wanted = id_key(id);
+        self.workflows
+            .iter()
+            .find(|w| !wanted.is_empty() && id_key(&w.id) == wanted)
+    }
+}
+
+/// Why a workflow catalog operation failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowCatalogError {
+    Invalid(Vec<DefinitionError>),
+    InvalidId(String),
+    IdTaken(String),
+    NotFound(String),
+    BuiltinReadOnly(String),
+    RepositoryNotFound(String),
+    Settings(String),
+}
+
+impl WorkflowCatalogError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "workflow_invalid",
+            Self::InvalidId(_) => "workflow_invalid_id",
+            Self::IdTaken(_) => "workflow_id_taken",
+            Self::NotFound(_) | Self::RepositoryNotFound(_) => "not_found",
+            Self::BuiltinReadOnly(_) => "workflow_builtin",
+            Self::Settings(_) => "config_invalid",
+        }
+    }
+}
+
+impl fmt::Display for WorkflowCatalogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(issues) => {
+                let text: Vec<String> = issues.iter().map(ToString::to_string).collect();
+                write!(f, "workflow is invalid: {}", text.join("; "))
+            }
+            Self::InvalidId(msg) => write!(f, "invalid workflow id: {msg}"),
+            Self::IdTaken(id) => write!(f, "a workflow with id {id:?} already exists"),
+            Self::NotFound(id) => write!(f, "no workflow with id {id:?}"),
+            Self::BuiltinReadOnly(id) => write!(
+                f,
+                "{id:?} is a built-in workflow; create a workflow with the same id to replace it"
+            ),
+            Self::RepositoryNotFound(id) => write!(f, "no repository {id:?}"),
+            Self::Settings(msg) => write!(f, "workflows: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for WorkflowCatalogError {}
+
+/// Refuse a generic settings write to [`APP_WORKFLOWS_SETTING_KEY`].
+pub fn refuse_reserved_setting(key: &str) -> Result<(), String> {
+    if key == APP_WORKFLOWS_SETTING_KEY {
+        return Err(format!(
+            "The setting {key:?} can only be changed through the workflow commands"
+        ));
+    }
+    Ok(())
+}
+
+/// Case-insensitive key used to compare workflow ids.
+pub fn id_key(id: &str) -> String {
+    id.trim().to_ascii_lowercase()
+}
+
+/// Validate a workflow identifier.
+pub fn validate_id(id: &str) -> Result<(), String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("workflow id cannot be empty".into());
+    }
+    if trimmed != id {
+        return Err("workflow id cannot have leading or trailing whitespace".into());
+    }
+    if id.len() > MAX_WORKFLOW_ID_LEN {
+        return Err(format!(
+            "workflow id must be at most {MAX_WORKFLOW_ID_LEN} characters"
+        ));
+    }
+    let mut chars = id.chars();
+    let first = chars.next().unwrap_or_default();
+    if !first.is_ascii_alphanumeric() {
+        return Err("workflow id must start with an ASCII letter or digit".into());
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        return Err(
+            "workflow id may contain only ASCII letters, digits, hyphens, underscores, and dots"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Validate both the workflow's identifier and its definition graph.
+pub fn validate_definition(def: &Definition) -> Vec<DefinitionError> {
+    let mut issues = Vec::new();
+    if let Err(message) = validate_id(&def.id) {
+        issues.push(DefinitionError::Malformed { message });
+    }
+    if let Err(errors) = Workflow::new(def.clone()) {
+        issues.extend(errors);
+    }
+    issues
+}
+
+/// Built-in starter workflows shipped with Claudette.
+pub fn builtin_workflows() -> Vec<Definition> {
+    vec![plan_to_pr(), review_and_fix(), quick_review()]
+}
+
+fn outcomes<const N: usize>(pairs: [(&str, &str); N]) -> Outcomes {
+    pairs
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn plan_to_pr() -> Definition {
+    let mut steps = BTreeMap::new();
+    steps.insert(
+        "plan".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InFlight,
+            agents: vec!["planner".into()],
+            choose: None,
+            access: Access::Read,
+            report: Some(Report::Plan),
+            wait: Wait::All,
+            combine: None,
+            session: None,
+            max_rounds: None,
+            exhausted: None,
+            on: outcomes([("ready", "approve_plan")]),
+        }),
+    );
+    steps.insert(
+        "approve_plan".into(),
+        Step::Gate(GateStep {
+            stage: TaskStage::InFlight,
+            requires: None,
+            on: outcomes([("approve", "implement"), ("revise", "plan")]),
+        }),
+    );
+    steps.insert(
+        "implement".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InFlight,
+            agents: vec!["implementer".into()],
+            choose: None,
+            access: Access::Write,
+            report: Some(Report::Worker),
+            wait: Wait::All,
+            combine: None,
+            session: None,
+            max_rounds: None,
+            exhausted: None,
+            on: outcomes([("completed", "checks")]),
+        }),
+    );
+    steps.insert(
+        "checks".into(),
+        Step::Command(super::format::CommandStep {
+            stage: TaskStage::InFlight,
+            run: vec!["make".into(), "check".into()],
+            needs_approval: false,
+            on: outcomes([("passed", "review"), ("failed", "incorporate")]),
+        }),
+    );
+    steps.insert(
+        "review".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InReview,
+            agents: Vec::new(),
+            choose: Some("lua:review-router".into()),
+            access: Access::Read,
+            report: Some(Report::Findings),
+            wait: Wait::All,
+            combine: Some(Combine::Findings),
+            session: None,
+            max_rounds: None,
+            exhausted: None,
+            on: outcomes([("clean", "approve"), ("blocking", "incorporate")]),
+        }),
+    );
+    steps.insert(
+        "incorporate".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InFlight,
+            agents: vec!["implementer".into()],
+            choose: None,
+            access: Access::Write,
+            report: None,
+            wait: Wait::All,
+            combine: None,
+            session: Some("implement".into()),
+            max_rounds: Some(3),
+            exhausted: Some("ask_rounds".into()),
+            on: outcomes([("completed", "checks")]),
+        }),
+    );
+    steps.insert(
+        "ask_rounds".into(),
+        Step::Gate(GateStep {
+            stage: TaskStage::InReview,
+            requires: None,
+            on: outcomes([
+                ("one_more", "incorporate"),
+                ("accept", "approve"),
+                ("stop", "stopped"),
+            ]),
+        }),
+    );
+    steps.insert(
+        "approve".into(),
+        Step::Gate(GateStep {
+            stage: TaskStage::AwaitingApproval,
+            requires: None,
+            on: outcomes([("approve", "open_pr"), ("request_changes", "incorporate")]),
+        }),
+    );
+    steps.insert(
+        "open_pr".into(),
+        Step::Scm(ScmStep {
+            stage: TaskStage::AwaitingApproval,
+            action: "create_pull_request".into(),
+            needs_approval: true,
+            on: outcomes([("created", "done")]),
+        }),
+    );
+    steps.insert(
+        "done".into(),
+        Step::End(EndStep {
+            stage: TaskStage::Done,
+        }),
+    );
+    steps.insert(
+        "stopped".into(),
+        Step::End(EndStep {
+            stage: TaskStage::Backlog,
+        }),
+    );
+    Definition {
+        version: FORMAT_VERSION,
+        id: "plan-to-pr".into(),
+        start: "plan".into(),
+        defaults: Defaults {
+            failed: FailurePolicy::default(),
+        },
+        steps,
+    }
+}
+
+fn review_and_fix() -> Definition {
+    let mut steps = BTreeMap::new();
+    steps.insert(
+        "review".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InReview,
+            agents: vec!["reviewer".into()],
+            choose: None,
+            access: Access::Read,
+            report: Some(Report::Findings),
+            wait: Wait::All,
+            combine: Some(Combine::Findings),
+            session: None,
+            max_rounds: None,
+            exhausted: None,
+            on: outcomes([("clean", "approve"), ("blocking", "fix")]),
+        }),
+    );
+    steps.insert(
+        "fix".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InFlight,
+            agents: vec!["implementer".into()],
+            choose: None,
+            access: Access::Write,
+            report: Some(Report::Worker),
+            wait: Wait::All,
+            combine: None,
+            session: None,
+            max_rounds: Some(2),
+            exhausted: Some("ask_rounds".into()),
+            on: outcomes([("completed", "review")]),
+        }),
+    );
+    steps.insert(
+        "ask_rounds".into(),
+        Step::Gate(GateStep {
+            stage: TaskStage::InReview,
+            requires: None,
+            on: outcomes([
+                ("one_more", "fix"),
+                ("accept", "approve"),
+                ("stop", "stopped"),
+            ]),
+        }),
+    );
+    steps.insert(
+        "approve".into(),
+        Step::Gate(GateStep {
+            stage: TaskStage::AwaitingApproval,
+            requires: None,
+            on: outcomes([("approve", "done"), ("request_changes", "fix")]),
+        }),
+    );
+    steps.insert(
+        "done".into(),
+        Step::End(EndStep {
+            stage: TaskStage::Done,
+        }),
+    );
+    steps.insert(
+        "stopped".into(),
+        Step::End(EndStep {
+            stage: TaskStage::Backlog,
+        }),
+    );
+    Definition {
+        version: FORMAT_VERSION,
+        id: "review-and-fix".into(),
+        start: "review".into(),
+        defaults: Defaults::default(),
+        steps,
+    }
+}
+
+fn quick_review() -> Definition {
+    let mut steps = BTreeMap::new();
+    steps.insert(
+        "review".into(),
+        Step::Agents(AgentsStep {
+            stage: TaskStage::InReview,
+            agents: vec!["reviewer".into()],
+            choose: None,
+            access: Access::Read,
+            report: Some(Report::Findings),
+            wait: Wait::All,
+            combine: Some(Combine::Findings),
+            session: None,
+            max_rounds: None,
+            exhausted: None,
+            on: outcomes([("clean", "done"), ("blocking", "done")]),
+        }),
+    );
+    steps.insert(
+        "done".into(),
+        Step::End(EndStep {
+            stage: TaskStage::Done,
+        }),
+    );
+    Definition {
+        version: FORMAT_VERSION,
+        id: "quick-review".into(),
+        start: "review".into(),
+        defaults: Defaults::default(),
+        steps,
+    }
+}
+
+fn settings_error(e: rusqlite::Error) -> WorkflowCatalogError {
+    WorkflowCatalogError::Settings(e.to_string())
+}
+
+fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCatalogError> {
+    match db
+        .get_app_setting(APP_WORKFLOWS_SETTING_KEY)
+        .map_err(settings_error)?
+    {
+        Some(text) if !text.trim().is_empty() => serde_json::from_str(&text)
+            .map_err(|e| WorkflowCatalogError::Settings(format!("stored value is not valid: {e}"))),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), WorkflowCatalogError> {
+    let json =
+        serde_json::to_string(raws).map_err(|e| WorkflowCatalogError::Settings(e.to_string()))?;
+    db.set_app_setting(APP_WORKFLOWS_SETTING_KEY, &json)
+        .map_err(settings_error)
+}
+
+fn change(
+    db: &Database,
+    f: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), WorkflowCatalogError>,
+) -> Result<(), WorkflowCatalogError> {
+    let tx = db.immediate_tx().map_err(settings_error)?;
+    let mut raws = load_raw(db)?;
+    f(&mut raws)?;
+    save_raw(db, &raws)?;
+    tx.commit().map_err(settings_error)
+}
+
+fn raw_id(raw: &RawValue) -> Option<String> {
+    let value: Value = serde_json::from_str(raw.get()).ok()?;
+    value
+        .get("id")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+}
+
+fn position(raws: &[Box<RawValue>], id: &str) -> Option<usize> {
+    let wanted = id_key(id);
+    raws.iter()
+        .position(|raw| raw_id(raw).is_some_and(|existing| id_key(&existing) == wanted))
+}
+
+fn missing(id: &str) -> WorkflowCatalogError {
+    let wanted = id_key(id);
+    if builtin_workflows().iter().any(|w| id_key(&w.id) == wanted) {
+        WorkflowCatalogError::BuiltinReadOnly(id.to_string())
+    } else {
+        WorkflowCatalogError::NotFound(id.to_string())
+    }
+}
+
+fn checked(def: &Definition) -> Result<Box<RawValue>, WorkflowCatalogError> {
+    validate_id(&def.id).map_err(WorkflowCatalogError::InvalidId)?;
+    Workflow::new(def.clone()).map_err(WorkflowCatalogError::Invalid)?;
+    serde_json::value::to_raw_value(def).map_err(|e| WorkflowCatalogError::Settings(e.to_string()))
+}
+
+fn parse_entry(
+    source: WorkflowSource,
+    raw: &str,
+    fallback_id: Option<String>,
+    origin_path: Option<String>,
+) -> ListedWorkflow {
+    let value: Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return ListedWorkflow {
+                source,
+                id: fallback_id.unwrap_or_default(),
+                definition: None,
+                raw_json: Some(raw.to_string()),
+                issues: vec![DefinitionError::Malformed {
+                    message: e.to_string(),
+                }],
+                shadowed_by: None,
+                origin_path,
+            };
+        }
+    };
+    let id_from_value = value
+        .get("id")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| fallback_id.unwrap_or_default());
+    let pretty = serde_json::to_string_pretty(&value).ok();
+
+    match Workflow::from_value(value.clone()) {
+        Ok(wf) => {
+            let def = wf.definition().clone();
+            let mut issues = Vec::new();
+            if let Err(message) = validate_id(&def.id) {
+                issues.push(DefinitionError::Malformed { message });
+            }
+            ListedWorkflow {
+                source,
+                id: def.id.clone(),
+                definition: Some(def),
+                raw_json: pretty,
+                issues,
+                shadowed_by: None,
+                origin_path,
+            }
+        }
+        Err(mut issues) => {
+            let definition: Option<Definition> = serde_json::from_value(value).ok();
+            if let Some(ref d) = definition
+                && let Err(message) = validate_id(&d.id)
+            {
+                issues.insert(0, DefinitionError::Malformed { message });
+            }
+            ListedWorkflow {
+                source,
+                id: definition
+                    .as_ref()
+                    .map(|d| d.id.clone())
+                    .unwrap_or(id_from_value),
+                definition,
+                raw_json: pretty,
+                issues,
+                shadowed_by: None,
+                origin_path,
+            }
+        }
+    }
+}
+
+fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>) {
+    let dir = repo_path.join(REPO_WORKFLOWS_DIR);
+    if !dir.exists() {
+        return (Vec::new(), None);
+    }
+    let canonical_root = match fs::canonicalize(repo_path) {
+        Ok(p) => p,
+        Err(e) => return (Vec::new(), Some(format!("could not read repository: {e}"))),
+    };
+    let canonical_dir = match fs::canonicalize(&dir) {
+        Ok(p) if p.starts_with(&canonical_root) => p,
+        Ok(_) => {
+            return (
+                Vec::new(),
+                Some(format!("{REPO_WORKFLOWS_DIR} escapes repository root")),
+            );
+        }
+        Err(e) => {
+            return (
+                Vec::new(),
+                Some(format!("could not read {REPO_WORKFLOWS_DIR}: {e}")),
+            );
+        }
+    };
+
+    let entries = match fs::read_dir(&canonical_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            return (
+                Vec::new(),
+                Some(format!("could not list {REPO_WORKFLOWS_DIR}: {e}")),
+            );
+        }
+    };
+
+    let mut paths = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+
+    let mut out = Vec::new();
+    for path in paths {
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let rel = format!("{REPO_WORKFLOWS_DIR}/{file_name}");
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+
+        let canonical = match fs::canonicalize(&path) {
+            Ok(p) if p.starts_with(&canonical_root) => p,
+            Ok(_) => {
+                out.push(ListedWorkflow {
+                    source: WorkflowSource::Repository,
+                    id: stem,
+                    definition: None,
+                    raw_json: None,
+                    issues: vec![DefinitionError::Malformed {
+                        message: "workflow file symlink escapes repository root".into(),
+                    }],
+                    shadowed_by: None,
+                    origin_path: Some(rel),
+                });
+                continue;
+            }
+            Err(e) => {
+                out.push(ListedWorkflow {
+                    source: WorkflowSource::Repository,
+                    id: stem,
+                    definition: None,
+                    raw_json: None,
+                    issues: vec![DefinitionError::Malformed {
+                        message: e.to_string(),
+                    }],
+                    shadowed_by: None,
+                    origin_path: Some(rel),
+                });
+                continue;
+            }
+        };
+
+        let meta = match fs::metadata(&canonical) {
+            Ok(m) if m.is_file() => m,
+            _ => continue,
+        };
+        if meta.len() > MAX_REPO_WORKFLOW_BYTES {
+            out.push(ListedWorkflow {
+                source: WorkflowSource::Repository,
+                id: stem,
+                definition: None,
+                raw_json: None,
+                issues: vec![DefinitionError::Malformed {
+                    message: format!("workflow file exceeds {MAX_REPO_WORKFLOW_BYTES} bytes"),
+                }],
+                shadowed_by: None,
+                origin_path: Some(rel),
+            });
+            continue;
+        }
+        match fs::read_to_string(&canonical) {
+            Ok(raw) => out.push(parse_entry(
+                WorkflowSource::Repository,
+                &raw,
+                Some(stem),
+                Some(rel),
+            )),
+            Err(e) => out.push(ListedWorkflow {
+                source: WorkflowSource::Repository,
+                id: stem,
+                definition: None,
+                raw_json: None,
+                issues: vec![DefinitionError::Malformed {
+                    message: e.to_string(),
+                }],
+                shadowed_by: None,
+                origin_path: Some(rel),
+            }),
+        }
+    }
+
+    (out, None)
+}
+
+/// Inspect a repository's factory Lua workflow policy (`.claudette/workflow.lua`
+/// or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`).
+pub fn inspect_repo_lua_workflow(repo_path: &Path) -> Option<RepoLuaWorkflowInfo> {
+    let config = crate::config::load_config(repo_path).ok().flatten();
+    if let Some(ref cfg) = config
+        && let Some(ref factory) = cfg.factory
+        && let Some(ref source) = factory.workflow_lua
+    {
+        let (origin, path) = match factory.workflow.as_deref() {
+            Some(p) => ("factory.workflow".to_string(), Some(p.to_string())),
+            None => {
+                let default_path = repo_path.join(".claudette/workflow.lua");
+                if default_path.is_file() {
+                    (
+                        ".claudette/workflow.lua".to_string(),
+                        Some(".claudette/workflow.lua".to_string()),
+                    )
+                } else {
+                    ("factory.workflow_lua".to_string(), None)
+                }
+            }
+        };
+        return Some(match validate_lua_workflow(source, None) {
+            Ok(summary) => RepoLuaWorkflowInfo {
+                origin,
+                path,
+                source: source.clone(),
+                summary: Some(summary),
+                error: None,
+            },
+            Err(err) => RepoLuaWorkflowInfo {
+                origin,
+                path,
+                source: source.clone(),
+                summary: None,
+                error: Some(err.message),
+            },
+        });
+    }
+
+    // Also surface `.claudette/workflow.lua` even if it had syntax errors and
+    // was dropped by lenient config loading.
+    let default_path = repo_path.join(".claudette/workflow.lua");
+    if default_path.is_file()
+        && let Ok(canonical_root) = fs::canonicalize(repo_path)
+        && let Ok(canonical_file) = fs::canonicalize(&default_path)
+        && canonical_file.starts_with(&canonical_root)
+        && let Ok(source) = fs::read_to_string(&canonical_file)
+    {
+        return Some(match validate_lua_workflow(&source, None) {
+            Ok(summary) => RepoLuaWorkflowInfo {
+                origin: ".claudette/workflow.lua".into(),
+                path: Some(".claudette/workflow.lua".into()),
+                source,
+                summary: Some(summary),
+                error: None,
+            },
+            Err(err) => RepoLuaWorkflowInfo {
+                origin: ".claudette/workflow.lua".into(),
+                path: Some(".claudette/workflow.lua".into()),
+                source,
+                summary: None,
+                error: Some(err.message),
+            },
+        });
+    }
+
+    None
+}
+
+/// List all app, built-in, and (optionally) repository workflows.
+pub fn list(
+    db: &Database,
+    repository_id: Option<&str>,
+) -> Result<WorkflowList, WorkflowCatalogError> {
+    let app_entries: Vec<ListedWorkflow> = load_raw(db)?
+        .iter()
+        .map(|raw| parse_entry(WorkflowSource::App, raw.get(), None, None))
+        .collect();
+
+    let builtin_entries: Vec<ListedWorkflow> = builtin_workflows()
+        .into_iter()
+        .map(|def| {
+            let raw_json = serde_json::to_string_pretty(&def).ok();
+            ListedWorkflow {
+                source: WorkflowSource::Builtin,
+                id: def.id.clone(),
+                definition: Some(def),
+                raw_json,
+                issues: Vec::new(),
+                shadowed_by: None,
+                origin_path: None,
+            }
+        })
+        .collect();
+
+    let (repo_entries, repository_problem, repository_lua_workflow) = match repository_id {
+        Some(id) => {
+            let repo = db
+                .get_repository(id)
+                .map_err(settings_error)?
+                .ok_or_else(|| WorkflowCatalogError::RepositoryNotFound(id.to_string()))?;
+            let path = Path::new(&repo.path);
+            let (entries, problem) = load_repo_workflows(path);
+            let lua_info = inspect_repo_lua_workflow(path);
+            (entries, problem, lua_info)
+        }
+        None => (Vec::new(), None, None),
+    };
+
+    let mut holders: HashMap<String, WorkflowSource> = HashMap::new();
+    let mut workflows = Vec::new();
+    for mut entry in app_entries
+        .into_iter()
+        .chain(builtin_entries)
+        .chain(repo_entries)
+    {
+        if !entry.id.is_empty() {
+            let key = id_key(&entry.id);
+            let holder = *holders.entry(key).or_insert(entry.source);
+            if holder != entry.source {
+                entry.shadowed_by = Some(holder);
+            }
+        }
+        workflows.push(entry);
+    }
+
+    Ok(WorkflowList {
+        workflows,
+        repository_problem,
+        repository_lua_workflow,
+    })
+}
+
+/// Look up the effective workflow with `id`.
+pub fn get(
+    db: &Database,
+    repository_id: Option<&str>,
+    id: &str,
+) -> Result<ListedWorkflow, WorkflowCatalogError> {
+    list(db, repository_id)?
+        .find(id)
+        .cloned()
+        .ok_or_else(|| WorkflowCatalogError::NotFound(id.to_string()))
+}
+
+/// Create a new app workflow definition.
+pub fn create(db: &Database, def: Definition) -> Result<Definition, WorkflowCatalogError> {
+    let raw = checked(&def)?;
+    change(db, |raws| {
+        if position(raws, &def.id).is_some() {
+            return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
+        }
+        raws.push(raw);
+        Ok(())
+    })?;
+    Ok(def)
+}
+
+/// Update an existing app workflow definition (optionally renaming its id).
+pub fn update(
+    db: &Database,
+    original_id: &str,
+    def: Definition,
+) -> Result<Definition, WorkflowCatalogError> {
+    let raw = checked(&def)?;
+    change(db, |raws| {
+        let at = position(raws, original_id).ok_or_else(|| missing(original_id))?;
+        if position(raws, &def.id).is_some_and(|other| other != at) {
+            return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
+        }
+        raws[at] = raw;
+        Ok(())
+    })?;
+    Ok(def)
+}
+
+/// Upsert an app workflow definition (create if absent, replace if present).
+pub fn upsert(db: &Database, def: Definition) -> Result<Definition, WorkflowCatalogError> {
+    let raw = checked(&def)?;
+    change(db, |raws| {
+        if let Some(at) = position(raws, &def.id) {
+            raws[at] = raw;
+        } else {
+            raws.push(raw);
+        }
+        Ok(())
+    })?;
+    Ok(def)
+}
+
+/// Delete an app workflow definition.
+pub fn delete(db: &Database, id: &str) -> Result<(), WorkflowCatalogError> {
+    change(db, |raws| {
+        let at = position(raws, id).ok_or_else(|| missing(id))?;
+        raws.remove(at);
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Repository;
+
+    #[test]
+    fn all_builtin_workflows_are_valid() {
+        let builtins = builtin_workflows();
+        assert!(builtins.len() >= 3);
+        for def in builtins {
+            assert!(
+                validate_definition(&def).is_empty(),
+                "built-in workflow {} failed validation: {:?}",
+                def.id,
+                validate_definition(&def)
+            );
+        }
+    }
+
+    #[test]
+    fn crud_and_precedence_with_builtins() {
+        let db = Database::open_in_memory().unwrap();
+        let mut custom = quick_review();
+        custom.id = "custom-review".into();
+
+        create(&db, custom.clone()).unwrap();
+        assert!(matches!(
+            create(&db, custom.clone()),
+            Err(WorkflowCatalogError::IdTaken(_))
+        ));
+
+        let listed = list(&db, None).unwrap();
+        assert_eq!(
+            listed.find("custom-review").unwrap().source,
+            WorkflowSource::App
+        );
+        assert_eq!(
+            listed.find("plan-to-pr").unwrap().source,
+            WorkflowSource::Builtin
+        );
+
+        // App workflow with same id shadows built-in.
+        let mut override_builtin = quick_review();
+        override_builtin.id = "plan-to-pr".into();
+        create(&db, override_builtin).unwrap();
+        let listed = list(&db, None).unwrap();
+        let entries: Vec<_> = listed
+            .workflows
+            .iter()
+            .filter(|w| w.id == "plan-to-pr")
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].source, WorkflowSource::App);
+        assert_eq!(entries[0].shadowed_by, None);
+        assert_eq!(entries[1].source, WorkflowSource::Builtin);
+        assert_eq!(entries[1].shadowed_by, Some(WorkflowSource::App));
+
+        // Rename custom workflow.
+        let mut renamed = custom.clone();
+        renamed.id = "custom-review-v2".into();
+        update(&db, "custom-review", renamed).unwrap();
+        assert!(get(&db, None, "custom-review").is_err());
+        assert!(get(&db, None, "custom-review-v2").is_ok());
+
+        // Delete app override restores built-in; deleting built-in fails.
+        delete(&db, "plan-to-pr").unwrap();
+        assert!(matches!(
+            delete(&db, "plan-to-pr"),
+            Err(WorkflowCatalogError::BuiltinReadOnly(_))
+        ));
+    }
+
+    #[test]
+    fn loads_repo_workflows_and_lua_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf_dir = dir.path().join(REPO_WORKFLOWS_DIR);
+        fs::create_dir_all(&wf_dir).unwrap();
+
+        let mut repo_wf = quick_review();
+        repo_wf.id = "repo-lint-review".into();
+        fs::write(
+            wf_dir.join("repo-lint-review.json"),
+            serde_json::to_string_pretty(&repo_wf).unwrap(),
+        )
+        .unwrap();
+        fs::write(wf_dir.join("broken.json"), "{ not json").unwrap();
+        fs::write(
+            dir.path().join(".claudette/workflow.lua"),
+            "return { guidance = 'Check migrations carefully' }",
+        )
+        .unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let repo = Repository {
+            id: "repo-demo".into(),
+            path: dir.path().to_string_lossy().into(),
+            name: "demo".into(),
+            path_slug: "demo".into(),
+            icon: None,
+            created_at: "2026-12-29T00:00:00Z".into(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        };
+        db.insert_repository(&repo).unwrap();
+
+        let listed = list(&db, Some(&repo.id)).unwrap();
+        let good = listed.find("repo-lint-review").unwrap();
+        assert_eq!(good.source, WorkflowSource::Repository);
+        assert!(good.issues.is_empty());
+
+        let broken = listed
+            .workflows
+            .iter()
+            .find(|w| w.source == WorkflowSource::Repository && w.id == "broken")
+            .unwrap();
+        assert!(!broken.issues.is_empty());
+
+        let lua = listed.repository_lua_workflow.expect("repo lua workflow");
+        assert_eq!(lua.origin, ".claudette/workflow.lua");
+        assert!(lua.error.is_none());
+        assert!(lua.summary.is_some());
+    }
+
+    #[test]
+    fn refuses_reserved_setting_key() {
+        assert!(refuse_reserved_setting(APP_WORKFLOWS_SETTING_KEY).is_err());
+        assert!(refuse_reserved_setting("theme").is_ok());
+    }
+}

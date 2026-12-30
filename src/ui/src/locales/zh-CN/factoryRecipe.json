@@ -146,7 +146,8 @@
     "validation_error": "无法检查配方:{{message}}",
     "restored": "已恢复你之前未保存的更改。",
     "changed_elsewhere": "此配方已在别处被更改(CLI 或其他窗口)。为避免覆盖这些更改,已禁用保存。",
-    "reload": "重新加载"
+    "reload": "重新加载",
+    "export": "Export"
   },
   "settings": {
     "title": "工厂",
@@ -186,5 +187,18 @@
   "reviewer": {
     "same_as_role": "与角色相同",
     "same_as_role_hint": "使用下方角色的提示词。"
+  },
+  "lua": {
+    "title": "Lua workflow policy",
+    "badge": "Lua policy",
+    "none": "None configured",
+    "hint": "Optional sandboxed Luau script returning guidance, roles, select_worker, select_review, or after_review hooks.",
+    "source_label": "Luau policy source",
+    "insert_starter": "Insert starter policy",
+    "simulate": "Dry-run simulate",
+    "simulating": "Simulating…",
+    "clear": "Remove policy",
+    "ask_chat": "Design in Claudette Chat",
+    "valid": "Valid Luau policy"
   }
 }

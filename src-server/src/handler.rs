@@ -2251,6 +2251,7 @@ async fn handle_set_app_setting(
     value: &str,
 ) -> Result<serde_json::Value, String> {
     claudette::bots::refuse_reserved_setting(key)?;
+    claudette::workflow::catalog::refuse_reserved_setting(key)?;
     let db = open_db(state)?;
     db.set_app_setting(key, value).map_err(|e| e.to_string())?;
     if key == "worktree_base_dir" {

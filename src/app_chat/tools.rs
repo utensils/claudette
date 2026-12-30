@@ -15,6 +15,7 @@ pub const LIST_WORKSPACES: &str = "claudette_list_workspaces";
 pub const LIST_ROUTINES: &str = "claudette_list_routines";
 pub const LIST_FACTORIES: &str = "claudette_list_factories";
 pub const LIST_RECIPES: &str = "claudette_list_recipes";
+pub const LIST_WORKFLOWS: &str = "claudette_list_workflows";
 pub const LIST_SETTINGS: &str = "claudette_list_settings";
 pub const CREATE_WORKSPACE: &str = "claudette_create_workspace";
 pub const SEND_PROMPT: &str = "claudette_send_prompt";
@@ -22,6 +23,7 @@ pub const CREATE_ROUTINE: &str = "claudette_create_routine";
 pub const MANAGE_ROUTINE: &str = "claudette_manage_routine";
 pub const VALIDATE_WORKFLOW: &str = "claudette_validate_workflow";
 pub const SAVE_RECIPE_TEMPLATE: &str = "claudette_save_recipe_template";
+pub const SAVE_WORKFLOW: &str = "claudette_save_workflow";
 pub const PROPOSE_FACTORY: &str = "claudette_propose_factory";
 pub const UPDATE_SETTING: &str = "claudette_update_setting";
 
@@ -33,6 +35,7 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     LIST_ROUTINES,
     LIST_FACTORIES,
     LIST_RECIPES,
+    LIST_WORKFLOWS,
     LIST_SETTINGS,
     CREATE_WORKSPACE,
     SEND_PROMPT,
@@ -40,6 +43,7 @@ pub const ALL_TOOL_NAMES: &[&str] = &[
     MANAGE_ROUTINE,
     VALIDATE_WORKFLOW,
     SAVE_RECIPE_TEMPLATE,
+    SAVE_WORKFLOW,
     PROPOSE_FACTORY,
     UPDATE_SETTING,
 ];
@@ -126,6 +130,19 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {}
+            }
+        }),
+        json!({
+            "name": LIST_WORKFLOWS,
+            "description": "List app, built-in, and repository multi-step workflow definitions (and any repository Lua factory workflow policy).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repository_id": {
+                        "type": "string",
+                        "description": "Optional repository ID to include repository workflow files and Lua policy."
+                    }
+                }
             }
         }),
         json!({
@@ -320,6 +337,20 @@ pub fn tool_definitions() -> Vec<Value> {
                     }
                 },
                 "required": ["name", "recipe"]
+            }
+        }),
+        json!({
+            "name": SAVE_WORKFLOW,
+            "description": "Validate and save or update a named multi-step workflow definition (version 1) in Claudette's Workflows catalog.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "definition": {
+                        "type": "object",
+                        "description": "Workflow definition JSON object with `version: 1`, `id`, `start`, optional `defaults`, and `steps`."
+                    }
+                },
+                "required": ["definition"]
             }
         }),
         json!({
