@@ -265,7 +265,8 @@
     "error_no_project": "Elige un proyecto.",
     "submit": "Crear fábrica",
     "creating": "Creando…",
-    "issue_lead_permission_not_full": "Rol {{role}}: el líder siempre se ejecuta con acceso total."
+    "issue_lead_permission_not_full": "Rol {{role}}: el líder siempre se ejecuta con acceso total.",
+    "issue_workflow_lua_unused": "La política Lua define {{fields}}, pero los de esta receta son distintos y son los que se usan. Aplica los de la política a la receta o quítalos del script."
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

@@ -41,6 +41,10 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
     return kept && !sameRecipe(kept, factory.recipe) ? kept : null;
   });
   const [draft, setDraft] = useState<Recipe>(() => cloneRecipe(restored ?? factory.recipe));
+  // The Lua script the draft was last loaded with: the factory's, or an applied template's.
+  const [loadedLua, setLoadedLua] = useState(() =>
+    restored ? useAppStore.getState().recipeDraftLoadedLua[factory.id] : factory.recipe.workflow_lua,
+  );
   // The factory's recipe as this drawer last accepted it (opened on, saved, or reloaded).
   const [seen, setSeen] = useState<Recipe>(factory.recipe);
   // True from a save until the factory row has been refreshed, while `factory` still lags it.
@@ -53,22 +57,23 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const dirty = !sameRecipe(draft, baseline);
-  const live = useRecipeIssues(draft, factory.repository_id);
+  const live = useRecipeIssues(draft, factory.repository_id, loadedLua);
   const changedElsewhere = !refreshing && !saving && !sameRecipe(factory.recipe, seen);
   const canSave = dirty && live.ok && !saving && !archived && !changedElsewhere;
 
   // Keep unsaved edits when the drawer goes away (another factory is shown);
   // closing through "Discard and close" or discarding drops them.
-  const latest = useRef({ draft, baseline, discard: false });
+  const latest = useRef({ draft, baseline, loadedLua, discard: false });
   latest.current.draft = draft;
   latest.current.baseline = baseline;
+  latest.current.loadedLua = loadedLua;
   const factoryId = factory.id;
   useEffect(
     () => () => {
-      const { draft: d, baseline: b, discard } = latest.current;
+      const { draft: d, baseline: b, loadedLua: lua, discard } = latest.current;
       useAppStore
         .getState()
-        .setRecipeDraft(factoryId, !discard && !sameRecipe(d, b) ? d : null);
+        .setRecipeDraft(factoryId, !discard && !sameRecipe(d, b) ? d : null, lua);
     },
     [factoryId],
   );
@@ -104,6 +109,12 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
     setError(null);
   };
 
+  /** Replace the draft with a recipe that was not written here. */
+  const load = (next: Recipe) => {
+    edit(next);
+    setLoadedLua(next.workflow_lua);
+  };
+
   const save = async () => {
     if (!canSave) return;
     setSaving(true);
@@ -114,6 +125,7 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
       setBaseline(updated.recipe);
       setSeen(updated.recipe);
       setDraft(cloneRecipe(updated.recipe));
+      setLoadedLua(updated.recipe.workflow_lua);
       setSaved(true);
     } catch (err) {
       const code = factoryErrorCode(err);
@@ -134,6 +146,7 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
     setBaseline(factory.recipe);
     setSeen(factory.recipe);
     setDraft(cloneRecipe(factory.recipe));
+    setLoadedLua(factory.recipe.workflow_lua);
     setSaved(false);
     setError(null);
   };
@@ -190,7 +203,7 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
           )}
           <RecipeTemplatesBar
             recipe={draft}
-            onApply={edit}
+            onApply={load}
             canSaveTemplate={live.ok}
             readOnly={archived || saving}
           />
@@ -257,7 +270,7 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
                 disabled={!dirty || saving}
                 onClick={() => {
                   latest.current.discard = false;
-                  edit(cloneRecipe(baseline));
+                  load(cloneRecipe(baseline));
                 }}
               >
                 {t("drawer.discard")}

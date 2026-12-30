@@ -88,6 +88,7 @@ describe("BundleImportModal", () => {
       unreadable: [],
       total_items: 1,
       has_errors: false,
+      unreadable_repositories: [],
     });
     mocks.applyClaudetteBundleImport.mockResolvedValue({
       imported_bots: [],
@@ -162,6 +163,7 @@ describe("BundleImportModal", () => {
       ],
       total_items: 0,
       has_errors: true,
+      unreadable_repositories: [],
     });
     const root = createRoot(host);
     await act(async () => {

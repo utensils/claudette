@@ -17,6 +17,7 @@ use claudette::db::Database;
 use claudette::factory::FactoryError;
 use claudette::factory::briefs::BUILTIN_BRIEF_NAMES;
 use claudette::factory::command_prompts;
+use claudette::factory::lua_settings;
 use claudette::factory::recipe::{
     self, PromptVars, RecipeError, RecipeIssue, RecipeTemplate, describe_standing_permissions_for,
 };
@@ -235,13 +236,27 @@ fn lacks_commands(db: &Database) -> impl Fn(&claudette::model::RecipeAgent) -> b
 }
 
 /// `recipe::validate_recipe`, plus the warning for a slash-command prompt
-/// whose agent resolves to a harness that cannot run slash commands.
-pub(crate) fn validate_recipe_in(db: &Database, recipe: &Recipe) -> CmdResult<Vec<RecipeIssue>> {
+/// whose agent resolves to a harness that cannot run slash commands, and the
+/// settings of its Lua policy that do nothing. `script_edited`: that policy
+/// was written or changed by the person editing the recipe.
+pub(crate) fn validate_recipe_in(
+    db: &Database,
+    recipe: &Recipe,
+    script_edited: bool,
+) -> CmdResult<Vec<RecipeIssue>> {
     let mut issues = recipe::validate_recipe(recipe);
     issues.extend(command_prompts::check_command_prompts_native(
         recipe,
         &lacks_commands(db),
     ));
+    let unused = lua_settings::unused_in(recipe);
+    if !unused.is_empty() {
+        let fields = unused.into_iter().map(str::to_string).collect();
+        issues.push(RecipeIssue::WorkflowLuaUnused {
+            fields,
+            script_edited,
+        });
+    }
     Ok(issues)
 }
 
@@ -628,12 +643,17 @@ mod tests {
             }
         }
         let native = |i: &RecipeIssue| matches!(i, RecipeIssue::CommandPromptNotNative { .. });
-        assert!(!validate_recipe_in(&db, &recipe).unwrap().iter().any(native));
+        assert!(
+            !validate_recipe_in(&db, &recipe, false)
+                .unwrap()
+                .iter()
+                .any(native)
+        );
         db.set_app_setting("alternative_backends_enabled", "true")
             .unwrap();
         db.set_app_setting("default_agent_backend", "codex")
             .unwrap();
-        let issues = validate_recipe_in(&db, &recipe).unwrap();
+        let issues = validate_recipe_in(&db, &recipe, false).unwrap();
         assert!(issues.iter().any(native), "{issues:?}");
         assert!(issues.iter().all(RecipeIssue::is_warning), "{issues:?}");
 
@@ -641,6 +661,74 @@ mod tests {
         let got = describe_review_loop_in(&db, text, None, Some("repo-1")).unwrap();
         assert!(got.patch.is_some(), "{got:?}");
         assert!(got.described.issues.iter().any(native), "{got:?}");
+    }
+
+    /// A recipe whose Lua policy sets something other than what it has: the
+    /// person who wrote that policy here must fix it, but a recipe that came
+    /// with it (however it did) can still be changed and saved.
+    #[test]
+    fn lua_settings_the_recipe_does_not_use_are_refused_only_when_the_script_was_edited() {
+        let (_dir, db) = db();
+        let script = "return { roles = { lead = {}, implement = { model = 'opus' } } }";
+        let made_from_script = {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join(".claudette")).unwrap();
+            std::fs::write(dir.path().join(".claudette/workflow.lua"), script).unwrap();
+            let config = claudette::config::load_config(dir.path()).unwrap();
+            recipe::recipe_for_new_factory(config.as_ref(), &[])
+        };
+        assert_eq!(
+            validate_recipe_in(&db, &made_from_script, false).unwrap(),
+            []
+        );
+        let one_model_changed = {
+            let mut recipe = made_from_script.clone();
+            recipe.roles[1].agents[0].model = Some("sonnet".into());
+            recipe
+        };
+        let written_beside_script = {
+            let dir = tempfile::tempdir().unwrap();
+            let recipe = recipe::default_recipe();
+            let json =
+                serde_json::json!({ "factory": { "recipe": recipe, "workflow_lua": script } });
+            std::fs::write(dir.path().join(".claudette.json"), json.to_string()).unwrap();
+            let config = claudette::config::load_config(dir.path()).unwrap();
+            recipe::recipe_for_new_factory(config.as_ref(), &[])
+        };
+        let saved_template = {
+            let list = save_template_in(&db, "Team", one_model_changed.clone()).unwrap();
+            list.into_iter().next().unwrap().recipe
+        };
+        let imported_blueprint = {
+            let bundle = serde_json::json!({
+                "format_version": 1,
+                "factories": [{
+                    "name": "F", "goal": "G", "delivery_mode": "per_task_pr", "max_workers": 1,
+                    "recipe": one_model_changed, "tasks": []
+                }]
+            });
+            let preview = claudette::bundle::preview_import(&db, &bundle.to_string()).unwrap();
+            preview
+                .factories
+                .into_iter()
+                .next()
+                .unwrap()
+                .blueprint
+                .recipe
+        };
+        for (seed, recipe) in [
+            ("script", one_model_changed),
+            ("template", saved_template),
+            ("factory.recipe", written_beside_script),
+            ("blueprint", imported_blueprint),
+        ] {
+            let issues = validate_recipe_in(&db, &recipe, false).unwrap();
+            assert_eq!(issues.len(), 1, "{seed}: {issues:?}");
+            assert!(issues[0].is_warning(), "{seed}");
+            let issues = validate_recipe_in(&db, &recipe, true).unwrap();
+            assert!(!issues[0].is_warning(), "{seed}");
+            assert_eq!(recipe::validate_recipe(&recipe), [], "{seed}");
+        }
     }
 
     #[test]

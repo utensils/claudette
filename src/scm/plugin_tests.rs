@@ -254,7 +254,7 @@ fn merged_at_from_the_github_plugin_drives_the_auto_archive_gate() {
 }
 
 /// `gh pr create` has no `--json` flag: it prints the new PR's URL, which
-/// the plugin then reads with `gh pr view <url> --json`. The head branch is
+/// the plugin finds among any other lines. The head branch is
 /// always passed explicitly, so gh never uses whatever the checkout it runs
 /// in has checked out.
 #[test]
@@ -271,12 +271,7 @@ fn github_create_pull_request_names_the_head_and_reads_the_url() {
         calls = {}
         host.exec = function(cmd, args)
             table.insert(calls, { cmd = cmd, args = args })
-            if args[2] == "create" then
-                return { code = 0, stdout = "Warning: 1 uncommitted change\nhttps://github.com/o/r/pull/12\n", stderr = "" }
-            end
-            return { code = 0, stderr = "", stdout = [==[{"number":12,"title":"Add x",
-                "state":"OPEN","url":"https://github.com/o/r/pull/12","author":{"login":"me"},
-                "headRefName":"feat/x","baseRefName":"main","isDraft":true}]==] }
+            return { code = 0, stdout = "Warning: 1 uncommitted change\nhttps://github.com/o/r/pull/12\n", stderr = "" }
         end
         "#,
     )
@@ -301,7 +296,7 @@ fn github_create_pull_request_names_the_head_and_reads_the_url() {
     assert_eq!(pr.url, "https://github.com/o/r/pull/12");
 
     let calls = out["calls"].as_array().expect("calls");
-    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(
         calls[0]["args"],
         serde_json::json!([
@@ -309,10 +304,6 @@ fn github_create_pull_request_names_the_head_and_reads_the_url() {
             "feat/x", "--draft"
         ])
     );
-    assert_eq!(calls[1]["args"][0], "pr");
-    assert_eq!(calls[1]["args"][1], "view");
-    assert_eq!(calls[1]["args"][2], "https://github.com/o/r/pull/12");
-    assert_eq!(calls[1]["args"][3], "--json");
 }
 
 #[test]
@@ -643,6 +634,155 @@ fn gitlab_list_and_ci_arguments() {
         let expected: Vec<&str> = base.into_iter().chain(extra).collect();
         assert_eq!(calls, [expected], "{call}");
     }
+}
+
+/// Run `M.<call>` on the GitHub plugin, answering each `gh` call with the next
+/// `(exit code, stdout, stderr)` reply. Returns the result (or the error text)
+/// and the recorded argument lists.
+fn call_github_scripted(
+    replies: &[(i32, &str, &str)],
+    call: &str,
+) -> (Result<serde_json::Value, String>, Vec<Vec<String>>) {
+    let lua = vm_with_stubbed_exec("scm-github", "gh", "");
+    let replies = lua.to_value(replies).expect("replies -> lua");
+    lua.globals().set("replies", replies).expect("set replies");
+    let script = format!(
+        r#"
+        local calls = {{}}
+        host.exec = function(_cmd, args)
+            table.insert(calls, args)
+            local reply = replies[#calls]
+            return {{ code = reply[1], stdout = reply[2], stderr = reply[3] }}
+        end
+        local M = (function() {GITHUB_SRC} end)()
+        local ok, result = pcall(function() return M.{call} end)
+        if not ok then result = tostring(result) end
+        return ok, result, calls
+        "#
+    );
+    let (ok, result, calls): (bool, mlua::Value, mlua::Value) =
+        lua.load(&script).eval().expect(call);
+    let result: serde_json::Value = lua.from_value(result).expect("lua -> json");
+    let result = if ok {
+        Ok(result)
+    } else {
+        Err(result.as_str().expect("error text").to_string())
+    };
+    (result, lua.from_value(calls).expect("recorded calls"))
+}
+
+const GH_CREATE_CALL: &str = r#"create_pull_request({
+    title = "Fix login", body = "Body", base = "main", branch = "fix-login", draft = false })"#;
+const GH_CREATED: &str = "https://github.com/acme/app/pull/1401\n";
+
+/// `gh pr create` has no `--json`. The PR is described from its URL and the
+/// arguments, with no second call that could hang and lose it.
+#[test]
+fn github_create_pull_request_makes_one_call() {
+    for draft in [false, true] {
+        let call = GH_CREATE_CALL.replace("draft = false", &format!("draft = {draft}"));
+        let mut create = vec![
+            "pr",
+            "create",
+            "--title",
+            "Fix login",
+            "--body",
+            "Body",
+            "--base",
+            "main",
+            "--head",
+            "fix-login",
+        ];
+        if draft {
+            create.push("--draft");
+        }
+        for reply in [
+            (0, GH_CREATED, ""),
+            // gh prints the URL and then fails on a later step.
+            (1, GH_CREATED, "pull request update failed"),
+        ] {
+            let (result, calls) = call_github_scripted(&[reply], &call);
+            assert_eq!(calls, [create.clone()]);
+            let result = result.unwrap();
+            assert_eq!(
+                result,
+                serde_json::json!({
+                    "number": 1401,
+                    "title": "Fix login",
+                    "state": if draft { "draft" } else { "open" },
+                    "url": "https://github.com/acme/app/pull/1401",
+                    "author": "",
+                    "branch": "fix-login",
+                    "base": "main",
+                    "draft": draft,
+                })
+            );
+            serde_json::from_value::<PullRequest>(result).expect("PullRequest");
+        }
+    }
+}
+
+/// Nothing was created: an error. gh names an existing PR on
+/// stderr, which must not be taken for a new one.
+#[test]
+fn github_create_pull_request_fails_when_nothing_was_created() {
+    let stderr = format!("a pull request for branch \"b\" already exists:\n{GH_CREATED}");
+    let (result, calls) = call_github_scripted(&[(1, "", &stderr)], GH_CREATE_CALL);
+    assert!(result.unwrap_err().contains("already exists"));
+    assert_eq!(calls.len(), 1);
+
+    // Success without a URL still has to say that a PR exists.
+    let (result, _) = call_github_scripted(&[(0, "", "")], GH_CREATE_CALL);
+    assert!(result.unwrap_err().contains("pull request was created"));
+}
+
+/// `gh pr merge` has no `--json` either. It also succeeds when it only adds
+/// the PR to a merge queue, so the state comes from the read-back.
+#[test]
+fn github_merge_pull_request_reads_the_state_back() {
+    for (gh_state, state) in [("MERGED", "merged"), ("OPEN", "open")] {
+        let view = format!(r#"{{"number":7,"title":"T","state":"{gh_state}","url":"u"}}"#);
+        let (result, calls) = call_github_scripted(
+            &[(0, "", ""), (0, &view, "")],
+            "merge_pull_request({ number = 7 })",
+        );
+        assert_eq!(
+            calls,
+            [
+                vec!["pr", "merge", "7", "--merge"],
+                vec!["pr", "view", "7", "--json", "number,title,state,url"],
+            ]
+        );
+        assert_eq!(
+            result.unwrap(),
+            serde_json::json!({
+                "number": 7, "title": "T", "state": state, "url": "u",
+                "author": "", "branch": "", "base": "", "draft": false,
+            })
+        );
+    }
+}
+
+/// gh would read `--admin` as a flag and merge past the branch's rules.
+#[test]
+fn github_merge_pull_request_accepts_only_a_positive_whole_number() {
+    for number in [r#""--admin""#, "-7", "0", "1.5", r#""7 --admin""#, "nil"] {
+        let call = format!("merge_pull_request({{ number = {number} }})");
+        let (result, calls) = call_github_scripted(&[], &call);
+        assert!(result.unwrap_err().contains("positive whole number"));
+        assert!(calls.is_empty(), "{number}");
+    }
+}
+
+#[test]
+fn github_merge_pull_request_tells_a_refusal_from_a_failed_read_back() {
+    let call = "merge_pull_request({ number = 7 })";
+    let (result, calls) = call_github_scripted(&[(1, "", "not mergeable")], call);
+    assert!(result.unwrap_err().contains("not mergeable"));
+    assert_eq!(calls.len(), 1);
+
+    let (result, _) = call_github_scripted(&[(0, "", ""), (1, "", "HTTP 502")], call);
+    assert!(result.unwrap_err().contains("accepted the merge"));
 }
 
 /// `call_operation` refuses an operation the manifest doesn't list.

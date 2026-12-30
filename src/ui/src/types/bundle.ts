@@ -1,15 +1,22 @@
 // Mirrors `src/bundle.rs`.
-import type { Bot, BotPermission } from "./bots";
+import type { Bot, BotPermission, BotSource } from "./bots";
 import type { DeliveryMode, FactoryPermissions, Recipe, TaskRisk } from "./factory";
 import type { RecipeTemplate } from "./factoryRecipe";
-import type { WorkflowDefinition } from "./workflowDefinitions";
+import type { WorkflowDefinition, WorkflowSource } from "./workflowDefinitions";
 
+/** Rust leaves out empty lists and texts, so every optional field may be absent. */
 export interface FactoryBlueprintTask {
   title: string;
   spec: string;
   risk: TaskRisk;
-  hot_files: string[];
-  acceptance: string[];
+  hot_files?: string[];
+  acceptance?: string[];
+  /** Positions (from 0) in the blueprint's `tasks` of those to finish first. */
+  depends_on?: number[];
+  out_of_scope?: string;
+  /** Ids of roles in the blueprint's recipe. */
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 export interface FactoryBlueprint {
@@ -20,12 +27,25 @@ export interface FactoryBlueprint {
   budget_usd?: number | null;
   permissions: FactoryPermissions;
   recipe: Recipe;
-  tasks: FactoryBlueprintTask[];
+  tasks?: FactoryBlueprintTask[];
+}
+
+/** One row of the bot list; `nth` tells apart bots of one source with one handle. */
+export interface BotRow {
+  source: BotSource;
+  handle: string;
+  nth: number;
+}
+
+export interface WorkflowRow {
+  source: WorkflowSource;
+  id: string;
+  nth: number;
 }
 
 export interface ExportSelection {
-  bot_handles?: string[];
-  workflow_ids?: string[];
+  bots?: BotRow[];
+  workflows?: WorkflowRow[];
   recipe_template_names?: string[];
   factory_ids?: string[];
   inline_recipe?: RecipeTemplate | null;
@@ -34,12 +54,22 @@ export interface ExportSelection {
 
 export type ConflictResolution = "skip" | "overwrite" | "rename";
 
+/** Something that has an imported item's name already. `bundle`: an earlier item of the same bundle. */
+export type NameHolder =
+  | { source: "app" }
+  | { source: "builtin" }
+  | { source: "bundle" }
+  | { source: "repository"; repository: string };
+
 export interface BotImportPreview {
   handle: string;
   name: string;
   permission: BotPermission;
   elevated_permission: boolean;
   conflict: boolean;
+  conflict_with: NameHolder[];
+  /** Ids of the bundle's workflows that name this bot. */
+  used_by: string[];
   issues: string[];
   bot: Bot;
 }
@@ -48,15 +78,21 @@ export interface WorkflowImportPreview {
   id: string;
   step_count: number;
   conflict: boolean;
+  conflict_with: NameHolder[];
   issues: string[];
   definition: WorkflowDefinition;
 }
+
+/** How a template would change the recipe new factories start from. */
+export type DefaultRecipeChange = "becomes_default" | "replaces_default";
 
 export interface RecipeTemplateImportPreview {
   name: string;
   role_count: number;
   has_workflow_lua: boolean;
   conflict: boolean;
+  conflict_with: NameHolder[];
+  default_change: DefaultRecipeChange | null;
   issues: string[];
   template: RecipeTemplate;
 }
@@ -89,10 +125,14 @@ export interface BundleImportPreview {
   /** Without the unreadable ones. */
   total_items: number;
   has_errors: boolean;
+  /** Repositories not read in full, so names they use may not be marked as conflicts. */
+  unreadable_repositories: string[];
 }
 
 export interface BundleImportOptions {
   conflict_resolution?: ConflictResolution;
+  /** Whether the recipe new factories start from may change. An import that would change it is refused without an answer. */
+  change_default_recipe?: boolean | null;
   import_bots?: boolean;
   import_workflows?: boolean;
   import_recipe_templates?: boolean;

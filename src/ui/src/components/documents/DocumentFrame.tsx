@@ -88,12 +88,18 @@ export interface DocumentFrameProps {
   namespace?: DocumentNamespace;
 }
 
+/** Longest a frame stays hidden waiting for its document (see `revealed`). */
+export const REVEAL_TIMEOUT_MS = 1000;
+
 /**
  * The only place an agent-written document is embedded. The document runs in
  * a sandboxed frame (`allow-scripts allow-popups`, opaque origin) served from
  * `claudette-doc://`, and can reach the app only by posting the four
  * validated messages in `documentFrameMessages.ts`. The app never posts
  * anything to the frame.
+ *
+ * The outer box takes the layout (`className`, the height); the frame fills
+ * it at the UI font size's scale (see `DocumentFrame.module.css`).
  */
 export function DocumentFrame({
   documentId,
@@ -115,6 +121,19 @@ export function DocumentFrame({
     () => documentFrameSrc(documentId, version, getHotkeyPlatform(), namespace),
     [documentId, version, namespace],
   );
+  // Until its document has styles, WebKit paints a frame white, which flashes
+  // in a dark theme. So the frame is transparent until the document first
+  // reports its height or loads, or for `REVEAL_TIMEOUT_MS` when it waits on
+  // something slow. Keyed by `src`: another version starts hidden again.
+  const [revealedSrc, setRevealedSrc] = useState<string | null>(null);
+  const revealed = revealedSrc === src;
+  useEffect(() => {
+    const timer = setTimeout(() => setRevealedSrc(src), REVEAL_TIMEOUT_MS);
+    return () => {
+      clearTimeout(timer);
+      setRevealedSrc(null);
+    };
+  }, [src]);
 
   // Keep the latest callbacks without re-subscribing on every render.
   const onSelectionRef = useRef(onSelection);
@@ -148,6 +167,7 @@ export function DocumentFrame({
       switch (message.kind) {
         case "height":
           setHeight(message.height);
+          setRevealedSrc(src);
           break;
         case "selection":
           if (!interactive) return;
@@ -193,7 +213,7 @@ export function DocumentFrame({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [documentId, version, interactive, namespace]);
+  }, [documentId, version, interactive, src, namespace]);
 
   const closeLink = () => {
     pendingLinkRef.current = null;
@@ -212,21 +232,28 @@ export function DocumentFrame({
 
   return (
     <>
-      <iframe
-        // A new element per version, so a message from the previous document's
-        // window can never be taken for this one.
-        key={src}
-        ref={frameRef}
-        src={src}
-        title={title}
-        tabIndex={interactive ? undefined : -1}
-        sandbox={DOCUMENT_FRAME_SANDBOX}
-        referrerPolicy="no-referrer"
-        className={[styles.frame, autoHeight ? styles.auto : styles.fill, className]
+      <div
+        className={[styles.box, autoHeight ? styles.auto : styles.fill, className]
           .filter(Boolean)
           .join(" ")}
         style={style}
-      />
+      >
+        <iframe
+          // A new element per version, so a message from the previous document's
+          // window can never be taken for this one.
+          key={src}
+          ref={frameRef}
+          src={src}
+          title={title}
+          tabIndex={interactive ? undefined : -1}
+          sandbox={DOCUMENT_FRAME_SANDBOX}
+          referrerPolicy="no-referrer"
+          className={styles.frame}
+          data-revealed={revealed}
+          onLoad={() => setRevealedSrc(src)}
+          style={style}
+        />
+      </div>
       {pendingLink !== null && (
         <OpenLinkConfirm url={pendingLink} onOpen={confirmLink} onCancel={closeLink} />
       )}

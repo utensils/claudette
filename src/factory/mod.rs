@@ -68,6 +68,7 @@ pub mod lead;
 pub mod lead_ceiling;
 pub mod lead_hold;
 pub mod leases;
+pub mod lua_settings;
 pub mod lua_workflow;
 pub mod membership;
 pub mod orchestration;
