@@ -47,12 +47,16 @@ pub struct TeamsFake {
     pub tamper_redeem: Option<Tamper>,
     /// Apply `team_invite_redeem` but never answer it (a dropped reply).
     pub drop_redeem_reply: bool,
+    /// Refuse every `team_invite_redeem` with this code, joining nothing.
+    pub refuse_redeem: Option<&'static str>,
     /// Tell a member who leaves nothing: no `team_member_left` push and no
     /// `phx_close` of its team topic (a relay that only answers).
     pub silent_leave: bool,
     /// Refuse every `team_leave` as if the caller were not a member, and
     /// change nothing.
     pub deny_leave: bool,
+    /// Refuse only the next `team_leave`, with this code.
+    pub refuse_next_leave: Option<&'static str>,
 }
 
 fn frame(topic: &str, event: &str, payload: Value) -> Message {
@@ -273,6 +277,9 @@ pub fn handle(
             Ok(json!({}))
         }
         "team_leave" => {
+            if let Some(code) = st.teams_fake.refuse_next_leave.take() {
+                return Err(code);
+            }
             if st.teams_fake.deny_leave {
                 return Err("unauthorized");
             }
@@ -408,6 +415,9 @@ pub fn handle(
             Ok(json!({"invite_id": rec.invite_id.to_string()}))
         }
         "team_invite_redeem" => {
+            if let Some(code) = st.teams_fake.refuse_redeem {
+                return Err(code);
+            }
             let id = Uuid::parse_str(&s("invite_id")).map_err(|_| "invalid_invite")?;
             let invite = st
                 .teams_fake

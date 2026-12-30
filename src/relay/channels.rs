@@ -524,7 +524,10 @@ fn reply_error(response: &Value) -> RemoteError {
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("");
-    remote(code, message)
+    RemoteError {
+        retry_after: response.get("retry_after").and_then(Value::as_u64),
+        ..remote(code, message)
+    }
 }
 
 impl Runner {

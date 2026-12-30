@@ -217,6 +217,13 @@ pub enum RelayError {
     /// sent. Both are public account fingerprints; the user may forget
     /// the binding locally after comparing them out of band.
     FingerprintBound { bound: String, link: String },
+    /// A team invite is being checked, or one failed and the team it may
+    /// have joined is not quarantined yet: no team is created meanwhile
+    /// (#1473). Nothing was sent.
+    TeamCheckPending,
+    /// The relay does not list the targeted invite being accepted, so the
+    /// team it is for is not known (#1374). Nothing was sent.
+    TeamInviteNotOpen,
     /// This client does not do what was asked yet (not a relay's
     /// refusal, and not a failed check).
     Unsupported(&'static str),
@@ -262,6 +269,8 @@ impl RelayError {
             Self::Signature(_) => Some("signature_invalid"),
             Self::NotConfirmed => Some("identity_changed"),
             Self::FingerprintBound { .. } => Some("fingerprint_bound"),
+            Self::TeamCheckPending => Some("team_check_pending"),
+            Self::TeamInviteNotOpen => Some("team_invite_not_open"),
             _ => None,
         }
     }
@@ -311,6 +320,10 @@ impl fmt::Display for RelayError {
                 "another fingerprint ({bound}) is already bound to this inviter; the link \
                  names {link}"
             ),
+            Self::TeamCheckPending => f.write_str(
+                "a team invite is still being checked with the relay; try again in a moment",
+            ),
+            Self::TeamInviteNotOpen => f.write_str("this team invite is no longer open"),
             Self::Unsupported(what) => write!(f, "this client cannot {what} yet"),
             Self::Replay => f.write_str("connect request was replayed"),
             Self::SignInRequired => f.write_str("sign in to the relay again"),

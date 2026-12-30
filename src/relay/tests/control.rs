@@ -566,6 +566,8 @@ async fn a_refused_device_removes_the_relay_locally() {
             .unwrap();
         db.relay_quarantine_add(origin.as_str(), "0190f5a6-0000-7000-8000-000000000001")
             .unwrap();
+        db.relay_unconfirmed_leave_add(origin.as_str(), "0190f5a6-0000-7000-8000-000000000001")
+            .unwrap();
     }
     assert!(
         b.store.get(&tokens_here).unwrap().is_some(),
@@ -643,6 +645,12 @@ async fn a_refused_device_removes_the_relay_locally() {
             .unwrap()
             .is_empty(),
         "and quarantined teams"
+    );
+    assert!(
+        db.relay_unconfirmed_leaves_list(origin.as_str())
+            .unwrap()
+            .is_empty(),
+        "and unconfirmed leaves"
     );
     assert!(
         b.store.get(&tokens_here).unwrap().is_none(),

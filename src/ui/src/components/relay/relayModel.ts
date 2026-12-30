@@ -59,6 +59,8 @@ const ERROR_KEYS = {
   invalid_request: "relay_error_invalid_request",
   request_changed: "relay_error_request_changed",
   fingerprint_bound: "relay_error_fingerprint_bound",
+  team_check_pending: "relay_error_team_check_pending",
+  team_invite_not_open: "relay_error_team_invite_not_open",
   scoped_role_too_high: "relay_error_scoped_role_too_high",
   // Person grants (issues 1126 and 1268): `GrantError` in src/relay/grants.rs.
   not_pinned: "relay_error_not_pinned",
