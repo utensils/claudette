@@ -410,8 +410,9 @@ sys.exit(2)
 }
 
 # What a failed smoke test saw: the window in front, the texts on screen
-# (a system dialog over the app shows up here), and the app's last log lines.
-smoke_diagnostics() { # application id
+# (a system dialog over the app shows up here), what the system did to the
+# app, and the app's last log lines.
+smoke_diagnostics() { # application id, pid it was launched with
   local windows
   windows="$(adb shell dumpsys window 2>/dev/null | tr -d '\r' || true)"
   echo "android: window in focus: $(grep mCurrentFocus <<<"$windows" | head -1 || true)" >&2
@@ -430,21 +431,152 @@ for n in nodes:
     if text:
         print("  %s [%s]" % (text[:100], n.get("class", "").split(".")[-1]))
 ' >&2 || true
-  echo "android: last log lines mentioning the app or a system dialog:" >&2
-  adb logcat -d -t 400 2>/dev/null | grep -E -- "$1|ANR in|isn.t responding|FATAL" | tail -30 >&2 || true
+  smoke_timeline "$1" >&2
+  echo "android: the app's own last log lines (pid ${2:-unknown}):" >&2
+  if [ -n "${2:-}" ]; then
+    awk -v pid="$2" '$3 == pid' "$smoke_dir/logcat.txt" | tail -80 | cut -c1-300 >&2 || true
+  fi
 }
+
+# What the smoke test leaves behind if nothing cleans it up: the log
+# recorder, its file, and what `smoke_resize` and `smoke_navigation` change.
+smoke_dir=""
+smoke_logcat_pid=""
+smoke_font=""
+smoke_density=""
+smoke_nav=""
+smoke_cleanup() {
+  [ -z "$smoke_font" ] || smoke_restore_sizes
+  [ -z "$smoke_nav" ] || smoke_restore_navigation
+  if [ -n "$smoke_logcat_pid" ]; then
+    kill "$smoke_logcat_pid" 2>/dev/null || true
+    wait "$smoke_logcat_pid" 2>/dev/null || true
+  fi
+  [ -z "$smoke_dir" ] || rm -rf "$smoke_dir"
+}
+
+# Records the device's log from before the launch. Reading it back after a
+# failure is too late: the buffers have wrapped by then, and the line that
+# says why the app's activity ended is gone. The `events` buffer has the
+# activity lifecycle (wm_*), process deaths (am_*) and configuration changes.
+smoke_record() {
+  smoke_dir="$(mktemp -d)"
+  trap smoke_cleanup EXIT
+  "$sdk/platform-tools/adb" logcat -b main,system,events,crash -v threadtime > "$smoke_dir/logcat.txt" 2>/dev/null &
+  smoke_logcat_pid=$!
+}
+
+# Puts a step of this test in the device's log, so its place among the
+# system's own lines shows on the device's clock.
+smoke_mark() { adb shell "log -t claudette-smoke '$1'" >/dev/null 2>&1 || true; }
+
+# What the system did to the app, in order: its activity's lifecycle, its
+# process, configuration changes, and this test's steps.
+smoke_timeline() { # application id
+  echo "android: what happened to the app, by the device's clock:"
+  # configuration_changed names no app; its number is the sum of the flags
+  # android:configChanges takes, and -2147483648 is `assetsPaths` (a new
+  # system theme or navigation mode).
+  # threadtime: date time pid tid level tag: message
+  awk -v id="$1" '
+    { tag = $6; sub(/:$/, "", tag) }
+    tag == "claudette-smoke" || tag == "configuration_changed" { print; next }
+    index($0, id) && (tag ~ /^(wm|am)_/ || tag ~ /^(ActivityManager|ActivityTaskManager|WindowManager|DEBUG|libc)$/) { print; next }
+    /ANR in|FATAL EXCEPTION|Fatal signal|destroyed mutex/ { print }
+  ' "$smoke_dir/logcat.txt" | tail -80 | cut -c1-300 || true
+}
+
+# Changes the text size and the display size, as a user can in Android's
+# settings with the app open.
+smoke_resize() {
+  smoke_font="$(adb shell settings get system font_scale 2>/dev/null | tr -d '\r' || true)"
+  smoke_density="$(adb shell wm density 2>/dev/null | tr -d '\r' || true)"
+  local size
+  size="$(sed -nE 's/^Physical density: ([0-9]+)$/\1/p' <<<"$smoke_density")"
+  [ -n "$smoke_font" ] && [ -n "$size" ] || die "could not read the device's text and display size"
+  smoke_mark "changing the text size"
+  adb shell settings put system font_scale 1.3
+  sleep 4
+  smoke_mark "changing the display size"
+  adb shell wm density $((size * 9 / 10)) >/dev/null
+  sleep 4
+}
+
+smoke_restore_sizes() {
+  local override
+  override="$(sed -nE 's/^Override density: ([0-9]+)$/\1/p' <<<"$smoke_density")"
+  if [ "$smoke_font" = null ]; then
+    adb shell settings delete system font_scale >/dev/null 2>&1 || true
+  else
+    adb shell settings put system font_scale "$smoke_font" >/dev/null 2>&1 || true
+  fi
+  adb shell wm density "${override:-reset}" >/dev/null 2>&1 || true
+  smoke_font=""
+}
+
+# Switches between gestures and buttons for navigation. Android does that by
+# enabling an overlay on its own resources, which reaches the app as a change
+# of "assets paths" (a negative configuration_changed), as a new system theme
+# does. A freshly started emulator also sends one by itself, sometimes just
+# after the app launched (#1525).
+smoke_overlay() { # navigation mode, as the navigation_mode setting has it
+  local name=threebutton
+  [ "$1" != 2 ] || name=gestural
+  adb shell cmd overlay enable-exclusive --category "com.android.internal.systemui.navbar.$name" >/dev/null 2>&1
+}
+
+smoke_navigation() {
+  local mode other=2
+  mode="$(adb shell settings get secure navigation_mode 2>/dev/null | tr -d '\r' || true)"
+  [[ "$mode" =~ ^[02]$ ]] || die "could not read the device's navigation mode (got \"$mode\")"
+  [ "$mode" != 2 ] || other=0
+  smoke_nav="$mode"
+  smoke_mark "changing the navigation mode"
+  smoke_overlay "$other" || die "could not change the device's navigation mode"
+  sleep 4
+  # Without the change this step would pass and test nothing.
+  awk '
+    /claudette-smoke: changing the navigation mode/ { on = 1 }
+    on && $6 == "configuration_changed:" && $7 < 0 { seen = 1 }
+    END { exit !seen }
+  ' "$smoke_dir/logcat.txt" || die "changing the navigation mode did not reach the app as a configuration change"
+}
+
+smoke_restore_navigation() {
+  smoke_overlay "$smoke_nav" || true
+  smoke_nav=""
+}
+
+# Fails unless the app still has the process it had.
+smoke_survived() { # application id, pid before, pid now, what changed
+  if [ "$3" != "$2" ]; then
+    adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
+    smoke_diagnostics "$1" "$2"
+    die "$1 ended when the device's $4 changed (see android:configChanges in android/AndroidManifest.overlay.xml)"
+  fi
+  note "the app stayed up through a change of $4"
+}
+
+smoke_pid() { adb shell pidof "$1" 2>/dev/null | tr -d '\r' || true; }
 
 # Installs and launches a build, then checks that the app is really up and
 # that its QR scanner opens, on a debug or a release build alike:
 #
 # 1. the web view shows the bundled front end (the page's title and the
 #    pairing screen's scan button are on screen);
-# 2. tapping that button opens the camera (Android's camera service says this
+# 2. the app stays up when the text size, display size or navigation mode
+#    changes. Android recreates an activity for a change it does not declare,
+#    and this Tauri version ends the process with its activity
+#    (android/AndroidManifest.overlay.xml);
+# 3. tapping that button opens the camera (Android's camera service says this
 #    process connected to one) without the app dying. A release
 #    build once crashed here, with R8 having removed classes the scanner's
 #    ML Kit reaches by reflection (android/app/proguard-claudette.pro), and
 #    only a release build shows that;
-# 3. Android's crash log has nothing for the app.
+# 4. Android's crash log has nothing for the app.
+#
+# The log is recorded from before the launch, and a run prints what the
+# system did to the app; a failed one also prints the app's own last lines.
 #
 # Takes `debug` (the default), `release` (what `release` left) or a path.
 cmd_smoke() {
@@ -476,23 +608,29 @@ cmd_smoke() {
   # Granted up front so the scanner opens instead of Android's permission
   # dialog, which this test could not answer.
   adb shell pm grant "$id" android.permission.CAMERA >/dev/null 2>&1 || true
+  smoke_record
+  smoke_mark "launching the app"
   adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  pid="$(smoke_pid "$id")"
 
   # Up to three minutes: a CI emulator that has just booted can take a
-  # while to draw a first web view.
+  # while to draw a first web view. An app that has ended is not waited for.
   rc=1
   for i in $(seq 1 60); do
     rc=0
     pos="$(ui_locate "$expect_title" "$scan_label")" || rc=$?
-    if [ "$rc" -eq 0 ]; then break; fi
+    now="$(smoke_pid "$id")"
+    if [ "$rc" -eq 0 ] || [ -z "$now" ] || [ "$now" != "$pid" ]; then break; fi
     if [ "$i" -lt 60 ]; then sleep 3; fi
   done
-  pid="$(adb shell pidof "$id" 2>/dev/null | tr -d '\r' || true)"
-  if [ "$rc" -ne 0 ] || [ -z "$pid" ]; then
+  if [ "$rc" -ne 0 ] || [ -z "$now" ] || [ "$now" != "$pid" ]; then
     adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
-    smoke_diagnostics "$id"
-    if [ -z "$pid" ]; then
+    smoke_diagnostics "$id" "$pid"
+    if [ -z "$now" ]; then
       die "$id is not running (its crash log, if any, is above)"
+    fi
+    if [ "$now" != "$pid" ]; then
+      die "$id ended and was started again while this test waited for its screen (pid ${pid:-none}, then $now)"
     fi
     if [ "$rc" -eq 2 ]; then
       die "the app is up but its screen has no \"$scan_label\" button; this test expects the pairing screen a launch shows"
@@ -501,6 +639,28 @@ cmd_smoke() {
   fi
   note "web view shows \"$expect_title\" with its \"$scan_label\" button (pid $pid)"
 
+  smoke_resize
+  now="$(smoke_pid "$id")"
+  smoke_restore_sizes
+  smoke_survived "$id" "$pid" "$now" "text size and display size"
+  smoke_navigation
+  now="$(smoke_pid "$id")"
+  smoke_restore_navigation
+  smoke_survived "$id" "$pid" "$now" "navigation mode"
+  # The button is found again: the page was laid out afresh.
+  rc=1
+  for i in $(seq 1 10); do
+    sleep 2
+    rc=0
+    pos="$(ui_locate "$expect_title" "$scan_label")" || rc=$?
+    if [ "$rc" -eq 0 ]; then break; fi
+  done
+  if [ "$rc" -ne 0 ]; then
+    smoke_diagnostics "$id" "$pid"
+    die "the app's screen did not come back after the device's settings changed"
+  fi
+
+  smoke_mark "tapping $scan_label"
   # shellcheck disable=SC2086 # two words on purpose: x and y
   adb shell input tap $pos
   # The camera service logs "CONNECT device <n> client for package <id>
@@ -518,14 +678,14 @@ cmd_smoke() {
   sleep 6
   # Captured first: `adb | grep -q` under pipefail can report a match as a
   # failure, which would hide a crash.
-  now="$(adb shell pidof "$id" 2>/dev/null | tr -d '\r' || true)"
+  now="$(smoke_pid "$id")"
   crashes="$(adb logcat -b crash -d 2>/dev/null || true)"
-  if [ -z "$camera_open" ]; then smoke_diagnostics "$id"; fi
+  if [ -z "$camera_open" ]; then smoke_diagnostics "$id" "$pid"; fi
   # Stop the app (and its camera) before reporting.
   adb shell am force-stop "$id" >/dev/null 2>&1 || true
   if [ "$now" != "$pid" ] || grep -qF -- "$id" <<<"$crashes"; then
     tail -60 <<<"$crashes" >&2
-    smoke_diagnostics "$id"
+    smoke_diagnostics "$id" "$pid"
     die "$id crashed or restarted after \"$scan_label\" was tapped (its crash log is above)"
   fi
   if [ -z "$camera_open" ]; then
@@ -533,6 +693,7 @@ cmd_smoke() {
     grep -F -- "$id" <<<"$cameras" | head -10 >&2 || true
     die "tapping \"$scan_label\" did not open the camera within 30 seconds"
   fi
+  smoke_timeline "$id"
   note "smoke test passed: the scanner opened, $id kept running and Android recorded no crash"
 }
 

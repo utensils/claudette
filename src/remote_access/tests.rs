@@ -936,6 +936,41 @@ mod scoping {
         assert_eq!(all, desktop_initial_data(&f));
     }
 
+    /// The event carries the whole row, and the listing leaves fields out.
+    #[test]
+    fn a_workspace_in_an_event_has_the_fields_of_the_listing() {
+        let row = json!({"id": "wa", "name": "alpha", "input_values": {"TOKEN": "SECRET"}});
+        let event = json!({"event": "workspaces-changed", "payload":
+            {"kind": "created", "workspace_id": "wa", "workspace": row}});
+        let guest = scope::project_event(&workspace_a(), &event);
+        let expected = json!({"event": "workspaces-changed", "payload": {"kind": "created",
+            "workspace_id": "wa", "workspace": {"id": "wa", "name": "alpha"}}});
+        assert_eq!(*guest, expected);
+        assert_eq!(*scope::project_event(&Scope::Machine, &event), event);
+        // A deleted workspace has no row, and other events none at all.
+        for event in [
+            json!({"event": "workspaces-changed", "payload": {"workspace_id": "wa", "workspace": null}}),
+            json!({"event": "agent-stream", "payload": {"workspace_id": "wa"}}),
+        ] {
+            assert_eq!(*scope::project_event(&workspace_a(), &event), event);
+        }
+    }
+
+    #[test]
+    fn a_workspace_a_call_answers_with_has_the_fields_of_the_listing() {
+        let f = fixture();
+        let row = json!({"id": "wa", "name": "alpha", "input_values": {"TOKEN": "SECRET"}});
+        let answer = json!({"workspace": row, "worktree_path": "/w/alpha"});
+        for method in ["restore_workspace", "create_workspace"] {
+            let seen = |scope: &Scope| scope::filter_result(scope, &f.db, method, answer.clone());
+            assert_eq!(
+                seen(&workspace_a()),
+                json!({"workspace": {"id": "wa", "name": "alpha"}, "worktree_path": "/w/alpha"})
+            );
+            assert_eq!(seen(&Scope::Machine), answer);
+        }
+    }
+
     #[test]
     fn events_reach_a_guest_only_from_its_workspace() {
         let f = fixture();
@@ -1355,4 +1390,45 @@ fn only_methods_that_take_files_have_them_checked() {
     let call = authorize(&viewer, "load_chat_history", bad.clone()).unwrap();
     let call = super::check_attachments(call).unwrap();
     assert_eq!(call.params(), &bad);
+}
+
+/// An answer that may cover later requests is an approval: below Approver it
+/// is refused, chosen by id or by name. Any other answer stays open to a
+/// Collaborator, and this machine's own user may give every one.
+#[test]
+fn only_an_approver_answers_with_an_option_that_may_last() {
+    let input = json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": [
+            { "optionId": "once", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "always", "name": "Always", "kind": "allow_always" },
+            { "optionId": "odd", "name": "Go on", "kind": "something_new" },
+            { "optionId": "no", "name": "Deny", "kind": "reject_always" },
+        ],
+    });
+    let answers = |a: &str| std::collections::HashMap::from([("q".to_string(), a.to_string())]);
+    let ok = |role, name: &str, id| check_answer(role, &input, &answers(name), id).is_ok();
+    for (name, lasts) in [
+        ("Allow", false),
+        ("Deny", false),
+        ("something else", false),
+        ("Always", true),
+        ("odd", true),
+    ] {
+        assert_eq!(ok(Some(Role::Collaborator), name, None), !lasts, "{name}");
+        assert!(ok(Some(Role::Approver), name, None), "{name}");
+        assert!(ok(None, name, None), "{name}");
+    }
+    // The id decides, not the name sent beside it.
+    assert!(!ok(Some(Role::Collaborator), "Allow", Some("always")));
+    let refused = check_answer(Some(Role::Collaborator), &input, &answers("Always"), None);
+    let refused = refused.unwrap_err();
+    assert!(refused.starts_with("Forbidden: ") && refused.contains("Approver role"));
+    assert!(
+        refused.ends_with("this device is a Collaborator"),
+        "{refused}"
+    );
+    // A question without permission options is anyone's to answer.
+    let plain = json!({ "questions": [{ "question": "q" }] });
+    assert!(check_answer(Some(Role::Collaborator), &plain, &answers("Always"), None).is_ok());
 }

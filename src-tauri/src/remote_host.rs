@@ -268,6 +268,9 @@ impl RpcHost for TauriRpcHost {
                             .await?;
                     Ok(json!({ "worktree_path": worktree_path }))
                 }
+                "submit_agent_answer" => {
+                    crate::ipc::submit_remote_answer(app, &params, caller.role).await
+                }
                 "submit_agent_approval" => {
                     commands::chat::interaction::submit_agent_approval(
                         chat_session_param(&params)?,

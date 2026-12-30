@@ -549,9 +549,10 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
           open
           questions={questionsOf(sheet.input)}
           onClose={() => setSheet(null)}
-          onSubmit={async (answers) => {
+          onSubmit={async (answers, optionId) => {
+            const params = { ...ids, tool_use_id: sheet.toolUseId, answers };
             const failed = await respond(sheet, () =>
-              session.rpc.call("submit_agent_answer", { ...ids, tool_use_id: sheet.toolUseId, answers }),
+              session.rpc.call("submit_agent_answer", optionId ? { ...params, option_id: optionId } : params),
             );
             if (failed === null) setSheet(null);
             return failed;

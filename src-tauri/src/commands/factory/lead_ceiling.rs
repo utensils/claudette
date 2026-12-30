@@ -3,8 +3,11 @@
 //! this reads the run's scope, records a refusal and escalates the prompt
 //! to the owner at once (`prompt_escalation`'s note and notification).
 
+use std::collections::HashMap;
+
 use chrono::Utc;
 
+use claudette::agent::acp_answer;
 use claudette::agent_mcp::tools::factory::{ToolError, codes};
 use claudette::db::Database;
 use claudette::factory::lead_ceiling as lc;
@@ -23,10 +26,39 @@ pub(crate) fn check_lead_approval(
     run: &FactoryRun,
     pending: &SessionPendingPrompt,
 ) -> Result<(), ToolError> {
+    check(host, run, pending, |scope| {
+        lc::lead_may_approve(&pending.tool_name, &pending.input, scope)
+    })
+}
+
+/// [`check_lead_approval`] for a question the lead answers: some agents ask a
+/// permission as one, and an answer that grants it is an approval.
+pub(crate) fn check_lead_answer(
+    host: &Host,
+    run: &FactoryRun,
+    pending: &SessionPendingPrompt,
+    answers: &HashMap<String, String>,
+) -> Result<(), ToolError> {
+    let answer =
+        acp_answer(&pending.input, answers, None).map_err(|e| ToolError::new("invalid", e))?;
+    if !answer.grants() {
+        return Ok(());
+    }
+    check(host, run, pending, |scope| {
+        lc::lead_may_answer(&pending.tool_name, &pending.input, answer, scope)
+    })
+}
+
+fn check(
+    host: &Host,
+    run: &FactoryRun,
+    pending: &SessionPendingPrompt,
+    judge: impl Fn(&lc::ApprovalScope) -> Result<(), lc::OwnerOnly>,
+) -> Result<(), ToolError> {
     let (refusal, escalated) = {
         let db = Database::open(host.db_path())?;
         let scope = lc::scope_for_run(&db, run)?;
-        let Err(refusal) = lc::lead_may_approve(&pending.tool_name, &pending.input, &scope) else {
+        let Err(refusal) = judge(&scope) else {
             return Ok(());
         };
         let attention =
@@ -50,7 +82,7 @@ pub(crate) fn check_lead_approval(
         format!(
             "only the owner may approve this request: {}. It stays pending and has been \
              escalated to the owner. Do not retry the approval: deny it with guidance \
-             (approved: false) or leave it for the owner.",
+             (approved: false, or an answer that declines) or leave it for the owner.",
             refusal.reason
         ),
     ))

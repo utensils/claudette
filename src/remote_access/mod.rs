@@ -18,9 +18,9 @@
 //!
 //! Local callers (the CLI over IPC, the GUI itself) never pass through here.
 
+pub mod closed_chats;
 pub mod confine;
 pub mod events;
-pub mod factory_sessions;
 pub mod methods;
 pub mod scope;
 mod scope_diff;
@@ -31,6 +31,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::agent::{AcpAnswer, acp_answer};
+
 /// What a remote caller may do. Ordered: each role includes everything the
 /// roles before it may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -38,7 +40,8 @@ use serde_json::{Value, json};
 pub enum Role {
     /// Read chats, diffs, snapshots and events.
     Viewer,
-    /// + send, steer and queue prompts; answer the agent's questions.
+    /// + send, steer and queue prompts; answer the agent's questions (see
+    ///   [`check_answer`]).
     Collaborator,
     /// + approve plans and tools; stop the agent.
     Approver,
@@ -297,6 +300,10 @@ pub enum AccessDenied {
     /// (`full`), from a caller who can't approve tools. For steering, a
     /// session whose level the host can't tell counts too.
     RunningWithoutApproval { actual: Role },
+    /// An answer to an agent's question that selects an option which can cover
+    /// later requests too, from a caller who can't approve tools (see
+    /// [`check_answer`]).
+    LastingAnswer { actual: Role },
     /// A path or revision outside what this machine shares (see
     /// [`confine`]).
     OutsideSharedWorkspace { detail: String },
@@ -304,13 +311,13 @@ pub enum AccessDenied {
     NotGranted { detail: String },
     /// Prompting, steering or answering a factory's lead, worker or
     /// reviewer from a caller that is not the owner acting (see
-    /// [`factory_sessions`]).
+    /// [`closed_chats`]).
     FactorySession { actual: Role },
     /// The same, for a chat no factory names: its workspace was created
     /// while a factory was setting one up in the repository, so it may be
     /// the factory's (see [`crate::factory::workspace_hold`]).
     FactorySetup { actual: Role },
-    /// The same, for the chat of a bot (see [`factory_sessions`]).
+    /// The same, for the chat of a bot (see [`closed_chats`]).
     BotSession { actual: Role },
     /// The host could not read whether the chat is a factory's, so a
     /// caller that is not the owner acting is refused (fail closed).
@@ -339,6 +346,11 @@ impl fmt::Display for AccessDenied {
                 f,
                 "Forbidden: this chat's agent is running without tool approval; \
                  prompting it needs the Approver role, and this device is a {actual}"
+            ),
+            AccessDenied::LastingAnswer { actual } => write!(
+                f,
+                "Forbidden: this choice can cover the agent's later requests too, so it needs \
+                 the Approver role, and this device is a {actual}"
             ),
             AccessDenied::FactorySession { actual } => write!(
                 f,
@@ -398,6 +410,11 @@ impl AccessDenied {
             }
             AccessDenied::RunningWithoutApproval { actual } => {
                 data["reason"] = json!("running_without_approval");
+                data["required_role"] = json!(Role::Approver);
+                data["role"] = json!(actual);
+            }
+            AccessDenied::LastingAnswer { actual } => {
+                data["reason"] = json!("lasting_answer");
                 data["required_role"] = json!(Role::Approver);
                 data["role"] = json!(actual);
             }
@@ -475,6 +492,29 @@ pub fn check_prompt(
     Err(AccessDenied::RunningWithoutApproval {
         actual: caller.role,
     })
+}
+
+/// What an answer to the pending request `input` selects, or why the host
+/// refuses it. Both hosts call this before they take the prompt down, so a
+/// refused answer leaves it for someone who may give it.
+///
+/// Some agents ask a permission as a question. Answering is a Collaborator's,
+/// also with an option that allows the request once, but one that can cover
+/// later requests is an approval that lasts, and needs an Approver. `role` is
+/// the remote caller's, or `None` for this machine's own user.
+pub fn check_answer<'a>(
+    role: Option<Role>,
+    input: &'a Value,
+    answers: &std::collections::HashMap<String, String>,
+    option_id: Option<&str>,
+) -> Result<AcpAnswer<'a>, String> {
+    let answer = acp_answer(input, answers, option_id)?;
+    match role {
+        Some(actual) if actual < Role::Approver && matches!(answer, AcpAnswer::MayLast(_)) => {
+            Err(AccessDenied::LastingAnswer { actual }.to_string())
+        }
+        _ => Ok(answer),
+    }
 }
 
 /// Whether `caller` may run or steer an agent without tool approval: an

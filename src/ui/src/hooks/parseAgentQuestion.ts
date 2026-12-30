@@ -1,4 +1,5 @@
 import type { AgentQuestionItem } from "../stores/useAppStore";
+import type { QuestionOption } from "../utils/questionOption";
 
 /**
  * Parse AskUserQuestion tool input JSON into question items.
@@ -11,12 +12,16 @@ import type { AgentQuestionItem } from "../stores/useAppStore";
 export function parseAskUserQuestion(
   parsed: Record<string, unknown>
 ): AgentQuestionItem[] {
+  // An ACP agent's permission, asked as a question: the host adds each
+  // option's id and kind. Another agent's input could only imitate them.
+  const permission = typeof parsed.acpMethod === "string";
+
   // Multi-question format
   if (Array.isArray(parsed.questions)) {
     return parsed.questions.map((q: Record<string, unknown>) => ({
       header: typeof q.header === "string" ? q.header : undefined,
       question: typeof q.question === "string" ? q.question : "",
-      options: parseOptions(q.options),
+      options: parseOptions(q.options, permission),
       multiSelect: q.multiSelect === true,
       ...(q.optional === true ? { optional: true } : {}),
     }));
@@ -38,8 +43,9 @@ export function parseAskUserQuestion(
 }
 
 export function parseOptions(
-  raw: unknown
-): Array<{ label: string; description?: string }> {
+  raw: unknown,
+  permission = false,
+): QuestionOption[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((opt: unknown) => {
     if (typeof opt === "string") return { label: opt };
@@ -49,6 +55,8 @@ export function parseOptions(
         label: typeof o.label === "string" ? o.label : String(o.label ?? ""),
         description:
           typeof o.description === "string" ? o.description : undefined,
+        ...(permission && typeof o.optionId === "string" ? { optionId: o.optionId } : {}),
+        ...(permission && typeof o.kind === "string" ? { kind: o.kind } : {}),
       };
     }
     return { label: String(opt) };

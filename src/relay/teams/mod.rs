@@ -58,7 +58,7 @@ pub use wire::{
     team_of_topic, team_topic,
 };
 
-pub(in crate::relay) use self::withheld::WithheldTeams;
+pub(in crate::relay) use self::withheld::{Withheld, WithheldTeams, teams_of};
 
 use self::known::KnownTeams;
 use self::leaves::Leaves;
@@ -274,6 +274,9 @@ struct St {
     /// The teams listed before a link redeem whose outcome could not be
     /// read. The next sync quarantines every team not in it (D71).
     quarantine_baseline: Option<HashSet<Uuid>>,
+    /// A sync settled that comparison, and none has committed since: the
+    /// next commit asks for the mailbox items held meanwhile (#1473).
+    release_held_items: bool,
     /// A copy of the known teams, so that a sync writes them only when it
     /// listed a new one.
     known: KnownTeams,
@@ -330,10 +333,11 @@ pub struct TeamsState {
     covered: watch::Sender<u64>,
     wake: Notify,
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Held for writing while a team is created, and for reading while a
-    /// redeem runs: a redeem that fails quarantines the teams that appeared
-    /// since it began, so the two never overlap (#1473).
-    creating: tokio::sync::RwLock<()>,
+    /// Held while a team is created and while a redeem runs, from before it
+    /// notes the teams this account is in: a redeem that fails quarantines
+    /// the teams that appeared since, so nothing else may join this account
+    /// to one meanwhile, another redeem included (#1473).
+    joining: tokio::sync::Mutex<()>,
     /// How often a sync wrote the known teams.
     #[cfg(test)]
     pub(crate) known_writes: std::sync::atomic::AtomicUsize,
@@ -353,7 +357,7 @@ impl TeamsState {
             covered: watch::channel(0).0,
             wake: Notify::new(),
             worker: Mutex::new(None),
-            creating: tokio::sync::RwLock::new(()),
+            joining: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             known_writes: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -1114,6 +1118,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         let mut st = teams.lock();
         if st.quarantine_baseline.as_ref() == Some(before) {
             st.quarantine_baseline = None;
+            st.release_held_items = true;
         }
     }
     let quarantined = match inner.pins.quarantined() {
@@ -1178,7 +1183,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         contacts.insert(account, c);
     }
 
-    let (to_join, to_leave, left, stayed) = {
+    let (to_join, to_leave, left, stayed, release_held) = {
         let mut st = teams.lock();
         if st.epoch != epoch {
             return Synced::Stale;
@@ -1261,8 +1266,14 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         }
         st.presence.retain(|t, _| listed.contains(t));
         teams.publish(&st);
-        (to_join, to_leave, left, stayed)
+        let release_held = std::mem::take(&mut st.release_held_items);
+        (to_join, to_leave, left, stayed, release_held)
     };
+    // After the commit, not when the comparison ended: by now this sync has
+    // pinned the members of a team that turned out fine.
+    if release_held {
+        inner.mailbox.request_fetch();
+    }
     for t in stayed {
         leaves::clear_row(&inner.pins, t);
     }

@@ -52,6 +52,7 @@ pub(crate) fn dispatch_options(spec: &SendSpec) -> DispatchOptions {
         announce_session: None,
         quiet_completion: spec.quiet_completion,
         never_wakes: spec.never_wakes,
+        message_id: None,
     }
 }
 

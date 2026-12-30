@@ -22,6 +22,7 @@
 //! granted workspace runs as the host user, and can reach outside its
 //! worktree like any process the host user starts.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -849,9 +850,16 @@ fn str_field<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// The result a scoped caller receives. Listing results are rebuilt from
 /// known fields only, keeping what is in scope; every other result is
-/// already confined by [`check_call`] and passes unchanged.
-pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) -> Value {
-    if scope.is_machine() || method_scope(method) != Some(MethodScope::Listing) {
+/// already confined by [`check_call`], and only a `workspace` it answers with
+/// (a new or a restored one) is reduced to the fields of the listing.
+pub fn filter_result(scope: &Scope, db: &Database, method: &str, mut result: Value) -> Value {
+    if scope.is_machine() {
+        return result;
+    }
+    if method_scope(method) != Some(MethodScope::Listing) {
+        if let Some(workspace) = result.get_mut("workspace") {
+            project_workspace(workspace);
+        }
         return result;
     }
     let all = db.scope_workspaces().unwrap_or_default();
@@ -924,6 +932,30 @@ pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) 
         // A listing this function does not know how to filter: nothing.
         _ => Value::Null,
     }
+}
+
+/// One workspace as `list_workspaces` gives it to a scoped caller. `null` (a
+/// deleted one) stays `null`.
+fn project_workspace(workspace: &mut Value) {
+    let row = Value::Array(vec![workspace.take()]);
+    *workspace = match project(row, WORKSPACE_FIELDS, &[]) {
+        Value::Array(mut rows) => rows.pop().unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+}
+
+/// The `{"event", "payload"}` envelope as a caller with `scope` receives it,
+/// once [`event_in_scope`] let it through: a workspace in it has the fields
+/// `list_workspaces` gives that caller, and no others.
+pub fn project_event<'e>(scope: &Scope, envelope: &'e Value) -> Cow<'e, Value> {
+    if scope.is_machine() || envelope.pointer("/payload/workspace").is_none() {
+        return Cow::Borrowed(envelope);
+    }
+    let mut out = envelope.clone();
+    if let Some(workspace) = out.pointer_mut("/payload/workspace") {
+        project_workspace(workspace);
+    }
+    Cow::Owned(out)
 }
 
 /// Whether a caller with `scope` may receive the `{"event", "payload"}`

@@ -121,3 +121,34 @@ describe("required questions are unchanged", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe("a permission asked as a question", () => {
+  const ASK: AgentQuestion = {
+    question: "Go on?",
+    header: null,
+    options: [
+      { label: "Allow", description: null, optionId: "once", kind: "allow_once" },
+      { label: "Allow", description: null, optionId: "always", kind: "allow_always" },
+      { label: "Fine", description: null, optionId: "odd", kind: "something_new" },
+    ],
+    multiSelect: false,
+    optional: false,
+  };
+
+  it("says which options last, and sends the id of the one chosen", async () => {
+    const { onSubmit } = open([ASK]);
+    expect(screen.getByRole("button", { name: "Allow" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "May cover later requests: Fine" })).toBeInTheDocument();
+    await press("Always allow: Allow");
+    await press("Send");
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ "Go on?": "Allow" }, "always"));
+  });
+
+  it("sends no id for typed text", async () => {
+    const { onSubmit } = open([ASK]);
+    await userEvent.click(screen.getByRole("button", { name: /Something else/ }));
+    await userEvent.type(screen.getByRole("textbox"), "Not now");
+    await press("Send");
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ "Go on?": "Not now" }));
+  });
+});
