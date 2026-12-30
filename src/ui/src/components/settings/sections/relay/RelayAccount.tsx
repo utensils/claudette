@@ -132,7 +132,7 @@ export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: 
               onConfirm={signOut}
             />
           </SettingRow>
-<RelayRemoveHere run={run} busy={busy} offer={offerRemove} />
+          <RelayRemoveHere run={run} busy={busy} reason={status.removal_offer} offer={offerRemove} />
         </SettingGroup>
       )}
 

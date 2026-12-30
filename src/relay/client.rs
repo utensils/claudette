@@ -518,6 +518,9 @@ impl RelayClient {
             name,
             (self.inner.clock)(),
         )?;
+        // Before it is sent: a relay that then calls it invalid means the
+        // key, not the entry.
+        let log = VerifiedLog::verify(account_id, std::slice::from_ref(&entry))?;
         let wire = entry.to_wire();
         let api = self.inner.api.clone();
         let result = self
@@ -528,7 +531,6 @@ impl RelayClient {
                 async move { api.post_root(&t, &wire).await }
             })
             .await?;
-        let log = VerifiedLog::verify(account_id, std::slice::from_ref(&entry))?;
         check_head(&log, &result.head)?;
         self.inner.tokens.install(result.tokens).await?;
         let pin = self

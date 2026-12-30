@@ -664,6 +664,57 @@ async fn a_revocation_during_the_slow_retry_stops_the_client() {
     .await;
 }
 
+/// Wait for the `n`th failure in a row and return its delay.
+async fn wait_reconnecting(client: &ChannelsClient, n: u32) -> Duration {
+    let nth = |s: &ConnectionState| matches!(s, ConnectionState::Reconnecting { attempt, .. } if *attempt == n);
+    wait_state(client, nth).await;
+    match client.state().borrow().clone() {
+        ConnectionState::Reconnecting { delay_ms, .. } => Duration::from_millis(delay_ms),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A relay whose database is down lets the socket open and closes it with
+/// `1013` on the join (§7.3). An open socket alone does not end the backoff:
+/// it grows until every topic joined, and only then starts again. It never
+/// becomes the slow retry, which is for a refused socket (#1169).
+#[tokio::test]
+async fn the_backoff_grows_until_the_joins_succeed() {
+    let mut r = rig_with(ChannelsConfig {
+        backoff_min: Duration::from_secs(1),
+        backoff_max: Duration::from_secs(60),
+        ..fast_config()
+    })
+    .await;
+    join(&r).await;
+    // Another topic, which joins all along.
+    let user = format!("user:{}", account());
+    r.client.join(&user, json!({})).await.unwrap();
+    r.phoenix.relay.lock().joins_unavailable = Some("device:");
+    r.phoenix.drop_all();
+    let rounds = 2 * MAX_SAME_REFUSALS;
+    for n in 1..=rounds {
+        let delay = wait_reconnecting(&r.client, n).await;
+        let ceiling = Duration::from_secs(60.min(1 << (n - 1).min(6)));
+        assert!(delay <= ceiling, "failure {n}: {delay:?}");
+        assert_eq!(r.phoenix.relay.lock().connections as u32, n);
+        if n == rounds {
+            r.phoenix.relay.lock().joins_unavailable = None;
+            while r.events.try_recv().is_ok() {}
+        }
+        // Only the clock passes: no socket is open here.
+        tokio::time::pause();
+        pass(delay + Duration::from_millis(1)).await;
+        tokio::time::resume();
+    }
+    for _ in 0..2 {
+        wait_event(&mut r.events, |e| matches!(e, ChannelEvent::Joined { .. })).await;
+    }
+    r.phoenix.drop_all();
+    let delay = wait_reconnecting(&r.client, 1).await;
+    assert!(delay <= Duration::from_secs(1), "{delay:?}");
+}
+
 /// A `403` with a code this client does not know keeps the usual backoff.
 #[tokio::test]
 async fn an_unknown_refusal_is_not_retried_slowly() {

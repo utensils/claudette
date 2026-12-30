@@ -130,12 +130,19 @@ export interface RelayUiError {
   send_id?: string;
 }
 
+/** Why the removal is offered outright (`RemovalOffer` in
+ *  src/relay/control/status.rs): this device is out of its account but its
+ *  data is still here, or the relay says it was removed. */
+export type RelayRemovalOffer = "sign_out_unfinished" | "refused";
+
 export interface RelayStatus {
   enabled: boolean;
   url: string;
   direct_connections: boolean;
   /** This device holds own-account data on some relay, or the relay refused its key as `device_known` (Remove relay from this device applies). */
   local_account: boolean;
+  /** Set when that removal is the way out of the current state. */
+  removal_offer: RelayRemovalOffer | null;
   phase: RelayPhase;
   relay: RelayDiscovery | null;
   device_id: string | null;
