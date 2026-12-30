@@ -576,6 +576,15 @@ pub fn record_agent_rename(db: &Database, chat: &str, agent: &str) -> Result<(),
     }
 }
 
+/// Give `chat` a title that `agent` chose: recorded as that agent's, or not
+/// given at all.
+pub fn rename_by_agent(db: &Database, chat: &str, agent: &str, name: &str) -> Result<(), String> {
+    let name = crate::model::validate_session_name(name)?;
+    record_agent_rename(db, chat, agent).map_err(|e| e.to_string())?;
+    db.rename_chat_session(chat, &name)
+        .map_err(|e| e.to_string())
+}
+
 impl Pending {
     /// Finish after the host ran the call: record an answer or approval
     /// that succeeded, or drop the claim of a prompt that failed before

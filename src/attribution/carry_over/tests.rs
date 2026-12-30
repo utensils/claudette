@@ -416,6 +416,14 @@ fn the_migration_marks_what_old_forks_copied() {
         )
         .unwrap();
     let ordinary = add("ordinary", [&t("01"), &t("09")], &t("10"));
+    // Forked before any reply: only its checkpoint tells.
+    let unanswered = add("unanswered", [&t("01"), &t("01")], &t("01"));
+    db.conn()
+        .execute(
+            "UPDATE chat_messages SET role = 'user' WHERE id = 'unanswered-second'",
+            [],
+        )
+        .unwrap();
 
     db.run_migrations_for_test().unwrap();
 
@@ -427,6 +435,8 @@ fn the_migration_marks_what_old_forks_copied() {
     assert_eq!(marked(&fork), ["fork-first", "fork-second"]);
     assert_eq!(marked(&long), ["long-first", "long-second"]);
     assert!(marked(&ordinary).is_empty());
+    let both = ["unanswered-first", "unanswered-second"];
+    assert_eq!(marked(&unanswered), both);
     let section = source_chat_section(&db, &fork).unwrap();
     assert!(section.contains("**Owner:** later"), "{section}");
     assert!(!section.contains("first"), "{section}");

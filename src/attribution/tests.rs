@@ -888,3 +888,51 @@ fn a_rename_by_the_agent_of_another_chat_is_recorded() {
         .unwrap();
     assert!(record_agent_rename(&db, &chat, "other-chat").is_err());
 }
+
+/// A title an agent chooses is recorded as the agent's, or not given.
+#[test]
+fn an_agents_title_is_given_only_when_it_is_recorded() {
+    let (_dir, path, chat) = world();
+    let db = Database::open(&path).unwrap();
+    let title = || db.get_chat_session(&chat).unwrap().unwrap().name;
+    rename_by_agent(&db, &chat, "parent", "Team / Kim").unwrap();
+    assert_eq!(title(), "Team / Kim");
+    let rows = db.chat_attributions(&chat).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].author_kind, "agent");
+    assert_eq!(rows[0].session_id.as_deref(), Some("parent"));
+
+    db.conn()
+        .execute("DROP TABLE chat_attributions", [])
+        .unwrap();
+    assert!(rename_by_agent(&db, &chat, "parent", "Team / Ann").is_err());
+    assert_eq!(title(), "Team / Kim");
+}
+
+/// The places where the app takes a title from an agent need a running app, so
+/// this pins that each goes through a recorded rename. A teammate's tab still
+/// opens and starts when its title cannot be recorded.
+#[test]
+fn every_title_an_agent_chooses_is_recorded() {
+    let read = |file: &str| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        text.split_whitespace().collect::<String>()
+    };
+    let bridge = read("src-tauri/src/claude_teammate_bridge.rs");
+    assert_eq!(bridge.matches("\"rename_chat_session\"").count(), 1);
+    assert!(bridge.contains("&info,\"rename_chat_session\",launch.rename(&session_id))"));
+    let tab = read("src-tauri/src/commands/chat/send/team_agents.rs");
+    assert!(!tab.contains("rename_chat_session("));
+    let (_, named) = tab
+        .split_once("matchclaudette::attribution::rename_by_agent(&db,&session.id,&parent_session_id,name){")
+        .expect("a teammate's tab is named without a record");
+    let (handled, _) = named
+        .split_once("spawn_claudette_send_chat_child(")
+        .unwrap();
+    assert!(handled.contains("Err(error)=>{tracing::warn!("));
+    assert!(
+        !handled.contains("return") && !handled.contains('?'),
+        "{handled}"
+    );
+}

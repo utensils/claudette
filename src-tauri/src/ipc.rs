@@ -466,7 +466,10 @@ struct TokenedRequest {
 /// caller is a hint and not a security boundary (D34): a process can leave it
 /// out. Without one, and for any other chat, everything works as before.
 fn refuse_caller(app: &AppHandle, req: &TokenedRequest) -> Result<(), String> {
-    let db_path = &app_state(app)?.db_path;
+    check_and_record(&app_state(app)?.db_path, req)
+}
+
+fn check_and_record(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
     check_caller(db_path, req)?;
     record_agent_rename(db_path, req)
 }
@@ -2525,7 +2528,7 @@ pub(crate) mod tests {
         let rename = |method: &str, envelope: Option<&str>, params: serde_json::Value| {
             let line = json!({ "token": "t", "id": 1, "method": method,
                                "caller_session_id": envelope, "params": params });
-            record_agent_rename(&path, &serde_json::from_value(line).unwrap()).unwrap();
+            check_and_record(&path, &serde_json::from_value(line).unwrap()).unwrap();
             db.chat_attributions(&chat).unwrap().len()
         };
         let params = json!({ "session_id": chat, "name": "Merge all" });
@@ -2533,10 +2536,7 @@ pub(crate) mod tests {
         assert_eq!(rename("rename_chat_session", Some(" "), params.clone()), 0);
         assert_eq!(rename("stop_agent", Some("agent"), params.clone()), 0);
         assert_eq!(rename("rename_chat_session", Some("agent"), params), 1);
-        let bridge = crate::claude_teammate_bridge::from_an_agent(
-            json!({ "chat_session_id": chat, "name": "Team / Kim" }),
-            None,
-        );
+        let bridge = crate::claude_teammate_bridge::rename_for_test(&chat);
         assert_eq!(rename("rename_chat_session", None, bridge), 2);
     }
 
