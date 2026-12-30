@@ -228,17 +228,72 @@ impl Database {
         tx.commit()
     }
 
-    /// Forget a known team (the user left it).
+    /// Forget a known team (the user left it), and that its leave was
+    /// unconfirmed.
     pub fn relay_known_team_remove(
         &self,
         relay_origin: &str,
         team_id: &str,
     ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        for sql in [
             "DELETE FROM relay_known_teams WHERE relay_origin = ?1 AND team_id = ?2",
+            "DELETE FROM relay_unconfirmed_leaves WHERE relay_origin = ?1 AND team_id = ?2",
+        ] {
+            tx.execute(sql, params![relay_origin, team_id])?;
+        }
+        tx.commit()
+    }
+
+    /// The user asked to leave a team; the relay has not confirmed it.
+    pub fn relay_unconfirmed_leave_add(
+        &self,
+        relay_origin: &str,
+        team_id: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO relay_unconfirmed_leaves (relay_origin, team_id)
+             VALUES (?1, ?2)",
             params![relay_origin, team_id],
         )?;
         Ok(())
+    }
+
+    /// That leave is over: refused, or the account joined again.
+    pub fn relay_unconfirmed_leave_remove(
+        &self,
+        relay_origin: &str,
+        team_id: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM relay_unconfirmed_leaves WHERE relay_origin = ?1 AND team_id = ?2",
+            params![relay_origin, team_id],
+        )?;
+        Ok(())
+    }
+
+    /// Every leave on this relay is over.
+    pub fn relay_unconfirmed_leaves_clear(
+        &self,
+        relay_origin: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM relay_unconfirmed_leaves WHERE relay_origin = ?1",
+            params![relay_origin],
+        )?;
+        Ok(())
+    }
+
+    pub fn relay_unconfirmed_leaves_list(
+        &self,
+        relay_origin: &str,
+    ) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT team_id FROM relay_unconfirmed_leaves WHERE relay_origin = ?1
+             ORDER BY team_id",
+        )?;
+        stmt.query_map(params![relay_origin], |r| r.get(0))?
+            .collect()
     }
 
     pub fn relay_known_teams_list(
@@ -292,7 +347,7 @@ impl Database {
 
     /// Forget everything about other accounts and teams on `relay_origin`:
     /// every pin (own or not) with its entries, trust rows, quarantined and
-    /// known teams. Used when this device is removed from its account there.
+    /// known teams, unconfirmed leaves. Used when this device is removed from its account there.
     pub fn relay_forget_origin(&self, relay_origin: &str) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
         for sql in [
@@ -301,6 +356,7 @@ impl Database {
             "DELETE FROM relay_contact_trust WHERE relay_origin = ?1",
             "DELETE FROM relay_team_quarantine WHERE relay_origin = ?1",
             "DELETE FROM relay_known_teams WHERE relay_origin = ?1",
+            "DELETE FROM relay_unconfirmed_leaves WHERE relay_origin = ?1",
         ] {
             tx.execute(sql, params![relay_origin])?;
         }
@@ -540,5 +596,27 @@ mod upgrade_tests {
             db.relay_known_teams_list(O).unwrap(),
             vec!["t2".to_string()]
         );
+    }
+
+    /// 174640 adds the unconfirmed leaves, empty, next to the known teams of
+    /// the previous release. Forgetting a team takes its leave along;
+    /// clearing a leave keeps the team known.
+    #[test]
+    fn the_unconfirmed_leaves_migration_keeps_known_teams() {
+        let db = before("20261230174640_relay_unconfirmed_leaves");
+        let teams = ["t1".to_string(), "t2".to_string()];
+        db.relay_known_teams_add(O, &teams).unwrap();
+        db.migrate_with(MIGRATIONS).unwrap();
+        assert!(db.relay_unconfirmed_leaves_list(O).unwrap().is_empty());
+        assert_eq!(db.relay_known_teams_list(O).unwrap(), teams);
+
+        for t in ["t1", "t1", "t2"] {
+            db.relay_unconfirmed_leave_add(O, t).unwrap();
+        }
+        assert_eq!(db.relay_unconfirmed_leaves_list(O).unwrap(), teams);
+        db.relay_known_team_remove(O, "t1").unwrap();
+        db.relay_unconfirmed_leave_remove(O, "t2").unwrap();
+        assert!(db.relay_unconfirmed_leaves_list(O).unwrap().is_empty());
+        assert_eq!(db.relay_known_teams_list(O).unwrap(), teams[1..]);
     }
 }
