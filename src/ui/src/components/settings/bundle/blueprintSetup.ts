@@ -15,9 +15,12 @@ export function blueprintSetupData(bp: FactoryBlueprint): SetupFactorySheetData 
       title: task.title,
       spec: task.spec,
       risk: task.risk,
-      depends_on: [],
+      depends_on: task.depends_on ?? [],
       hot_files: task.hot_files ?? [],
       acceptance: task.acceptance ?? [],
+      out_of_scope: task.out_of_scope,
+      implement_role: task.implement_role,
+      review_role: task.review_role,
     })),
   };
 }

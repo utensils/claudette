@@ -27,6 +27,8 @@
 //! - Factory Blueprints are never auto-started on import; they are returned to
 //!   the caller so the UI can open `SetupFactorySheet` pre-populated for review.
 
+mod blueprint;
+
 use std::collections::HashSet;
 use std::fmt;
 
@@ -59,6 +61,16 @@ pub struct FactoryBlueprintTask {
     pub hot_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acceptance: Vec<String>,
+    /// Positions (from 0) in the blueprint's `tasks` of those to finish first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<usize>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub out_of_scope: String,
+    /// Ids of roles in the blueprint's recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implement_role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_role: Option<String>,
 }
 
 fn default_routine() -> TaskRisk {
@@ -493,17 +505,8 @@ pub fn export_bundle(
                 max_workers: factory.max_workers,
                 budget_usd: factory.budget_usd,
                 permissions: factory.permissions,
+                tasks: blueprint::exported_tasks(tasks, &factory.recipe),
                 recipe: factory.recipe,
-                tasks: tasks
-                    .into_iter()
-                    .map(|t| FactoryBlueprintTask {
-                        title: t.title,
-                        spec: t.spec,
-                        risk: t.risk,
-                        hot_files: t.hot_files,
-                        acceptance: t.acceptance,
-                    })
-                    .collect(),
             });
         }
     }
@@ -662,6 +665,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                     issues.push(issue.to_string());
                 }
             }
+            issues.extend(blueprint::plan_issues(&bp));
             if !issues.is_empty() {
                 has_errors = true;
             }

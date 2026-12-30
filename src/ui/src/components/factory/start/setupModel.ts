@@ -40,6 +40,10 @@ export interface DraftTask {
   spec: string;
   acceptance: string[];
   hotFiles: string[];
+  /** From an imported blueprint; the sheet passes these on without showing them. */
+  outOfScope?: string;
+  implementRole?: string | null;
+  reviewRole?: string | null;
 }
 
 let nextKey = 1;
@@ -61,6 +65,9 @@ export function draftFromProposed(tasks: readonly ProposedTask[]): DraftTask[] {
     spec: t.spec,
     acceptance: [...t.acceptance],
     hotFiles: [...t.hot_files],
+    ...(t.out_of_scope && { outOfScope: t.out_of_scope }),
+    ...(t.implement_role && { implementRole: t.implement_role }),
+    ...(t.review_role && { reviewRole: t.review_role }),
   }));
   tasks.forEach((t, i) => {
     rows[i].after = t.depends_on.flatMap((d) => (d >= 0 && d < rows.length ? [rows[d].key] : []));
@@ -99,12 +106,14 @@ export function toNewTasks(tasks: readonly DraftTask[]): NewTaskInput[] {
         title: t.title.trim(),
         spec: t.spec,
         acceptance: t.acceptance,
-        out_of_scope: "",
+        out_of_scope: t.outOfScope ?? "",
         risk: t.risk,
         depends_on: [],
         hot_files: t.hotFiles,
       };
       if (deps.length > 0) out.depends_on_index = deps;
+      if (t.implementRole) out.implement_role = t.implementRole;
+      if (t.reviewRole) out.review_role = t.reviewRole;
       return out;
     });
 }
@@ -114,6 +123,16 @@ export function keptTasks(tasks: readonly DraftTask[]): DraftTask[] {
   const kept = tasks.filter((t) => t.title.trim() !== "");
   const keys = new Set(kept.map((t) => t.key));
   return kept.map((t) => ({ ...t, after: t.after.filter((k) => keys.has(k)) }));
+}
+
+/** A task without the roles the recipe lacks: core refuses those, and the sheet has no field to change them. */
+function withKnownRoles(task: NewTaskInput, recipe: Recipe): NewTaskInput {
+  const has = (id: string | undefined, kind: "implement" | "review") =>
+    recipe.roles.some((r) => r.id === id && r.kind === kind);
+  const out = { ...task };
+  if (!has(out.implement_role, "implement")) delete out.implement_role;
+  if (!has(out.review_role, "review")) delete out.review_role;
+  return out;
 }
 
 export interface SetupForm {
@@ -164,7 +183,7 @@ export function buildSetupInput(form: SetupForm, start: boolean): BuiltSetup {
     max_workers: maxWorkers,
     budget_usd: budgetUsd,
     permissions: form.permissions,
-    tasks: toNewTasks(keptTasks(form.tasks)),
+    tasks: toNewTasks(keptTasks(form.tasks)).map((task) => withKnownRoles(task, form.recipe)),
     delivery_mode: form.deliveryMode,
   };
   if (form.deliveryMode === "integration_branch") {

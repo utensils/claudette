@@ -9,6 +9,7 @@ import type {
   FactoryBlueprint,
   FactoryBlueprintTask,
 } from "../../../types/bundle";
+import type { CreateFactoryInput } from "../../../types/factory";
 import type { Repository } from "../../../types/repository";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,6 +33,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 });
 
 import { useAppStore } from "../../../stores/useAppStore";
+import { fixtureRecipe } from "../../factory/recipe/recipeFixture";
 import { SetupFactorySheet } from "../../modals/SetupFactorySheet";
 import { pressNext, settleSheet } from "../../modals/setupSheetTestKit";
 import { BundleImportModal } from "./BundleImportModal";
@@ -171,5 +173,48 @@ describe("opening an imported factory blueprint", () => {
     expect(document.querySelector<HTMLInputElement>("#factory-name")!.value).toBe("Auth migration");
     await pressNext();
     expect(titles()).toEqual(expected);
+  });
+
+  it("creates the factory with the blueprint's whole plan", async () => {
+    await openInSetup(
+      makeBlueprint({
+        recipe: fixtureRecipe,
+        tasks: [
+          makeTask({ title: "First", review_role: "not-in-the-recipe" }),
+          makeTask({
+            title: "Second",
+            depends_on: [0],
+            out_of_scope: "The login page",
+            implement_role: "implement",
+            review_role: "review",
+          }),
+        ],
+      }),
+    );
+    await pressNext();
+    await pressNext();
+    await wait(400);
+    await pressNext();
+    expect(mocks.createFactory).toHaveBeenCalledTimes(1);
+    const input = (mocks.createFactory.mock.calls as unknown as [CreateFactoryInput][])[0][0];
+    expect(input.tasks).toEqual([
+      {
+        factory_id: "",
+        title: "First",
+        spec: "Check edge cases",
+        acceptance: ["Tests pass"],
+        out_of_scope: "",
+        risk: "risky",
+        depends_on: [],
+        hot_files: ["src/auth.rs"],
+      },
+      expect.objectContaining({
+        title: "Second",
+        depends_on_index: [0],
+        out_of_scope: "The login page",
+        implement_role: "implement",
+        review_role: "review",
+      }),
+    ]);
   });
 });

@@ -11,6 +11,12 @@ export interface FactoryBlueprintTask {
   risk: TaskRisk;
   hot_files?: string[];
   acceptance?: string[];
+  /** Positions (from 0) in the blueprint's `tasks` of those to finish first. */
+  depends_on?: number[];
+  out_of_scope?: string;
+  /** Ids of roles in the blueprint's recipe. */
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 export interface FactoryBlueprint {

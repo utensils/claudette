@@ -578,6 +578,9 @@ export interface NewTaskInput {
   /** Initial tasks only (`create_factory`): positions of earlier tasks of
    *  the same setup this one waits for. */
   depends_on_index?: number[];
+  /** Ids of recipe roles to run this task with. */
+  implement_role?: string;
+  review_role?: string;
 }
 
 /** Only the fields present are changed. */
@@ -854,6 +857,10 @@ export interface ProposedTask {
   risk: TaskRisk | null;
   depends_on: number[];
   hot_files: string[];
+  /** Only from an imported blueprint. */
+  out_of_scope?: string;
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 export interface ProposalPayload {
