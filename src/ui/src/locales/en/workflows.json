@@ -143,7 +143,7 @@
     "approval_always_stale": "It needs the approval from {{gate}}, but files always change in between.",
     "never_finishes": "It can never finish: every way to the end needs an approval that a later change undoes.",
     "empty_requires": "The list of what the gate rests on is empty; name the steps or leave it out.",
-    "reserved_name": "This name is built in; rename the step.",
+    "reserved_name": "Claudette keeps this step’s id for itself. An id can only be changed in the JSON.",
     "in_defaults": "Failure settings: {{reason}}",
     "field": {
       "title": "The title",
@@ -247,7 +247,7 @@
     "conversation": "Conversation",
     "new_conversation": "A new one",
     "continue_from": "Continue from {{step}}",
-    "rounds": "Repeat at most",
+    "rounds": "Run at most",
     "no_limit": "No limit",
     "command": "Command",
     "program": "Program",
@@ -300,6 +300,12 @@
       "text": "An answer"
     },
     "on_line": "Line {{line}}: {{problem}}",
-    "whole_file": "This is about the whole file. {{problem}}"
+    "whole_file": "This is about the whole file. {{problem}}",
+    "add_shared": "Add a step after {{step}}: choose which of {{results}} goes through it",
+    "failed": "This part of the workflow could not be shown. Your changes are kept.",
+    "failed_open": "Open JSON",
+    "json_field": "“{{field}}” holds the wrong kind of value.",
+    "json_field_line": "Line {{line}}: “{{field}}” holds the wrong kind of value.",
+    "in_json": "The workflow’s id, step ids and a command’s time limit are changed in the JSON view."
   }
 }

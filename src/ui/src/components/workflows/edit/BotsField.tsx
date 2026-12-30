@@ -4,7 +4,7 @@ import type { AgentsWorkflowStep } from "../../../types/workflowDefinitions";
 import { revealHidden } from "../../../utils/revealInvisible";
 import { handleKey, isValidHandle } from "../../settings/bots/botModel";
 import { Button, Icon, SegmentedControl } from "../../ui";
-import { botFor, botTrouble, type BotView } from "../page/pageModel";
+import { accessMismatch, botFor, botTrouble, type BotView } from "../page/pageModel";
 import { Field } from "./fields";
 import styles from "./Editor.module.css";
 
@@ -82,6 +82,18 @@ export function BotsField({ step, bots, onUse, onChoose }: BotsFieldProps) {
               })}
             </ul>
           )}
+          {use.map((handle) => {
+            const mismatch = accessMismatch(bots ? botFor(bots.bots, handle) : undefined, writes);
+            if (!mismatch) return null;
+            return (
+              <p key={handle} className={styles.problem} data-testid="bot-access">
+                <Icon name="warning" size={14} />
+                <span>
+                  <strong>@{revealHidden(handle)}</strong> {t(`bot.${mismatch}`)}
+                </span>
+              </p>
+            );
+          })}
           {use.map((handle) => {
             const trouble = bots ? botTrouble(bots, handle) : null;
             if (!trouble) return null;

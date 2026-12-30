@@ -15,17 +15,20 @@ import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryErr
 import { readableName } from "../../../utils/readableName";
 import { revealHidden } from "../../../utils/revealInvisible";
 import { Modal } from "../../modals/Modal";
-import { Button, Icon, SegmentedControl, Surface } from "../../ui";
-import { describeStep, readWorkflow, WorkflowMap, type LineInfo, type StepDecoration } from "../map";
+import { Button, Icon, SegmentedControl } from "../../ui";
+import { readWorkflow, resultName, WorkflowMap, type LineInfo, type StepDecoration } from "../map";
 import { issueText } from "../page/issueText";
 import type { BotView } from "../page/pageModel";
 import { useBesideMap } from "../page/useBesideMap";
 import page from "../page/Workflows.module.css";
 import { AddStep } from "./AddStep";
+import { EditorBoundary } from "./EditorBoundary";
+import { EditorPanel } from "./EditorPanel";
 import { labelOf } from "./fields";
 import { historyOf, record, redo, undo } from "./history";
 import { JsonView } from "./JsonView";
-import { lineOfStep, readJson, sameJson, type JsonProblem } from "./json";
+import { readJson, sameJson, type JsonProblem } from "./json";
+import { lineOfStep } from "./jsonText";
 import {
   deleteStep,
   insertAtStart,
@@ -35,10 +38,8 @@ import {
   type NewStepKind,
   type Way,
 } from "./ops";
-import { StepForm } from "./StepForm";
 import { useUndoKeys } from "./useUndoKeys";
 import { useValidation } from "./useValidation";
-import { WorkflowForm } from "./WorkflowForm";
 import styles from "./Editor.module.css";
 
 export interface WorkflowEditing {
@@ -61,6 +62,8 @@ export function editingOf(listed: ListedWorkflow, definition: WorkflowDefinition
 }
 
 const PANEL_WIDTH = 300;
+
+type Mode = "map" | "list" | "json";
 
 interface WorkflowEditorProps {
   editing: WorkflowEditing;
@@ -91,7 +94,11 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
   const [baseline, setBaseline] = useState(editing.definition);
   const [alreadyChanged, setAlreadyChanged] = useState(!!editing.changed);
   const [revision, setRevision] = useState(editing.revision);
-  const [mode, setMode] = useState<"map" | "json">("map");
+  const [mode, setMode] = useState<Mode>("map");
+  /** Whether the map fits; the list is shown where it does not. */
+  const [canDraw, setCanDraw] = useState(true);
+  /** The last of the map and the list, to come back to from JSON. */
+  const drawn = useRef<"map" | "list">("map");
   const [typed, setTyped] = useState<Typed | null>(null);
   const [picked, setPicked] = useState<string | null>(editing.definition.start ?? null);
   const [saving, setSaving] = useState(false);
@@ -115,10 +122,11 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
     !saving && !problem && current && issues.length === 0 && definition.id.trim() !== "";
 
   const apply = (next: WorkflowDefinition, key: string | null = null) => {
+    if (saving) return;
+    rescueFocus.current = true;
     setSaveError(null);
     setHistory((h) => record(h, next, key, Date.now()));
   };
-  /** A step that goes can take the focused control with it. */
   const stepBack = (change: typeof undo) => {
     if (locked) return;
     rescueFocus.current = true;
@@ -129,9 +137,11 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
   useUndoKeys(root, undoLast, redoLast);
 
   useEffect(() => {
+    // A change can take away the control it was made with.
     if (!rescueFocus.current) return;
     rescueFocus.current = false;
-    if (document.activeElement && document.activeElement !== document.body) return;
+    const at = document.activeElement;
+    if (at && at !== document.body && at.isConnected) return;
     root.current?.querySelector<HTMLElement>('[data-field="panel.heading"]')?.focus();
   }, [history]);
   useEffect(() => {
@@ -177,13 +187,19 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
     setPicked(before[0] ?? null);
     focusNext.current = '[data-field="panel.heading"]';
   };
+  const choose = (next: Mode) => {
+    if (next !== "json") drawn.current = next;
+    setMode(next);
+  };
+  const shown: Mode = mode === "map" && !canDraw ? "list" : mode;
   const show = (id: string | null) => {
-    setMode("map");
+    setMode(drawn.current);
     setPicked(id);
     focusNext.current = '[data-field="panel.heading"]';
   };
 
   const typeJson = (text: string) => {
+    if (saving) return;
     setSaveError(null);
     const read = readJson(text);
     if ("problem" in read) {
@@ -215,8 +231,11 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
             );
       onSaved(saved.id);
     } catch (err) {
-      if (factoryErrorCode(err) === "workflow_changed") setConflict(true);
+      const changed = factoryErrorCode(err) === "workflow_changed";
+      if (changed) setConflict(true);
       else setSaveError(factoryErrorMessage(err));
+      // Save was disabled while it ran, and lost the focus by it.
+      focusNext.current = `[data-field="workflow.${changed ? "reload" : "save"}"]`;
     } finally {
       setSaving(false);
     }
@@ -241,10 +260,17 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
     setConflict(false);
   };
 
-  const cancel = () => (dirty ? setLeaving(true) : onCancel());
+  const cancel = () => {
+    if (saving) return;
+    if (dirty) setLeaving(true);
+    else onCancel();
+  };
 
   const nameFor = (id: string) => labelOf(definition, id);
-  const problems = issues.map((issue) => ({
+  // Only what is about the text on screen: nothing while it cannot be read,
+  // and in the JSON view nothing about an earlier version of it.
+  const applies = !problem && (mode !== "json" || current);
+  const problems = (applies ? issues : []).map((issue) => ({
     /** The file could not be read, and nothing says where. */
     whole: issue.code === "malformed" && !issue.step,
     steps: stepsOfIssue(definition, issue),
@@ -275,55 +301,43 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
   const lineControl = (line: LineInfo) => {
     if (locked || !line.drop || line.from === null) return null;
     const from = line.from;
+    const results = line.outcomes.map((o) => resultName(tMap, o)).join(", ");
     return (
       <AddStep
-        label={t("editor.add_after", { step: nameFor(from) })}
+        label={
+          line.outcomes.length > 1
+            ? t("editor.add_shared", { step: nameFor(from), results })
+            : t("editor.add_after", { step: nameFor(from) })
+        }
         outcomes={line.outcomes}
         onAdd={(kind, outcomes) => addOnWay({ from, outcomes }, kind)}
       />
     );
   };
 
-  const selectedStep = selected === null ? null : model.steps.get(selected);
-  const described =
-    selected !== null && selectedStep
-      ? describeStep(tMap, model, { key: `s:${selected}`, step: selectedStep })
-      : null;
-  const panelProblems = problems.filter((p) =>
-    selected === null ? p.steps.length === 0 : p.steps.includes(selected),
-  );
+  const failedPart = {
+    definition,
+    message: t("editor.failed"),
+    action: t("editor.failed_open"),
+    onJson: () => setMode("json"),
+  };
   const panel = (
-    <Surface as="aside" className={styles.panel} aria-label={t("editor.panel")} data-testid="step-editor">
-      <div className={page.panelHead}>
-        <span className={page.tile} aria-hidden="true">
-          <Icon name={described?.icon ?? "workflow"} size={14} />
-        </span>
-        <h2 className={page.panelTitle} tabIndex={-1} data-field="panel.heading">
-          {described?.title ?? t("editor.settings")}
-        </h2>
-      </div>
-      {panelProblems.map((p, i) => (
-        <p key={i} className={styles.problem}>
-          <Icon name="warning" size={14} />
-          <span>{p.text}</span>
-        </p>
-      ))}
-      <fieldset className={styles.field} disabled={locked}>
-        {selected === null ? (
-          <WorkflowForm definition={definition} apply={apply} onAddFirst={addFirst} />
-        ) : (
-          <StepForm
-            key={selected}
-            definition={definition}
-            stepId={selected}
-            bots={bots}
-            apply={apply}
-            onDelete={() => remove(selected)}
-            onAddOnWay={addOnWay}
-          />
-        )}
-      </fieldset>
-    </Surface>
+    <EditorBoundary {...failedPart}>
+      <EditorPanel
+        definition={definition}
+        model={model}
+        selected={selected}
+        problems={problems
+          .filter((p) => (selected === null ? p.steps.length === 0 : p.steps.includes(selected)))
+          .map((p) => p.text)}
+        locked={locked}
+        bots={bots}
+        apply={apply}
+        onDelete={remove}
+        onAddOnWay={addOnWay}
+        onAddFirst={addFirst}
+      />
+    </EditorBoundary>
   );
 
   const title = definition.title ? revealHidden(definition.title) : readableName(definition.id);
@@ -334,15 +348,21 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
         <div className={page.page}>
           <header className={page.header}>
             <div className={page.headerText}>
-              <button type="button" className={page.back} data-field="back" onClick={cancel}>
+              <button
+                type="button"
+                className={page.back}
+                data-field="back"
+                disabled={saving}
+                onClick={cancel}
+              >
                 <Icon name="chevron-left" size={14} />
                 {t("title")}
               </button>
               <h1 className={page.title}>{title || t("untitled")}</h1>
-              {mode === "map" && <p className={page.lead}>{t("editor.lead")}</p>}
+              {mode !== "json" && <p className={page.lead}>{t("editor.lead")}</p>}
             </div>
             <div className={page.actions}>
-              <Button size="sm" data-field="workflow.cancel" onClick={cancel}>
+              <Button size="sm" data-field="workflow.cancel" disabled={saving} onClick={cancel}>
                 {tCommon("cancel")}
               </Button>
               <Button
@@ -362,7 +382,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
               <span role="alert" className={page.error}>
                 {t("editor.changed")}
               </span>
-              <Button size="sm" data-field="workflow.reload" onClick={() => void reload()}>
+              <Button size="sm" data-field="workflow.reload" disabled={saving} onClick={() => void reload()}>
                 {t("editor.changed_reload")}
               </Button>
               <Button
@@ -383,13 +403,14 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
           )}
 
           <div className={styles.toolbar}>
-            <SegmentedControl<"map" | "json">
+            <SegmentedControl<Mode>
               size="sm"
               aria-label={t("editor.mode")}
-              value={mode}
-              onChange={setMode}
+              value={shown}
+              onChange={choose}
               options={[
-                { value: "map", label: tMap("view_map") },
+                { value: "map", label: tMap("view_map"), disabled: !canDraw },
+                { value: "list", label: tMap("view_list") },
                 { value: "json", label: t("editor.json") },
               ]}
             />
@@ -418,7 +439,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
               size="sm"
               variant="ghost"
               data-field="workflow.settings"
-              aria-pressed={mode === "map" && selected === null}
+              aria-pressed={mode !== "json" && selected === null}
               onClick={() => show(null)}
             >
               <Icon name="adjust" size={14} />
@@ -448,7 +469,16 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
           )}
 
           {mode === "json" ? (
-            <JsonView text={jsonText} problem={problem} onChange={typeJson} onDiscard={() => setTyped(null)} />
+            <JsonView
+              text={jsonText}
+              problem={problem}
+              readOnly={saving}
+              onChange={typeJson}
+              onDiscard={() => {
+                setTyped(null);
+                focusNext.current = '[data-field="workflow.json"]';
+              }}
+            />
           ) : (
             <>
               {problem && (
@@ -459,14 +489,18 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
               )}
               <div ref={split} className={page.split}>
                 <div style={mapStyle}>
-                  <WorkflowMap
-                    definition={definition}
+                  <EditorBoundary {...failedPart}>
+                    <WorkflowMap
+                      view={mode}
+                      onCanDraw={setCanDraw}
+                      definition={definition}
                     selectedStep={selected}
                     onSelectStep={setPicked}
                     onMapWidth={setMapWidth}
                     decorateStep={decorate}
                     lineControl={lineControl}
-                  />
+                    />
+                  </EditorBoundary>
                 </div>
                 {beside && panel}
               </div>
@@ -486,7 +520,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
           </div>
         </div>
       </div>
-      {mode === "map" && !beside && (
+      {mode !== "json" && !beside && (
         <div className={`${page.dock} ${styles.dock}`} data-testid="step-dock">
           {panel}
         </div>

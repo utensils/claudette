@@ -76,10 +76,6 @@ button.problem:hover span {
   max-width: 640px;
 }
 
-.fields {
-  display: contents;
-}
-
 .field {
   display: flex;
   flex-direction: column;

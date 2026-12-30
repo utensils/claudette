@@ -8,13 +8,15 @@ import styles from "./Editor.module.css";
 interface JsonViewProps {
   text: string;
   problem: JsonProblem | null;
+  /** While a save runs, nothing may change under it. */
+  readOnly: boolean;
   onChange: (text: string) => void;
   /** Throw away what was typed and go back to the last version that read. */
   onDiscard: () => void;
 }
 
 /** Where a problem in the text is, as far as that can be told. */
-export function JsonView({ text, problem, onChange, onDiscard }: JsonViewProps) {
+export function JsonView({ text, problem, readOnly, onChange, onDiscard }: JsonViewProps) {
   const { t } = useTranslation("workflows");
   const id = useId();
   const reason = () => {
@@ -27,6 +29,10 @@ export function JsonView({ text, problem, onChange, onDiscard }: JsonViewProps) 
     if (problem.step !== null) {
       const step = revealHidden(problem.step);
       return line ? t("editor.json_step_line", { line, step }) : t("editor.json_step", { step });
+    }
+    if (problem.field !== null) {
+      const field = problem.field;
+      return line ? t("editor.json_field_line", { line, field }) : t("editor.json_field", { field });
     }
     return t("editor.json_shape");
   };
@@ -42,6 +48,7 @@ export function JsonView({ text, problem, onChange, onDiscard }: JsonViewProps) 
         spellCheck={false}
         aria-invalid={!!problem}
         value={text}
+        readOnly={readOnly}
         onChange={(e) => onChange(e.target.value)}
       />
       {problem && (
@@ -51,7 +58,7 @@ export function JsonView({ text, problem, onChange, onDiscard }: JsonViewProps) 
             <span>{reason()}</span>
           </p>
           <div>
-            <Button size="sm" data-field="workflow.json.discard" onClick={onDiscard}>
+            <Button size="sm" data-field="workflow.json.discard" disabled={readOnly} onClick={onDiscard}>
               {t("editor.json_discard")}
             </Button>
           </div>

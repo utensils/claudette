@@ -2,6 +2,7 @@
 // verdict counts only for the very definition it was given for.
 import { useEffect, useRef, useState } from "react";
 import { validateWorkflowDefinition } from "../../../services/tauri";
+import { factoryErrorMessage } from "../../../utils/factoryError";
 import type { WorkflowDefinition, WorkflowDefinitionError } from "../../../types/workflowDefinitions";
 
 export const VALIDATE_DELAY_MS = 180;
@@ -16,7 +17,7 @@ export interface Verdict {
  * Ask about one step at a time to find the steps it cannot read.
  */
 async function unreadable(definition: WorkflowDefinition, failure: unknown): Promise<WorkflowDefinitionError[]> {
-  const message = failure instanceof Error ? failure.message : String(failure);
+  const message = factoryErrorMessage(failure);
   const fails = (steps: WorkflowDefinition["steps"]) =>
     validateWorkflowDefinition({ ...definition, steps }).then(
       () => false,

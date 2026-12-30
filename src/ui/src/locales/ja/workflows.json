@@ -143,7 +143,7 @@
     "approval_always_stale": "{{gate}} の承認が必要ですが、その間に必ずファイルが変更されます。",
     "never_finishes": "終了できません。どの経路も承認が必要ですが、後の変更で無効になります。",
     "empty_requires": "承認の根拠の一覧が空です。ステップを指定するか、一覧を省いてください。",
-    "reserved_name": "この名前は予約されています。ステップ名を変更してください。",
+    "reserved_name": "このステップの ID は Claudette が予約しています。ID は JSON でのみ変更できます。",
     "in_defaults": "失敗時の設定: {{reason}}",
     "field": {
       "title": "タイトル",
@@ -247,7 +247,7 @@
     "conversation": "会話",
     "new_conversation": "新しい会話",
     "continue_from": "{{step}} の続き",
-    "rounds": "繰り返しの上限",
+    "rounds": "実行回数の上限",
     "no_limit": "上限なし",
     "command": "コマンド",
     "program": "プログラム",
@@ -300,6 +300,12 @@
       "text": "回答"
     },
     "on_line": "{{line}}行目: {{problem}}",
-    "whole_file": "ファイル全体の問題です。{{problem}}"
+    "whole_file": "ファイル全体の問題です。{{problem}}",
+    "add_shared": "{{step}} の後にステップを追加: {{results}} のうちどれを通すかを選びます",
+    "failed": "ワークフローのこの部分を表示できませんでした。変更内容は保持されています。",
+    "failed_open": "JSON を開く",
+    "json_field": "「{{field}}」の値の型が正しくありません。",
+    "json_field_line": "{{line}}行目: 「{{field}}」の値の型が正しくありません。",
+    "in_json": "ワークフローの ID、ステップの ID、コマンドの時間制限は JSON ビューで変更します。"
   }
 }

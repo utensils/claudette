@@ -2,7 +2,8 @@ import { useTranslation } from "react-i18next";
 import { ASK_OWNER_TARGET, type WorkflowDefinition } from "../../../types/workflowDefinitions";
 import { readableName } from "../../../utils/readableName";
 import { AddStep } from "./AddStep";
-import { Field, TargetSelect } from "./fields";
+import { Field, labelOf, TargetSelect } from "./fields";
+import { keepLineEndings } from "./jsonText";
 import { setFailed, withKey, type NewStepKind } from "./ops";
 import styles from "./Editor.module.css";
 
@@ -42,9 +43,10 @@ export function WorkflowForm({ definition, apply, onAddFirst }: WorkflowFormProp
             className={styles.input}
             data-field="workflow.description"
             value={definition.description ?? ""}
-            onChange={(e) =>
-              apply(withKey(definition, "description", e.target.value || undefined), "description")
-            }
+            onChange={(e) => {
+              const next = keepLineEndings(definition.description ?? "", e.target.value);
+              apply(withKey(definition, "description", next || undefined), "description");
+            }}
           />
         )}
       </Field>
@@ -60,7 +62,7 @@ export function WorkflowForm({ definition, apply, onAddFirst }: WorkflowFormProp
             {!starts && <option value="">{t("editor.choose")}</option>}
             {Object.keys(definition.steps).map((step) => (
               <option key={step} value={`s:${step}`}>
-                {definition.steps[step].title || readableName(step)}
+                {labelOf(definition, step)}
               </option>
             ))}
           </select>
@@ -109,6 +111,7 @@ export function WorkflowForm({ definition, apply, onAddFirst }: WorkflowFormProp
           )}
         </Field>
       </section>
+      <p className={styles.hint}>{t("editor.in_json")}</p>
     </>
   );
 }

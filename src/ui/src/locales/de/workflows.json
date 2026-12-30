@@ -143,7 +143,7 @@
     "approval_always_stale": "Er braucht die Freigabe von {{gate}}, doch dazwischen ändern sich immer Dateien.",
     "never_finishes": "Er kann nie enden: Jeder Weg zum Ende braucht eine Freigabe, die eine spätere Änderung aufhebt.",
     "empty_requires": "Die Liste dessen, worauf die Freigabe beruht, ist leer; nenne die Schritte oder lass sie weg.",
-    "reserved_name": "Dieser Name ist reserviert; benenne den Schritt um.",
+    "reserved_name": "Die ID dieses Schritts ist für Claudette reserviert. Eine ID kann nur im JSON geändert werden.",
     "in_defaults": "Einstellungen für Fehlschläge: {{reason}}",
     "field": {
       "title": "Der Titel",
@@ -247,7 +247,7 @@
     "conversation": "Unterhaltung",
     "new_conversation": "Eine neue",
     "continue_from": "Von {{step}} fortsetzen",
-    "rounds": "Höchstens wiederholen",
+    "rounds": "Höchstens ausführen",
     "no_limit": "Kein Limit",
     "command": "Befehl",
     "program": "Programm",
@@ -300,6 +300,12 @@
       "text": "Eine Antwort"
     },
     "on_line": "Zeile {{line}}: {{problem}}",
-    "whole_file": "Das betrifft die ganze Datei. {{problem}}"
+    "whole_file": "Das betrifft die ganze Datei. {{problem}}",
+    "add_shared": "Schritt nach {{step}} einfügen: wählen Sie, welches von {{results}} darüber läuft",
+    "failed": "Dieser Teil des Workflows konnte nicht angezeigt werden. Ihre Änderungen bleiben erhalten.",
+    "failed_open": "JSON öffnen",
+    "json_field": "„{{field}}“ hat die falsche Art von Wert.",
+    "json_field_line": "Zeile {{line}}: „{{field}}“ hat die falsche Art von Wert.",
+    "in_json": "Die ID des Workflows, die IDs der Schritte und das Zeitlimit eines Befehls werden in der JSON-Ansicht geändert."
   }
 }

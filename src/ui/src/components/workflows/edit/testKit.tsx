@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { expect, vi } from "vitest";
 import type { ListedWorkflow, WorkflowDefinition } from "../../../types/workflowDefinitions";
+import type { BotView } from "../page/pageModel";
 import { VALIDATE_DELAY_MS } from "./useValidation";
 import { WorkflowEditor, type WorkflowEditing } from "./WorkflowEditor";
 
@@ -33,7 +34,7 @@ export interface Editor {
   unmount: () => Promise<void>;
 }
 
-export async function renderEditor(editing: WorkflowEditing): Promise<Editor> {
+export async function renderEditor(editing: WorkflowEditing, bots: BotView | null = null): Promise<Editor> {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root: Root = createRoot(host);
@@ -41,7 +42,7 @@ export async function renderEditor(editing: WorkflowEditing): Promise<Editor> {
   const onCancel = vi.fn();
   await act(async () =>
     root.render(
-      <WorkflowEditor editing={editing} bots={null} onSaved={onSaved} onCancel={onCancel} />,
+      <WorkflowEditor editing={editing} bots={bots} onSaved={onSaved} onCancel={onCancel} />,
     ),
   );
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>

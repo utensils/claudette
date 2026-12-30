@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../../services/tauri", () => mocks);
 
 import { everyField, withUnknownFields } from "./fixtures";
-import { lineOfStep } from "./json";
+import { lineOfStep } from "./jsonText";
 import { listedOf, renderEditor, type Editor } from "./testKit";
 import { editingOf } from "./WorkflowEditor";
 

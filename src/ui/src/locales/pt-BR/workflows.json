@@ -143,7 +143,7 @@
     "approval_always_stale": "Precisa da aprovação de {{gate}}, mas arquivos sempre mudam no intervalo.",
     "never_finishes": "Nunca termina: todo caminho até o fim exige uma aprovação que uma mudança posterior desfaz.",
     "empty_requires": "A lista daquilo em que a aprovação se baseia está vazia; nomeie as etapas ou omita-a.",
-    "reserved_name": "Este nome é reservado; renomeie a etapa.",
+    "reserved_name": "O Claudette reserva o id desta etapa. Um id só pode ser alterado no JSON.",
     "in_defaults": "Configurações de falha: {{reason}}",
     "field": {
       "title": "O título",
@@ -247,7 +247,7 @@
     "conversation": "Conversa",
     "new_conversation": "Uma nova",
     "continue_from": "Continuar de {{step}}",
-    "rounds": "Repetir no máximo",
+    "rounds": "Executar no máximo",
     "no_limit": "Sem limite",
     "command": "Comando",
     "program": "Programa",
@@ -300,6 +300,12 @@
       "text": "Uma resposta"
     },
     "on_line": "Linha {{line}}: {{problem}}",
-    "whole_file": "Isto diz respeito ao arquivo inteiro. {{problem}}"
+    "whole_file": "Isto diz respeito ao arquivo inteiro. {{problem}}",
+    "add_shared": "Adicionar uma etapa depois de {{step}}: escolha qual de {{results}} passa por ela",
+    "failed": "Não foi possível mostrar esta parte do fluxo de trabalho. Suas alterações foram mantidas.",
+    "failed_open": "Abrir JSON",
+    "json_field": "“{{field}}” tem o tipo de valor errado.",
+    "json_field_line": "Linha {{line}}: “{{field}}” tem o tipo de valor errado.",
+    "in_json": "O id do fluxo de trabalho, os ids das etapas e o limite de tempo de um comando são alterados na visão JSON."
   }
 }

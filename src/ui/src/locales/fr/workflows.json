@@ -143,7 +143,7 @@
     "approval_always_stale": "Elle a besoin de l'approbation de {{gate}}, mais des fichiers changent toujours entre-temps.",
     "never_finishes": "Il ne peut jamais finir : chaque chemin vers la fin exige une approbation qu'un changement ultérieur annule.",
     "empty_requires": "La liste de ce sur quoi repose l’approbation est vide ; nommez les étapes ou omettez-la.",
-    "reserved_name": "Ce nom est réservé ; renommez l'étape.",
+    "reserved_name": "Claudette réserve l’identifiant de cette étape. Un identifiant ne se modifie que dans le JSON.",
     "in_defaults": "Réglages en cas d’échec : {{reason}}",
     "field": {
       "title": "Le titre",
@@ -247,7 +247,7 @@
     "conversation": "Conversation",
     "new_conversation": "Une nouvelle",
     "continue_from": "Reprendre depuis {{step}}",
-    "rounds": "Répéter au plus",
+    "rounds": "Exécuter au maximum",
     "no_limit": "Sans limite",
     "command": "Commande",
     "program": "Programme",
@@ -300,6 +300,12 @@
       "text": "Une réponse"
     },
     "on_line": "Ligne {{line}} : {{problem}}",
-    "whole_file": "Cela concerne tout le fichier. {{problem}}"
+    "whole_file": "Cela concerne tout le fichier. {{problem}}",
+    "add_shared": "Ajouter une étape après {{step}} : choisissez lequel de {{results}} passe par elle",
+    "failed": "Cette partie du workflow n’a pas pu être affichée. Vos modifications sont conservées.",
+    "failed_open": "Ouvrir le JSON",
+    "json_field": "« {{field}} » contient un type de valeur incorrect.",
+    "json_field_line": "Ligne {{line}} : « {{field}} » contient un type de valeur incorrect.",
+    "in_json": "L’identifiant du workflow, ceux des étapes et la limite de temps d’une commande se modifient dans la vue JSON."
   }
 }

@@ -10,6 +10,7 @@ import { AddStep } from "./AddStep";
 import { BotsField } from "./BotsField";
 import { CommandField } from "./CommandField";
 import { Field, labelOf, TargetSelect } from "./fields";
+import { evidenceBefore } from "./reach";
 import {
   reportOutcomes,
   resolveTarget,
@@ -77,13 +78,7 @@ export function StepForm({ definition, stepId, bots, apply, onDelete, onAddOnWay
 
   const approves =
     step.type === "gate" && (!!step.requires || step.stage === "awaiting_approval");
-  const evidence = Object.entries(definition.steps)
-    .filter(
-      ([, s]) =>
-        (s.type === "command" && s.needs_approval === false) ||
-        (s.type === "agents" && s.report === "findings"),
-    )
-    .map(([id]) => id);
+  const evidence = evidenceBefore(definition, stepId);
 
   return (
     <>
@@ -242,6 +237,8 @@ export function StepForm({ definition, stepId, bots, apply, onDelete, onAddOnWay
               type="checkbox"
               data-field="step.requires.all"
               checked={!step.requires}
+              // With nothing to rest on, an empty list would only be a mistake.
+              disabled={!step.requires && evidence.length === 0}
               onChange={(e) => set("requires", e.target.checked ? undefined : evidence)}
             />
             {t("editor.rests_on_all")}

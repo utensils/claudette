@@ -1,66 +1,15 @@
 // Reading what was typed in the JSON view.
 import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
+import { lineAt, lineOfPath, syntaxErrorAt } from "./jsonText";
+import { isObject, shapeFault } from "./shape";
 
-/** Where typed JSON went wrong: its syntax, or a shape the editor cannot hold. */
+/** Where typed JSON went wrong: its syntax, or a type the editor cannot hold.
+ *  A shape fault names its step, or else the field outside any step. */
 export type JsonProblem =
   | { kind: "syntax"; detail: string; line: number | null }
-  | { kind: "shape"; step: string | null; line: number | null };
+  | { kind: "shape"; step: string | null; field: string | null; line: number | null };
 
 export type JsonRead = { definition: WorkflowDefinition } | { problem: JsonProblem };
-
-type Obj = Record<string, unknown>;
-const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const optional = (v: unknown, is: (v: unknown) => boolean) => v === undefined || v === null || is(v);
-const isText = (v: unknown) => typeof v === "string";
-const isTexts = (v: unknown) => Array.isArray(v) && v.every(isText);
-const isOutcomes = (v: unknown) => isObject(v) && Object.values(v).every(isText);
-
-/** Whether the editor can hold a step. Whether it is valid is the core's call. */
-function fitsStep(step: unknown): boolean {
-  return (
-    isObject(step) &&
-    isText(step.type) &&
-    optional(step.title, isText) &&
-    (step.on === undefined || isOutcomes(step.on)) &&
-    (step.use === undefined || isTexts(step.use)) &&
-    (step.run === undefined ? step.type !== "command" : isTexts(step.run)) &&
-    optional(step.requires, isTexts) &&
-    optional(step.choose, isText) &&
-    optional(step.action, isText)
-  );
-}
-
-/** The line a step is written on: its key among the keys of `steps`, not the
- *  same word elsewhere, such as a result of an earlier step. */
-export function lineOfStep(text: string, step: string): number | null {
-  // Strings, then brackets; what is between them does not matter here.
-  const tokens = /"(?:[^"\\]|\\.)*"|[{}[\]]/g;
-  const isKey = /\s*:/y;
-  let depth = 0;
-  let inSteps = false;
-  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
-    const token = match[0];
-    if (token === "{" || token === "[") depth += 1;
-    else if (token === "}" || token === "]") depth -= 1;
-    else {
-      isKey.lastIndex = tokens.lastIndex;
-      if (!isKey.test(text)) continue;
-      if (depth === 1) inSteps = JSON.parse(token) === "steps";
-      else if (depth === 2 && inSteps && JSON.parse(token) === step) {
-        return text.slice(0, match.index).split("\n").length;
-      }
-    }
-  }
-  return null;
-}
-
-/** The line a parser's message points at, when it does. */
-function lineOfError(text: string, message: string): number | null {
-  const line = /line (\d+)/.exec(message);
-  if (line) return Number(line[1]);
-  const position = /position (\d+)/.exec(message);
-  return position ? text.slice(0, Number(position[1])).split("\n").length : null;
-}
 
 export function readJson(text: string): JsonRead {
   let value: unknown;
@@ -68,16 +17,19 @@ export function readJson(text: string): JsonRead {
     value = JSON.parse(text);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return { problem: { kind: "syntax", detail, line: lineOfError(text, detail) } };
+    const at = syntaxErrorAt(text);
+    return { problem: { kind: "syntax", detail, line: at === null ? null : lineAt(text, at) } };
   }
-  const whole: JsonRead = { problem: { kind: "shape", step: null, line: null } };
-  if (!isObject(value) || !isObject(value.steps) || !isText(value.id)) return whole;
-  if (!optional(value.title, isText) || !optional(value.description, isText)) return whole;
-  if (value.defaults !== undefined && !isObject(value.defaults)) return whole;
-  for (const [id, step] of Object.entries(value.steps)) {
-    if (!fitsStep(step)) return { problem: { kind: "shape", step: id, line: lineOfStep(text, id) } };
+  const path = shapeFault(value);
+  if (!path) return { definition: value as WorkflowDefinition };
+  const step = path[0] === "steps" && path.length > 1 ? path[1] : null;
+  const field = step === null && path.length > 0 ? path.join(".") : null;
+  // A field that is missing has no line: what should hold it does.
+  let line: number | null = null;
+  for (let length = path.length; line === null && length > 0; length -= 1) {
+    line = lineOfPath(text, path.slice(0, length));
   }
-  return { definition: value as unknown as WorkflowDefinition };
+  return { problem: { kind: "shape", step, field, line } };
 }
 
 /** Whether two definitions say the same, whatever order their keys are in. */

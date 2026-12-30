@@ -143,7 +143,7 @@
     "approval_always_stale": "它需要 {{gate}} 的批准，但两者之间文件总会改变。",
     "never_finishes": "永远无法结束：通往终点的每条路径都需要批准，而后续改动会使其失效。",
     "empty_requires": "审批所依据内容的列表为空；请列出步骤或省略该列表。",
-    "reserved_name": "该名称为内置名称，请重命名步骤。",
+    "reserved_name": "此步骤的 ID 由 Claudette 保留。ID 只能在 JSON 中修改。",
     "in_defaults": "失败处理设置：{{reason}}",
     "field": {
       "title": "标题",
@@ -247,7 +247,7 @@
     "conversation": "对话",
     "new_conversation": "新对话",
     "continue_from": "延续 {{step}}",
-    "rounds": "最多重复",
+    "rounds": "最多运行",
     "no_limit": "不限",
     "command": "命令",
     "program": "程序",
@@ -300,6 +300,12 @@
       "text": "回答"
     },
     "on_line": "第 {{line}} 行：{{problem}}",
-    "whole_file": "这是整个文件的问题。{{problem}}"
+    "whole_file": "这是整个文件的问题。{{problem}}",
+    "add_shared": "在 {{step}} 之后添加步骤：选择 {{results}} 中的哪一个经过它",
+    "failed": "无法显示工作流的这一部分。您的更改已保留。",
+    "failed_open": "打开 JSON",
+    "json_field": "“{{field}}”的值类型不正确。",
+    "json_field_line": "第 {{line}} 行：“{{field}}”的值类型不正确。",
+    "in_json": "工作流 ID、步骤 ID 和命令的时间限制需在 JSON 视图中修改。"
   }
 }

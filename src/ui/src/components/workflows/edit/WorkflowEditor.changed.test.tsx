@@ -56,6 +56,9 @@ describe("saving over a version stored meanwhile", () => {
     mocks.getWorkflowDefinition.mockResolvedValue(listedOf(withRetries(3), "r2"));
     await editor.click("workflow.reload");
     expect(retries().value).toBe("3");
+    // Undoing to the dropped edit would put it over the version just loaded.
+    await editor.click("workflow.undo");
+    expect(retries().value).toBe("3");
     await editor.settle();
     await editor.click("workflow.save");
     expect(mocks.updateWorkflowDefinition).toHaveBeenLastCalledWith("mine", withRetries(3), {

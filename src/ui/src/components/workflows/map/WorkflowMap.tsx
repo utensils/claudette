@@ -29,10 +29,14 @@ export interface WorkflowMapProps extends MapSlots {
   onSelectStep?: (stepId: string) => void;
   /** How wide the map is drawn; null where only the list can be. */
   onMapWidth?: (width: number | null) => void;
+  /** Which to show, when the switch is the caller's: none is drawn here. */
+  view?: "map" | "list" | "json";
+  /** Whether the map can be drawn and fits. */
+  onCanDraw?: (can: boolean) => void;
   className?: string;
 }
 
-export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateStep, lineTone, lineControl, onMapWidth, className }: WorkflowMapProps) {
+export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateStep, lineTone, lineControl, onMapWidth, view, onCanDraw, className }: WorkflowMapProps) {
   const { t } = useTranslation("workflowMap");
   const model = useMemo(() => readWorkflow(definition), [definition]);
   const topology = useMemo(() => topologyOf(model), [model]);
@@ -57,9 +61,11 @@ export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateSt
     top: TOP,
   });
   const narrow = result.layout !== null && measured.width > 0 && result.layout.width > measured.width;
-  const showMap = chosen === "map" && result.layout !== null && !narrow;
+  const canDraw = result.layout !== null && !narrow;
+  const showMap = (view ?? chosen) === "map" && canDraw;
   const mapWidth = result.layout?.width ?? null;
   useEffect(() => onMapWidth?.(mapWidth), [mapWidth, onMapWidth]);
+  useEffect(() => onCanDraw?.(canDraw), [canDraw, onCanDraw]);
 
   const decoration = (key: string) => {
     const id = text.steps.get(key)?.id;
@@ -92,7 +98,11 @@ export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateSt
         <p className={styles.note}>{t("empty")}</p>
       ) : (
         <>
-          {result.layout ? (
+          {!result.layout ? (
+            <p className={styles.note} role="status">
+              {t(`list_only.${result.reason}`)}
+            </p>
+          ) : view === undefined ? (
             <SegmentedControl
               size="sm"
               className={styles.toggle}
@@ -104,11 +114,7 @@ export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateSt
                 { value: "list", label: t("view_list") },
               ]}
             />
-          ) : (
-            <p className={styles.note} role="status">
-              {t(`list_only.${result.reason}`)}
-            </p>
-          )}
+          ) : null}
           {showMap ? (
             <>
               <MapCanvas

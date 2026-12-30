@@ -8,6 +8,7 @@ import {
   insertAtStart,
   insertOnWay,
   resolveTarget,
+  reportOutcomes,
   setFailed,
   setRoute,
   setStepKey,
@@ -122,6 +123,23 @@ describe("edits", () => {
   });
 });
 
+describe("results", () => {
+  it("are all of what a worker can answer", () => {
+    expect(reportOutcomes(everyField().steps.build)).toEqual(["completed", "needs_decision", "blocked"]);
+  });
+
+  it("move only as asked when several lead to one place", () => {
+    const def = setRoute(everyField(), "review", "clean", "fix");
+    const moved = (outcomes: string[]) =>
+      insertOnWay(def, { from: "review", outcomes }, "gate", "Look")!.def.steps.review;
+    expect(moved(["clean"])).toMatchObject({ on: { clean: "gate_step", blocking: "fix" } });
+    expect(moved(["blocking"])).toMatchObject({ on: { clean: "fix", blocking: "gate_step" } });
+    expect(setRoute(def, "review", "blocking", "done").steps.review).toMatchObject({
+      on: { clean: "fix", blocking: "done" },
+    });
+  });
+});
+
 describe("history", () => {
   it("takes typing in one field as one step, and drops what was undone on a new change", () => {
     let h = historyOf("a");
@@ -148,8 +166,8 @@ describe("typed JSON", () => {
     const read = readJson(text);
     expect("problem" in read && read.problem).toMatchObject({ kind: "shape", step: "check" });
     const line = "problem" in read ? read.problem.line! : 0;
-    expect(text.split("\n")[line - 1]).toContain('"check": {');
-    expect(readJson("[]")).toEqual({ problem: { kind: "shape", step: null, line: null } });
+    expect(text.split("\n")[line - 1]).toContain('"run": "make"');
+    expect(readJson("[]")).toEqual({ problem: { kind: "shape", step: null, field: null, line: null } });
     const torn = readJson("{");
     expect("problem" in torn && torn.problem.kind).toBe("syntax");
   });

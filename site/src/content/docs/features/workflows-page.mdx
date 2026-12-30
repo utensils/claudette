@@ -56,13 +56,13 @@ If a bot is missing, **Create** opens [Settings → Bots](/claudette/features/se
 
 ## Editing
 
-The editor shows the same map. Built-in and repository workflows are never changed in place: **Duplicate** one and edit your copy.
+The editor shows the same map, with one switch for **Map**, **List** and **JSON**. Where the map does not fit, only the list and JSON are offered. Built-in and repository workflows are never changed in place: **Duplicate** one and edit your copy.
 
-- **Change a step**: select it, then change it in the panel beside the map, or below it when the window is narrow. You can set its name, who does it (bots from a list, or a plugin that picks them), the command, what it may touch, and where each result leads. Only results that kind of step can have are offered.
-- **Add a step**: press **+** on a line, or beside a result in the panel. The new step goes where the line went. When a line carries several results, you choose which ones go through the new step. **Workflow settings** has **Add a step at the start**.
+- **Change a step**: select it, then change it in the panel beside the map, or below it when the window is narrow. You can set its name, who does it (bots from a list, or a plugin that picks them), the command, what it may touch, how many times it may run at most (the first run counts), and where each result leads. Only results that kind of step can have are offered. A warning shows where a bot's access and the step disagree.
+- **Add a step**: press **+** on a line, or beside a result in the panel. The new step goes where the line went. When a line carries several results, you choose which one goes through the new step. **Workflow settings** has **Add a step at the start**.
 - **Delete a step**: **Delete step** in the panel. If the step led to exactly one other place, whatever led to it goes there instead. Otherwise those results are left pointing at nothing, and are listed as problems until you fix them.
-- **Workflow settings**: the name, the description, where it starts, and what happens when a step gives no answer.
-- **Problems** are marked on their step and listed above the map. **Save** stays off until there are none.
+- **Workflow settings**: the name, the description, where it starts, and what happens when a step gives no answer. The workflow's id, step ids and a command's time limit are changed in **JSON**.
+- **Problems** are marked on their step and listed above the map. **Save** stays off until there are none. While a save runs, nothing can be changed.
 - **JSON** shows the whole definition, including what the panel does not show. Editing on the map leaves that alone. Text that cannot be read stays as you typed it, with the line or step at fault where that is known, and the map keeps the last version that could be read.
 - **Undo** and **Redo** cover every change, also ones typed as JSON. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z work too; inside a text field they undo your typing there.
 - **Ask Claudette** opens [Claudette Chat](/claudette/features/claudette-chat/). It works on the saved version, not on changes you have not saved.

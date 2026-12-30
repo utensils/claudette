@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Button, Icon } from "../../ui";
+import { keepLineEndings } from "./jsonText";
 import styles from "./Editor.module.css";
 
 /** A command as its parts, so that an argument with spaces stays one. */
@@ -21,7 +22,10 @@ export function CommandField({ run, onChange }: { run: string[]; onChange: (run:
               rows={1}
               spellCheck={false}
               value={part}
-              onChange={(e) => onChange(parts.map((p, j) => (j === i ? e.target.value : p)), `run:${i}`)}
+              onChange={(e) => {
+                const typed = keepLineEndings(part, e.target.value);
+                onChange(parts.map((p, j) => (j === i ? typed : p)), `run:${i}`);
+              }}
             />
             {parts.length > 1 && (
               <Button

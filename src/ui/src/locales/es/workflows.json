@@ -143,7 +143,7 @@
     "approval_always_stale": "Necesita la aprobación de {{gate}}, pero siempre cambian archivos entre medias.",
     "never_finishes": "Nunca puede terminar: todo camino al final necesita una aprobación que un cambio posterior anula.",
     "empty_requires": "La lista de aquello en lo que se basa la aprobación está vacía; nombra los pasos u omítela.",
-    "reserved_name": "Este nombre está reservado; cambia el nombre del paso.",
+    "reserved_name": "Claudette reserva el id de este paso. Un id solo se puede cambiar en el JSON.",
     "in_defaults": "Ajustes de fallos: {{reason}}",
     "field": {
       "title": "El título",
@@ -247,7 +247,7 @@
     "conversation": "Conversación",
     "new_conversation": "Una nueva",
     "continue_from": "Continuar desde {{step}}",
-    "rounds": "Repetir como máximo",
+    "rounds": "Ejecutar como máximo",
     "no_limit": "Sin límite",
     "command": "Comando",
     "program": "Programa",
@@ -300,6 +300,12 @@
       "text": "Una respuesta"
     },
     "on_line": "Línea {{line}}: {{problem}}",
-    "whole_file": "Esto afecta a todo el archivo. {{problem}}"
+    "whole_file": "Esto afecta a todo el archivo. {{problem}}",
+    "add_shared": "Añadir un paso después de {{step}}: elige cuál de {{results}} pasa por él",
+    "failed": "No se pudo mostrar esta parte del flujo de trabajo. Tus cambios se conservan.",
+    "failed_open": "Abrir JSON",
+    "json_field": "«{{field}}» tiene un tipo de valor incorrecto.",
+    "json_field_line": "Línea {{line}}: «{{field}}» tiene un tipo de valor incorrecto.",
+    "in_json": "El id del flujo de trabajo, los ids de los pasos y el límite de tiempo de un comando se cambian en la vista JSON."
   }
 }
