@@ -4,7 +4,7 @@
 //! re-verifies every stored log on load. Pins are public data (keys and
 //! signatures), never secrets.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::Database;
 
@@ -39,14 +39,28 @@ fn seq_from_sql(row: &rusqlite::Row, idx: usize) -> Result<u64, rusqlite::Error>
 }
 
 impl Database {
-    /// Load the pin for `(relay_origin, account_id)` with its entries.
+    /// Load the pin for `(relay_origin, account_id)` with its entries, both
+    /// from one snapshot: another connection may be moving the head (#1469).
     pub fn relay_pin_load(
         &self,
         relay_origin: &str,
         account_id: &str,
     ) -> Result<Option<RelayPinRow>, rusqlite::Error> {
-        let head = self
-            .conn
+        self.relay_pin_load_with(relay_origin, account_id, || {})
+    }
+
+    /// [`Self::relay_pin_load`]; `between` runs between its two reads, for
+    /// a test to write there.
+    fn relay_pin_load_with(
+        &self,
+        relay_origin: &str,
+        account_id: &str,
+        between: impl FnOnce(),
+    ) -> Result<Option<RelayPinRow>, rusqlite::Error> {
+        // Deferred, not this connection's default, which would take the
+        // write lock. Rolled back when dropped.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)?;
+        let head = tx
             .query_row(
                 "SELECT root_device_id, head_seq, head_hash, is_own, display_name
                  FROM relay_pins WHERE relay_origin = ?1 AND account_id = ?2",
@@ -65,7 +79,8 @@ impl Database {
         let Some((root_device_id, head_seq, head_hash, is_own, display_name)) = head else {
             return Ok(None);
         };
-        let mut stmt = self.conn.prepare(
+        between();
+        let mut stmt = tx.prepare(
             "SELECT seq, record, signature FROM relay_pin_entries
              WHERE relay_origin = ?1 AND account_id = ?2 ORDER BY seq",
         )?;
@@ -320,5 +335,41 @@ mod tests {
             .unwrap();
         assert_eq!((got.head_seq, got.head_hash.as_str()), (1, "h1"));
         assert_eq!(got.entries.len(), 2);
+    }
+
+    /// #1469: another connection moves the pin between the two reads of a
+    /// load. The load returns the pin from before, whole, never the old
+    /// head with the new entries, and does not hold the writer up.
+    #[test]
+    fn relay_pin_load_reads_head_and_entries_from_one_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        let (reader, writer) = (
+            Database::open(&path).unwrap(),
+            Database::open(&path).unwrap(),
+        );
+        writer.set_busy_timeout_for_test(std::time::Duration::ZERO);
+        let old = row(0, "h0");
+        writer.relay_pin_insert(&old).unwrap();
+        let (origin, account) = (old.relay_origin.as_str(), old.account_id.as_str());
+        let new = row(1, "h1");
+        let load = |between: &dyn Fn()| {
+            reader
+                .relay_pin_load_with(origin, account, between)
+                .unwrap()
+                .unwrap()
+        };
+        let advance = || {
+            let moved =
+                writer.relay_pin_advance(origin, account, 0, "h0", 1, "h1", &new.entries[1..]);
+            assert!(moved.unwrap());
+        };
+        assert_eq!(load(&advance), old);
+        assert_eq!(load(&|| {}), new, "the next load sees the update");
+
+        // A replaced pin (another root, fewer entries) is no mix either.
+        let replaced = row(0, "other root");
+        assert_eq!(load(&|| writer.relay_pin_replace(&replaced).unwrap()), new);
+        assert_eq!(load(&|| {}), replaced);
     }
 }
