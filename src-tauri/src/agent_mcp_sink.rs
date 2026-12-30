@@ -321,6 +321,24 @@ async fn handle_payload(
                 arguments,
             )
         }
+        // Fail closed: app-configuration tools are strictly restricted to
+        // Claudette Chat and must never execute from ordinary workspace chats.
+        payload @ (BridgePayload::AppChatToolList | BridgePayload::AppChatTool { .. }) => {
+            reject_app_chat_payload(&payload)
+        }
+    }
+}
+
+/// Fail-closed handler for Claudette Chat payloads arriving on an ordinary
+/// workspace [`ChatBridgeSink`]. Kept as a standalone helper so unit tests can
+/// assert the authorization boundary directly without a live Tauri runtime.
+pub(crate) fn reject_app_chat_payload(payload: &BridgePayload) -> BridgeResponse {
+    match payload {
+        BridgePayload::AppChatToolList => BridgeResponse::data("", serde_json::json!([])),
+        BridgePayload::AppChatTool { .. } => {
+            BridgeResponse::err("Claudette Chat tools are only available in Claudette Chat.")
+        }
+        _ => BridgeResponse::err("Claudette Chat tools are only available in Claudette Chat."),
     }
 }
 

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use claudette::db::Database;
 
@@ -39,12 +39,23 @@ pub async fn get_app_setting(
     db.get_app_setting(&key).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn set_app_setting(
+/// Event emitted whenever an `app_settings` value is updated via
+/// [`set_app_setting_inner`], so the webview can live-sync settings modified
+/// outside the Settings UI (e.g. via Claudette Chat).
+pub const APP_SETTING_CHANGED_EVENT: &str = "app-setting-changed";
+
+/// Payload for [`APP_SETTING_CHANGED_EVENT`].
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct AppSettingChangedPayload {
+    pub key: String,
+    pub value: String,
+}
+
+pub(crate) async fn set_app_setting_inner(
     key: String,
     value: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
+    app: &AppHandle,
+    state: &AppState,
 ) -> Result<(), String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.set_app_setting(&key, &value)
@@ -59,14 +70,14 @@ pub async fn set_app_setting(
     // Toggle system tray on/off.
     if key == "tray_enabled" {
         if value == "true" {
-            if let Err(e) = crate::tray::setup_tray(&app) {
+            if let Err(e) = crate::tray::setup_tray(app) {
                 let _ = db.set_app_setting("tray_enabled", "false");
                 return Err(format!("Failed to enable tray: {e}"));
             }
             // Immediately sync icon/tooltip to current agent state.
-            crate::tray::rebuild_tray(&app);
+            crate::tray::rebuild_tray(app);
         } else {
-            crate::tray::destroy_tray(&app);
+            crate::tray::destroy_tray(app);
         }
     }
 
@@ -75,17 +86,32 @@ pub async fn set_app_setting(
     // the next call — no restart required. No-op if the tray isn't
     // currently active (destroy_tray clears the handle).
     if key == "tray_icon_style" {
-        crate::tray::rebuild_tray(&app);
+        crate::tray::rebuild_tray(app);
     }
 
     // Language changes: rebuild the tray so menu labels, status icons,
     // and tooltip retranslate without a restart. Same pattern as
     // tray_icon_style — `rebuild_tray` re-reads the locale from the DB.
     if key == "language" {
-        crate::tray::rebuild_tray(&app);
+        crate::tray::rebuild_tray(app);
     }
 
+    let _ = app.emit(
+        APP_SETTING_CHANGED_EVENT,
+        AppSettingChangedPayload { key, value },
+    );
+
     Ok(())
+}
+
+#[tauri::command]
+pub async fn set_app_setting(
+    key: String,
+    value: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    set_app_setting_inner(key, value, &app, state.inner()).await
 }
 
 #[tauri::command]
