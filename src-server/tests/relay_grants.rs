@@ -13,6 +13,9 @@ use std::time::Duration;
 
 use claudette::db::Database;
 use claudette::device_identity::{DeviceIdentity, MemoryStore};
+use claudette::factory::lead::{NewLeadRun, create_factory_started_by};
+use claudette::factory::starter::{PersonKey, Starter};
+use claudette::factory::state::NewFactory;
 use claudette::model::Repository;
 use claudette::relay::device_log::{DeviceKind, VerifiedLog};
 use claudette::relay::encoding::RelayOrigin;
@@ -44,6 +47,10 @@ const ORIGIN: &str = "https://relay.example.com";
 struct Recording {
     inner: StandaloneHost,
     calls: Mutex<Vec<(String, Value)>>,
+    /// Which factories were active when each `factory_run_stop` arrived.
+    active_at_stop: Mutex<Vec<Vec<String>>>,
+    /// Callers of `factory_run_spawn`.
+    spawn_callers: Mutex<Vec<claudette::remote_access::CallerContext>>,
     /// Callers of `factory_run_stop`, which must never be the owner.
     stop_callers: Mutex<Vec<claudette::remote_access::CallerContext>>,
     /// Held by a test to keep `factory_run_spawn` starting.
@@ -69,12 +76,16 @@ impl RpcHost for Recording {
         match call.method() {
             "factory_run_spawn" => {
                 let id = format!("run-{}", call.params()["task_id"].as_str().unwrap());
+                let caller = call.caller().clone();
+                self.spawn_callers.lock().unwrap().push(caller);
                 let _starting = self.spawning.lock().await;
                 return Ok(json!({"run": {"id": id}}));
             }
             "factory_run_stop" => {
                 let caller = call.caller().clone();
                 self.stop_callers.lock().unwrap().push(caller);
+                let active = active_factories(&self.inner.db_path().unwrap());
+                self.active_at_stop.lock().unwrap().push(active);
                 let _waiting = self.stopping.lock().await;
                 return Ok(json!({}));
             }
@@ -105,6 +116,16 @@ impl RpcHost for Recording {
             .into_iter()
             .collect()
     }
+}
+
+fn active_factories(db_path: &std::path::Path) -> Vec<String> {
+    use claudette::model::FactoryStatus;
+    let db = Database::open(db_path).unwrap();
+    let all = db.list_factories().unwrap();
+    all.into_iter()
+        .filter(|f| f.status == FactoryStatus::Active)
+        .map(|f| f.id)
+        .collect()
 }
 
 fn identity() -> DeviceIdentity {
@@ -290,6 +311,8 @@ impl World {
                 state: Arc::clone(&state),
             },
             calls: Mutex::new(Vec::new()),
+            active_at_stop: Mutex::new(Vec::new()),
+            spawn_callers: Mutex::new(Vec::new()),
             stop_callers: Mutex::new(Vec::new()),
             spawning: tokio::sync::Mutex::new(()),
             stopping: tokio::sync::Mutex::new(()),
@@ -1312,6 +1335,94 @@ async fn losing_access_stops_the_factory_runs_a_person_started() {
         assert!(caller.host_cleanup, "{caller:?}");
         assert!(!caller.is_owner_acting(), "{caller:?}");
     }
+}
+
+/// A factory led from workspace `ws`, started by `starter`.
+fn factory_of(w: &World, ws: &str, starter: &Starter) -> String {
+    let new = NewFactory {
+        repository_id: if ws == "wa" { "ra" } else { "rb" }.into(),
+        lead_workspace_id: ws.into(),
+        lead_session_id: None,
+        name: "F".into(),
+        goal: "G".into(),
+        recipe: claudette::factory::recipe::default_recipe(),
+        permissions: Default::default(),
+        max_workers: 2,
+        budget_usd: None,
+        delivery_mode: None,
+        integration_branch: None,
+    };
+    let lead = NewLeadRun {
+        role_id: "lead".into(),
+        agent: Default::default(),
+        permission: "full".into(),
+        chat_session_id: "lead-s".into(),
+        choice_reason: None,
+    };
+    let db = Database::open(&w.db_path).unwrap();
+    let made = create_factory_started_by(&db, new, Vec::new(), lead, None, starter);
+    made.unwrap().0.id
+}
+
+/// #1210 (D102): the factory a removed person started is paused before
+/// any of their runs is asked to stop, and before `revoke` returns, so a
+/// slow stop delays nothing. The starter is what their session's
+/// authenticated caller says it is.
+#[tokio::test]
+async fn removing_a_person_pauses_their_factory_before_stopping_their_runs() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let t = w.connect().await.unwrap();
+    spawn_run(&t, "one").await;
+    let caller = w.host.spawn_callers.lock().unwrap()[0].clone();
+    let kim = Starter::from_caller(&caller).unwrap();
+    assert_eq!(
+        kim,
+        Starter::Person(PersonKey {
+            relay_origin: w.origin.as_str().into(),
+            account_id: w.kim_account.to_string(),
+            account_fingerprint: w.kim_fingerprint.clone(),
+        })
+    );
+    let theirs = factory_of(&w, "wa", &kim);
+    let mine = factory_of(&w, "wb", &Starter::Local);
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tell = Arc::clone(&told);
+    let grants = w
+        .grants
+        .clone()
+        .on_factories_paused(move |ids| tell.lock().unwrap().extend_from_slice(ids));
+    let stuck = w.host.stopping.lock().await;
+    grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    assert_eq!(active_factories(&w.db_path), std::slice::from_ref(&mine));
+    assert_eq!(*told.lock().unwrap(), [theirs]);
+    wait_until(|| stopped_runs(&w) == ["run-one"]).await;
+    drop(stuck);
+    assert_eq!(*w.host.active_at_stop.lock().unwrap(), [vec![mine]]);
+}
+
+/// The same for a person narrowed to one workspace, with no session open.
+#[tokio::test]
+async fn narrowing_a_person_with_no_session_pauses_their_factory() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let kim = Starter::Person(PersonKey {
+        relay_origin: w.origin.as_str().into(),
+        account_id: w.kim_account.to_string(),
+        account_fingerprint: w.kim_fingerprint.clone(),
+    });
+    let theirs = factory_of(&w, "wa", &kim);
+    // A lesser role over the whole machine pauses nothing (D102 part 2).
+    w.grants
+        .set_role(w.kim_account, Role::Viewer, Some(w.acceptor.registry()))
+        .unwrap();
+    assert_eq!(active_factories(&w.db_path), [theirs]);
+    assert!(w.acceptor.registry().list().is_empty());
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    assert!(active_factories(&w.db_path).is_empty());
 }
 
 /// Stopping a run, or a chat, can wait a long time for a factory agent to

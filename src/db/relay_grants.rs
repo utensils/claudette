@@ -5,6 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::Database;
+use super::factory::starter_ops::pause_factories_without_access_in;
 
 /// What a grant that is not whole-machine covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -93,8 +94,10 @@ fn proposal_row(
 
 impl Database {
     /// Insert or replace the grant for `(relay_origin, account_id)` and its
-    /// targets, in one transaction.
-    pub fn relay_grant_put(&self, grant: &PersonGrantRow) -> Result<(), rusqlite::Error> {
+    /// targets, in one transaction, which also pauses the factories the
+    /// person started if it leaves them without the whole machine (#1210).
+    /// Returns the paused factories' ids.
+    pub fn relay_grant_put(&self, grant: &PersonGrantRow) -> Result<Vec<String>, rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "INSERT INTO relay_person_grants
@@ -126,7 +129,10 @@ impl Database {
                 params![grant.relay_origin, grant.account_id, kind.as_str(), id],
             )?;
         }
-        tx.commit()
+        let paused =
+            pause_factories_without_access_in(&tx, &grant.relay_origin, &grant.account_id)?;
+        tx.commit()?;
+        Ok(paused)
     }
 
     /// Change only the role. Returns whether a grant existed.
@@ -143,12 +149,14 @@ impl Database {
         )? > 0)
     }
 
-    /// Remove a grant and its targets. Returns whether one existed.
+    /// Remove a grant and its targets and, in the same transaction, pause
+    /// the factories the person started (#1210). Returns whether a grant
+    /// existed, and the paused factories' ids.
     pub fn relay_grant_delete(
         &self,
         relay_origin: &str,
         account_id: &str,
-    ) -> Result<bool, rusqlite::Error> {
+    ) -> Result<(bool, Vec<String>), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
         // Explicit, so it holds even on a connection without foreign keys.
         tx.execute(
@@ -159,8 +167,9 @@ impl Database {
             "DELETE FROM relay_person_grants WHERE relay_origin = ?1 AND account_id = ?2",
             params![relay_origin, account_id],
         )?;
+        let paused = pause_factories_without_access_in(&tx, relay_origin, account_id)?;
         tx.commit()?;
-        Ok(n > 0)
+        Ok((n > 0, paused))
     }
 
     /// The grant for `(relay_origin, account_id)`.
@@ -435,9 +444,9 @@ mod tests {
                 .is_none()
         );
         assert_eq!(db.relay_grant_list(origin).unwrap().len(), 1);
-        assert!(db.relay_grant_delete(origin, "a1").unwrap());
+        assert!(db.relay_grant_delete(origin, "a1").unwrap().0);
         assert!(db.relay_grant_get(origin, "a1").unwrap().is_none());
-        assert!(!db.relay_grant_delete(origin, "a1").unwrap());
+        assert!(!db.relay_grant_delete(origin, "a1").unwrap().0);
     }
 
     #[test]

@@ -429,6 +429,10 @@ export interface FactoryStatusSnapshot {
    *  brief. Never true unless the factory is paused. Absent from older
    *  backends. */
   never_started?: boolean;
+  /** Why the factory is paused, when it was not simply paused by hand:
+   *  the person who created or last resumed it lost access. Absent
+   *  otherwise and on older backends. */
+  pause_reason?: "starter_removed";
   /** Compact summaries of pending subagent prompts. Absent when empty or on older backends. */
   pending_requests?: PendingRequestSummary[];
   delivery_mode?: DeliveryMode;

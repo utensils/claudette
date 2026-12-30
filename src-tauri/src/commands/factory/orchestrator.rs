@@ -1585,10 +1585,13 @@ pub(crate) async fn as_ipc_caller<F: std::future::Future>(
 /// ([`claudette::remote_access::CallerContext::host_cleanup`], whatever
 /// its role) do not. `caller_session_id` can still mark an
 /// Owner's call as an agent's ([`as_ipc_caller`]), never the reverse.
+/// Whatever the role, a factory `fut` creates or resumes is `caller`'s
+/// ([`super::started_by`]).
 pub(crate) async fn as_remote_caller<F: std::future::Future>(
     caller: &claudette::remote_access::CallerContext,
     fut: F,
 ) -> F::Output {
+    let fut = super::started_by::for_caller(caller, fut);
     if caller.is_owner_acting() {
         fut.await
     } else {
