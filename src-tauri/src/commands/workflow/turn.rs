@@ -261,6 +261,44 @@ mod tests {
                     .unwrap()
         );
 
+        // Claudette Chat doesn't ask, as its turns are not in a workspace: every
+        // backend starts in the app's own folder, and read-only. Claude Code
+        // goes by the tools it may use, the others by their permission level.
+        let app_chat = code(include_str!("../app_chat/runner.rs"));
+        let app_chat: String = app_chat.split_whitespace().collect();
+        let others = count(&app_chat, "AgentBackendRuntimeHarness::") - 1;
+        for (text, times) in [
+            // To the session it kept, and to a new one.
+            (".send_turn_with_uuid(", 2),
+            (
+                r#"fnapp_chat_cwd(db_path:&Path)->PathBuf{db_path.parent().unwrap_or_else(||Path::new(".")).join("app-chat-cwd")}"#,
+                1,
+            ),
+            ("letcwd=", 1),
+            ("letcwd=app_chat_cwd(&state.db_path);", 1),
+            ("start_app_chat_session(", 2),
+            ("start_app_chat_session(&cwd,", 1),
+            ("start_persistent(", 1),
+            (
+                "start_persistent(PersistentSessionStart{working_dir:cwd,",
+                1,
+            ),
+            ("start_with_options(", others),
+            ("start_with_options(cwd,", others),
+            ("letallowed_tools=", 1),
+            ("letallowed_tools=app_chat_allowed_tools();", 1),
+            ("is_resume:false,allowed_tools,", 1),
+            ("PermissionLevel::Readonly,", others),
+        ] {
+            assert_eq!(count(&app_chat, text), times, "Claudette Chat: {text}");
+        }
+        use claudette::permissions::{
+            app_chat_allowed_tools, ask_rules_for, ask_rules_for_session,
+        };
+        let tools = app_chat_allowed_tools();
+        let every_write_tool = ask_rules_for_session(true, &tools);
+        assert_eq!(ask_rules_for(&tools), every_write_tool);
+
         // Nothing else in the app reaches an agent.
         fn files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -275,10 +313,17 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut all = Vec::new();
         files(&src, &mut all);
-        let known = ["send.rs", "background_tasks.rs", "turn.rs"];
+        let known = [
+            "commands/chat/send.rs",
+            "commands/chat/send/background_tasks.rs",
+            "commands/workflow/turn.rs",
+            // Not in a workspace: see above.
+            "commands/app_chat/runner.rs",
+        ]
+        .map(std::path::Path::new);
         for path in all {
             let text = std::fs::read_to_string(&path).unwrap();
-            let name = path.file_name().unwrap().to_str().unwrap();
+            let name = path.strip_prefix(&src).unwrap();
             let found = starts.iter().any(|s| text.contains(s));
             assert!(!found || known.contains(&name), "{path:?} starts a turn");
         }
