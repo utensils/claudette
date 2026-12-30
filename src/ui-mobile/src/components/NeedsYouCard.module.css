@@ -59,3 +59,10 @@
   font-size: var(--type-meta-size);
   line-height: var(--type-meta-lh);
 }
+
+/* Holds a name the agent chose. */
+.lasting {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

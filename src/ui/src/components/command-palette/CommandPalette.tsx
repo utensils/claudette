@@ -401,6 +401,7 @@ export function CommandPalette() {
         toggleClaudetteChatDrawer: useAppStore.getState().toggleClaudetteChatDrawer,
         openModal,
         openSettings: useAppStore.getState().openSettings,
+        openWorkflows: useAppStore.getState().openWorkflows,
         zoomIn: () => adjustUiFontSize(+1),
         zoomOut: () => adjustUiFontSize(-1),
         resetZoom: () => resetUiFontSize(),

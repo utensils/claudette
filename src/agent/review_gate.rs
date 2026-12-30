@@ -38,7 +38,7 @@ use tokio::sync::broadcast;
 
 use super::AgentEvent;
 use super::acp::{
-    AcpRpcMessage, AcpRpcRequest, build_acp_approval_response_payload,
+    AcpRpcMessage, AcpRpcRequest, acp_allow_once_id, build_acp_approval_response_payload,
     build_acp_server_response_from_control_response, normalize_acp_tool_input,
 };
 use super::codex_app_server::{
@@ -400,14 +400,7 @@ pub fn acp_review_answer(request: &AcpRpcRequest, worktree: &Path) -> Option<Rev
     }
     let (allowed, mut subject) = acp_review_decision(tool_call, worktree);
     let options = params.get("options").cloned().unwrap_or(json!([]));
-    let allow_once = options.as_array().and_then(|opts| {
-        opts.iter().find_map(|o| {
-            (o.get("kind").and_then(Value::as_str) == Some("allow_once"))
-                .then(|| o.get("optionId").and_then(Value::as_str))
-                .flatten()
-                .filter(|id| !id.is_empty())
-        })
-    });
+    let allow_once = acp_allow_once_id(&options);
     let id = serde_json::to_value(&request.id).ok()?;
     let response = match (allowed, allow_once) {
         (true, Some(option_id)) => json!({

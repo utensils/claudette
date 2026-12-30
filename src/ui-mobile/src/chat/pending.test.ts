@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requestOf } from "./pending";
+import { acpOptionsOf, requestOf } from "./pending";
 
 describe("requestOf", () => {
   it("shows a Bash request's command uncut", () => {
@@ -24,5 +24,12 @@ describe("requestOf", () => {
     );
     const files = requestOf("CodexFileChangeApproval", { codexMethod: "m", acpOptions: [{ _meta: 1 }], grantRoot: "/etc" });
     expect(JSON.parse(files ?? "")).toEqual({ grantRoot: "/etc" });
+  });
+});
+
+describe("acpOptionsOf", () => {
+  it("leaves an option's id as the agent sent it, and skips a blank one", () => {
+    const acpOptions = [{ optionId: " a ", kind: "allow_once" }, { optionId: " ", kind: "allow_once" }];
+    expect(acpOptionsOf({ acpOptions })).toEqual([{ optionId: " a ", kind: "allow_once", name: null }]);
   });
 });

@@ -205,7 +205,21 @@
     "archive": "Archive",
     "unarchive": "Unarchive",
     "archived_badge": "Archived",
-    "action_failed": "Could not complete that action: {{message}}"
+    "action_failed": "Could not complete that action: {{message}}",
+    "accept_short": "Accept",
+    "details": "Details",
+    "panel_label": "History and details",
+    "panel_toggle": "History and details",
+    "panel_close": "Close panel",
+    "history_hint": "Click one to read it, Shift-click another to compare.",
+    "older_version": "Showing v{{n}}. The current version is v{{current}}.",
+    "show_current": "Show v{{n}}",
+    "stop_comparing": "Stop comparing",
+    "restore_note": "Nothing is overwritten. v{{n}} stays in the history.",
+    "meta_author": "Written by",
+    "meta_for": "For",
+    "meta_reviewers": "Reviewed by",
+    "meta_links": "Links"
   },
   "ask": {
     "ask_about_this": "Ask about this",

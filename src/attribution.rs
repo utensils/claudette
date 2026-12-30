@@ -3,7 +3,7 @@
 //! Every prompt, steer, answer and approval that a paired device or a
 //! relayed session sends is recorded with its author in
 //! `chat_attributions`, and so is a chat renamed by one that is not the
-//! owner's. The local user (the GUI, the CLI, the scheduler)
+//! owner's, or by the agent of another chat. The local user (the GUI, the CLI, the scheduler)
 //! records nothing: an action without a row is theirs, which is also how
 //! everything from before this table reads.
 //!
@@ -21,6 +21,9 @@
 //! `message_id`. [`claim`] tells such a retry apart from someone taking
 //! the id: see [`ClaimError`].
 
+pub mod carry_over;
+pub mod owners_words;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -28,7 +31,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use serde_json::Value;
 
 use crate::db::{AttributionRow, ClaimMessageError, Database};
-use crate::model::{Author, ChatMessage};
+use crate::model::{Author, ChatMessage, ChatRole};
 use crate::ops::photos::SEND_IN_PROGRESS;
 use crate::remote_access::CallerContext;
 
@@ -591,6 +594,33 @@ pub fn release_given_up(db_path: &Path, message_ids: &[&str]) {
     }
 }
 
+/// Record that the agent of the chat `agent` renames `chat`, before it does:
+/// who asked it to is not known, so the title is never taken as the owner's.
+/// Nothing for its own chat, where what was said decides that already. An
+/// error means the rename must not run, as in [`claim`].
+pub fn record_agent_rename(db: &Database, chat: &str, agent: &str) -> Result<(), ClaimError> {
+    if chat == agent {
+        return Ok(());
+    }
+    let mut row = row_for(&Author::Other, chat, Action::Rename);
+    row.author_kind = "agent".into();
+    row.session_id = Some(agent.to_string());
+    row.tool_use_id = Some(format!("rename:agent:{agent}"));
+    match db.record_tool_attribution(&row) {
+        Err(e) if !is_missing_chat(&e) => Err(ClaimError::Unrecorded(e.to_string())),
+        _ => Ok(()),
+    }
+}
+
+/// Give `chat` a title that `agent` chose: recorded as that agent's, or not
+/// given at all.
+pub fn rename_by_agent(db: &Database, chat: &str, agent: &str, name: &str) -> Result<(), String> {
+    let name = crate::model::validate_session_name(name)?;
+    record_agent_rename(db, chat, agent).map_err(|e| e.to_string())?;
+    db.rename_chat_session(chat, &name)
+        .map_err(|e| e.to_string())
+}
+
 impl Pending {
     /// Finish after the host ran the call: record an answer or approval
     /// that succeeded, or drop the claim of a prompt that failed before
@@ -634,6 +664,19 @@ pub fn attach_authors(db: &Database, messages: &mut [ChatMessage]) {
         if let Some(row) = rows.get(&message.id) {
             message.author = Some(author_of_row(row));
         }
+    }
+}
+
+/// Put a line naming its author in front of each message that has one, as
+/// the agent's prompt had it ([`with_agent_context`]), for an agent that is
+/// given the chat as text. Unchanged unless the user turned that on.
+pub fn name_authors_for_agent(db: &Database, messages: &mut [ChatMessage]) {
+    if !agent_context_enabled(db) {
+        return;
+    }
+    for message in messages.iter_mut().filter(|m| m.role == ChatRole::User) {
+        let text = std::mem::take(&mut message.content);
+        message.content = with_agent_context(db, &message.id, text);
     }
 }
 
@@ -713,4 +756,4 @@ fn fold_full_width(c: char) -> char {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

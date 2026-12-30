@@ -131,17 +131,22 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// One of an ACP permission request's options, as the desktop's approval
-/// card reads it (`acpOptions[]`): its id and kind only, passed through as
+/// card reads it (`acpOptions[]`): its id and kind, passed through as
 /// the agent sent them; the phone decides which one Allow sends, by the
-/// same rule as its chat screen. The name is left out: the phone does not
-/// show it, and some agents put part of the command in it.
+/// same rule as its chat screen. The name comes along only when nothing
+/// allows the request once: the user then has to choose by name (D103).
+/// Otherwise the phone does not show it, and some agents put part of the
+/// command in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionOption {
     pub option_id: String,
     /// `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a
-    /// kind this host does not know (kept as sent).
+    /// kind this host does not know (kept as sent; empty when the agent gave
+    /// none).
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One thing waiting for the user.
@@ -179,9 +184,10 @@ pub struct NeedsYouItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// Permissions only: the ACP permission options the agent offered.
-    /// Left out when there are none (every non-ACP agent).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub permission_options: Vec<PermissionOption>,
+    /// Left out for every other agent. Empty: the ACP agent offered none that
+    /// can be chosen, so the request can only be denied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_options: Option<Vec<PermissionOption>>,
 }
 
 /// The tool a running agent used last.
@@ -400,7 +406,7 @@ pub fn build_feed(
                 step_count: None,
                 plan_file_path: None,
                 target: None,
-                permission_options: Vec::new(),
+                permission_options: None,
             };
             match kind {
                 ItemKind::Question => item.questions = Some(questions_of(&p.input)),
@@ -489,26 +495,36 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
 }
 
 /// The ACP permission options of a permission prompt's input
-/// (`acpOptions`, see `agent::acp::protocol`): id and kind of each, nothing
-/// else from the option or the input. An option without a non-blank string
-/// id and kind is skipped, as the desktop's card skips it.
-pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
-    let Some(list) = input.get("acpOptions").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+/// (`acpOptions`, see `agent::acp::protocol`): id and kind of each, the name
+/// of the ones to choose from when nothing allows the request once, and
+/// nothing else from the option or the input. An option without a non-blank
+/// string id is skipped, as the desktop's card skips it, and one without a
+/// kind unless it is one to choose from. `None` when no ACP agent asks.
+pub fn permission_options_of(input: &Value) -> Option<Vec<PermissionOption>> {
+    if !crate::agent::is_antigravity_acp_control_input(input) {
+        return None;
+    }
+    let options = input.get("acpOptions").unwrap_or(&Value::Null);
+    let list = options.as_array().map(Vec::as_slice).unwrap_or_default();
+    let named = crate::agent::acp_allow_once_id(options).is_none();
     let text = |o: &Value, key: &str| {
         o.get(key)
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
             .map(String::from)
     };
-    list.iter()
+    let options = list
+        .iter()
         .filter_map(|o| {
             let option_id = text(o, "optionId")?;
-            let kind = text(o, "kind")?;
-            Some(PermissionOption { option_id, kind })
+            Some(PermissionOption {
+                option_id,
+                kind: text(o, "kind").or(named.then(String::new))?,
+                name: text(o, "name").filter(|_| named && crate::agent::acp_option_grants(o)),
+            })
         })
-        .collect()
+        .collect();
+    Some(options)
 }
 
 /// The number of steps in a plan: its numbered items (`1.` / `1)`), or

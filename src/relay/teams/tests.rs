@@ -270,8 +270,8 @@ fn leaving_a_team_ends_a_refused_join() {
     let ts = joined_state(own, kim, team);
     let code = "unauthorized_topic".to_string();
     ts.lock().join_refused.insert(team, code);
-    ts.leave_sent(team);
-    ts.forget_left_team(&pins, team).unwrap();
+    let leave = ts.leave_sent(&pins, team);
+    ts.forget_left_team(&pins, leave).unwrap();
     assert!(ts.lock().join_refused.is_empty());
 }
 

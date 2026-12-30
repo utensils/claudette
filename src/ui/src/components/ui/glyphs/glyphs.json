@@ -307,6 +307,12 @@
       "BookMarked"
     ]
   },
+  "person": {
+    "svg": "<rect x=\"5.5\" y=\"2.5\" width=\"5\" height=\"5\"/><path d=\"M2.5 14v-2.5l2-1.5h7l2 1.5V14\"/>",
+    "lucide": [
+      "User"
+    ]
+  },
   "sub-agent": {
     "svg": "<path d=\"M2 2.5h9v6H6l-2.5 2.5V8.5H2Z\"/><path d=\"M11 8.5v3\"/><rect class=\"f\" x=\"9.5\" y=\"11.5\" width=\"3\" height=\"3\"/>",
     "lucide": [

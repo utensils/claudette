@@ -72,6 +72,16 @@ export interface OpenDocument {
   compareTo: number | null;
 }
 
+/** The tabs of the review view's side panel. */
+export type DocumentReviewTab = "history" | "details";
+
+/** The review view's side panel. `tab` outlives a close, so the header
+ *  button reopens the tab that was last shown. */
+export interface DocumentReviewPanel {
+  open: boolean;
+  tab: DocumentReviewTab;
+}
+
 /** Rows loaded for the library: the most the core returns in one call. */
 export const DOCUMENTS_PAGE_SIZE = 200;
 /** `document-changed` events arriving closer together than this share one
@@ -136,6 +146,9 @@ export interface DocumentsSlice {
   documentsError: string | null;
   /** The document open in the library's review view. */
   openDocument: OpenDocument | null;
+  /** The side panel of the review view. Kept while the app runs, never
+   *  persisted; opening a document from the library closes it. */
+  documentReviewPanel: DocumentReviewPanel;
 
   loadDocumentsAvailability: () => Promise<void>;
   /** Reload the list and counts now. A reply that a newer call overtook is
@@ -160,6 +173,9 @@ export interface DocumentsSlice {
     compareTo?: number | null,
   ) => void;
   closeDocumentInLibrary: () => void;
+  /** Open the side panel, on `tab` or on the one last shown. */
+  openDocumentReviewPanel: (tab?: DocumentReviewTab) => void;
+  closeDocumentReviewPanel: () => void;
 }
 
 export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice> = (
@@ -183,6 +199,7 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
     documentsLoading: false,
     documentsError: null,
     openDocument: null,
+    documentReviewPanel: { open: false, tab: "history" },
 
     loadDocumentsAvailability: async () => {
       for (let attempt = 0; ; attempt++) {
@@ -283,5 +300,13 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
       set({ openDocument: { documentId, version, compareTo } }),
 
     closeDocumentInLibrary: () => set({ openDocument: null }),
+
+    openDocumentReviewPanel: (tab) =>
+      set((state) => ({
+        documentReviewPanel: { open: true, tab: tab ?? state.documentReviewPanel.tab },
+      })),
+
+    closeDocumentReviewPanel: () =>
+      set((state) => ({ documentReviewPanel: { ...state.documentReviewPanel, open: false } })),
   };
 };

@@ -99,6 +99,7 @@ export interface CommandContext {
   toggleClaudetteChatDrawer?: () => void;
   openModal: (name: string, data?: Record<string, unknown>) => void;
   openSettings: (section?: string) => void;
+  openWorkflows: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   resetZoom: () => void;
@@ -574,12 +575,12 @@ export function buildCommands(ctx: CommandContext): Command[] {
     name: i18n.t("palette_cmd_open_workflows", "Open Workflows"),
     description: i18n.t(
       "palette_cmd_open_workflows_desc",
-      "View, edit, and share multi-step workflows and Lua policies",
+      "See, edit, and share multi-step workflows and Lua policies",
     ),
     category: "settings",
     icon: "workflow",
     keywords: ["workflow", "workflows", "lua", "steps", "bots", "factory"],
-    execute: () => { ctx.openSettings("workflows"); ctx.close(); },
+    execute: () => { ctx.openWorkflows(); ctx.close(); },
   });
   cmds.push({
     id: "export-bundle",

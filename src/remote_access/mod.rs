@@ -528,6 +528,18 @@ pub async fn confine_scoped_call(
     Ok(call)
 }
 
+/// Check the files a call carries ([`crate::ops::attachments::check_remote`]):
+/// a client's word for what a file is, and its name for it, are not taken.
+/// Run on every remote call right before it is dispatched, so a refused one
+/// leaves nothing behind. Only a method that takes files costs the work. The
+/// error is for the caller to read.
+pub fn check_attachments(mut call: AuthorizedCall) -> Result<AuthorizedCall, String> {
+    if ATTACHMENT_METHODS.contains(&call.method.as_str()) {
+        crate::ops::attachments::check_remote(&mut call.params)?;
+    }
+    Ok(call)
+}
+
 fn authorize_role(
     caller: &CallerContext,
     method: &str,
@@ -552,6 +564,11 @@ fn authorize_role(
         params,
     })
 }
+
+/// Methods whose handler reads `attachments`. A test finds them in the hosts'
+/// handlers, so one that is missing here fails it. `send_chat_photos` refuses
+/// `attachments` and checks its photos itself.
+pub const ATTACHMENT_METHODS: &[&str] = &["send_chat_message", "steer_queued_chat_message"];
 
 /// Methods that send a prompt to an agent: each gets the permission
 /// clamp below and the running-without-approval check

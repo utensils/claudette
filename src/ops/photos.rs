@@ -21,8 +21,9 @@
 //!   send persisted so its retry really sends, and tells a copy that
 //!   arrives mid-send to retry ([`SEND_IN_PROGRESS`]).
 //!
-//! Desktop-host follow-up #1201 can reuse [`validate_photos`] for the plain
-//! `send_chat_message` path.
+//! The `attachments` of a plain `send_chat_message` or steer from another
+//! device are checked in [`super::attachments`], which keeps the client's
+//! name and claimed type once both are found good.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -77,7 +78,7 @@ pub fn sniff_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
 }
 
 /// Longest base64 text that can decode to at most `bytes`.
-fn max_encoded_len(bytes: usize) -> usize {
+pub(crate) fn max_encoded_len(bytes: usize) -> usize {
     bytes.div_ceil(3) * 4
 }
 

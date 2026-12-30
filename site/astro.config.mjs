@@ -112,6 +112,7 @@ export default defineConfig({
             { slug: 'features/plan-mode' },
             { slug: 'features/bots' },
             { slug: 'features/decision-plugins' },
+            { slug: 'features/workflows-page' },
             { slug: 'features/workflows' },
             { slug: 'features/workflow-files' },
             { slug: 'features/agent-scheduling' },

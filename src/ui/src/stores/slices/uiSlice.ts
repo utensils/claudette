@@ -427,6 +427,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   chatAuthLoginRequestId: 0,
   chatAuthLoginStartedRequestId: null,
   openSettings: (section = "general", focus = null) => {
+    if (section === "workflows") return get().openWorkflows();
     const nextSection = focus === "claude-auth" && section === "general" ? "models" : section;
     const resetMarketplaceIntent = nextSection === "claude-code-plugins";
     const open = () =>
@@ -434,6 +435,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         settingsOpen: true,
         schedulerOpen: false,
         documentsOpen: false,
+        workflowsOpen: false,
         claudetteChatOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
@@ -449,7 +451,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       }));
     if (nextSection === get().settingsSection) open();
     // Settings may be mounted but hidden: show it, so the section's question can be seen.
-    else if (leaveSettingsSection(open)) set({ settingsOpen: true, schedulerOpen: false, documentsOpen: false, claudetteChatOpen: false });
+    else if (leaveSettingsSection(open)) set({ settingsOpen: true, schedulerOpen: false, documentsOpen: false, claudetteChatOpen: false, workflowsOpen: false });
   },
 
   // Scheduler page
@@ -462,6 +464,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       schedulerOpen: true,
       settingsOpen: false,
       documentsOpen: false,
+      workflowsOpen: false,
       claudetteChatOpen: false,
       ...(prefill !== undefined
         ? { activeModal: "createScheduledTask", modalData: { ...prefill } }
@@ -475,6 +478,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   openDocuments: () =>
     set({
       documentsOpen: true,
+      workflowsOpen: false,
       settingsOpen: false,
       schedulerOpen: false,
       claudetteChatOpen: false,
@@ -490,6 +494,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       settingsOpen: false,
       schedulerOpen: false,
       documentsOpen: false,
+      workflowsOpen: false,
     }),
   closeClaudetteChat: () => set({ claudetteChatOpen: false }),
   toggleClaudetteChat: () =>
@@ -502,6 +507,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
             settingsOpen: false,
             schedulerOpen: false,
             documentsOpen: false,
+            workflowsOpen: false,
           },
     ),
   claudetteChatDrawerOpen: false,
@@ -543,6 +549,13 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     );
   },
   setSettingsSection: (section) => {
+    if (section === "workflows") {
+      leaveSettingsSection(() => {
+        set({ settingsSection: null, settingsFocus: null });
+        get().openWorkflows();
+      });
+      return;
+    }
     const resetMarketplaceIntent = section === "claude-code-plugins";
     const show = () =>
       set((state) => ({
@@ -596,6 +609,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
           settingsOpen: true,
           schedulerOpen: false,
           documentsOpen: false,
+          workflowsOpen: false,
           claudetteChatOpen: false,
           settingsSection: "claude-code-plugins",
           settingsFocus: null,

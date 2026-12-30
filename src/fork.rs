@@ -6,7 +6,8 @@
 //!   - git worktree is branched from the checkpoint's commit (file state
 //!     matches the chosen turn),
 //!   - chat messages and conversation checkpoints are copied from the
-//!     source workspace up to and including the chosen turn,
+//!     source workspace up to and including the chosen turn, with who
+//!     wrote them (`attribution::carry_over`),
 //!   - Claude CLI session (JSONL transcript) is copied when present so the
 //!     next turn can `--resume` without losing conversational context,
 //!   - per-chat-session toolbar settings (model, provider, fast-mode,
@@ -19,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::attribution::carry_over::CarryOver;
 use crate::db::Database;
 use crate::git;
 use crate::model::{
@@ -353,7 +355,7 @@ async fn fork_after_worktree(
 /// Messages and checkpoints get fresh UUIDs in the fork; we map old→new
 /// message IDs so each copied checkpoint's `message_id` anchors to the new
 /// message it corresponds to.
-fn copy_history(
+pub(crate) fn copy_history(
     db: &Database,
     source_ws_id: &str,
     new_ws_id: &str,
@@ -374,6 +376,13 @@ fn copy_history(
 
     let mut msg_id_map: std::collections::HashMap<String, String> =
         std::collections::HashMap::with_capacity(source_messages.len());
+
+    let carry_over = CarryOver::begin(
+        db,
+        &source_messages,
+        &checkpoint.message_id,
+        &new_chat_session_id,
+    )?;
 
     for msg in &source_messages {
         let new_id = uuid::Uuid::new_v4().to_string();
@@ -400,7 +409,7 @@ fn copy_history(
             scheduled_task_id: msg.scheduled_task_id.clone(),
             author: None,
         };
-        db.insert_chat_message(&copied)?;
+        carry_over.insert(db, &msg.id, &copied)?;
     }
 
     let source_checkpoints = db.list_checkpoints_up_to(source_ws_id, checkpoint.turn_index)?;

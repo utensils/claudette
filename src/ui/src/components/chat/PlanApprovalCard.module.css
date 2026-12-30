@@ -366,15 +366,17 @@
 
 .approveRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.approveRow .approveBtn {
-  flex: 1;
+.approveRow > button {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .approveSecondaryBtn {
-  flex: 1;
   padding: 10px 14px;
   background: var(--hover-bg-subtle);
   border: 1px solid var(--divider);

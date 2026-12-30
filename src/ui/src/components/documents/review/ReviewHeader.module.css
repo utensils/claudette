@@ -1,0 +1,89 @@
+/* Same height as the other view headers (--workspace-header-h). One row: the
+   title gives way, everything else keeps its size. */
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--workspace-header-h);
+  box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--divider);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.header button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Sidebar hidden on macOS: clear the traffic lights and the title-bar
+   sidebar toggle, as PanelHeader's `.noSidebar` does. */
+[data-platform="mac"] .clearTitleBar {
+  padding-left: calc(
+    var(--title-bar-toggle-left) / var(--ui-zoom) + var(--title-bar-toggle-size) + 16px
+  );
+}
+
+.title {
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 3rem;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fixed {
+  flex: none;
+}
+
+.badge {
+  flex: none;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.iconButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.iconButton:hover,
+.iconButton[aria-expanded="true"] {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.iconButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
