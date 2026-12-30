@@ -528,6 +528,15 @@ pub async fn confine_scoped_call(
     Ok(call)
 }
 
+/// Check the files a call carries ([`crate::ops::attachments::check_remote`]):
+/// a client's word for what a file is, and its name for it, are not taken.
+/// Run on every remote call right before it is dispatched, so a refused one
+/// leaves nothing behind. The error is for the caller to read.
+pub fn check_attachments(mut call: AuthorizedCall) -> Result<AuthorizedCall, String> {
+    crate::ops::attachments::check_remote(&mut call.params)?;
+    Ok(call)
+}
+
 fn authorize_role(
     caller: &CallerContext,
     method: &str,
