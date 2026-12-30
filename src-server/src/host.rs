@@ -197,7 +197,7 @@ pub async fn authorize_session_call(
     // a verdict there carries no note. A host with no database serves no
     // factories.
     let call = match host.db_path() {
-        Some(db_path) => remote_access::factory_sessions::confine_factory_call(call, &db_path)?,
+        Some(db_path) => remote_access::closed_chats::confine_factory_call(call, &db_path)?,
         None => call,
     };
     if method != "steer_queued_chat_message" && !remote_access::is_prompt_method(method) {
@@ -563,7 +563,7 @@ mod tests {
     /// The check every acceptor runs refuses a prompt, a steer and an
     /// answer into a factory's session from anyone but the owner, whatever
     /// the session's level, and strips a verdict's note there
-    /// (`claudette::remote_access::factory_sessions`), for a running and a
+    /// (`claudette::remote_access::closed_chats`), for a running and a
     /// paused factory; other chats and other methods are as before.
     #[tokio::test]
     async fn only_the_owner_prompts_a_factory_session() {
@@ -573,7 +573,7 @@ mod tests {
         use claudette::factory::state::NewFactory;
         use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
         use claudette::remote_access::AccessDenied;
-        use claudette::remote_access::factory_sessions::{
+        use claudette::remote_access::closed_chats::{
             FACTORY_PROMPT_METHODS, FACTORY_VERDICT_METHODS,
         };
 

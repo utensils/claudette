@@ -558,6 +558,42 @@ pub fn claim(
     }))
 }
 
+/// As [`claim`], for a prompt the host itself writes because `caller` asked
+/// for it, such as the one that starts a review. It must be sent under
+/// `message_id`, a fresh one.
+pub fn claim_sent_for(
+    db_path: &Path,
+    caller: &CallerContext,
+    chat: &str,
+    message_id: &str,
+) -> Result<Option<Pending>, ClaimError> {
+    let params = serde_json::json!({ "message_id": message_id });
+    claim(db_path, caller, "send_chat_message", &params, Some(chat))
+}
+
+/// Drop the claims of messages a host had queued and will not send, so that
+/// their sender can send them again under the same id. A message that was
+/// stored keeps its author, and so does one whose repeat is running now.
+/// Failures are logged: at worst a repeat is refused.
+///
+/// The host must hold whatever keeps a repeat from being queued meanwhile, or
+/// a message could lose its author and pass for the owner's.
+pub fn release_given_up(db_path: &Path, message_ids: &[&str]) {
+    if message_ids.is_empty() {
+        return;
+    }
+    let running = running();
+    let released = Database::open(db_path).and_then(|db| {
+        message_ids
+            .iter()
+            .filter(|id| !running.contains_key(&(db_path.to_path_buf(), id.to_string())))
+            .try_for_each(|id| db.release_unused_message_attribution(id))
+    });
+    if let Err(e) = released {
+        tracing::warn!(target: "claudette::attribution", error = %e, "could not release the author of a message that was not sent");
+    }
+}
+
 /// Record that the agent of the chat `agent` renames `chat`, before it does:
 /// who asked it to is not known, so the title is never taken as the owner's.
 /// Nothing for its own chat, where what was said decides that already. An

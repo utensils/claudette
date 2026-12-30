@@ -452,6 +452,7 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                         &|id| session.owns_pty(id),
                         &envelope,
                     ) => {
+                    let envelope = claudette::remote_access::scope::project_event(&session.scope(), &envelope);
                     match link.try_event(&envelope) {
                         Ok(()) => {}
                         // Presence heals itself; no resync for it.

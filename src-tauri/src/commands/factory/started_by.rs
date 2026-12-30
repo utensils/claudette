@@ -31,6 +31,11 @@ pub(super) async fn for_caller<F: std::future::Future>(
     REMOTE_CALLER.scope(caller.clone(), fut).await
 }
 
+/// The remote caller the current call runs for, if any.
+pub(crate) fn remote_caller() -> Option<CallerContext> {
+    REMOTE_CALLER.try_with(CallerContext::clone).ok()
+}
+
 fn remote() -> Option<CmdResult<Starter>> {
     REMOTE_CALLER
         .try_with(|caller| Starter::from_caller(caller).map_err(Into::into))

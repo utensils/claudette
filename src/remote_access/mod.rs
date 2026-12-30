@@ -18,9 +18,9 @@
 //!
 //! Local callers (the CLI over IPC, the GUI itself) never pass through here.
 
+pub mod closed_chats;
 pub mod confine;
 pub mod events;
-pub mod factory_sessions;
 pub mod methods;
 pub mod scope;
 mod scope_diff;
@@ -304,13 +304,13 @@ pub enum AccessDenied {
     NotGranted { detail: String },
     /// Prompting, steering or answering a factory's lead, worker or
     /// reviewer from a caller that is not the owner acting (see
-    /// [`factory_sessions`]).
+    /// [`closed_chats`]).
     FactorySession { actual: Role },
     /// The same, for a chat no factory names: its workspace was created
     /// while a factory was setting one up in the repository, so it may be
     /// the factory's (see [`crate::factory::workspace_hold`]).
     FactorySetup { actual: Role },
-    /// The same, for the chat of a bot (see [`factory_sessions`]).
+    /// The same, for the chat of a bot (see [`closed_chats`]).
     BotSession { actual: Role },
     /// The host could not read whether the chat is a factory's, so a
     /// caller that is not the owner acting is refused (fail closed).
