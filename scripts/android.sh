@@ -432,13 +432,15 @@ for n in nodes:
 }
 
 # What the smoke test leaves behind if nothing cleans it up: the log
-# recorder, its file, and the text and display size `smoke_resize` changes.
+# recorder, its file, and what `smoke_resize` and `smoke_navigation` change.
 smoke_dir=""
 smoke_logcat_pid=""
 smoke_font=""
 smoke_density=""
+smoke_nav=""
 smoke_cleanup() {
   [ -z "$smoke_font" ] || smoke_restore_sizes
+  [ -z "$smoke_nav" ] || smoke_restore_navigation
   if [ -n "$smoke_logcat_pid" ]; then
     kill "$smoke_logcat_pid" 2>/dev/null || true
     wait "$smoke_logcat_pid" 2>/dev/null || true
@@ -466,7 +468,7 @@ smoke_mark() { adb shell "log -t claudette-smoke '$1'" >/dev/null 2>&1 || true; 
 smoke_timeline() { # application id
   echo "android: what happened to the app, by the device's clock:"
   # configuration_changed names no app; its number is the sum of the flags
-  # android:configChanges takes, and -2147483648 is the one it cannot (a new
+  # android:configChanges takes, and -2147483648 is `assetsPaths` (a new
   # system theme or navigation mode).
   # threadtime: date time pid tid level tag: message
   awk -v id="$1" '
@@ -505,6 +507,49 @@ smoke_restore_sizes() {
   smoke_font=""
 }
 
+# Switches between gestures and buttons for navigation. Android does that by
+# enabling an overlay on its own resources, which reaches the app as a change
+# of "assets paths" (a negative configuration_changed), as a new system theme
+# does. A freshly started emulator also sends one by itself, sometimes just
+# after the app launched (#1525).
+smoke_overlay() { # navigation mode, as the navigation_mode setting has it
+  local name=threebutton
+  [ "$1" != 2 ] || name=gestural
+  adb shell cmd overlay enable-exclusive --category "com.android.internal.systemui.navbar.$name" >/dev/null 2>&1
+}
+
+smoke_navigation() {
+  local mode other=2
+  mode="$(adb shell settings get secure navigation_mode 2>/dev/null | tr -d '\r' || true)"
+  [[ "$mode" =~ ^[02]$ ]] || die "could not read the device's navigation mode (got \"$mode\")"
+  [ "$mode" != 2 ] || other=0
+  smoke_nav="$mode"
+  smoke_mark "changing the navigation mode"
+  smoke_overlay "$other" || die "could not change the device's navigation mode"
+  sleep 4
+  # Without the change this step would pass and test nothing.
+  awk '
+    /claudette-smoke: changing the navigation mode/ { on = 1 }
+    on && $6 == "configuration_changed:" && $7 < 0 { seen = 1 }
+    END { exit !seen }
+  ' "$smoke_dir/logcat.txt" || die "changing the navigation mode did not reach the app as a configuration change"
+}
+
+smoke_restore_navigation() {
+  smoke_overlay "$smoke_nav" || true
+  smoke_nav=""
+}
+
+# Fails unless the app still has the process it had.
+smoke_survived() { # application id, pid before, pid now, what changed
+  if [ "$3" != "$2" ]; then
+    adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
+    smoke_diagnostics "$1" "$2"
+    die "$1 ended when the device's $4 changed (see android:configChanges in android/AndroidManifest.overlay.xml)"
+  fi
+  note "the app stayed up through a change of $4"
+}
+
 smoke_pid() { adb shell pidof "$1" 2>/dev/null | tr -d '\r' || true; }
 
 # Installs and launches a build, then checks that the app is really up and
@@ -512,7 +557,8 @@ smoke_pid() { adb shell pidof "$1" 2>/dev/null | tr -d '\r' || true; }
 #
 # 1. the web view shows the bundled front end (the page's title and the
 #    pairing screen's scan button are on screen);
-# 2. the app stays up when the user changes the text or display size. Android
+# 2. the app stays up when the text size, display size or navigation mode
+#    changes. Android
 #    recreates an activity for a change it does not declare, and this Tauri
 #    version ends the process with its activity
 #    (android/AndroidManifest.overlay.xml);
@@ -590,12 +636,11 @@ cmd_smoke() {
   smoke_resize
   now="$(smoke_pid "$id")"
   smoke_restore_sizes
-  if [ "$now" != "$pid" ]; then
-    adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
-    smoke_diagnostics "$id" "$pid"
-    die "$id ended when the text or display size changed (see android:configChanges in android/AndroidManifest.overlay.xml)"
-  fi
-  note "the app stayed up through a change of text size and display size"
+  smoke_survived "$id" "$pid" "$now" "text size and display size"
+  smoke_navigation
+  now="$(smoke_pid "$id")"
+  smoke_restore_navigation
+  smoke_survived "$id" "$pid" "$now" "navigation mode"
   # The button is found again: the page was laid out afresh.
   rc=1
   for i in $(seq 1 10); do
@@ -606,7 +651,7 @@ cmd_smoke() {
   done
   if [ "$rc" -ne 0 ]; then
     smoke_diagnostics "$id" "$pid"
-    die "the app's screen did not come back after the text and display size changed"
+    die "the app's screen did not come back after the device's settings changed"
   fi
 
   smoke_mark "tapping $scan_label"
