@@ -223,12 +223,17 @@ async fn open_claudette_session_for_team_agent(
     };
 
     let state = app.state::<AppState>();
-    let Some((session, runs)) = Database::open(&state.db_path)
-        .and_then(|db| db.create_team_agent_tab(&parent_session_id, &tool_use_id))
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    let Some((session, runs)) = db
+        .create_team_agent_tab(&parent_session_id, &tool_use_id)
         .map_err(|e| e.to_string())?
     else {
         return Ok(());
     };
+    // The agent chose the tab's name, not the owner.
+    claudette::attribution::record_agent_rename(&db, &session.id, &parent_session_id)
+        .map_err(|e| e.to_string())?;
+    drop(db);
     let _ = app.emit("chat-session-created", &session);
     for run in runs {
         let _ = app.emit("subagent-run-updated", run);

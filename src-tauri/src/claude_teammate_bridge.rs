@@ -83,15 +83,12 @@ pub(crate) async fn run_from_args(args: Vec<String>) -> Result<(), String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "create_chat_session response missing id".to_string())?
         .to_string();
-    let _ = rpc_call(
-        &info,
-        "rename_chat_session",
-        json!({
-            "chat_session_id": session_id,
-            "name": format!("{} / {}", launch.team_name, launch.agent_name),
-        }),
-    )
-    .await;
+    let rename = json!({
+        "chat_session_id": session_id,
+        "name": format!("{} / {}", launch.team_name, launch.agent_name),
+    });
+    let rename = from_an_agent(rename, launch.parent_session_id.as_deref());
+    let _ = rpc_call(&info, "rename_chat_session", rename).await;
 
     println!(
         "Claudette teammate bridge: session '{}' opened in workspace '{}'; polling Claude Code mailbox for initial instructions",
@@ -154,9 +151,9 @@ pub(crate) async fn run_from_args(args: Vec<String>) -> Result<(), String> {
     }
 }
 
-/// Name the session that started the teammate as the caller of a send, as the
-/// CLI does in an agent's shell, so that the prompt is not saved as the
-/// owner's: an agent wrote it, maybe for another person. The app never looks
+/// Name the session that started the teammate as the caller of a send or a
+/// rename, as the CLI does in an agent's shell, so that the prompt or the title
+/// is not saved as the owner's: an agent wrote it, maybe for another person. The app never looks
 /// this session up for a send; naming one only marks the message and keeps it
 /// from releasing a held lead. So a missing or blank `parent` (an app of an
 /// earlier version starts this one without the flag) still names a caller.

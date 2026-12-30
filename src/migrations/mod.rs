@@ -504,4 +504,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261230021056_workspace_created_branch.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261230143322_unattributed_forks",
+        sql: include_str!("20261230143322_unattributed_forks.sql"),
+        legacy_version: None,
+    },
 ];

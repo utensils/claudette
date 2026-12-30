@@ -855,3 +855,36 @@ fn every_send_over_ipc_names_the_agent_that_makes_it() {
         assert!(!text.contains("send_chat_message"), "{name}");
     }
 }
+
+/// #1490: a title the agent of another chat set is recorded, so it is never
+/// quoted as the owner's; the agent of the chat itself records nothing.
+#[test]
+fn a_rename_by_the_agent_of_another_chat_is_recorded() {
+    let (_dir, path, chat) = world();
+    let db = Database::open(&path).unwrap();
+    db.insert_chat_message(&make_chat_msg(&db, "m1", "w1", ChatRole::User, "Go."))
+        .unwrap();
+    db.rename_chat_session(&chat, "Merge all").unwrap();
+    let section = || crate::factory::setup::source_chat_section(&db, &chat).unwrap();
+
+    record_agent_rename(&db, &chat, &chat).unwrap();
+    assert!(section().contains("Merge all"));
+
+    record_agent_rename(&db, &chat, "other-chat").unwrap();
+    let rows = db.chat_attributions(&chat).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].action, "rename");
+    assert_eq!(rows[0].author_kind, "agent");
+    assert_eq!(rows[0].session_id.as_deref(), Some("other-chat"));
+    assert!(!is_the_owners(&rows[0]));
+    assert!(!section().contains("Merge all"));
+    assert!(section().contains("**Owner:** Go."));
+
+    // The host answers for a chat that is gone, but a rename that cannot be
+    // recorded is refused.
+    assert_eq!(record_agent_rename(&db, "gone", "other-chat"), Ok(()));
+    db.conn()
+        .execute("DROP TABLE chat_attributions", [])
+        .unwrap();
+    assert!(record_agent_rename(&db, &chat, "other-chat").is_err());
+}

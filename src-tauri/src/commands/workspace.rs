@@ -430,9 +430,10 @@ async fn seed_fork_history_prelude(
     // `chat_messages` rows with the parent's history up to the
     // checkpoint, so a session-scoped read here is exactly the
     // conversation the prelude needs to render.
-    let messages = db
+    let mut messages = db
         .list_chat_messages_for_session(&new_chat_session_id)
         .map_err(|e| e.to_string())?;
+    claudette::attribution::name_authors_for_agent(&db, &mut messages);
 
     let mut agents = state.agents.write().await;
     let session = agents
