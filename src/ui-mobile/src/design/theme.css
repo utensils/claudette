@@ -66,6 +66,7 @@
   --model-sonnet: #8cb8e0;
   --model-haiku:  #9ad0b0;
   --model-fable:  color-mix(in srgb, var(--accent-warning) 45%, var(--text-muted));
+  --model-mythos: color-mix(in srgb, var(--model-opus) 45%, var(--text-muted));
   --model-other:  var(--text-muted);
 
   /* ---- Radii ---- */

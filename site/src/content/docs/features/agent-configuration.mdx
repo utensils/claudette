@@ -25,6 +25,8 @@ To use a different version, set the variable yourself, in your shell, a workspac
 
 Earlier-generation models (Opus 5.5, Opus 5, Fable 5.1, Fable 5, Fable 5 1M, Opus 4.8, Opus 4.8 1M, Opus 4.7, Opus 4.7 1M, Opus 4.6, Opus 4.6 1M, Opus 4.5, Sonnet 5.5, Sonnet 5, Sonnet 4.6, Sonnet 4.6 1M, Sonnet 4.5, Haiku 3.5) remain selectable in the picker as legacy entries.
 
+**Mythos 5.2** (`claude-mythos-5-2`) and **Mythos 5.1** (`claude-mythos-5-1`) are also under **More**, marked **Limited access**: Anthropic serves them only to accounts it has verified. They have the same native 1M context window, effort levels and price as the Fable release with the same number, and Mythos 5.2 has fast mode. Anyone can select them, but without access each message fails with Claude Code's "It may not exist or you may not have access to it" error.
+
 The model selection is per-workspace — you can use different models for different tasks.
 
 Set the default model for new sessions in `Settings > Models > Default model`.
@@ -108,7 +110,7 @@ For a whole page the user will want to reopen, search and ask the agent to revis
 
 Fast mode prioritizes speed over depth. When enabled, the agent uses quicker, more concise responses.
 
-On the built-in Claude Code backend, the toggle is available for Fable 5.2 and the Opus 5.5, Opus 5, and Opus 4.8 entries under **More**. Select Opus 5.5 for the latest Opus with fast mode on Anthropic. A fast mode preference saved in Claude Code itself can cause the `opus` alias to start on Opus 5.5. See [Opus 5.6 and fast mode](https://code.claude.com/docs/en/fast-mode#opus-5-6-and-fast-mode).
+On the built-in Claude Code backend, the toggle is available for Fable 5.2 and the Mythos 5.2, Opus 5.5, Opus 5, and Opus 4.8 entries under **More**. Select Opus 5.5 for the latest Opus with fast mode on Anthropic. A fast mode preference saved in Claude Code itself can cause the `opus` alias to start on Opus 5.5. See [Opus 5.6 and fast mode](https://code.claude.com/docs/en/fast-mode#opus-5-6-and-fast-mode).
 
 Toggle fast mode in the chat header toolbar. Set the default in `Settings > Models > Default fast mode`.
 

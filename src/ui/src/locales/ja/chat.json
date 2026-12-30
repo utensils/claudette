@@ -102,6 +102,8 @@
   "plan_chip": "プラン",
   "chrome_chip": "Chrome",
   "more_models": "その他",
+  "model_limited_access": "アクセス制限あり",
+  "model_limited_access_tip": "Anthropic はこのモデルを確認済みのアカウントにのみ提供しています。アクセス権がない場合、メッセージは失敗します。",
   "model_picker_search_placeholder": "モデルを検索…",
   "model_picker_show_all_in_subsection": "{{count}} 件すべて表示",
   "model_picker_no_results": "一致するモデルがありません",

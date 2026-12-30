@@ -299,6 +299,11 @@ function ModelRow({
       {shouldShowProviderBadge && (
         <span className={styles.providerBadge}>{model.providerLabel}</span>
       )}
+      {model.limitedAccess && (
+        <span className={styles.accessBadge} title={t("model_limited_access_tip")}>
+          {t("model_limited_access")}
+        </span>
+      )}
       {model.extraUsage && (
         <span
           className={styles.extraUsage}

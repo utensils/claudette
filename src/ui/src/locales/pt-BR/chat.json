@@ -102,6 +102,8 @@
   "plan_chip": "Plano",
   "chrome_chip": "Chrome",
   "more_models": "Mais",
+  "model_limited_access": "Acesso limitado",
+  "model_limited_access_tip": "A Anthropic só oferece este modelo a contas verificadas. Sem acesso, as mensagens falham.",
   "model_picker_search_placeholder": "Buscar modelos…",
   "model_picker_show_all_in_subsection": "Mostrar os {{count}}",
   "model_picker_no_results": "Nenhum modelo corresponde",
