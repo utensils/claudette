@@ -184,9 +184,10 @@ pub struct NeedsYouItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// Permissions only: the ACP permission options the agent offered.
-    /// Left out when there are none (every non-ACP agent).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub permission_options: Vec<PermissionOption>,
+    /// Left out for every other agent. Empty: the ACP agent offered none that
+    /// can be chosen, so the request can only be denied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_options: Option<Vec<PermissionOption>>,
 }
 
 /// The tool a running agent used last.
@@ -405,7 +406,7 @@ pub fn build_feed(
                 step_count: None,
                 plan_file_path: None,
                 target: None,
-                permission_options: Vec::new(),
+                permission_options: None,
             };
             match kind {
                 ItemKind::Question => item.questions = Some(questions_of(&p.input)),
@@ -498,12 +499,13 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
 /// of the ones to choose from when nothing allows the request once, and
 /// nothing else from the option or the input. An option without a non-blank
 /// string id is skipped, as the desktop's card skips it, and one without a
-/// kind unless it is one to choose from.
-pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
+/// kind unless it is one to choose from. `None` when no ACP agent asks.
+pub fn permission_options_of(input: &Value) -> Option<Vec<PermissionOption>> {
+    if !crate::agent::is_antigravity_acp_control_input(input) {
+        return None;
+    }
     let options = input.get("acpOptions").unwrap_or(&Value::Null);
-    let Some(list) = options.as_array() else {
-        return Vec::new();
-    };
+    let list = options.as_array().map(Vec::as_slice).unwrap_or_default();
     let named = crate::agent::acp_allow_once_id(options).is_none();
     let text = |o: &Value, key: &str| {
         o.get(key)
@@ -511,7 +513,8 @@ pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
             .filter(|s| !s.trim().is_empty())
             .map(String::from)
     };
-    list.iter()
+    let options = list
+        .iter()
         .filter_map(|o| {
             let option_id = text(o, "optionId")?;
             Some(PermissionOption {
@@ -520,7 +523,8 @@ pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
                 name: text(o, "name").filter(|_| named && crate::agent::acp_option_grants(o)),
             })
         })
-        .collect()
+        .collect();
+    Some(options)
 }
 
 /// The number of steps in a plan: its numbered items (`1.` / `1)`), or

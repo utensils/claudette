@@ -63,18 +63,20 @@ export function questionsOf(input: Json): AgentQuestion[] {
   return out;
 }
 
-/** One of an ACP agent's permission options, as it sent it. The kind is empty when it gave none. */
+/** One of an ACP agent's permission options, id and name as it sent them. The kind is empty when it gave none. */
 export interface AcpOption {
   optionId: string;
   kind: string;
   name: string | null;
 }
 
-export function acpOptionsOf(input: Json): AcpOption[] {
+/** `null` when no ACP agent asks. */
+export function acpOptionsOf(input: Json): AcpOption[] | null {
+  if (str(input, "acpMethod") === null && !Array.isArray(input.acpOptions)) return null;
   return arr(input, "acpOptions").flatMap((raw) => {
     const o = asRecord(raw);
-    const optionId = o && str(o, "optionId")?.trim();
-    return optionId ? [{ optionId, kind: str(o, "kind") ?? "", name: str(o, "name") }] : [];
+    const optionId = o && str(o, "optionId");
+    return o && optionId?.trim() ? [{ optionId, kind: str(o, "kind") ?? "", name: str(o, "name") }] : [];
   });
 }
 
@@ -87,20 +89,20 @@ const isReject = (o: AcpOption): boolean => ["reject_once", "reject_always"].inc
  * option that allows is a plainly written allow-once, which every host picks by
  * itself. In any other mix a host before D103 could pick a lasting one.
  */
-export function allowOnceOptionId(options: AcpOption[]): string | null {
-  const once = options.find((o) => kindOfOption(o) === "allow_once");
-  if (!once) return null;
+export function allowOnceOptionId(options: AcpOption[] | null): string | null {
+  const once = options?.find((o) => kindOfOption(o) === "allow_once");
+  if (!options || !once) return null;
   return once.kind.trim() !== "allow_once" || options.some((o) => o !== once && !isReject(o)) ? once.optionId : null;
 }
 
 /**
  * The options to offer by name in place of "Allow once", because the agent has
  * nothing that allows the request just once (the host refuses a plain approval
- * then, D103). `null` when "Allow once" is right, also for an agent without
- * options. Empty when it can only be denied.
+ * then, D103). `null` when "Allow once" is right, also for an agent that has no
+ * such options (`null`). Empty when it can only be denied.
  */
-export function lastingOptions(options: AcpOption[]): AcpOption[] | null {
-  if (options.length === 0 || options.some((o) => kindOfOption(o) === "allow_once")) return null;
+export function lastingOptions(options: AcpOption[] | null): AcpOption[] | null {
+  if (!options || options.some((o) => kindOfOption(o) === "allow_once")) return null;
   return options.filter((o) => !isReject(o));
 }
 

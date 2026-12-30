@@ -554,25 +554,37 @@ describe("optional questions and permission options in the chat", () => {
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
   });
 
-  it("offers a lasting option under its own name, and no Allow once, when nothing allows once", async () => {
-    const [, always, reject] = ACP_PERMISSION_OPTIONS;
-    const input = { command: "git push", acpOptions: [{ ...always, name: "Always allow git push" }, reject] };
-    const params = await allowWith(input, "Always allow git push");
-    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: always.optionId });
-  });
-
-  it("offers only Deny when no option allows", async () => {
+  /** The chat with a permission prompt, before anything is pressed. */
+  async function show(input: Record<string, unknown>) {
     const { host, renderUi } = await setup();
     renderUi(ui());
     await screen.findByText(FIRST);
-    const payload = promptWith({ command: "git push", acpOptions: [ACP_PERMISSION_OPTIONS[2]] });
-    act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload }));
-    expect(await screen.findByText(/no option to approve/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Deny" })).toBeInTheDocument();
+    act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload: promptWith(input) }));
+    await screen.findByRole("button", { name: "Deny" });
+    return host;
+  }
+
+  it("offers a lasting option in our words first, and no Allow once, when nothing allows once", async () => {
+    const [, always, reject] = ACP_PERMISSION_OPTIONS;
+    const host = await show({ command: "git push", acpOptions: [{ ...always, name: "Allow once" }, reject] });
+    expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+    expect(screen.getByText(/no one-time approval/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Always allow: Allow once" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_approval")).toHaveLength(1));
+    const { params } = host.rpcCalls("submit_agent_approval")[0];
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: always.optionId });
+  });
+
+  it.each([
+    ["only options that refuse", { acpOptions: [ACP_PERMISSION_OPTIONS[2]] }],
+    ["no options at all", { acpMethod: "session/request_permission" }],
+  ])("offers only Deny for %s", async (_, input) => {
+    await show({ command: "git push", ...input });
+    expect(screen.getByText(/no option to approve/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /allow/i })).not.toBeInTheDocument();
   });
 
-  it("Allow once sends no option id when the host offers none", async () => {
+  it("Allow once sends no option id for an agent without options of its own", async () => {
     const params = await allowWith({ command: "git push" }, "Allow once");
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
   });

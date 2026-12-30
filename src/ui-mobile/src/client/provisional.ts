@@ -76,8 +76,8 @@ export type NeedsYouItem =
       kind: "permission";
       toolName: string;
       target: string | null;
-      /** Empty for non-ACP agents and from hosts older than this change. */
-      permissionOptions: PermissionOption[];
+      /** `null` for non-ACP agents and from older hosts. Empty: it can only be denied. */
+      permissionOptions: PermissionOption[] | null;
     });
 
 export type NeedsYouKind = NeedsYouItem["kind"];
@@ -181,9 +181,9 @@ function decodeNeedsYou(raw: unknown): NeedsYouItem | null {
         kind,
         toolName: str(o, "tool_name") ?? "",
         target: str(o, "target"),
-        permissionOptions: arr(o, "permission_options")
-          .map(decodePermissionOption)
-          .filter((p): p is PermissionOption => p !== null),
+        permissionOptions: Array.isArray(o.permission_options)
+          ? o.permission_options.map(decodePermissionOption).filter((p): p is PermissionOption => p !== null)
+          : null,
       };
     default:
       // A kind from a newer host: skipped, not an error.

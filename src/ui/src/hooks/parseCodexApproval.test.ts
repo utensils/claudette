@@ -207,3 +207,21 @@ describe("a Claude tool request that needs approval", () => {
     expect(useAppStore.getState().queuedAgentApprovals["chat-1"]).toBeUndefined();
   });
 });
+
+describe("parseCodexApproval, ACP options", () => {
+  const optionsOf = (input: Record<string, unknown>) =>
+    parseCodexApproval("chat-1", "tool-1", "CodexCommandApproval", {
+      codexApprovalKind: "commandExecution",
+      codexMethod: "m",
+      command: "git push",
+      ...input,
+    })!.options;
+
+  it("keeps an empty list for an ACP agent, which can then only be denied", () => {
+    expect(optionsOf({ acpMethod: "session/request_permission" })).toEqual([]);
+  });
+
+  it("has no list for an agent without ACP options", () => {
+    expect(optionsOf({})).toBeUndefined();
+  });
+});

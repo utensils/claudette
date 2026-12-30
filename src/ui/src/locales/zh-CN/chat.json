@@ -151,6 +151,8 @@
   "agent_approval_detail_tool": "工具",
   "agent_approval_detail_input": "输入",
   "agent_approval_approve": "批准",
+  "agent_approval_always": "始终允许",
+  "agent_approval_lasting": "可能适用于之后的请求",
   "agent_approval_not_once": "此智能体不提供一次性批准。您在此处的选择也可能适用于之后的请求。",
   "agent_approval_none": "此智能体没有提供可用于批准此请求的选项。",
   "agent_approval_or_deny": "或在下方拒绝",

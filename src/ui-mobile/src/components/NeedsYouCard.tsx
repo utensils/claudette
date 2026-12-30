@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { isAlways, type AcpOption } from "../chat/pending";
 import { useCan } from "../client";
+import { lastingOptionLabel } from "../utils/agentOptionName";
 import { Card, IconButton, PillButton, PillRow, StatusGlyph } from "../design";
 import { shortAgo, useNow } from "../shell/time";
 import styles from "./NeedsYouCard.module.css";
@@ -60,7 +61,8 @@ export interface NeedsYouCardProps {
 /**
  * One thing an agent is waiting on, with its primary action inline: Answer,
  * Review plan and Approve, or Deny and Allow once. Only Approve is coral.
- * An agent that cannot allow a request just once gets its own options by name.
+ * An agent that cannot allow a request just once gets its own options, each
+ * with what it grants in our words before the agent's name for it.
  */
 export function NeedsYouCard({ prompt, canAct, busy, onOpen, onAnswer, onReviewPlan, onApprove, onDeny, onAllow }: NeedsYouCardProps) {
   const { t } = useTranslation("inbox");
@@ -114,10 +116,11 @@ export function NeedsYouCard({ prompt, canAct, busy, onOpen, onAnswer, onReviewP
           <>
             <PillButton label={t("deny")} variant="ghost" disabled={busy} onPress={onDeny} />
             {prompt.lasting ? (
-              prompt.lasting.map((o) => (
+              prompt.lasting.map((o, index) => (
                 <PillButton
-                  key={o.optionId}
-                  label={o.name?.trim() || (isAlways(o) ? t("allow_always") : o.optionId)}
+                  key={`${index}:${o.optionId}`}
+                  className={styles.lasting}
+                  label={lastingOptionLabel(t(isAlways(o) ? "allow_always" : "allow_lasting"), o.name)}
                   disabled={busy}
                   onPress={() => onAllow(o.optionId)}
                 />

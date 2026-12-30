@@ -315,7 +315,7 @@ describe("permission options in the Inbox", () => {
     ]);
   });
 
-  it("skips malformed options and reads a missing or odd list as none", () => {
+  it("skips malformed options and reads a missing or odd list as no ACP agent's", () => {
     const decode = (permission_options: unknown) => {
       const item = decodeInboxFeed({ needs_you: [{ ...ACP_PERMISSION_ITEM, permission_options }], running: [] })?.needsYou[0];
       return item?.kind === "permission" ? item.permissionOptions : null;
@@ -333,8 +333,9 @@ describe("permission options in the Inbox", () => {
       { optionId: "always-1", kind: "Allow_Always", name: "Always allow git push" },
       { optionId: "bare-1", kind: "", name: "Go on" },
     ]);
-    expect(decode("nope")).toEqual([]);
-    expect(decode(undefined)).toEqual([]);
+    expect(decode([])).toEqual([]);
+    expect(decode("nope")).toBeNull();
+    expect(decode(undefined)).toBeNull();
   });
 
   it("Allow sends the allow-once id, never the allow-always one listed before it", async () => {

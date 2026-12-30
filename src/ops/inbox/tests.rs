@@ -576,6 +576,18 @@ fn options_the_user_must_choose_from_carry_their_names() {
     );
 }
 
+/// An ACP agent that offers nothing to choose can only be denied, and the phone
+/// is told so with an empty list.
+#[test]
+fn an_acp_item_without_options_says_so() {
+    let mut input = acp_permission_input();
+    for options in [json!([]), json!([{"optionId": " "}]), Value::Null] {
+        input["acpOptions"] = options;
+        let item = one_item("CodexCommandApproval", input.clone());
+        assert_eq!(item["permission_options"], json!([]));
+    }
+}
+
 /// Every other agent's permission item is unchanged on the wire: no
 /// `permission_options` key at all. So are questions and plans that carry
 /// `acpOptions` (formless `interaction_*` questions do): only permission
@@ -669,6 +681,6 @@ fn an_item_from_an_older_host_reads_with_defaults() {
         "tool_use_id": "t", "questions": [{"question": "Q?", "options": []}]
     }))
     .unwrap();
-    assert!(item.permission_options.is_empty());
+    assert!(item.permission_options.is_none());
     assert!(!item.questions.unwrap()[0].optional);
 }

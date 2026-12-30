@@ -1022,14 +1022,18 @@ fn find_explicit_acp_option<'a>(
     original_input: &'a Value,
     explicit_option_id: Option<&str>,
 ) -> Option<&'a Value> {
-    let requested_id = explicit_option_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    original_input
-        .get("acpOptions")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|opt| opt.get("optionId").and_then(Value::as_str) == Some(requested_id))
+    let requested_id = explicit_option_id.filter(|s| !s.trim().is_empty())?;
+    let options = original_input.get("acpOptions").and_then(Value::as_array)?;
+    let find = |same: &dyn Fn(&str) -> bool| {
+        let id = |opt: &Value| {
+            opt.get("optionId")
+                .and_then(Value::as_str)
+                .is_some_and(same)
+        };
+        options.iter().find(|opt| id(opt))
+    };
+    // As the agent wrote it first: older clients trim the id they send.
+    find(&|id| id == requested_id).or_else(|| find(&|id| id.trim() == requested_id.trim()))
 }
 
 /// Whether the ACP approval response built from these arguments grants the
@@ -1438,6 +1442,22 @@ mod tests {
             let built = build_acp_approval_response_payload_with_option(&input, true, Some(id));
             assert_eq!(selected(&built.unwrap()), id);
         }
+    }
+
+    /// An id with spaces around it can be chosen, by a client that keeps them
+    /// and by one that trims them, and is sent as the agent wrote it.
+    #[test]
+    fn an_option_id_is_matched_exactly_then_without_outer_spaces() {
+        let opt = |id: &str| json!({ "optionId": id, "kind": "allow_always" });
+        let sent = |options: Value, id: &str| {
+            let input = json!({ "acpOptions": options });
+            let built = build_acp_approval_response_payload_with_option(&input, true, Some(id));
+            selected(&built.unwrap()).to_string()
+        };
+        assert_eq!(sent(json!([opt(" a ")]), "a"), " a ");
+        assert_eq!(sent(json!([opt("a")]), " a "), "a");
+        assert_eq!(sent(json!([opt("a"), opt(" a ")]), " a "), " a ");
+        assert_eq!(sent(json!([opt(" a "), opt("a")]), "a"), "a");
     }
 
     /// A reject kind declines in any case, so it is neither an approval nor
