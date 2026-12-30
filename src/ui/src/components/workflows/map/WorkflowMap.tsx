@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cx } from "../../ui/cx";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { describeMap, nameOf } from "./describe";
+import { KeepFocus } from "./KeepFocus";
 import { MapCanvas } from "./MapCanvas";
 import { mapLayout } from "./mapLayout";
 import { readWorkflow } from "./model";
@@ -82,6 +83,7 @@ export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateSt
 
   return (
     <div ref={rootRef} className={cx(styles.root, className)} role="group" aria-label={t("map_of", { name })}>
+      <KeepFocus>
       {empty ? (
         <p className={styles.note}>{t("empty")}</p>
       ) : (
@@ -117,12 +119,14 @@ export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateSt
               <StepGroup title={t("unreachable")} keys={topology.lost.map((n) => n.key)} renderItem={(key) => button(key)} />
             </>
           ) : (
-            <StepList topology={topology} renderItem={(key) => button(key)} />
+            <StepList topology={topology} more={text.more} renderItem={(key) => button(key)} />
           )}
         </>
       )}
+      </KeepFocus>
       <div className={styles.measure} aria-hidden="true">
-        {[...topology.main, ...topology.side].map(({ key }) => {
+        {/* Nothing to measure where no map can be drawn. */}
+        {(topology.problem ? [] : [...topology.main, ...topology.side]).map(({ key }) => {
           const step = text.steps.get(key)!;
           const extra = decoration(key);
           return (

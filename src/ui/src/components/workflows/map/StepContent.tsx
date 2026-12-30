@@ -29,6 +29,8 @@ export function StepContent({ step, decoration }: { step: StepText; decoration: 
       <span className={styles.words}>
         <span className={styles.title}>{step.title}</span>
         {detail && <span className={cx(styles.detail, step.code && !decoration?.detail && styles.code)}>{detail}</span>}
+        {step.note && <span className={styles.detail}>{step.note}</span>}
+        {step.unhandled && <span className={styles.detail}>{step.unhandled}</span>}
         {missing.map((lead, i) => (
           <span key={i} className={styles.missing}>
             <Icon name="warning" size={14} />

@@ -52,5 +52,8 @@
     "malformed": "リストで表示しています: 読み取れないステップがあります。",
     "too_busy": "リストで表示しています: ステップや線が多すぎて描画できません。",
     "geometry": "リストで表示しています: マップを見やすく描画できませんでした。"
-  }
+  },
+  "unhandled_asks": "{{results}}: あなたに確認",
+  "unhandled_goes": "{{results}}: {{target}} へ",
+  "and_more": "ほか {{number}} 件"
 }

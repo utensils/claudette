@@ -35,7 +35,6 @@
 }
 
 .detour {
-  stroke: var(--text-dim);
   stroke-width: 1.5;
 }
 
@@ -164,8 +163,9 @@ path.line_running {
 
 /* A person's steps are filled, so they stand out from the rest. */
 .person .tile {
-  background: var(--badge-ask);
-  color: var(--app-bg);
+  background: color-mix(in srgb, var(--badge-ask) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--badge-ask);
+  color: var(--text-primary);
 }
 
 .command .tile,
@@ -259,6 +259,19 @@ path.line_running {
 
 .tone_upcoming {
   opacity: 0.62;
+}
+
+/* A toned step keeps its colour and gains the selection ring around it. */
+.selected.tone_running {
+  box-shadow:
+    0 0 0 1px var(--accent-primary),
+    0 0 0 3px var(--text-primary);
+}
+
+.selected.tone_problem {
+  box-shadow:
+    0 0 0 1px var(--accent-warning),
+    0 0 0 3px var(--text-primary);
 }
 
 .group {

@@ -27,6 +27,8 @@ export function StepButton({ step, decoration, selected, onSelect, starts, showL
     ...step.leads.map((lead) =>
       t(lead.missing ? "missing_target" : "leads_to", { result: lead.result, target: lead.target }),
     ),
+    step.moreLeads > 0 ? t("and_more", { number: step.moreLeads }) : null,
+    step.unhandled,
   ].filter(Boolean);
   const { id } = step;
   return (
@@ -36,6 +38,7 @@ export function StepButton({ step, decoration, selected, onSelect, starts, showL
         className={cx(stepClassName(step, decoration), selected && styles.selected)}
         style={style}
         data-step={id ?? undefined}
+        data-key={step.key}
         // The built-in gate is no step, so there is nothing to select.
         aria-pressed={id === null ? undefined : selected}
         aria-disabled={id === null || undefined}
@@ -58,6 +61,7 @@ export function StepButton({ step, decoration, selected, onSelect, starts, showL
               <span>{lead.target}</span>
             </li>
           ))}
+          {step.moreLeads > 0 && <li>{t("and_more", { number: step.moreLeads })}</li>}
         </ul>
       )}
     </>

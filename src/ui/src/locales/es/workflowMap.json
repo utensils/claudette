@@ -52,5 +52,8 @@
     "malformed": "Se muestra como lista: no se pudieron leer algunos pasos.",
     "too_busy": "Se muestra como lista: hay demasiados pasos o líneas para dibujar.",
     "geometry": "Se muestra como lista: no se pudo dibujar el mapa con claridad."
-  }
+  },
+  "unhandled_asks": "{{results}}: te pregunta",
+  "unhandled_goes": "{{results}}: pasa a {{target}}",
+  "and_more": "Y {{number}} más"
 }

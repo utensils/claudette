@@ -52,5 +52,8 @@
     "malformed": "Exibido como lista: não foi possível ler algumas etapas.",
     "too_busy": "Exibido como lista: há etapas ou linhas demais para desenhar.",
     "geometry": "Exibido como lista: não foi possível desenhar o mapa com clareza."
-  }
+  },
+  "unhandled_asks": "{{results}}: pergunta a você",
+  "unhandled_goes": "{{results}}: vai para {{target}}",
+  "and_more": "E mais {{number}}"
 }

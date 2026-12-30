@@ -9,6 +9,11 @@ import { ASK_KEY, stepKey } from "./topology";
 /** An id that is all separators keeps its own spelling rather than none. */
 export const nameOf = (id: string) => readableName(id) || id;
 
+/** A file may be large and broken, so what is shown of it is bounded. A map
+ *  is never cut short: these are above the sizes it is drawn for. */
+export const MAX_LISTED = 100;
+export const MAX_LEADS = 12;
+
 export type StepLook = "bot" | "person" | "command" | "scm" | "end" | "broken";
 
 export interface StepText {
@@ -19,6 +24,10 @@ export interface StepText {
   icon: IconName;
   title: string;
   subtitle: string | null;
+  /** It runs only once a person has approved, said under a command line. */
+  note: string | null;
+  /** Where the results that draw no line go. */
+  unhandled: string | null;
   /** The subtitle is a command line. */
   code: boolean;
   editsFiles: boolean;
@@ -28,6 +37,8 @@ export interface StepText {
   kind: string;
   /** "Clean leads to You approve", one per result. */
   leads: { result: string; target: string; missing: boolean }[];
+  /** Results left out of `leads` to keep the page small. */
+  moreLeads: number;
 }
 
 const RESULT_KEYS = new Map([
@@ -58,10 +69,11 @@ export function resultName(t: TFunction<"workflowMap">, outcome: string | null):
   return key ? t(`result.${key}` as "result.approve") : nameOf(outcome);
 }
 
-/** A line's label. A step's only result needs none, unless a person picks it. */
+/** A line's label. It is left out only where the step can have no other
+ *  result, so the line is always taken. */
 export function linkLabel(t: TFunction<"workflowMap">, model: WorkflowModel, link: Link): string | null {
   const step = link.from === ASK_KEY ? undefined : model.steps.get(link.from.slice(2));
-  const only = step && step.kind !== "gate" && step.routes.filter((r) => r.outcome !== null).length === 1;
+  const only = step?.outcomes?.length === 1;
   if (only && !link.outcomes.includes(null)) return null;
   return [...new Set(link.outcomes.map((o) => resultName(t, o)))].join(t("join"));
 }
@@ -98,6 +110,20 @@ function subtitle(t: TFunction<"workflowMap">, step: ModelStep): string | null {
 
 const stepTitle = (step: ModelStep) => step.title ?? nameOf(step.id);
 
+/** A result the step can have but does not handle is a failure, so it follows
+ *  `defaults.failed.then` (see `leave` in `engine.rs`). */
+function unhandled(t: TFunction<"workflowMap">, model: WorkflowModel, step: ModelStep): string | null {
+  const handled = new Set(step.routes.map((r) => r.outcome));
+  const left = (step.outcomes ?? []).filter((o) => !handled.has(o));
+  if (left.length === 0) return null;
+  const results = left.map((o) => resultName(t, o)).join(t("join"));
+  if (model.failTarget === ASK_OWNER) return t("unhandled_asks", { results });
+  const target = model.steps.get(model.failTarget);
+  return target
+    ? t("unhandled_goes", { results, target: stepTitle(target) })
+    : t("missing_target", { result: results, target: model.failTarget });
+}
+
 export function describeStep(t: TFunction<"workflowMap">, model: WorkflowModel, node: MapNode): StepText {
   const { key, step } = node;
   if (!step) {
@@ -108,11 +134,14 @@ export function describeStep(t: TFunction<"workflowMap">, model: WorkflowModel, 
       icon: "person",
       title: t("ask_owner"),
       subtitle: t("ask_owner_detail"),
+      note: null,
+      unhandled: null,
       code: false,
       editsFiles: false,
       finishes: false,
       kind: t("kind.gate"),
       leads: [],
+      moreLeads: 0,
     };
   }
   const finishes = step.kind === "end" && step.stage === "done";
@@ -124,11 +153,14 @@ export function describeStep(t: TFunction<"workflowMap">, model: WorkflowModel, 
     icon: finishes ? "check" : icon,
     title: stepTitle(step),
     subtitle: subtitle(t, step),
+    note: step.kind === "command" && step.needsApproval ? t("after_approval") : null,
+    unhandled: unhandled(t, model, step),
     code: step.kind === "command",
     editsFiles: step.writes,
     finishes,
     kind: t(`kind.${step.kind}`),
-    leads: step.routes.map(({ outcome, to }) => {
+    moreLeads: Math.max(0, step.routes.length - MAX_LEADS),
+    leads: step.routes.slice(0, MAX_LEADS).map(({ outcome, to }) => {
       const target = model.steps.get(to);
       const asks = to === ASK_OWNER;
       return {
@@ -144,11 +176,13 @@ export interface MapText {
   steps: Map<string, StepText>;
   labels: Map<string, string>;
   start: string;
+  /** Steps left out of the list. */
+  more: number;
 }
 
 export function describeMap(t: TFunction<"workflowMap">, model: WorkflowModel, topology: Topology): MapText {
   const steps = new Map<string, StepText>();
-  for (const node of [...topology.main, ...topology.side, ...topology.lost]) {
+  for (const node of [...topology.main, ...topology.side, ...topology.lost].slice(0, MAX_LISTED)) {
     const described = describeStep(t, model, node);
     // Failures get no lines, so the step they go to says so.
     if (node.step && node.key === stepKey(model.failTarget)) {
@@ -161,5 +195,6 @@ export function describeMap(t: TFunction<"workflowMap">, model: WorkflowModel, t
     const label = linkLabel(t, model, link);
     if (label !== null) labels.set(link.id, label);
   }
-  return { steps, labels, start: t("your_request") };
+  const total = topology.main.length + topology.side.length + topology.lost.length;
+  return { steps, labels, start: t("your_request"), more: total - steps.size };
 }

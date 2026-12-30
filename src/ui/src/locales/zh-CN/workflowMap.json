@@ -52,5 +52,8 @@
     "malformed": "以列表显示：部分步骤无法读取。",
     "too_busy": "以列表显示：步骤或连线过多，无法绘制。",
     "geometry": "以列表显示：无法清晰地绘制流程图。"
-  }
+  },
+  "unhandled_asks": "{{results}}：询问你",
+  "unhandled_goes": "{{results}}：前往 {{target}}",
+  "and_more": "还有 {{number}} 项"
 }

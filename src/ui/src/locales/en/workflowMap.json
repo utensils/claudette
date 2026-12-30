@@ -52,5 +52,8 @@
     "malformed": "Shown as a list: some steps could not be read.",
     "too_busy": "Shown as a list: there are too many steps or lines to draw.",
     "geometry": "Shown as a list: the map could not be drawn clearly."
-  }
+  },
+  "unhandled_asks": "{{results}}: asks you",
+  "unhandled_goes": "{{results}}: goes to {{target}}",
+  "and_more": "And {{number}} more"
 }

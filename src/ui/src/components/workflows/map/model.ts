@@ -19,6 +19,9 @@ export interface ModelStep {
   title: string | null;
   /** Best result first. */
   routes: Route[];
+  /** The results this kind of step can have, or null when its type does not
+   *  fix them. Mirrors `Step::outcomes` in `format.rs`. */
+  outcomes: readonly string[] | null;
   agents: string[];
   /** The plugin in `choose: "lua:<plugin>"`. */
   chooser: string | null;
@@ -69,13 +72,16 @@ function rank(preferred: readonly string[], outcomes: string[]): string[] {
   return [...outcomes].sort((a, b) => score(a) - score(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function preferredOutcomes(kind: StepKind, step: Obj): readonly string[] {
+function possibleOutcomes(kind: StepKind, step: Obj): readonly string[] | null {
   if (kind === "command") return ["passed", "failed"];
-  if (kind === "gate") return ["approve", "accept"];
-  if (kind !== "agents") return [];
+  if (kind !== "agents") return null;
   const report = text(step.report) ?? (step.access === "write" ? "worker" : "text");
-  return REPORT_OUTCOMES.get(report) ?? [];
+  return REPORT_OUTCOMES.get(report) ?? null;
 }
+
+/** Left out, or a value `is` accepts. */
+const optional = (v: unknown, is: (v: unknown) => boolean) => v === undefined || v === null || is(v);
+const isName = (v: unknown) => typeof v === "string";
 
 function readStep(id: string, raw: unknown): { step: ModelStep; ok: boolean } {
   const obj = isObject(raw) ? raw : {};
@@ -91,7 +97,13 @@ function readStep(id: string, raw: unknown): { step: ModelStep; ok: boolean } {
       }
     }
   }
-  const routes: Route[] = rank(preferredOutcomes(kind, obj), [...on.keys()]).map((outcome) => ({
+  const outcomes = possibleOutcomes(kind, obj);
+  if (kind === "agents") {
+    ok &&= optional(obj.report, (v) => typeof v === "string" && REPORT_OUTCOMES.has(v));
+    ok &&= optional(obj.max_rounds, (v) => typeof v === "number") && optional(obj.exhausted, isName);
+  }
+  const preferred = kind === "gate" ? ["approve", "accept"] : (outcomes ?? []);
+  const routes: Route[] = rank(preferred, [...on.keys()]).map((outcome) => ({
     outcome,
     to: on.get(outcome)!,
   }));
@@ -108,6 +120,7 @@ function readStep(id: string, raw: unknown): { step: ModelStep; ok: boolean } {
       kind,
       title: text(obj.title),
       routes,
+      outcomes,
       agents: strings(obj.use),
       chooser: choose ? choose.replace(/^lua:/, "") : null,
       writes: kind === "agents" && obj.access === "write",
@@ -132,6 +145,7 @@ export function readWorkflow(definition: unknown): WorkflowModel {
     }
   }
   const failed = isObject(def.defaults) && isObject(def.defaults.failed) ? def.defaults.failed.then : null;
+  if (!optional(failed, isName)) malformed = true;
   return {
     id: text(def.id),
     title: text(def.title),

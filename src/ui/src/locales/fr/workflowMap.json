@@ -52,5 +52,8 @@
     "malformed": "Affiché en liste : certaines étapes sont illisibles.",
     "too_busy": "Affiché en liste : trop d’étapes ou de lignes à dessiner.",
     "geometry": "Affiché en liste : la carte n’a pas pu être dessinée lisiblement."
-  }
+  },
+  "unhandled_asks": "{{results}} : vous interroge",
+  "unhandled_goes": "{{results}} : passe à {{target}}",
+  "and_more": "Et {{number}} de plus"
 }

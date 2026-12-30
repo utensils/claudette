@@ -141,4 +141,98 @@ describe("WorkflowMap", () => {
     expect(lines(container)[0].getAttribute("class")).toContain("line_done");
     expect(container.textContent).toContain("add after review");
   });
+
+  const labels = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>('span[aria-hidden="true"][style*="width"]')].map((s) => s.textContent);
+
+  it("labels a result that is not the only possible one, and says where the rest go", async () => {
+    const definition = {
+      start: "test",
+      steps: {
+        test: { type: "command", needs_approval: false, run: ["t"], on: { failed: "fix" } },
+        fix: { type: "agents", report: "findings", on: { blocking: "done" } },
+        done: { type: "end", stage: "done" },
+      },
+    };
+    const { container } = await renderUi(<WorkflowMap definition={definition} />);
+    expect(labels(container)).toEqual(expect.arrayContaining(["Fail", "Problems"]));
+    expect(step(container, "test").textContent).toContain("Pass: asks you");
+    expect(spoken(container, "test")).toContain("Pass: asks you.");
+    expect(step(container, "fix").textContent).toContain("Clean: asks you");
+  });
+
+  it("says where unhandled results go in the map and the list", async () => {
+    const { container } = await renderUi(<WorkflowMap definition={builtins.planToPr} />);
+    const note = "Needs a decision, Blocked: asks you";
+    expect(step(container, "implement").textContent).toContain(note);
+    expect(spoken(container, "implement")).toContain(note);
+    expect(step(container, "plan").textContent).not.toContain("asks you");
+    // Text in the step, not another line: eleven steps' routes and no more.
+    expect(container.querySelector('button[data-step="ask_owner"]')).toBeNull();
+    await actUi(() => radio(container, "List").click());
+    expect(step(container, "implement").textContent).toContain(note);
+  });
+
+  it("names the failure step unhandled results go to", async () => {
+    const definition = {
+      start: "test",
+      defaults: { failed: { retry: 1, then: "rescue" } },
+      steps: {
+        test: { type: "command", needs_approval: false, run: ["t"], on: { passed: "done" } },
+        rescue: { type: "gate", title: "Look into it", on: { approve: "test" } },
+        done: { type: "end", stage: "done" },
+      },
+    };
+    const { container } = await renderUi(<WorkflowMap definition={definition} />);
+    expect(step(container, "test").textContent).toContain("Fail: goes to Look into it");
+  });
+
+  it("shows that a command waits for approval, and keeps its command line", async () => {
+    const run = (needs_approval?: boolean) => ({
+      start: "a",
+      steps: { a: { type: "command", run: ["make", "release"], needs_approval, on: { passed: "a" } } },
+    });
+    const { container, rerender } = await renderUi(<WorkflowMap definition={run()} />);
+    expect(step(container, "a").textContent).toContain("make release");
+    expect(step(container, "a").textContent).toContain("Only after you approve");
+    await rerender(<WorkflowMap definition={run(false)} />);
+    expect(step(container, "a").textContent).not.toContain("Only after you approve");
+  });
+
+  it("renders a bounded page for a huge definition", async () => {
+    const many = <T,>(value: T) => Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`n${i}`, value]));
+    const { container, rerender } = await renderUi(
+      <WorkflowMap definition={{ start: "n0", steps: many(null) }} />,
+    );
+    expect(steps(container)).toHaveLength(100);
+    expect(container.textContent).toContain("And 4900 more");
+    expect(container.querySelectorAll("[data-measure]")).toHaveLength(0);
+    expect(container.querySelectorAll("*").length).toBeLessThan(2000);
+
+    await rerender(<WorkflowMap definition={{ start: "a", steps: { a: { type: "gate", on: many("gone") } } }} />);
+    expect(container.textContent).toContain("And 4988 more");
+    expect(container.querySelectorAll("*").length).toBeLessThan(200);
+  });
+
+  it.each([
+    ["a round limit that is not a number", { type: "agents", max_rounds: "3", on: {} }, undefined],
+    ["an exhausted target that is not a name", { type: "agents", exhausted: 7, on: {} }, undefined],
+    ["an unknown report", { type: "agents", report: "poem", on: {} }, undefined],
+    ["a failure target that is not a name", { type: "end" }, { failed: { then: 5 } }],
+  ])("marks %s as unreadable", async (_name, a, defaults) => {
+    const { container } = await renderUi(<WorkflowMap definition={{ start: "a", defaults, steps: { a } }} />);
+    expect(container.querySelector('[role="status"]')!.textContent).toContain("could not be read");
+  });
+
+  it("keeps focus on the same step when the map becomes the list", async () => {
+    let width = 1000;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    const element = () => <WorkflowMap definition={builtins.planToPr} />;
+    const { container, rerender } = await renderUi(element());
+    await actUi(() => step(container, "review").focus());
+    width = 400;
+    await rerender(element());
+    expect(lines(container)).toHaveLength(0);
+    expect(document.activeElement).toBe(step(container, "review"));
+  });
 });
