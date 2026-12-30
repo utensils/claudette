@@ -177,7 +177,11 @@ export function BotsSettings() {
       onDetails={() => setDetails({ key: rowKey(b), nth: nthOf(b) })}
       onExport={
         hasBot(b)
-          ? () => setExportInitial({ bot_handles: [b.handle], repository_id: repositoryId })
+          ? () =>
+              setExportInitial({
+                bots: [{ handle: b.handle, source: b.source }],
+                repository_id: repositoryId,
+              })
           : undefined
       }
       onDelete={() => {
@@ -224,9 +228,9 @@ export function BotsSettings() {
             data-field="bots.export"
             onClick={() =>
               setExportInitial({
-                bot_handles: from("app")
+                bots: from("app")
                   .filter(hasBot)
-                  .map((b) => b.handle),
+                  .map((b) => ({ handle: b.handle, source: b.source })),
                 repository_id: repositoryId,
               })
             }

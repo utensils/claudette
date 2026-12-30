@@ -25,6 +25,63 @@ interface BundleExportModalProps {
   onClose: () => void;
 }
 
+const botRowKey = (b: ListedBot) => `${b.source}:${b.handle.toLowerCase()}`;
+const workflowRowKey = (w: ListedWorkflow) =>
+  `${w.source}:${w.id.toLowerCase()}:${w.origin_path ?? ""}`;
+
+function resolveInitialBots(
+  rows: ListedBot[],
+  initial?: ExportSelection,
+): Set<string> {
+  const picked = new Set<string>();
+  for (const ref of initial?.bots ?? []) {
+    const wanted = ref.handle.toLowerCase();
+    const hit =
+      ref.source != null
+        ? rows.find((b) => b.source === ref.source && b.handle.toLowerCase() === wanted)
+        : rows.find((b) => b.handle.toLowerCase() === wanted && b.shadowed_by === null) ??
+          rows.find((b) => b.handle.toLowerCase() === wanted);
+    if (hit) picked.add(botRowKey(hit));
+  }
+  for (const handle of initial?.bot_handles ?? []) {
+    const wanted = handle.toLowerCase();
+    const hit =
+      rows.find((b) => b.handle.toLowerCase() === wanted && b.shadowed_by === null) ??
+      rows.find((b) => b.handle.toLowerCase() === wanted);
+    if (hit) picked.add(botRowKey(hit));
+  }
+  return picked;
+}
+
+function resolveInitialWorkflows(
+  rows: ListedWorkflow[],
+  initial?: ExportSelection,
+): Set<string> {
+  const picked = new Set<string>();
+  for (const ref of initial?.workflows ?? []) {
+    const wanted = ref.id.toLowerCase();
+    const hit =
+      ref.source != null
+        ? rows.find(
+            (w) =>
+              w.source === ref.source &&
+              w.id.toLowerCase() === wanted &&
+              (ref.origin_path == null || w.origin_path === ref.origin_path),
+          )
+        : rows.find((w) => w.id.toLowerCase() === wanted && w.shadowed_by === null) ??
+          rows.find((w) => w.id.toLowerCase() === wanted);
+    if (hit) picked.add(workflowRowKey(hit));
+  }
+  for (const id of initial?.workflow_ids ?? []) {
+    const wanted = id.toLowerCase();
+    const hit =
+      rows.find((w) => w.id.toLowerCase() === wanted && w.shadowed_by === null) ??
+      rows.find((w) => w.id.toLowerCase() === wanted);
+    if (hit) picked.add(workflowRowKey(hit));
+  }
+  return picked;
+}
+
 export function BundleExportModal({ initialSelection, onClose }: BundleExportModalProps) {
   const { t } = useTranslation("settings");
   const repositoryId = initialSelection?.repository_id ?? null;
@@ -35,12 +92,8 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
   const [templates, setTemplates] = useState<RecipeTemplate[]>([]);
   const [factories, setFactories] = useState<Factory[]>([]);
 
-  const [selectedBots, setSelectedBots] = useState<Set<string>>(
-    () => new Set(initialSelection?.bot_handles ?? []),
-  );
-  const [selectedWorkflows, setSelectedWorkflows] = useState<Set<string>>(
-    () => new Set(initialSelection?.workflow_ids ?? []),
-  );
+  const [selectedBots, setSelectedBots] = useState<Set<string>>(() => new Set());
+  const [selectedWorkflows, setSelectedWorkflows] = useState<Set<string>>(() => new Set());
   const [selectedTemplates, setSelectedTemplates] = useState<Set<string>>(
     () => new Set(initialSelection?.recipe_template_names ?? []),
   );
@@ -65,10 +118,14 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
     ])
       .then(([botList, wfList, tplList, factoryList]) => {
         if (cancelled) return;
-        setBots(botList.bots.filter((b) => b.bot !== null && b.shadowed_by === null));
-        setWorkflows(wfList.workflows.filter((w) => w.definition !== null && w.shadowed_by === null));
+        const usableBots = botList.bots.filter((b) => b.bot !== null);
+        const usableWorkflows = wfList.workflows.filter((w) => w.definition !== null);
+        setBots(usableBots);
+        setWorkflows(usableWorkflows);
         setTemplates(tplList);
         setFactories(factoryList);
+        setSelectedBots(resolveInitialBots(usableBots, initialSelection));
+        setSelectedWorkflows(resolveInitialWorkflows(usableWorkflows, initialSelection));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -76,16 +133,32 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
     return () => {
       cancelled = true;
     };
-  }, [repositoryId]);
+  }, [repositoryId, initialSelection]);
+
+  const selectedBotRows = useMemo(
+    () => bots.filter((b) => selectedBots.has(botRowKey(b))),
+    [bots, selectedBots],
+  );
+  const selectedWorkflowRows = useMemo(
+    () => workflows.filter((w) => selectedWorkflows.has(workflowRowKey(w))),
+    [workflows, selectedWorkflows],
+  );
 
   const totalSelected = useMemo(
     () =>
-      selectedBots.size +
-      selectedWorkflows.size +
+      selectedBotRows.length +
+      selectedWorkflowRows.length +
       selectedTemplates.size +
       selectedFactories.size +
       (includeInline && initialSelection?.inline_recipe ? 1 : 0),
-    [selectedBots, selectedWorkflows, selectedTemplates, selectedFactories, includeInline, initialSelection],
+    [
+      selectedBotRows,
+      selectedWorkflowRows,
+      selectedTemplates,
+      selectedFactories,
+      includeInline,
+      initialSelection,
+    ],
   );
 
   const toggle = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) => {
@@ -101,8 +174,12 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
 
   const buildJson = async (): Promise<string> => {
     return exportClaudetteBundle({
-      bot_handles: Array.from(selectedBots),
-      workflow_ids: Array.from(selectedWorkflows),
+      bots: selectedBotRows.map((b) => ({ handle: b.handle, source: b.source })),
+      workflows: selectedWorkflowRows.map((w) => ({
+        id: w.id,
+        source: w.source,
+        origin_path: w.origin_path,
+      })),
       recipe_template_names: Array.from(selectedTemplates),
       factory_ids: Array.from(selectedFactories),
       inline_recipe: includeInline ? (initialSelection?.inline_recipe ?? null) : null,
@@ -119,8 +196,8 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
       const defaultName =
         totalSelected === 1
           ? `${
-              Array.from(selectedBots)[0] ??
-              Array.from(selectedWorkflows)[0] ??
+              selectedBotRows[0]?.handle ??
+              selectedWorkflowRows[0]?.id ??
               Array.from(selectedTemplates)[0] ??
               initialSelection?.inline_recipe?.name ??
               "claudette-export"
@@ -213,20 +290,30 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
               <div className={styles.group}>
                 <h3 className={styles.groupTitle}>{t("bundle_group_bots", "Bots")}</h3>
                 <ul className={styles.checkList}>
-                  {bots.map((b) => (
-                    <li key={`${b.source}:${b.handle}`} className={styles.checkItem}>
-                      <label className={styles.checkLabel}>
-                        <input
-                          type="checkbox"
-                          checked={selectedBots.has(b.handle)}
-                          onChange={() => toggle(setSelectedBots, b.handle)}
-                        />
-                        <span>{b.bot?.name || b.handle}</span>
-                        <span className={styles.mono}>@{b.handle}</span>
-                      </label>
-                      <span className={styles.badge}>{b.source}</span>
-                    </li>
-                  ))}
+                  {bots.map((b) => {
+                    const key = botRowKey(b);
+                    return (
+                      <li key={key} className={styles.checkItem} data-export-bot={key}>
+                        <label className={styles.checkLabel}>
+                          <input
+                            type="checkbox"
+                            checked={selectedBots.has(key)}
+                            onChange={() => toggle(setSelectedBots, key)}
+                          />
+                          <span>{b.bot?.name || b.handle}</span>
+                          <span className={styles.mono}>@{b.handle}</span>
+                        </label>
+                        <div className={styles.badges}>
+                          {b.shadowed_by && (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              {t("bundle_overridden_badge", "Overridden")}
+                            </span>
+                          )}
+                          <span className={styles.badge}>{b.source}</span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
@@ -235,19 +322,30 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
               <div className={styles.group}>
                 <h3 className={styles.groupTitle}>{t("bundle_group_workflows", "Workflows")}</h3>
                 <ul className={styles.checkList}>
-                  {workflows.map((w) => (
-                    <li key={`${w.source}:${w.id}`} className={styles.checkItem}>
-                      <label className={styles.checkLabel}>
-                        <input
-                          type="checkbox"
-                          checked={selectedWorkflows.has(w.id)}
-                          onChange={() => toggle(setSelectedWorkflows, w.id)}
-                        />
-                        <span className={styles.mono}>{w.id}</span>
-                      </label>
-                      <span className={styles.badge}>{w.source}</span>
-                    </li>
-                  ))}
+                  {workflows.map((w) => {
+                    const key = workflowRowKey(w);
+                    return (
+                      <li key={key} className={styles.checkItem} data-export-workflow={key}>
+                        <label className={styles.checkLabel}>
+                          <input
+                            type="checkbox"
+                            checked={selectedWorkflows.has(key)}
+                            onChange={() => toggle(setSelectedWorkflows, key)}
+                          />
+                          <span className={styles.mono}>{w.id}</span>
+                          {w.origin_path && <span className={styles.hint}>{w.origin_path}</span>}
+                        </label>
+                        <div className={styles.badges}>
+                          {w.shadowed_by && (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              {t("bundle_overridden_badge", "Overridden")}
+                            </span>
+                          )}
+                          <span className={styles.badge}>{w.source}</span>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}

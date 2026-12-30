@@ -176,7 +176,7 @@ export function WorkflowsSettings() {
               data-field="export"
               onClick={() =>
                 setExportInitial({
-                  workflow_ids: [w.id],
+                  workflows: [{ id: w.id, source: w.source, origin_path: w.origin_path }],
                   repository_id: repositoryId,
                 })
               }
@@ -258,9 +258,9 @@ export function WorkflowsSettings() {
             data-field="workflows.export"
             onClick={() =>
               setExportInitial({
-                workflow_ids: bySource("app")
+                workflows: bySource("app")
                   .filter((w) => w.definition)
-                  .map((w) => w.id),
+                  .map((w) => ({ id: w.id, source: w.source, origin_path: w.origin_path })),
                 repository_id: repositoryId,
               })
             }
@@ -456,9 +456,13 @@ export function WorkflowsSettings() {
           onExport={
             details.definition
               ? () => {
-                  const wfId = details.id;
+                  const picked = {
+                    id: details.id,
+                    source: details.source,
+                    origin_path: details.origin_path,
+                  };
                   setDetails(null);
-                  setExportInitial({ workflow_ids: [wfId], repository_id: repositoryId });
+                  setExportInitial({ workflows: [picked], repository_id: repositoryId });
                 }
               : undefined
           }
