@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use claudette::agent::{
     AgentSession, acp_approval_option_mismatch, acp_approval_response_allows,
@@ -342,8 +342,13 @@ fn build_attention_response(
             "behavior": "allow",
             "updatedInput": updated_input,
         }))
-    } else if pending.tool_name == "Bash" {
+    } else if super::review_posts::is_post(pending) {
         Ok(super::review_posts::denied_response(reason))
+    } else if pending.tool_name != "ExitPlanMode" {
+        Ok(claudette::tool_requests::denied_response(
+            &pending.tool_name,
+            reason.as_deref(),
+        ))
     } else {
         let feedback = reason.unwrap_or_else(|| "Plan denied. Please revise the approach.".into());
         let message = format!(
@@ -380,10 +385,7 @@ fn check_explicit_option(
 }
 
 fn is_user_approval_tool(pending: &PendingPermission) -> bool {
-    pending.tool_name == "ExitPlanMode"
-        // Queued only for a pull request reviewer's own post.
-        || pending.tool_name == "Bash"
-        || is_codex_approval_tool_name(&pending.tool_name)
+    claudette::tool_requests::is_approval_request(&pending.tool_name)
         || is_antigravity_acp_control_input(&pending.original_input)
 }
 
@@ -533,6 +535,16 @@ async fn submit_approval_response_core(
     ps.expect("non-synthetic approvals require a persistent session")
         .send_control_response(&pending.request_id, response)
         .await?;
+    // The lead, the CLI or a paired client may have answered: take the card
+    // down in every window. A child's request reports this by itself.
+    if let Some(app) = app
+        && !pending.child_owned
+    {
+        let _ = app.emit(
+            "subagent-control-resolved",
+            serde_json::json!({"chat_session_id": session_id, "tool_use_id": tool_use_id}),
+        );
+    }
     if cleared {
         notify_attention_cleared(app, session_id, notify_factory);
     }
@@ -1374,6 +1386,31 @@ mod tests {
         let agents = state.agents.read().await;
         let pending = &agents[&session_id].pending_permissions;
         assert_eq!(pending.keys().collect::<Vec<_>>(), ["push"]);
+    }
+
+    /// Any other declined tool request is neither a post nor a plan.
+    #[test]
+    fn declining_a_tool_request_says_what_was_declined() {
+        for (tool, input) in [
+            ("Bash", serde_json::json!({ "command": "git push" })),
+            ("mcp__db__query", serde_json::json!({ "sql": "x" })),
+        ] {
+            let pending = PendingPermission {
+                child_owned: true,
+                request_id: "r".into(),
+                tool_name: tool.into(),
+                original_input: input.clone(),
+            };
+            assert!(is_user_approval_tool(&pending));
+            let deny =
+                build_attention_response(&pending, false, Some("not now".into()), None).unwrap();
+            assert_eq!(
+                deny["message"],
+                format!("This {tool} request was not approved: not now")
+            );
+            let allow = build_attention_response(&pending, true, None, None).unwrap();
+            assert_eq!(allow["updatedInput"], input);
+        }
     }
 
     /// Declining a post answers the tool call as a declined post, not as a plan

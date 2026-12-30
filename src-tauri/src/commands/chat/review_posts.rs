@@ -63,6 +63,17 @@ pub(super) fn malformed_response(url: &str) -> Value {
     deny(&format!("This post was refused. {}", post_form_hint(url)))
 }
 
+/// Whether the request is to post on a pull request. Picks the wording of a
+/// denial only.
+pub(super) fn is_post(pending: &PendingPermission) -> bool {
+    pending.tool_name == "Bash"
+        && pending
+            .original_input
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(looks_like_review_post)
+}
+
 /// The reply for a post the user did not approve.
 pub(super) fn denied_response(reason: Option<String>) -> Value {
     let reason = reason.filter(|r| !r.trim().is_empty());

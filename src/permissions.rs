@@ -82,6 +82,12 @@ pub fn is_review_tools(tools: &[String]) -> bool {
     tools.len() == TOOLS_REVIEW.len() && tools.iter().zip(TOOLS_REVIEW).all(|(a, b)| a == b)
 }
 
+/// True when `tools` is exactly the `standard` list: the one level whose
+/// off-list requests are put to the user ([`crate::tool_requests`]).
+pub fn is_standard_tools(tools: &[String]) -> bool {
+    tools.len() == TOOLS_STANDARD.len() && tools.iter().zip(TOOLS_STANDARD).all(|(a, b)| a == b)
+}
+
 /// The user-supplied extra Claude flags (Settings -> Claude flags, globally
 /// or per repository) to append to a session's argv.
 ///

@@ -117,7 +117,7 @@ claudette chat show <session-id> --limit 50
 claudette chat show <session-id> --limit 50 --before <message-id>
 ```
 
-`pending_controls` contains live agent controls such as `ask_user_question` and `exit_plan_mode`. Use the `tool_use_id` from that array to answer questions or approve/deny a plan:
+`pending_controls` contains live agent controls such as `ask_user_question` and `exit_plan_mode`. Use the `tool_use_id` from that array to answer questions or approve/deny a plan. `approve-plan` and `deny-plan` also settle controls whose `kind` is `approval`, such as a Bash command in a `standard` chat:
 
 ```bash
 claudette chat answer <session-id> <tool-use-id> --answers-json '{"Which branch?":"main"}'

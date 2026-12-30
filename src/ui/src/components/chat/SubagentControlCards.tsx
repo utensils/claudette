@@ -1,4 +1,3 @@
-import { Fragment } from "react";
 import { parseCodexApproval } from "../../hooks/useAgentStream";
 import { parseAskUserQuestion } from "../../hooks/parseAgentQuestion";
 import { submitAgentAnswer, submitAgentApproval } from "../../services/tauri";
@@ -6,6 +5,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { subagentSessionKey } from "../../types/subagent";
 import { AgentApprovalCard } from "./AgentApprovalCard";
 import { AgentQuestionCard } from "./AgentQuestionCard";
+import { CONTROL_WORKER_ATTRIBUTE } from "./focusSubagentControl";
 
 interface Props {
   sessionId: string;
@@ -42,6 +42,11 @@ export function SubagentControlCards({ sessionId, connectionId, setError }: Prop
       card = <AgentApprovalCard approval={approval}
         onRespond={(approved, reason, optionId) => void respond(id, submitAgentApproval(sessionId, id, approved, reason, connectionId, optionId))} />;
     }
-    return <Fragment key={id}>{typeof label === "string" && <strong>{label}</strong>}{card}</Fragment>;
+    return (
+      <div key={id} tabIndex={-1} {...{ [CONTROL_WORKER_ATTRIBUTE]: typeof worker === "string" ? worker : undefined }}>
+        {typeof label === "string" && <strong>{label}</strong>}
+        {card}
+      </div>
+    );
   });
 }

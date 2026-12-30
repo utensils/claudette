@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { useAppStore } from "../stores/useAppStore";
 import { applyAgentPermissionPrompt, parseCodexApproval } from "./useAgentStream";
@@ -156,5 +156,54 @@ describe("a pull request reviewer's post (Claude Code Bash request)", () => {
       toolUseId: "tool-1",
       details: [{ labelKey: "command", value: command }],
     });
+  });
+});
+
+describe("a Claude tool request that needs approval", () => {
+  beforeEach(() => useAppStore.setState({ agentApprovals: {}, queuedAgentApprovals: {} }));
+
+  it("shows any tool with its whole input, without the host's own field", () => {
+    const approval = parseCodexApproval("chat-1", "tool-1", "mcp__db__query", {
+      sql: "drop table users",
+      reason: "cleanup",
+      subagent_run_id: "worker-1",
+    });
+    expect(approval).toMatchObject({ kind: "toolUse", agentLabel: "Claude", supportsDenyReason: true });
+    expect(approval!.details[0]).toEqual({ labelKey: "tool", value: "mcp__db__query" });
+    expect(JSON.parse(approval!.details[1].value)).toEqual({ sql: "drop table users", reason: "cleanup" });
+  });
+
+  it("shows a tool that takes no input", () => {
+    expect(parseCodexApproval("chat-1", "tool-1", "mcp__db__reset", {})!.details).toEqual([
+      { labelKey: "tool", value: "mcp__db__reset" },
+    ]);
+  });
+
+  const ask = (id: string) =>
+    applyAgentPermissionPrompt({
+      chat_session_id: "chat-1",
+      tool_use_id: id,
+      tool_name: "Bash",
+      input: { command: `echo ${id}` },
+    });
+  const shown = () => useAppStore.getState().agentApprovals["chat-1"]?.toolUseId;
+
+  it("keeps parallel requests and shows the next once one is answered", () => {
+    for (const id of ["a", "b", "b", "c"]) ask(id);
+    const clear = useAppStore.getState().clearAgentApproval;
+    expect(shown()).toBe("a");
+    clear("chat-1", "b"); // answered elsewhere, while queued
+    expect(shown()).toBe("a");
+    clear("chat-1", "a");
+    expect(shown()).toBe("c");
+    clear("chat-1", "c");
+    expect(shown()).toBeUndefined();
+  });
+
+  it("drops every request when the turn is over", () => {
+    for (const id of ["a", "b"]) ask(id);
+    useAppStore.getState().clearAgentApproval("chat-1");
+    expect(shown()).toBeUndefined();
+    expect(useAppStore.getState().queuedAgentApprovals["chat-1"]).toBeUndefined();
   });
 });

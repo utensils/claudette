@@ -40,6 +40,7 @@ export const createCheckpointsSlice: StateCreator<
       const { [sessionId]: _q, ...restQuestions } = s.agentQuestions;
       const { [sessionId]: _p, ...restApprovals } = s.planApprovals;
       const { [sessionId]: _a, ...restAgentApprovals } = s.agentApprovals;
+      const { [sessionId]: _qa, ...restQueuedApprovals } = s.queuedAgentApprovals;
       const { [sessionId]: _b, ...restBotAnswers } = s.botAnswersSent;
       const { [workspaceId]: _cs, ...restChatSearch } = s.chatSearch;
       // Update lastMessages so workspace preview cards stay in sync.
@@ -94,6 +95,7 @@ export const createCheckpointsSlice: StateCreator<
         agentQuestions: restQuestions,
         planApprovals: restApprovals,
         agentApprovals: restAgentApprovals,
+        queuedAgentApprovals: restQueuedApprovals,
         chatSearch: restChatSearch,
         checkpoints: {
           ...s.checkpoints,

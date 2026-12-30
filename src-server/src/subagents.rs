@@ -3,8 +3,8 @@ use claudette::agent::{
     AgentEvent, ChildControlReplay, ControlRequestInner, StreamEvent, is_codex_approval_tool_name,
     strip_subagent_run_id, subagent_model, subagent_tracking::SubagentTracker,
 };
-use claudette::chat::build_permission_response;
 use claudette::db::Database;
+use claudette::tool_requests::{self, ToolRequestContext, ToolRequestDecision};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -81,10 +81,10 @@ pub(crate) async fn stop_agent_background_task(
 
 /// Route a `ControlRequest` from either an active turn (`owner_pid = None`) or
 /// the process-lifetime subagent observer (`owner_pid = Some(pid)`).
-/// Interactive prompts (`AskUserQuestion`, `ExitPlanMode`, Codex approvals) are
-/// queued in `pending_permissions` and emitted via `agent-permission-prompt`;
-/// non-interactive permission checks (`Bash`, etc.) are answered immediately
-/// via `build_permission_response`.
+/// Interactive prompts (`AskUserQuestion`, `ExitPlanMode`, Codex approvals, and
+/// the tool requests [`tool_requests::decide`] puts to the user) are queued in
+/// `pending_permissions` and emitted via `agent-permission-prompt`; every other
+/// tool request is answered immediately.
 pub async fn route_control_request(
     state: &ServerState,
     workspace_id: &str,
@@ -119,6 +119,8 @@ pub async fn route_control_request(
     let is_interactive = matches!(tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name);
 
+    // Before the lock: no SQLite under the `agents` write lock.
+    let can_ask = !is_interactive && tool_requests::can_ask(&state.db_path, chat_session_id);
     let mut permission_response = None;
     let mut emit_prompt = false;
     {
@@ -140,7 +142,33 @@ pub async fn route_control_request(
             return false;
         }
         if let Some(session) = agents.get_mut(chat_session_id) {
-            if is_interactive {
+            let cleaned_input = child_owned.then(|| strip_subagent_run_id(input));
+            let decision = if is_interactive {
+                ToolRequestDecision::AskUser
+            } else {
+                tool_requests::decide(
+                    ToolRequestContext {
+                        allowed_tools: &session.session_allowed_tools,
+                        plan_mode: session.session_plan_mode,
+                        exited_plan: session.session_exited_plan,
+                        can_ask,
+                    },
+                    tool_name,
+                    cleaned_input.as_ref().unwrap_or(input),
+                )
+            };
+            if let ToolRequestDecision::Answer(response) = decision {
+                permission_response = session.persistent_session.clone().map(|ps| (ps, response));
+                if permission_response.is_none() {
+                    tracing::warn!(
+                        target: "claudette::ws",
+                        chat_session_id = %chat_session_id,
+                        request_id = %request_id,
+                        tool_name = %tool_name,
+                        "cannot respond to control_request: no active persistent session"
+                    );
+                }
+            } else {
                 if tool_name == "ExitPlanMode" {
                     session.session_exited_plan = true;
                 }
@@ -153,31 +181,10 @@ pub async fn route_control_request(
                         original_input: input.clone(),
                     },
                 );
-                emit_prompt = true;
-            } else {
-                let cleaned_input = if child_owned {
-                    Some(strip_subagent_run_id(input))
-                } else {
-                    None
-                };
-                let tool_input = cleaned_input.as_ref().unwrap_or(input);
-                let response = build_permission_response(
-                    &session.session_allowed_tools,
-                    session.session_plan_mode,
-                    session.session_exited_plan,
-                    tool_name,
-                    tool_input,
-                );
-                permission_response = session.persistent_session.clone().map(|ps| (ps, response));
-                if permission_response.is_none() {
-                    tracing::warn!(
-                        target: "claudette::ws",
-                        chat_session_id = %chat_session_id,
-                        request_id = %request_id,
-                        tool_name = %tool_name,
-                        "cannot respond to control_request: no active persistent session"
-                    );
+                if child_owned && let Some(ps) = &session.persistent_session {
+                    ps.child_request_put_to_user(request_id);
                 }
+                emit_prompt = true;
             }
         } else if is_interactive {
             emit_prompt = true;

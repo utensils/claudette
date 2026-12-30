@@ -104,6 +104,9 @@ pub fn persistent_session_flags_drifted(
 /// A `review` session's Bash call that is one plain `gh` or `git` read
 /// ([`crate::permissions::is_review_read_command`]) → allow, plan mode or not.
 ///
+/// Whether a `standard` session's request is put to the user instead is decided
+/// before this, by [`crate::tool_requests::decide`].
+///
 /// Otherwise (standard/readonly, or plan-mode genuinely active) → deny with
 /// a message that names the escalation path; the model paraphrases this
 /// string to the user.

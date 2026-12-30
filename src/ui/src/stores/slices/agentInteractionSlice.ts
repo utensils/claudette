@@ -26,7 +26,7 @@ export interface PlanApproval {
   planContent?: string | null;
 }
 
-export type AgentApprovalKind = "commandExecution" | "fileChange" | "permissions";
+export type AgentApprovalKind = "commandExecution" | "fileChange" | "permissions" | "toolUse";
 
 export interface AgentApprovalDetail {
   labelKey:
@@ -43,7 +43,10 @@ export interface AgentApprovalDetail {
     // path + reason for Pi file changes, which defeated the audit
     // purpose of the prompt.
     | "oldText"
-    | "newText";
+    | "newText"
+    // A Claude tool request: which tool, and its whole input.
+    | "tool"
+    | "input";
   value: string;
 }
 
@@ -152,9 +155,15 @@ export interface AgentInteractionSlice {
   setPlanApproval: (p: PlanApproval) => void;
   clearPlanApproval: (sessionId: string) => void;
 
+  /** The approval on screen, per session. */
   agentApprovals: Record<string, AgentApproval>;
+  /** Approvals waiting behind it: parallel tool calls can each need one. */
+  queuedAgentApprovals: Record<string, AgentApproval[]>;
+  /** Show the approval, or queue it when another one is on screen. */
   setAgentApproval: (approval: AgentApproval) => void;
-  clearAgentApproval: (sessionId: string) => void;
+  /** Drop one approval and show the next, or all of the session's without a
+   *  `toolUseId`. */
+  clearAgentApproval: (sessionId: string, toolUseId?: string) => void;
 
   chatSearch: Record<string, ChatSearchState>;
   openChatSearch: (wsId: string) => void;
@@ -225,17 +234,37 @@ export const createAgentInteractionSlice: StateCreator<
     }),
 
   agentApprovals: {},
+  queuedAgentApprovals: {},
   setAgentApproval: (approval) =>
-    set((s) => ({
-      agentApprovals: { ...s.agentApprovals, [approval.sessionId]: approval },
-    })),
-  clearAgentApproval: (sessionId) =>
     set((s) => {
-      const { [sessionId]: _, ...rest } = s.agentApprovals;
-      const nextSessions = syncSessionAttention(s, sessionId, {
-        agentApprovals: rest,
-      });
-      return { agentApprovals: rest, sessionsByWorkspace: nextSessions };
+      const { sessionId, toolUseId } = approval;
+      const shown = s.agentApprovals[sessionId];
+      if (!shown || shown.toolUseId === toolUseId) {
+        return { agentApprovals: { ...s.agentApprovals, [sessionId]: approval } };
+      }
+      const waiting = s.queuedAgentApprovals[sessionId] ?? [];
+      const next = waiting.some((a) => a.toolUseId === toolUseId)
+        ? waiting.map((a) => (a.toolUseId === toolUseId ? approval : a))
+        : [...waiting, approval];
+      return { queuedAgentApprovals: { ...s.queuedAgentApprovals, [sessionId]: next } };
+    }),
+  clearAgentApproval: (sessionId, toolUseId) =>
+    set((s) => {
+      const { [sessionId]: shown, ...restShown } = s.agentApprovals;
+      const { [sessionId]: queued = [], ...restQueued } = s.queuedAgentApprovals;
+      const left =
+        toolUseId === undefined
+          ? []
+          : [...(shown ? [shown] : []), ...queued].filter((a) => a.toolUseId !== toolUseId);
+      if (left.length > 0 && left.length === queued.length + 1) return s;
+      if (toolUseId !== undefined && !shown) return s;
+      const [first, ...waiting] = left;
+      const agentApprovals = first ? { ...restShown, [sessionId]: first } : restShown;
+      return {
+        agentApprovals,
+        queuedAgentApprovals: waiting.length ? { ...restQueued, [sessionId]: waiting } : restQueued,
+        sessionsByWorkspace: syncSessionAttention(s, sessionId, { agentApprovals }),
+      };
     }),
 
   chatSearch: {},

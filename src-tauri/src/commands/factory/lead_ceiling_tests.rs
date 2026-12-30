@@ -338,6 +338,58 @@ async fn a_routine_approval_still_goes_through() {
     assert!(f.notes(LEAD_APPROVAL_REFUSED).is_empty());
 }
 
+/// A `standard` Claude worker's tool request is held, wakes the lead's queue,
+/// and follows the same ceiling as a Codex approval.
+#[tokio::test]
+async fn a_claude_workers_bash_request_goes_to_the_lead_then_the_owner() {
+    use claudette::tool_requests::{ToolRequestContext, ToolRequestDecision, decide};
+
+    for (command, lead_may_approve) in [("cargo test", true), ("git push origin develop", false)] {
+        let f = fx();
+        let input = json!({ "command": command });
+        let run = f.implement_waiting(SessionPendingPrompt {
+            request_id: "req-1".into(),
+            tool_name: "Bash".into(),
+            input: input.clone(),
+        });
+        let decision = decide(
+            ToolRequestContext {
+                allowed_tools: &claudette::permissions::tools_for_level("standard"),
+                plan_mode: false,
+                exited_plan: false,
+                can_ask: claudette::tool_requests::can_ask(&f.path, SESSION),
+            },
+            "Bash",
+            &input,
+        );
+        assert_eq!(decision, ToolRequestDecision::AskUser, "{command}");
+
+        // From a running worker, the held request flags the run for the lead.
+        orch::set_attention(&f.db(), &run.id, false).unwrap();
+        super::super::orchestrator::on_attention_prompt_with(
+            &f.host,
+            SESSION,
+            &build_attention_prompt("req-1", "Bash", &input),
+        )
+        .await;
+        assert_eq!(
+            runs::get_run(&f.db(), &run.id).unwrap().status,
+            RunStatus::NeedsAttention
+        );
+
+        let reply = f.respond(&run, "req-1", Some(true), None).await;
+        if lead_may_approve {
+            assert_eq!(reply.unwrap().remaining_pending, 0);
+            assert_eq!(f.replies().len(), 1);
+        } else {
+            assert_eq!(reply.unwrap_err().code, codes::OWNER_ONLY_APPROVAL);
+            assert!(f.replies().is_empty());
+            assert!(f.still_pending("req-1"));
+            assert_eq!(f.fake.escalation_notifications.lock().unwrap().len(), 1);
+        }
+    }
+}
+
 #[tokio::test]
 async fn questions_and_plans_are_not_judged() {
     let f = fx();

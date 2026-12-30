@@ -55,6 +55,7 @@ pub mod secrets;
 pub mod session_dirs;
 pub mod slash_commands;
 pub mod snapshot;
+pub mod tool_requests;
 pub mod transport;
 pub mod usage;
 pub mod workflow;

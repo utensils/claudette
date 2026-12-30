@@ -229,6 +229,24 @@ impl Database {
             .optional()
     }
 
+    /// Whether a scheduled task, not a person, sent the session's latest prompt.
+    pub(crate) fn last_prompt_was_scheduled(
+        &self,
+        chat_session_id: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT scheduled_task_id IS NOT NULL FROM chat_messages
+                 WHERE chat_session_id = ?1 AND role = 'user'
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT 1",
+                params![chat_session_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(|scheduled| scheduled.unwrap_or(false))
+    }
+
     /// Count all non-legacy messages for a session (legacy = empty assistant
     /// rows; see `NON_LEGACY_MESSAGE_PREDICATE`). Used to compute pagination
     /// metadata (`total_count`) so callers can derive the global index offset
