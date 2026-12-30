@@ -39,9 +39,14 @@ pub fn run_stop_params(run_id: &str) -> Value {
 }
 
 /// Who a stop is carried out as. It never counts as the owner's own
-/// ([`CallerContext::host_cleanup`]).
-fn cleanup_caller() -> CallerContext {
-    let mut caller = CallerContext::paired_session("host", "Claudette", Role::Owner);
+/// ([`CallerContext::host_cleanup`]), and has no more than the role that
+/// `method` needs.
+fn cleanup_caller(method: &str) -> CallerContext {
+    let role = match method {
+        "stop_agent" => Role::Approver,
+        _ => Role::Owner,
+    };
+    let mut caller = CallerContext::paired_session("host", "Claudette", role);
     caller.host_cleanup = true;
     caller
 }
@@ -234,7 +239,7 @@ async fn stop_requested(host: &dyn RpcHost, db_path: &Path, work: &Work) -> Resu
 }
 
 async fn stop(host: &dyn RpcHost, method: &str, params: Value) -> Result<(), String> {
-    let call = authorize_call(host, &cleanup_caller(), method, params)
+    let call = authorize_call(host, &cleanup_caller(method), method, params)
         .await
         .map_err(|e| e.to_string())?;
     // `dispatch_rpc`: the desktop serves factory methods only there.

@@ -43,6 +43,11 @@ struct Host {
 impl RpcHost for Host {
     async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
         let method = call.method().to_string();
+        if method == "stop_agent" {
+            // No more than it needs, and never as the owner's own stop.
+            let caller = call.caller();
+            assert_eq!((caller.role, caller.host_cleanup), (Role::Approver, true));
+        }
         let id = ["chat_session_id", "run_id", "task_id"]
             .iter()
             .find_map(|k| call.params()[k].as_str())
