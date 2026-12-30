@@ -1,5 +1,5 @@
 //! Which chats belong to a running factory, for remote access
-//! (`remote_access::factory_sessions`), and the holds that cover a
+//! (`remote_access::closed_chats`), and the holds that cover a
 //! workspace a factory is still creating.
 
 use rusqlite::params;
