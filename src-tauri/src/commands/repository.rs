@@ -267,6 +267,12 @@ pub async fn remove_repository(
         .filter(|w| w.repository_id == id)
         .collect();
 
+    // End the agents before their worktrees go.
+    for ws in &repo_workspaces {
+        crate::commands::workflow::stop_workspace_runs(&app, &ws.id).await;
+        crate::commands::chat::background_stop::end_workspace_sessions(&state, &ws.id).await;
+    }
+
     // Remove each worktree (best-effort).
     for ws in &repo_workspaces {
         if let Some(ref wt_path) = ws.worktree_path {
@@ -317,6 +323,7 @@ pub async fn remove_repository(
     // stats survive the cascade.
     db.delete_repository_with_summaries(&id)
         .map_err(|e| e.to_string())?;
+    crate::commands::workflow::forget_deleted(&app).await;
 
     crate::tray::rebuild_tray(&app);
 

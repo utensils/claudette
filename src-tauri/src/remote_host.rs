@@ -43,6 +43,7 @@ const FORWARDED_EVENTS: &[&str] = &[
     "chat-turn-settings",
     "chat-system-message",
     "chat-session-created",
+    "chat-session-archived",
     "session-renamed",
     "workspace-renamed",
     "workspaces-changed",

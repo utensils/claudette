@@ -351,9 +351,10 @@ fn a_wake_batch_lists_settles_and_attention_since_the_cursor_and_skips_the_lead(
     assert_eq!(batch.through_event_id, newest);
 
     let message = format_wake_message(&batch);
-    assert_eq!(message.lines().count(), 1 + 2 + 1);
+    assert_eq!(message.lines().count(), 1 + 2 + 1 + 1);
+    assert!(message.starts_with("<factory_update>\n"));
     assert!(message.contains(&format!("run {} · implement · Add login", run.id)));
-    assert!(message.ends_with(WAKE_FOOTER));
+    assert!(message.ends_with(&format!("{WAKE_FOOTER}\n</factory_update>")));
 
     assert!(advance_wake(&db, &batch).unwrap());
     assert!(!advance_wake(&db, &batch).unwrap(), "the cursor moves once");
@@ -813,7 +814,12 @@ fn a_review_workspace_pins_every_session_in_it() {
         assert_eq!(info.post_url(), Some(link.url));
         assert_eq!(review_approval_refusal(&db, session).unwrap(), None);
         assert_eq!(scheduling_refusal(&db, session).unwrap(), None);
+        assert_eq!(
+            document_write_refusal(&db, session).unwrap(),
+            Some(PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED)
+        );
     }
+    assert_eq!(document_write_refusal(&db, "plain").unwrap(), None);
 
     // A factory reviewer never gets the posting exception, not even in here.
     let t = add_task(&db, &f, "t");
@@ -829,6 +835,10 @@ fn a_review_workspace_pins_every_session_in_it() {
     assert_eq!(
         review_approval_refusal(&db, &second).unwrap(),
         Some(REVIEW_APPROVAL_REFUSED)
+    );
+    assert_eq!(
+        document_write_refusal(&db, &second).unwrap(),
+        Some(DOCUMENT_WRITE_REFUSED)
     );
     // Nor does one in an ordinary workspace have a pull request.
     let plain = session_info(&db, "plain").unwrap();
@@ -972,7 +982,7 @@ fn wake_lines_are_one_line_and_short_and_batches_are_capped() {
     );
     assert_eq!(item.task_title.chars().count(), WAKE_TITLE_CHARS + 1);
     let message = format_wake_message(&batch);
-    assert_eq!(message.lines().count(), 3);
+    assert_eq!(message.lines().count(), 4);
     advance_wake(&db, &batch).unwrap();
 
     // 25 more events: the first message lists 20, the next 5.

@@ -7,6 +7,8 @@ export interface PlanInput {
 interface Props {
   toolUseId: string;
   input: PlanInput;
+  /** Heading; set for a tool request, which shares this card. */
+  title?: string;
   onSubmit: (approved: boolean, reason?: string) => Promise<void>;
   /**
    * Dismiss handler. The agent is mid-turn waiting for a control_response
@@ -22,7 +24,12 @@ interface Props {
 // to execute) or denies with optional feedback (agent revises and
 // resubmits the plan).
 
-export function PlanApprovalCard({ input, onSubmit, onDismiss }: Props) {
+export function PlanApprovalCard({
+  input,
+  title = "Approve plan",
+  onSubmit,
+  onDismiss,
+}: Props) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +62,7 @@ export function PlanApprovalCard({ input, onSubmit, onDismiss }: Props) {
   return (
     <div className="plan-card">
       <div className="plan-header">
-        <h3>Approve plan</h3>
+        <h3>{title}</h3>
         <button className="ghost-btn" onClick={() => void onDismiss()}>
           Dismiss
         </button>
@@ -64,7 +71,7 @@ export function PlanApprovalCard({ input, onSubmit, onDismiss }: Props) {
         {input.plan ? (
           <pre className="plan-text">{input.plan}</pre>
         ) : (
-          <p className="hint">No plan content received.</p>
+          <p className="hint">No details received.</p>
         )}
       </div>
       {denying && (

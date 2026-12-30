@@ -26,6 +26,7 @@ mod orchestration_ops;
 mod restart_ops;
 mod review_loop_ops;
 mod stall_ops;
+mod waiting_send_ops;
 
 /// How many events `list_factory_events` returns: the most recent ones.
 pub const DEFAULT_FACTORY_EVENT_LIMIT: u32 = 500;

@@ -14,6 +14,8 @@ use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
+pub use super::codex_usage::CodexUsageCounts;
+use super::codex_usage::{CodexTurnUsageTracker, parse_codex_token_usage};
 use super::environment::build_agent_command;
 use super::provider_subagents::ChildApprovals;
 use super::review_gate;
@@ -52,6 +54,7 @@ struct CodexTurnOutput {
     /// arriving as one mega-block after the turn ends.
     thinking_item_id: Option<String>,
     command_outputs: BTreeMap<String, String>,
+    usage: CodexTurnUsageTracker,
 }
 
 #[derive(Debug, Clone)]
@@ -341,6 +344,13 @@ impl CodexAppServerSession {
             manual_compaction_in_flight: Arc::new(AtomicBool::new(false)),
             turn_output: Arc::new(tokio::sync::Mutex::new(CodexTurnOutput::default())),
         }
+    }
+
+    /// A test session that keeps its process's stdin open, as a real one does.
+    #[doc(hidden)]
+    pub fn with_stdin_for_test(mut self, stdin: tokio::process::ChildStdin) -> Self {
+        self.stdin = Some(Arc::new(tokio::sync::Mutex::new(stdin)));
+        self
     }
 
     pub fn pid(&self) -> u32 {
@@ -2427,6 +2437,7 @@ pub enum CodexNotificationEvent {
         thread_id: String,
         turn_id: String,
         usage: TokenUsage,
+        thread_total: Option<CodexUsageCounts>,
     },
     TurnCompleted {
         thread_id: String,
@@ -2564,6 +2575,13 @@ async fn update_turn_output_buffer(
                 _ => {}
             }
         }
+        CodexNotificationEvent::TokenUsageUpdated {
+            usage,
+            thread_total,
+            ..
+        } => {
+            buffer.usage.observe(usage, *thread_total);
+        }
         _ => {}
     }
     flushed
@@ -2657,6 +2675,24 @@ async fn map_notification_to_agent_events_for_route(
         })];
     }
 
+    if let (
+        CodexNotificationEvent::TurnCompleted { .. } | CodexNotificationEvent::TurnFailed { .. },
+        Some(buffer),
+    ) = (&event, buffer)
+    {
+        let turn_usage = buffer.lock().await.usage.finish_turn();
+        let mut events =
+            map_notification_to_agent_events_with_compact_state(event, manual_compaction_in_flight);
+        if let Some(turn_usage) = turn_usage {
+            for ev in &mut events {
+                if let AgentEvent::Stream(StreamEvent::Result { usage, .. }) = ev {
+                    *usage = Some(turn_usage.clone());
+                }
+            }
+        }
+        return events;
+    }
+
     map_notification_to_agent_events_with_compact_state(event, manual_compaction_in_flight)
 }
 
@@ -2699,11 +2735,15 @@ pub fn decode_notification(notification: JsonRpcNotification) -> CodexNotificati
                 delta: string_field(params, "delta"),
             }
         }
-        ("thread/tokenUsage/updated", Some(params)) => CodexNotificationEvent::TokenUsageUpdated {
-            thread_id: string_field(params, "threadId"),
-            turn_id: string_field(params, "turnId"),
-            usage: token_usage_from_params(params),
-        },
+        ("thread/tokenUsage/updated", Some(params)) => {
+            let (usage, thread_total) = parse_codex_token_usage(params);
+            CodexNotificationEvent::TokenUsageUpdated {
+                thread_id: string_field(params, "threadId"),
+                turn_id: string_field(params, "turnId"),
+                usage,
+                thread_total,
+            }
+        }
         ("account/rateLimits/updated", Some(params)) => {
             // Notification body wraps the snapshot under a single
             // `rateLimits` field — extract and parse. On a malformed
@@ -3447,41 +3487,6 @@ fn response_id_from_response(
         ))
     } else {
         Ok(id)
-    }
-}
-
-fn token_usage_from_params(params: &Value) -> TokenUsage {
-    let token_usage = params.get("tokenUsage").unwrap_or(&Value::Null);
-    let total = token_usage.get("total").unwrap_or(&Value::Null);
-    let last = token_usage.get("last").unwrap_or(total);
-    let input_tokens = last
-        .get("inputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let cached_input_tokens = last
-        .get("cachedInputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let output_tokens = last
-        .get("outputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let reasoning_output_tokens = last
-        .get("reasoningOutputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let total_tokens = last.get("totalTokens").and_then(Value::as_u64);
-    let model_context_window = token_usage
-        .get("modelContextWindow")
-        .and_then(Value::as_u64);
-    TokenUsage {
-        total_tokens,
-        input_tokens: input_tokens.saturating_sub(cached_input_tokens),
-        output_tokens: output_tokens + reasoning_output_tokens,
-        cache_creation_input_tokens: None,
-        cache_read_input_tokens: Some(cached_input_tokens),
-        model_context_window,
-        iterations: None,
     }
 }
 
@@ -4781,6 +4786,12 @@ mod tests {
                     model_context_window: Some(400_000),
                     iterations: None,
                 },
+                thread_total: Some(CodexUsageCounts {
+                    input_tokens: 80,
+                    output_tokens: 10,
+                    cache_read_tokens: 20,
+                    total_tokens: Some(200),
+                }),
             }
         );
     }

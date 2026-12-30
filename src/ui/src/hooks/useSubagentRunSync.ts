@@ -28,6 +28,8 @@ export function useSubagentRunSync() {
       listen<RemoteSource & { chat_session_id: string; tool_use_id: string }>("subagent-control-resolved", ({ payload }) => {
         if (disposed) return;
         store.updateSubagentControl(payload.remote_connection_id ?? null, payload.chat_session_id, payload.tool_use_id);
+        // The chat's own request, answered in another window or by the lead.
+        store.clearAgentApproval(payload.chat_session_id, payload.tool_use_id);
       }),
       listen<SubagentRun & RemoteSource>("subagent-run-updated", ({ payload }) => {
         if (!disposed) store.mergeSubagentRuns(payload.remote_connection_id ?? null, [payload]);

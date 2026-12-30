@@ -172,7 +172,7 @@ Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force 
 
 ## Resolving pending controls
 
-Plan mode and AskUserQuestion produce **pending controls** — the agent pauses and waits for a human (or another script) to respond. Resolve them from the terminal:
+Plan mode, AskUserQuestion and tool requests in a `standard` chat produce **pending controls** — the agent pauses and waits for a human (or another script) to respond. Resolve them from the terminal:
 
 ```sh
 # Answer an AskUserQuestion request
@@ -186,6 +186,8 @@ claudette chat approve-plan <session-id> <tool-use-id>
 claudette chat deny-plan <session-id> <tool-use-id> \
   "Use middleware composition instead of inheritance"
 ```
+
+`approve-plan` and `deny-plan` also settle a control whose `kind` is `approval`, such as a Bash command in a `standard` chat. A script that starts `standard` chats has to answer these, or the agent waits.
 
 `tool_use_id` is in the `pending_controls` field of `chat show` output. See [Plan Mode](/claudette/features/plan-mode/) for the workflow context.
 
@@ -402,6 +404,8 @@ Some factory commands are the owner's: `owner-action done`, `task request-change
 Agents propose and people start, so creating a factory (`create`) and the first start of a draft (`resume`) are the owner's as well. The CLI does not stop them: the app does, and answers `agent_cannot_start_factory`, whose message points the agent at the `propose_factory` tool. Resuming a factory that is already started is unchanged.
 
 From an agent session, the CLI also sends `caller_session_id` with every `factory_*` call, including `claudette rpc factory_*`, and the app refuses the same owner-only calls when it is present. This is a guardrail that stops a lead approving its own work by shelling out, not a security boundary: a process can unset the variable or leave the parameter out. Workspace terminals do not set `CLAUDETTE_SESSION_ID`, so the owner's commands work there.
+
+Inside the session of a [bot](/claudette/features/bots/), the app also refuses every `factory_*` command, `routine` and `schedule_wakeup`, and, for a bot that may not edit files, `doc publish` and `doc meta`. A bot cannot answer prompts or clear attention either, also not with `claudette rpc`: you answer those in the app. The same goes for a factory's workers and reviewers, and its lead answers its workers with its own tools. This is the same guardrail, for what a bot's tools refuse as well.
 
 ## Tracking agent runs from scripts
 

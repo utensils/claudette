@@ -57,6 +57,7 @@ pub(crate) async fn set_app_setting_inner(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<(), String> {
+    claudette::bots::refuse_reserved_setting(&key)?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.set_app_setting(&key, &value)
         .map_err(|e| e.to_string())?;
@@ -116,6 +117,7 @@ pub async fn set_app_setting(
 
 #[tauri::command]
 pub async fn delete_app_setting(key: String, state: State<'_, AppState>) -> Result<(), String> {
+    claudette::bots::refuse_reserved_setting(&key)?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.delete_app_setting(&key).map_err(|e| e.to_string())
 }

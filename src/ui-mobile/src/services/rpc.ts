@@ -122,6 +122,22 @@ export function submitAgentAnswer(
   });
 }
 
+/** Approve or deny a held tool request, such as a Bash command. */
+export function submitAgentApproval(
+  connectionId: string,
+  chatSessionId: string,
+  toolUseId: string,
+  approved: boolean,
+  reason?: string,
+): Promise<unknown> {
+  return sendRpc(connectionId, "submit_agent_approval", {
+    chat_session_id: chatSessionId,
+    tool_use_id: toolUseId,
+    approved,
+    reason,
+  });
+}
+
 export function submitPlanApproval(
   connectionId: string,
   chatSessionId: string,

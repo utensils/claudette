@@ -12,6 +12,11 @@ import { PlanApprovalCard } from "./PlanApprovalCard";
 import { setPlanModeAndPersist } from "./planModePersistence";
 import type { useChatPanelStore } from "./useChatPanelStore";
 
+/** The backend no longer holds the request (`submit_approval_response_core`). */
+function isSettledRequestError(error: unknown): boolean {
+  return String(error).includes("No pending permission request");
+}
+
 type ChatPanelStore = ReturnType<typeof useChatPanelStore>;
 
 /**
@@ -108,6 +113,7 @@ export function PendingControlCards({
 
       {pendingApproval && (
         <AgentApprovalCard
+          key={pendingApproval.toolUseId}
           approval={pendingApproval}
           onRespond={async (approved, reason, optionId) => {
             if (!activeSessionId) return;
@@ -115,9 +121,11 @@ export function PendingControlCards({
             const toolUseId = pendingApproval.toolUseId;
             try {
               await submitAgentApproval(sid, toolUseId, approved, reason, undefined, optionId);
-              clearAgentApproval(sid);
+              clearAgentApproval(sid, toolUseId);
             } catch (e) {
               console.error("Failed to submit agent approval:", e);
+              // Already settled elsewhere: don't let it block the next one.
+              if (isSettledRequestError(e)) clearAgentApproval(sid, toolUseId);
               setError(String(e));
             }
           }}

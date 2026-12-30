@@ -75,6 +75,10 @@ fn start_done_worker_sweeper(app: AppHandle, host: Host) {
 
 /// The work done once at launch.
 pub(crate) async fn startup(host: &Host, now: DateTime<Utc>) {
+    log(
+        super::waiting_sends::recover(host),
+        "waiting prompts at startup",
+    );
     // Once, over every factory: a group whose last member settled before a
     // restart merges now, and one left open when its factory ended resolves
     // without a merge. Members the reconcile below settles enqueue a wake,
@@ -84,6 +88,10 @@ pub(crate) async fn startup(host: &Host, now: DateTime<Utc>) {
         return;
     }
     log(reconcile_now(host, now).await, "reconcile at startup");
+    log(
+        super::waiting_sends::resume(host),
+        "waiting prompts at startup",
+    );
     log(retrigger_wakes(host), "wake re-trigger at startup");
 }
 
@@ -112,7 +120,9 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     log(super::stall::flush_activity(host), "activity flush");
     log(time_out_overdue(host, now).await, "deadline check");
     log(sync_attention(host).await, "attention sync");
+    log(super::waiting_sends::recover(host), "waiting prompts");
     log(reconcile_now(host, now).await, "reconcile");
+    log(super::waiting_sends::resume(host), "waiting prompts");
     super::review::resolve_all_groups(host, false).await;
     super::state_machine::advance_all(host).await;
     log(
@@ -165,10 +175,16 @@ pub(crate) async fn time_out_overdue(host: &Host, now: DateTime<Utc>) -> OrchRes
 /// Reconcile with the sessions that have a live agent right now. The
 /// capture time is taken first, then the spawning set, then the live
 /// sessions: a run leaves the spawning set only after its session is live,
-/// so it is always in one of the two.
+/// so it is always in one of the two. A run whose prompt waits for a bot counts
+/// as spawning.
 pub(crate) async fn reconcile_now(host: &Host, now: DateTime<Utc>) -> OrchResult<()> {
     let captured_at = now;
-    let spawning_run_ids = host.runtime().spawning_snapshot();
+    let mut spawning_run_ids = host.runtime().spawning_snapshot();
+    // A run whose prompt waits for a bot has no live session yet. Read after
+    // the spawning set, which it leaves only once its prompt is kept, and
+    // before the live sessions, where it is once the prompt was sent.
+    let waiting = claudette::factory::waiting_sends::waiting_or_sending_runs(&open(host)?)?;
+    spawning_run_ids.extend(waiting);
     let live = host.live_sessions().await;
     host.runtime().stall.set_live(live.clone());
     let session_ids = live.into_keys().collect();

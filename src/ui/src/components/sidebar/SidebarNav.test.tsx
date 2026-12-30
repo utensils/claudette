@@ -51,7 +51,6 @@ const onDashboard = {
   schedulerOpen: false,
   documentsOpen: false,
   claudetteChatOpen: false,
-  factoryPortfolioRepoId: null,
   appChat: { ...INITIAL_APP_CHAT_STATE },
 };
 
@@ -105,7 +104,6 @@ describe("SidebarNav", () => {
       ["the dashboard", {}, ["Dashboard"]],
       ["a project page", { selectedRepositoryId: "r1" }, []],
       ["a workspace", { selectedWorkspaceId: "w1" }, []],
-      ["a factory page", { factoryPortfolioRepoId: "r1" }, []],
       ["Claudette Chat", { claudetteChatOpen: true }, ["Claudette Chat"]],
       ["Documents", { documentsOpen: true }, ["Documents"]],
       ["Scheduled", { schedulerOpen: true }, ["Scheduled"]],

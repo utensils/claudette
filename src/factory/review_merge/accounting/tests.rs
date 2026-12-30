@@ -500,7 +500,7 @@ fn the_panel_section_lists_every_member_with_its_outcome() {
     let text = panel_section(&tallies, &inputs);
     assert!(
         text.starts_with(
-            "## Review panel\n\n3 of 5 reviewers reported.\n\n\
+            "<review_panel>\n3 of 5 reviewers reported.\n\n\
              - `codex/m`: reported 2 findings: `codex/m-1`, `codex/m-2`\n\
              - `claude/o`: reported, clean (no blocking findings) (fallback for `claude/big`)\n\
              - `agy/g`: no report (timed_out)\n\
@@ -511,6 +511,7 @@ fn the_panel_section_lists_every_member_with_its_outcome() {
         "{text}"
     );
     assert!(text.contains("exactly once"));
+    assert!(text.ends_with("\n</review_panel>"), "{text}");
 
     // A clean panel says there is nothing to account for.
     let clean = MergeInputs {
@@ -519,5 +520,8 @@ fn the_panel_section_lists_every_member_with_its_outcome() {
     };
     let text = panel_section(&tallies[..2], &clean);
     assert!(text.contains("2 of 2 reviewers reported."), "{text}");
-    assert!(text.ends_with("no `sources` and no `dropped`."), "{text}");
+    assert!(
+        text.ends_with("no `sources` and no `dropped`.\n</review_panel>"),
+        "{text}"
+    );
 }

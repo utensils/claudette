@@ -1,10 +1,16 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use claudette::agent;
 use claudette::db::Database;
-use claudette::model::ChatSession;
+use claudette::model::{ChatSession, EndReason};
 
+use super::background_stop;
 use crate::state::{AgentSessionState, AppState};
+
+/// Event emitted whenever a chat session is archived so open windows and paired
+/// remote clients drop the tab immediately instead of waiting for a workspace
+/// reload.
+pub(crate) const CHAT_SESSION_ARCHIVED_EVENT: &str = "chat-session-archived";
 
 /// Overlay live runtime fields (agent_status, needs_attention, attention_kind)
 /// from `AppState.agents` onto a `ChatSession` loaded from the DB. The DB
@@ -142,13 +148,76 @@ pub async fn restore_chat_session(
     Ok(hydrate_session(restored, &agents))
 }
 
-/// Archive a chat session (soft-delete). Stops its running agent first, then
-/// marks the row archived. By default — when the caller omits `auto_replace`
-/// or passes `Some(true)` — closing the workspace's last active session
-/// auto-creates a fresh `New chat` so every workspace stays at ≥1 active
-/// session. Pass `Some(false)` to opt out: the workspace becomes session-less
-/// and the frontend can surface its empty-tabs view. Returns the newly
-/// created session when a replacement was made; `None` otherwise.
+/// Record which chat session the user currently has focused in the frontend.
+/// Background cleanup (such as auto-archiving resolved factory review rounds)
+/// reads this so it never closes the tab under the user's cursor.
+#[tauri::command]
+pub async fn set_selected_chat_session(
+    session_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut selected = state
+        .selected_chat_session_id
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *selected = session_id;
+    Ok(())
+}
+
+/// Stop and drop an idle agent process for `chat_session_id`, freeing its OS
+/// subprocess and MCP bridge while keeping the tab open and its persisted
+/// resume state intact. Returns `true` if a live idle entry was released,
+/// `false` if none existed or the session is busy / waiting on a prompt /
+/// running background work.
+pub(crate) async fn release_idle_session_in(state: &AppState, chat_session_id: &str) -> bool {
+    let removed = {
+        let mut agents = state.agents.write().await;
+        let is_idle = agents.get(chat_session_id).is_some_and(|s| {
+            s.active_pid.is_none()
+                && !s.needs_attention
+                && s.pending_permissions.is_empty()
+                && s.running_background_tasks.is_empty()
+                && !s.background_wake_active
+                && !s.teardown.is_running()
+        });
+        if !is_idle {
+            return false;
+        }
+        crate::commands::chat::send::turn_usage::forget([&chat_session_id.to_string()]);
+        agents.remove(chat_session_id)
+    };
+    let Some(removed) = removed else {
+        return false;
+    };
+    state.drain_mcp_replies_for_session(chat_session_id).await;
+    for pid in background_stop::agent_pids(&removed) {
+        let _ = agent::stop_agent(pid).await;
+    }
+    if !removed.session_id.is_empty()
+        && let Ok(db) = Database::open(&state.db_path)
+    {
+        let _ = db.end_agent_session(&removed.session_id, EndReason::Completed);
+    }
+    drop(removed);
+    true
+}
+
+/// [`release_idle_session_in`] via `AppHandle`.
+pub(crate) async fn release_idle_session(
+    app: &AppHandle,
+    chat_session_id: &str,
+) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    Ok(release_idle_session_in(&state, chat_session_id).await)
+}
+
+/// Archive a chat session (soft-delete). Stops its running or idle agent
+/// process first, then marks the row archived. By default — when the caller
+/// omits `auto_replace` or passes `Some(true)` — closing the workspace's last
+/// active session auto-creates a fresh `New chat` so every workspace stays at
+/// ≥1 active session. Pass `Some(false)` to opt out: the workspace becomes
+/// session-less and the frontend can surface its empty-tabs view. Returns the
+/// newly created session when a replacement was made; `None` otherwise.
 #[tauri::command]
 pub async fn archive_chat_session(
     app: AppHandle,
@@ -162,24 +231,37 @@ pub async fn archive_chat_session(
         .map_err(|e| e.to_string())?
         .ok_or("Session not found")?;
     let workspace_id = session.workspace_id.clone();
+    crate::commands::workflow::on_session_closed(&app, &session_id).await;
 
-    // Stop and remove the live agent for this session. Capture the PID under
-    // the lock, then drop the lock before the async stop.
+    // A bot that reported can still run commands in the background.
+    let ending = background_stop::Ending::Closed;
+    background_stop::end_editing_bot(&app, &session_id, ending, |_| EndReason::Completed).await;
+
+    // Stop and remove the live agent for this session — including an idle
+    // persistent CLI (`persistent_session.pid()`), not just `active_pid`.
+    // Keep `removed` alive across the async stop so the OS process cannot be
+    // recycled before signalling and the MCP bridge drops cleanly afterwards.
     //
     // Intentionally do NOT delete the Pi session directory here — archive is
     // a reversible soft-delete (`restore_chat_session` keeps `session_id`),
     // so removing the on-disk transcript would leave a restored chat unable
     // to resume. Pi session-dir cleanup belongs in the reset / permanent
     // delete paths, not archive.
-    let pid_to_stop = {
+    let removed = {
         let mut agents = state.agents.write().await;
         crate::commands::chat::send::turn_usage::forget([&session_id]);
-        agents
-            .remove(&session_id)
-            .and_then(|mut agent| agent.active_pid.take())
+        agents.remove(&session_id)
     };
-    if let Some(pid) = pid_to_stop {
-        let _ = agent::stop_agent(pid).await;
+    if let Some(removed) = removed {
+        state.drain_mcp_replies_for_session(&session_id).await;
+        let mid_turn = removed.active_pid.is_some();
+        for pid in background_stop::agent_pids(&removed) {
+            let _ = agent::stop_agent(pid).await;
+        }
+        if !removed.session_id.is_empty() {
+            let _ = db.end_agent_session(&removed.session_id, EndReason::for_sleep(mid_turn));
+        }
+        drop(removed);
     }
 
     let fresh = if auto_replace.unwrap_or(true) {
@@ -190,6 +272,14 @@ pub async fn archive_chat_session(
             .map_err(|e| e.to_string())?;
         None
     };
+
+    let _ = app.emit(
+        CHAT_SESSION_ARCHIVED_EVENT,
+        serde_json::json!({
+            "id": session_id,
+            "workspace_id": workspace_id,
+        }),
+    );
 
     // Rebuild the tray so per-workspace running/attention aggregates reflect
     // the removed agent (and, if this was the last session, the auto-created
@@ -305,6 +395,7 @@ mod tests {
                 .map(|task| (*task).to_string())
                 .collect(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -376,5 +467,38 @@ mod tests {
             )
             .expect("create_chat_session_inner returned an error");
         assert_eq!(session.workspace_id, "w1");
+    }
+
+    #[tokio::test]
+    async fn release_idle_session_drops_idle_and_skips_busy_or_waiting() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        {
+            let db = Database::open(&db_path).unwrap();
+            db.insert_repository(&make_repo("r1")).unwrap();
+            db.insert_workspace(&make_workspace("w1", "r1")).unwrap();
+        }
+        let state = fresh_state(db_path);
+        {
+            let mut agents = state.agents.write().await;
+            agents.insert("idle".into(), make_agent_state(&[], None));
+            agents.insert("busy".into(), make_agent_state(&[], Some(999_999)));
+            agents.insert("bg".into(), make_agent_state(&["bg-1"], None));
+            let mut attn = make_agent_state(&[], None);
+            attn.needs_attention = true;
+            agents.insert("attn".into(), attn);
+        }
+
+        assert!(release_idle_session_in(&state, "idle").await);
+        assert!(!release_idle_session_in(&state, "idle").await);
+        assert!(!release_idle_session_in(&state, "busy").await);
+        assert!(!release_idle_session_in(&state, "bg").await);
+        assert!(!release_idle_session_in(&state, "attn").await);
+
+        let agents = state.agents.read().await;
+        assert!(!agents.contains_key("idle"));
+        assert!(agents.contains_key("busy"));
+        assert!(agents.contains_key("bg"));
+        assert!(agents.contains_key("attn"));
     }
 }

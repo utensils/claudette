@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use claudette::agent::{AgentEvent, StreamEvent};
+use claudette::agent_host::turn;
 use claudette::db::Database;
 use claudette::factory::orchestration::{self as orch, TurnEnd, TurnEndAction};
 use claudette::factory::recipe::{
@@ -33,7 +34,10 @@ use claudette::model::{
 };
 
 use super::host::{FactoryRuntime, Host, RestoreError, SendSpec, TauriHost};
+pub(super) use super::waiting_sends::send_checked;
+use super::waiting_sends::send_first;
 use super::wake;
+use claudette::factory::waiting_sends::Standby;
 
 // ----- errors -----
 
@@ -186,6 +190,7 @@ pub(super) fn send_spec_for_run(run: &FactoryRun) -> SendSpec {
         effort: run.effort.clone(),
         quiet_completion: false,
         plan_mode: None,
+        never_wakes: false,
     }
 }
 
@@ -214,13 +219,13 @@ pub(super) fn send_spec(agent: &RecipeAgent, permission: String) -> SendSpec {
         effort: agent.effort.clone(),
         quiet_completion: false,
         plan_mode: None,
+        never_wakes: false,
     }
 }
 
 /// `now + minutes`, RFC 3339, for `PlanRun.deadline_at`.
 pub(super) fn deadline(timeout_minutes: Option<u32>) -> Option<String> {
-    timeout_minutes
-        .map(|m| (chrono::Utc::now() + chrono::Duration::minutes(i64::from(m))).to_rfc3339())
+    claudette::agent_host::deadline::deadline_after(timeout_minutes, chrono::Utc::now())
 }
 
 /// Hot-file keys fold case on the platforms whose default filesystems do.
@@ -401,6 +406,8 @@ fn link_provisioning(host: &Host, run: &FactoryRun, workspace_id: &str) {
 /// `mark_running`, then send, refusing to send if the run was settled in
 /// the meantime (a stop or timeout during a slow setup). Takes the run's
 /// [`SpawningGuard`] so it cannot be dropped before the session is live.
+/// `standby`: see [`send_first`].
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn start_and_send(
     host: &Host,
     guard: &SpawningGuard<'_>,
@@ -409,6 +416,7 @@ pub(super) async fn start_and_send(
     chat_session_id: &str,
     prompt: &str,
     spec: &SendSpec,
+    standby: Option<&Standby>,
 ) -> OrchResult<FactoryRun> {
     debug_assert_eq!(guard.run_id, run.id, "the guard belongs to this run");
     // A member before the run names it, so its hooks never skip it.
@@ -417,38 +425,8 @@ pub(super) async fn start_and_send(
         let db = open(host)?;
         runs::mark_running(&db, &run.id, workspace_id, chat_session_id)?
     };
-    send_checked(host, &started, chat_session_id, prompt, spec).await?;
+    send_first(host, &started, chat_session_id, prompt, spec, standby).await?;
     Ok(started)
-}
-
-/// Send into a run's session if the run is still unsettled. The session's
-/// send lock is held from the check until the send returns, so a stop that
-/// settles the run meanwhile waits for the agent to start, then stops it.
-pub(super) async fn send_checked(
-    host: &Host,
-    run: &FactoryRun,
-    chat_session_id: &str,
-    prompt: &str,
-    spec: &SendSpec,
-) -> OrchResult<()> {
-    let lock = host.runtime().send_lock(chat_session_id);
-    let _sending = lock.lock().await;
-    let current = runs::get_run(&open(host)?, &run.id)?;
-    if !matches!(
-        current.status,
-        RunStatus::Running | RunStatus::NeedsAttention
-    ) {
-        return Err(FactoryError::IllegalRunStatus {
-            run_id: run.id.clone(),
-            status: current.status,
-            action: "send to",
-        }
-        .into());
-    }
-    super::run_identity::bind_selection(host, chat_session_id, spec);
-    not_the_owner(host.send_prompt(chat_session_id, prompt, spec))
-        .await
-        .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
 }
 
 /// A task's attached workspace as a run finds it. One rule for every kind
@@ -863,6 +841,7 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             &session_id,
             &prompt,
             &spec,
+            None,
         )
         .await?;
         Ok(SpawnedRun {
@@ -1048,6 +1027,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
 
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.blocking_findings = fix.findings.clone();
+    vars.blocking_finding_ids = fix.ids.clone();
     vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
     vars.branch = found.row().branch_name.clone();
     let repo_base = base_branch(&repo).await;
@@ -1077,7 +1057,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty())
-        .map(|note| format!("\n\n## Note from the lead\n\n{note}"))
+        .map(|note| format!("\n\n{}", claudette::factory::xml::block("lead_note", note)))
         .unwrap_or_default()
         + &claudette::factory::review_rounds::fix_ids_note(&fix.ids);
     // Rendered now to refuse a bad prompt before anything exists.
@@ -1145,8 +1125,17 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         };
         let prompt = render(&prompt_role, &vars, &skills)? + &note;
         let spec = send_spec(&agent, permission_for(&fix_role));
-        let started =
-            start_and_send(host, &guard, &run, &workspace_id, &session, &prompt, &spec).await?;
+        let started = start_and_send(
+            host,
+            &guard,
+            &run,
+            &workspace_id,
+            &session,
+            &prompt,
+            &spec,
+            None,
+        )
+        .await?;
         Ok(SpawnedRun {
             run: started,
             workspace_id,
@@ -1260,6 +1249,9 @@ pub(super) async fn settle_and_stop(
                 "could not stop the agent of a settled run"
             );
         }
+        if let Some(session) = result.run.chat_session_id.as_deref() {
+            release_if_settled_review(host, &result.run, session).await;
+        }
         host.emit_factory_updated(&result.run.factory_id);
         wake::enqueue_with(host, &result.run.factory_id);
     }
@@ -1292,9 +1284,16 @@ pub(crate) async fn on_turn_end_with(host: &Host, chat_session_id: &str, end: Tu
 
 async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> OrchResult<()> {
     // The cheap checks first: an ordinary session stops here.
-    if !is_member(host.runtime(), chat_session_id)
-        || runs::run_for_session(&open(host)?, chat_session_id)?.is_none()
-    {
+    if !is_member(host.runtime(), chat_session_id) {
+        return Ok(());
+    }
+    if runs::run_for_session(&open(host)?, chat_session_id)?.is_none() {
+        // A reviewer or merge run that submitted its report mid-turn is already
+        // settled by the time its turn ends. Release its idle persistent
+        // process now, and finish any round-resolve archive that waited for the
+        // turn to wrap up.
+        release_settled_review_session(host, chat_session_id).await?;
+        finish_deferred_round_archive(host, chat_session_id).await;
         return Ok(());
     }
     // Two stream loops can end on one result. Act on one turn end at a time
@@ -1309,6 +1308,8 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
         (run, plan)
     };
     let Some(run) = run else {
+        release_settled_review_session(host, chat_session_id).await?;
+        finish_deferred_round_archive(host, chat_session_id).await;
         return Ok(());
     };
     match plan.action {
@@ -1322,6 +1323,13 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
                 host.emit_factory_updated(&run.factory_id);
                 wake::enqueue_with(host, &run.factory_id);
             }
+            Ok(())
+        }
+        // A turn of somebody else's: the run's own prompt still waits for a bot.
+        action
+            if action != TurnEndAction::SettleStopped
+                && super::waiting_sends::is_waiting(host, &run.id)? =>
+        {
             Ok(())
         }
         action => {
@@ -1343,6 +1351,7 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
                 error: orch::TURN_ERROR.into(),
             });
             let settled = runs::settle_run(&open(host)?, &run.id, outcome)?;
+            release_if_settled_review(host, &settled.run, chat_session_id).await;
             if settled.newly_settled || plan.clear_attention {
                 host.emit_factory_updated(&run.factory_id);
                 wake::enqueue_with(host, &run.factory_id);
@@ -1352,20 +1361,78 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
     }
 }
 
+/// Tear down the idle persistent process of a single-shot `review` or
+/// `merge_review` run once it has settled. Tracked per run id so a manual
+/// follow-up chat in the same tab keeps its warm process.
+async fn release_if_settled_review(host: &Host, run: &FactoryRun, chat_session_id: &str) {
+    if !matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+        || matches!(
+            run.status,
+            RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
+        )
+    {
+        return;
+    }
+    let newly_marked = host
+        .runtime()
+        .released_review_runs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(run.id.clone());
+    if !newly_marked {
+        return;
+    }
+    if let Err(e) = host.release_idle_session(chat_session_id).await {
+        tracing::warn!(
+            target: "claudette::factory",
+            run_id = %run.id,
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "could not release idle agent process for settled review run"
+        );
+    }
+}
+
+/// If `chat_session_id`'s newest run is a settled review / merge-review run,
+/// release its idle persistent process once.
+async fn release_settled_review_session(host: &Host, chat_session_id: &str) -> OrchResult<()> {
+    let newest = {
+        let db = open(host)?;
+        db_ok(db.list_factory_runs_for_session(chat_session_id))?
+            .into_iter()
+            .next()
+    };
+    if let Some(run) = newest {
+        release_if_settled_review(host, &run, chat_session_id).await;
+    }
+    Ok(())
+}
+
+/// Archive a review-round session that was deferred because its turn was still
+/// finishing when the round resolved.
+async fn finish_deferred_round_archive(host: &Host, chat_session_id: &str) {
+    let deferred = host
+        .runtime()
+        .deferred_round_archives
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(chat_session_id);
+    if !deferred {
+        return;
+    }
+    super::review::archive_round_session(host, chat_session_id).await;
+}
+
 /// A turn is in flight in the session right now.
 async fn session_busy(host: &Host, chat_session_id: &str) -> bool {
-    host.session(chat_session_id).await.is_some_and(|s| s.busy)
+    turn::newer_turn_running(host.session(chat_session_id).await)
 }
 
 /// Send the one report reminder. Returns `true` when the run should stay
-/// open (the reminder went out, or another turn already started), `false`
+/// open (the reminder went out or waits for a bot, or another turn already started), `false`
 /// when it should settle now.
 async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchResult<bool> {
-    if host
-        .session(chat_session_id)
-        .await
-        .is_some_and(|s| !s.idle())
-    {
+    if !turn::may_remind(host.session(chat_session_id).await) {
         // A newer turn is already running; its end decides.
         return Ok(true);
     }
@@ -1786,6 +1853,7 @@ impl TurnObserver {
         if let Some(review) = self.review.take() {
             review.finish(app);
         }
+        crate::commands::workflow::on_turn_end(app, chat_session_id, &self);
         if !is_member(super::host::app_runtime(), chat_session_id) {
             return;
         }
@@ -1813,14 +1881,6 @@ pub(crate) fn is_member(runtime: &super::host::FactoryRuntime, chat_session_id: 
     runtime.membership.may_have_run(chat_session_id)
 }
 
-/// Fast path for checks that care about any session that is or has ever been
-/// in a factory (e.g., the review approval ceiling): `false` only once
-/// membership has loaded and no factory run has ever existed.
-pub(crate) fn may_have_factory_session(chat_session_id: &str) -> bool {
-    let runtime = super::host::app_runtime();
-    runtime.membership.may_have_any_run() || is_member(runtime, chat_session_id)
-}
-
 /// A send's factory read found an unsettled run in this session: make it a
 /// member, so a run another process wrote gets its hooks from this send on.
 /// One call line in `send_chat_message`; no extra read.
@@ -1845,15 +1905,19 @@ pub(crate) fn note_factory_session_in(
 // ----- environment -----
 
 /// What `send_chat_message` needs to know about the session it sends into,
-/// from one indexed read: the level ceiling (D31: a session that has had a
-/// review run is capped at `review` for every send, from anyone) and the
-/// run for the environment. A failed read fails the send rather than risk
-/// an uncapped reviewer.
+/// from indexed reads: the level ceiling (D31: a session that has had a
+/// review run is capped at `review` for every send, from anyone; a bot's
+/// session at the bot's own level) and the run for the environment. A failed
+/// read fails the send rather than risk an uncapped reviewer or bot.
 pub(crate) fn factory_session(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<orch::SessionFactoryInfo, String> {
-    orch::session_info(db, chat_session_id).map_err(|e| e.to_string())
+    let info = orch::session_info(db, chat_session_id).map_err(|e| e.to_string())?;
+    if info.bot.is_some() {
+        crate::commands::workflow::note_bot_session(chat_session_id);
+    }
+    Ok(info)
 }
 
 /// The level a send into the session runs at: the requested one (`full`

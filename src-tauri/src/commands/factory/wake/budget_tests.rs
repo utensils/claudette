@@ -365,7 +365,10 @@ async fn a_factory_with_no_budget_or_under_it_is_woken_as_before() {
     assert_eq!(f.deliver().await, Delivery::Sent);
     for prompt in f.sends() {
         assert!(!prompt.contains(NOTICE), "{prompt}");
-        assert!(prompt.ends_with(claudette::factory::orchestration::WAKE_FOOTER));
+        assert!(prompt.ends_with(&format!(
+            "{}\n</factory_update>",
+            claudette::factory::orchestration::WAKE_FOOTER
+        )));
     }
     assert!(f.open_actions().is_empty());
     assert!(f.final_wake_claims().is_empty());

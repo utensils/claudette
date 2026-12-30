@@ -17,30 +17,32 @@ use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::base64_decode;
 use claudette::chat::{
     CheckpointArgs, PersistAssistantArgs, RequestedFlags, SessionFlags,
-    assistant_usage_fields_from_result, build_compaction_sentinel, build_permission_response,
-    create_turn_checkpoint, extract_assistant_text, persist_main_chat_assistant,
-    persistent_session_flags_drifted,
+    assistant_usage_fields_from_result, build_compaction_sentinel, create_turn_checkpoint,
+    extract_assistant_text, persist_main_chat_assistant, persistent_session_flags_drifted,
 };
 use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{ChatMessage, ChatRole};
 use claudette::permissions::tools_for_level;
+use claudette::tool_requests::{self, ToolRequestContext, ToolRequestDecision};
 
 use crate::state::{
     AgentSessionState, AppState, ClaudeRemoteControlLifecycle, ClaudeRemoteControlStatus,
     PendingPermission,
 };
 
+use super::background_stop;
 use super::interaction::{deny_drained_permissions, drain_pending_permissions};
-use super::naming::{try_auto_rename, try_generate_session_name};
+use super::naming::{claim_auto_rename, try_auto_rename, try_generate_session_name};
 use super::{
     ATTENTION_NOTIFY_DELAY_MS, AgentStreamPayload, AttachmentInput, AttachmentResponse,
     ChatHistoryPage, build_agent_hook_bridge, fire_completion_notification, now_iso,
     start_bridge_and_inject_mcp,
 };
 
-mod background_tasks;
+mod auth_reset;
+pub(super) mod background_tasks;
 pub(super) mod detached_turns;
 mod env_restart;
 mod team_agents;
@@ -149,6 +151,7 @@ enum ControlRequestSessionRoute {
     PermissionResponse { response: serde_json::Value },
 }
 
+#[allow(clippy::too_many_arguments)]
 fn route_control_request_session_state(
     session: &mut AgentSessionState,
     request_id: &str,
@@ -158,23 +161,22 @@ fn route_control_request_session_state(
     // The URL of the pull request this session may ask the user to post on.
     post_url: Option<&str>,
     child_owned: bool,
+    // Somebody may answer (`tool_requests::can_ask`).
+    can_ask: bool,
 ) -> ControlRequestSessionRoute {
     let post = super::review_posts::judge(&session.session_allowed_tools, post_url, input);
     if matches!(tool_name, "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name)
         || (tool_name == "Bash" && post == super::review_posts::Post::Ask)
     {
-        let kind = queue_control_prompt(
+        put_to_user(
             session,
-            request_id.to_string(),
-            tool_name.to_string(),
-            tool_use_id.to_string(),
-            input.clone(),
-        );
-        if child_owned && let Some(ps) = &session.persistent_session {
-            ps.child_request_put_to_user(request_id);
-        }
-        ControlRequestSessionRoute::Interactive { kind }
+            request_id,
+            tool_name,
+            tool_use_id,
+            input,
+            child_owned,
+        )
     } else if tool_name == "Bash" && post == super::review_posts::Post::Malformed {
         ControlRequestSessionRoute::PermissionResponse {
             response: super::review_posts::malformed_response(post_url.unwrap_or_default()),
@@ -186,16 +188,48 @@ fn route_control_request_session_state(
             None
         };
         let tool_input = cleaned_input.as_ref().unwrap_or(input);
-        ControlRequestSessionRoute::PermissionResponse {
-            response: build_permission_response(
-                &session.session_allowed_tools,
-                session.session_plan_mode,
-                session.session_exited_plan,
+        let ctx = ToolRequestContext {
+            allowed_tools: &session.session_allowed_tools,
+            plan_mode: session.session_plan_mode,
+            exited_plan: session.session_exited_plan,
+            can_ask,
+        };
+        match tool_requests::decide(ctx, tool_name, tool_input) {
+            ToolRequestDecision::Answer(response) => {
+                ControlRequestSessionRoute::PermissionResponse { response }
+            }
+            ToolRequestDecision::AskUser => put_to_user(
+                session,
+                request_id,
                 tool_name,
-                tool_input,
+                tool_use_id,
+                input,
+                child_owned,
             ),
         }
     }
+}
+
+/// Hold the request until the user, or the factory lead, answers it.
+fn put_to_user(
+    session: &mut AgentSessionState,
+    request_id: &str,
+    tool_name: &str,
+    tool_use_id: &str,
+    input: &serde_json::Value,
+    child_owned: bool,
+) -> ControlRequestSessionRoute {
+    let kind = queue_control_prompt(
+        session,
+        request_id.to_string(),
+        tool_name.to_string(),
+        tool_use_id.to_string(),
+        input.clone(),
+    );
+    if child_owned && let Some(ps) = &session.persistent_session {
+        ps.child_request_put_to_user(request_id);
+    }
+    ControlRequestSessionRoute::Interactive { kind }
 }
 
 pub(super) async fn route_turn_control_request(
@@ -240,6 +274,7 @@ pub(super) async fn route_process_control_request(
     let app_state = app.state::<AppState>();
     // Read before the lock: no SQLite under the `agents` write lock.
     let post_url = super::review_posts::post_url(&app_state.db_path, chat_session_id, tool_name);
+    let can_ask = tool_requests::can_ask(&app_state.db_path, chat_session_id);
     let mut agents = app_state.agents.write().await;
     if let Some(owner) = owner_pid
         && agents
@@ -267,6 +302,7 @@ pub(super) async fn route_process_control_request(
             input,
             post_url.as_deref(),
             owner_pid.is_some(),
+            can_ask,
         ) {
             ControlRequestSessionRoute::Interactive { kind } => {
                 // Only the process-owned subagent listener supplies owner_pid.
@@ -447,68 +483,6 @@ fn post_agent_auth_failure_message(
             );
         }
     }
-}
-
-async fn reset_persistent_session_after_auth_failure(
-    app: &AppHandle,
-    db_path: &std::path::Path,
-    chat_session_id: &str,
-    spawned_pid: u32,
-) {
-    let app_state = app.state::<AppState>();
-    let (pid_to_stop, ended_sid) = {
-        let mut agents = app_state.agents.write().await;
-        let Some(session) = agents.get_mut(chat_session_id) else {
-            return;
-        };
-        let owns_spawned_process = session.active_pid == Some(spawned_pid)
-            || session
-                .persistent_session
-                .as_ref()
-                .is_some_and(|ps| ps.pid() == spawned_pid);
-        if !owns_spawned_process {
-            return;
-        }
-
-        let pid = session
-            .persistent_session
-            .as_ref()
-            .map(|ps| ps.pid())
-            .or(session.active_pid);
-        let ended_sid = (!session.session_id.is_empty()).then(|| session.session_id.clone());
-        session.active_pid = None;
-        session.persistent_session = None;
-        session.session_id = uuid::Uuid::new_v4().to_string();
-        session.turn_count = 0;
-        session.claude_remote_control = crate::state::ClaudeRemoteControlStatus::disabled();
-        session.claude_remote_control_monitor_pid = None;
-        session.mcp_bridge = None;
-        // The CLI process (and any background tasks it owned) is about to be
-        // killed, so their terminal notifications can never arrive. Drop the
-        // tracking state or it leaks as phantom entries — perpetual
-        // `IdleWithBackground`, and (with the continue-on-timeout wake) a wake
-        // that spins forever against a task that will never complete.
-        session.forget_background_tasks();
-        (pid, ended_sid)
-    };
-
-    if let Ok(db) = Database::open(db_path) {
-        if let Some(sid) = ended_sid.as_deref() {
-            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
-        }
-        let _ = db.clear_chat_session_state(chat_session_id);
-    }
-    if let Some(pid) = pid_to_stop
-        && let Err(err) = agent::stop_agent(pid).await
-    {
-        tracing::warn!(
-            target: "claudette::chat",
-            pid,
-            error = %err,
-            "failed to stop Claude process after auth failure"
-        );
-    }
-    crate::tray::rebuild_tray(app);
 }
 
 fn first_user_message_text(messages: &[ChatMessage]) -> Option<String> {
@@ -1050,6 +1024,7 @@ pub async fn steer_queued_chat_message(
     attachments: Option<Vec<AttachmentInput>>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
+    let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
     let chat_session_id = session_id;
@@ -1182,11 +1157,17 @@ pub async fn send_chat_message(
     // for this turn while still notifying on `Error` (autonomous factory lead
     // wakes).
     quiet_completion: Option<bool>,
+    // When `Some(true)`, refuse the message if the workspace is asleep instead
+    // of waking it (what the executor sends to a bot).
+    never_wakes: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let quiet_completion = quiet_completion.unwrap_or(false);
     let startup = state.session_startup.acquire(&session_id).await;
+    // Before anything is saved: a refused message leaves no trace. Held until
+    // `active_pid` says that the turn runs.
+    let begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
     let chat_session_id = session_id;
@@ -1229,7 +1210,8 @@ pub async fn send_chat_message(
         .clone();
     // A turn starting in a sleeping workspace (a CLI or remote send) wakes
     // it, so the flag never claims "asleep" while an agent runs there.
-    if ws.sleeping {
+    // One that belongs to a bot is refused instead.
+    if claudette::ops::workspace_sleep::send_wakes(ws.sleeping, never_wakes.unwrap_or(false))? {
         crate::commands::workspace_sleep::wake_workspace_inner(&workspace_id, &app, &state).await?;
     }
 
@@ -1314,7 +1296,8 @@ pub async fn send_chat_message(
         );
     }
     let allowed_tools = tools_for_level(level);
-    let codex_permission_level = CodexPermissionLevel::from_claudette_level(level);
+    let codex_permission_level =
+        factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level));
     let review_post_url = factory_session.post_url().map(str::to_string);
 
     // Resolve custom instructions: .claudette.json > repo settings > none.
@@ -1389,6 +1372,7 @@ pub async fn send_chat_message(
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
+                teardown: Default::default(),
                 background_task_output_paths: std::collections::HashMap::new(),
                 session_exited_plan: false,
                 session_resolved_env: Default::default(),
@@ -1423,6 +1407,7 @@ pub async fn send_chat_message(
             pending_permissions: std::collections::HashMap::new(),
             running_background_tasks: std::collections::HashSet::new(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -1545,6 +1530,9 @@ pub async fn send_chat_message(
         );
         let to_deny_mcp = drain_pending_permissions(session);
         let stale_pid = session.persistent_session.as_ref().map(|ps| ps.pid());
+        let of_bot = stale_pid.and_then(|_| {
+            background_stop::take_from_editing_bot(&state.db_path, &chat_session_id, session)
+        });
         session.persistent_session = None;
         session.claude_remote_control = remote_control_reconnecting_status(
             &session.claude_remote_control,
@@ -1570,7 +1558,7 @@ pub async fn send_chat_message(
                 .await;
             }
             if let Some(pid) = stale_pid {
-                let _ = agent::stop_agent_graceful(pid).await;
+                background_stop::end_replaced(&app, &chat_session_id, of_bot, pid).await;
             }
             agents = state.agents.write().await;
         }
@@ -1616,8 +1604,9 @@ pub async fn send_chat_message(
                     send_to_user: send_to_user_enabled,
                     interaction: interaction_enabled,
                     rich_blocks: rich_blocks_enabled,
-                    documents: claudette::agent_mcp::DocumentsNudge::from_settings(
+                    documents: claudette::agent_mcp::DocumentsNudge::for_session(
                         &db,
+                        &chat_session_id,
                         backend_runtime.harness == AgentBackendRuntimeHarness::ClaudeCode,
                     ),
                 },
@@ -1830,6 +1819,9 @@ pub async fn send_chat_message(
         // before we kill it, so the next turn doesn't carry stale tool_use_ids.
         let to_deny_drift = drain_pending_permissions(session);
         let stale_pid = session.persistent_session.as_ref().map(|ps| ps.pid());
+        let of_bot = stale_pid.and_then(|_| {
+            background_stop::take_from_editing_bot(&state.db_path, &chat_session_id, session)
+        });
         session.persistent_session = None;
         session.claude_remote_control = remote_control_reconnecting_status(
             &session.claude_remote_control,
@@ -1858,7 +1850,7 @@ pub async fn send_chat_message(
                 .await;
             }
             if let Some(pid) = stale_pid {
-                let _ = agent::stop_agent_graceful(pid).await;
+                background_stop::end_replaced(&app, &chat_session_id, of_bot, pid).await;
             }
             agents = state.agents.write().await;
         }
@@ -2028,6 +2020,9 @@ pub async fn send_chat_message(
         );
         let to_deny_env = drain_pending_permissions(session);
         let stale_pid = session.persistent_session.as_ref().map(|ps| ps.pid());
+        let of_bot = stale_pid.and_then(|_| {
+            background_stop::take_from_editing_bot(&state.db_path, &chat_session_id, session)
+        });
         session.persistent_session = None;
         session.claude_remote_control = remote_control_reconnecting_status(
             &session.claude_remote_control,
@@ -2052,7 +2047,7 @@ pub async fn send_chat_message(
                 .await;
             }
             if let Some(pid) = stale_pid {
-                let _ = agent::stop_agent_graceful(pid).await;
+                background_stop::end_replaced(&app, &chat_session_id, of_bot, pid).await;
             }
             agents = state.agents.write().await;
         }
@@ -2385,6 +2380,12 @@ pub async fn send_chat_message(
                     error = %e,
                     "persistent session failed — respawning"
                 );
+                // The agent may still live, or leave commands behind.
+                let of_bot = background_stop::take_from_editing_bot(
+                    &state.db_path,
+                    &chat_session_id,
+                    session,
+                );
                 if session.active_pid == Some(reuse_pid) {
                     session.active_pid = None;
                 }
@@ -2398,6 +2399,9 @@ pub async fn send_chat_message(
                 // The dead process's background tasks can never report back.
                 session.forget_background_tasks();
                 drop(agents);
+                if of_bot.is_some() {
+                    background_stop::end_replaced(&app, &chat_session_id, of_bot, reuse_pid).await;
+                }
 
                 let mut respawn_settings = agent_settings.clone();
                 let (bridge, generation) = match respawn_settings.backend_runtime.harness {
@@ -2789,6 +2793,7 @@ pub async fn send_chat_message(
         );
     }
 
+    drop(begun);
     drop(startup);
 
     // Capture rename context before the bridge spawn.
@@ -2827,22 +2832,10 @@ pub async fn send_chat_message(
     // early exit) can't re-trigger a rename on a later prompt because the
     // claim has already been taken. The flag tracks the claim, not the
     // outcome: a Haiku/git failure below intentionally does not release it.
-    let claimed_rename = if has_repo && should_run_auto_naming(remote_control_active_for_turn) {
-        match db.claim_branch_auto_rename(&workspace_id) {
-            Ok(claimed) => claimed,
-            Err(e) => {
-                tracing::warn!(
-                    target: "claudette::chat",
-                    workspace_id = %workspace_id,
-                    error = %e,
-                    "claim_branch_auto_rename failed"
-                );
-                false
-            }
-        }
-    } else {
-        false
-    };
+    // A bot's session never takes it: see `claim_auto_rename`.
+    let claimed_rename = has_repo
+        && should_run_auto_naming(remote_control_active_for_turn)
+        && claim_auto_rename(&db, &workspace_id, &factory_session);
 
     crate::tray::rebuild_tray(&app);
 
@@ -2859,7 +2852,8 @@ pub async fn send_chat_message(
         &workspace_id,
         &chat_session_id,
         &ws.repository_id,
-    );
+    )
+    .with_fallback_anchor(&user_msg_id);
     let naming_target = crate::commands::agent_backends::resolve_naming_target(
         &db,
         &agent_settings.backend_runtime,
@@ -3543,9 +3537,8 @@ pub async fn send_chat_message(
                 }
                 if assistant_auth_failure_seen {
                     remote_control_reenable_after_result = None;
-                    reset_persistent_session_after_auth_failure(
+                    auth_reset::reset_persistent_session_after_auth_failure(
                         &app,
-                        &db_path,
                         &chat_session_id_for_stream,
                         spawned_pid,
                     )
@@ -3744,9 +3737,18 @@ pub async fn send_chat_message(
                             usage.cache_creation_input_tokens,
                         );
                     }
-                    if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                        let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-                    }
+                    let reported_cost = if claudette::usage::turn_attribution::ignore_reported_cost(
+                        turn_usage_tracker.backend_kind(),
+                    ) {
+                        None
+                    } else {
+                        *total_cost_usd
+                    };
+                    let _ = db.update_chat_message_cost_and_duration(
+                        msg_id,
+                        reported_cost,
+                        *duration_ms,
+                    );
                 }
 
                 let anchor_msg_id = last_assistant_msg_id.as_deref().unwrap_or(&user_msg_id);
@@ -3848,6 +3850,7 @@ mod tests {
             running_background_tasks: Default::default(),
             background_task_output_paths: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
             session_resolved_env_signature: String::new(),
@@ -3939,6 +3942,7 @@ mod tests {
             &serde_json::json!({"question": "Ship it?"}),
             None,
             false,
+            true,
         );
 
         assert_eq!(
@@ -3982,6 +3986,7 @@ mod tests {
                 &input,
                 None,
                 false,
+                true,
             );
 
             let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -4049,6 +4054,7 @@ mod tests {
                 &serde_json::json!({ "command": command }),
                 Some(URL),
                 true,
+                true,
             );
             let shown = match rx.try_recv() {
                 Ok(AgentEvent::SubagentRun(run)) => run.status,
@@ -4076,6 +4082,7 @@ mod tests {
                 &input,
                 post_url,
                 child_owned,
+                true,
             );
             (route, session)
         };
@@ -4141,6 +4148,7 @@ mod tests {
             &serde_json::json!({"file_path": "README.md"}),
             None,
             false,
+            true,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -4165,6 +4173,7 @@ mod tests {
             &serde_json::json!({"command": "git status", "subagent_run_id": "sub-1"}),
             None,
             true,
+            true,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -4177,6 +4186,39 @@ mod tests {
         );
         assert!(session.pending_permissions.is_empty());
         assert!(!session.needs_attention);
+    }
+
+    /// A `standard` session holds an off-list request until it is answered,
+    /// also for a child agent; with nobody to answer, it is denied at once.
+    #[test]
+    fn control_request_route_asks_in_standard_when_somebody_can_answer() {
+        for child_owned in [false, true] {
+            for (can_ask, held) in [(true, true), (false, false)] {
+                let mut session = test_agent_session_state();
+                session.session_allowed_tools = claudette::permissions::tools_for_level("standard");
+                for id in ["a", "b"] {
+                    let route = route_control_request_session_state(
+                        &mut session,
+                        id,
+                        "Bash",
+                        id,
+                        &serde_json::json!({ "command": "git push" }),
+                        None,
+                        child_owned,
+                        can_ask,
+                    );
+                    assert_eq!(
+                        matches!(route, ControlRequestSessionRoute::Interactive { .. }),
+                        held
+                    );
+                    if let ControlRequestSessionRoute::PermissionResponse { response } = route {
+                        assert_eq!(response["behavior"], "deny");
+                    }
+                }
+                assert_eq!(session.pending_permissions.len(), if held { 2 } else { 0 });
+                assert_eq!(session.needs_attention, held);
+            }
+        }
     }
 
     #[test]
@@ -4193,6 +4235,7 @@ mod tests {
             &serde_json::json!({"file_path": "README.md"}),
             None,
             false,
+            true,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {

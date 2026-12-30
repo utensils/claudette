@@ -137,14 +137,23 @@ fn a_merge_run_without_commands_gets_the_command_text_or_the_merge_brief() {
     .unwrap()
     .unwrap()
     .text;
-    assert!(text.contains("Merge like an auditor."), "{text}");
-    assert!(text.contains("### reviewer-1"), "{text}");
+    assert!(
+        text.contains("<command_instructions name=\"/audit\">\nMerge like an auditor.\n</command_instructions>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("<reviewer_report label=\"reviewer-1\">"),
+        "{text}"
+    );
     let brief = render_merge_prompt_without_commands(&role, &vars, &reports, &skills(), None)
         .unwrap()
         .unwrap()
         .text;
     assert!(brief.contains("`/audit` covers as your focus"), "{brief}");
-    assert!(brief.contains("### reviewer-1"), "{brief}");
+    assert!(
+        brief.contains("<reviewer_report label=\"reviewer-1\">"),
+        "{brief}"
+    );
 }
 
 #[test]

@@ -104,6 +104,9 @@ pub fn persistent_session_flags_drifted(
 /// A `review` session's Bash call that is one plain `gh` or `git` read
 /// ([`crate::permissions::is_review_read_command`]) → allow, plan mode or not.
 ///
+/// Whether a `standard` session's request is put to the user instead is decided
+/// before this, by [`crate::tool_requests::decide`].
+///
 /// Otherwise (standard/readonly, or plan-mode genuinely active) → deny with
 /// a message that names the escalation path; the model paraphrases this
 /// string to the user.
@@ -972,6 +975,24 @@ mod tests {
             for input in [gh.clone(), bash("git diff")] {
                 let response = build_permission_response(&tools, false, false, "Bash", &input);
                 assert_eq!(response["behavior"], "deny", "{level} {input}");
+            }
+        }
+    }
+
+    /// A review spawn pre-approves no document tool, so a doc call asks and
+    /// lands here: denied with the reviewer wording, reads and writes alike.
+    #[test]
+    fn permission_response_denies_doc_tools_to_reviewers() {
+        let review = crate::permissions::tools_for_level("review");
+        for tool in ["mcp__claudette__doc_create", "mcp__claudette__doc_get"] {
+            for (plan_mode, exited) in [(false, false), (true, true)] {
+                let response =
+                    build_permission_response(&review, plan_mode, exited, tool, &json!({}));
+                assert_eq!(response["behavior"], "deny", "{tool}");
+                assert_eq!(
+                    response["message"],
+                    format!("{tool} is not available to reviewers.")
+                );
             }
         }
     }

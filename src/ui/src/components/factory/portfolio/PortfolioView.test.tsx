@@ -261,7 +261,13 @@ describe("PortfolioView", () => {
     expect(useAppStore.getState().factoryViewTab.a).toBe("overview");
   });
 
-  it("scopes to one repository", async () => {
+  it("scopes to one repository, uses the project title, and omits the redundant repository name", async () => {
+    useAppStore.setState({
+      repositories: [
+        { id: "repo-1", name: "Repo One" } as never,
+        { id: "repo-2", name: "Repo Two" } as never,
+      ],
+    });
     mocks.getFactoriesPortfolio.mockResolvedValue(
       portfolio([
         portfolioRow("a", { name: "Alpha", repository_id: "repo-1" }),
@@ -270,6 +276,8 @@ describe("PortfolioView", () => {
     );
     await render({ repositoryId: "repo-2" });
     expect(names()).toEqual(["Bravo"]);
+    expect(container.querySelector("#factories-portfolio-title")?.textContent).toBe("title_project");
+    expect(container.querySelector('[data-factory-id="b"]')?.textContent).not.toContain("Repo Two");
   });
 
   it("refreshes with one portfolio read on factory-updated, not one per row", async () => {

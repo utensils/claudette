@@ -13,7 +13,6 @@ describe("appChatSlice", () => {
       settingsOpen: false,
       schedulerOpen: false,
       documentsOpen: false,
-      factoryPortfolioRepoId: null,
       selectedWorkspaceId: null,
       selectedRepositoryId: null,
     });
@@ -79,7 +78,6 @@ describe("claudetteChatOpen & claudetteChatDrawerOpen navigation exclusivity", (
       settingsOpen: false,
       schedulerOpen: false,
       documentsOpen: false,
-      factoryPortfolioRepoId: null,
       selectedWorkspaceId: null,
       selectedRepositoryId: null,
     });
@@ -91,7 +89,6 @@ describe("claudetteChatOpen & claudetteChatDrawerOpen navigation exclusivity", (
       schedulerOpen: true,
       documentsOpen: true,
       claudetteChatDrawerOpen: true,
-      factoryPortfolioRepoId: "repo-1",
     });
 
     useAppStore.getState().openClaudetteChat();
@@ -102,7 +99,6 @@ describe("claudetteChatOpen & claudetteChatDrawerOpen navigation exclusivity", (
     expect(s.settingsOpen).toBe(false);
     expect(s.schedulerOpen).toBe(false);
     expect(s.documentsOpen).toBe(false);
-    expect(s.factoryPortfolioRepoId).toBeNull();
     expect(isOnGlobalDashboard(s)).toBe(false);
   });
 

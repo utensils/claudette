@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/useAppStore";
+import { parseClaudeToolApproval } from "./parseClaudeToolApproval";
 import {
   findToolActivity,
   findToolActivityWhere,
@@ -69,7 +70,6 @@ import {
 } from "../components/chat/chatTurnLifecycle";
 
 const ASK_USER_QUESTION_TOOL = "AskUserQuestion";
-const CLAUDE_BASH_TOOL = "Bash";
 const CODEX_COMMAND_APPROVAL_TOOL = "CodexCommandApproval";
 const CODEX_FILE_CHANGE_APPROVAL_TOOL = "CodexFileChangeApproval";
 const CODEX_PERMISSIONS_APPROVAL_TOOL = "CodexPermissionsApproval";
@@ -432,7 +432,7 @@ export function applyAgentPermissionPrompt(
       needs_attention: true,
       attention_kind: "Plan",
     });
-  } else if (toolName === CLAUDE_BASH_TOOL || isCodexApprovalTool(toolName)) {
+  } else {
     if (input && typeof input === "object") {
       const approval = parseCodexApproval(
         sessionId,
@@ -500,19 +500,9 @@ export function parseCodexApproval(
     ...(securityWarning ? { securityWarning } : {}),
   };
 
-  // Claude Code only asks about a Bash call when a pull request reviewer
-  // wants to post on its own pull request; every other call is settled by the
-  // backend. The command is what the user approves, so it is always shown.
-  if (toolName === CLAUDE_BASH_TOOL) {
-    addDetail(details, "command", input.command);
-    if (details.length === 0) return null;
-    return {
-      ...baseApproval,
-      supportsDenyReason: true,
-      agentLabel: "Claude",
-      kind: "commandExecution",
-      details,
-    };
+  // Any other tool the backend holds is Claude Code's own request.
+  if (!isCodexApprovalTool(toolName)) {
+    return parseClaudeToolApproval(sessionId, toolUseId, toolName, input);
   }
 
   if (toolName === CODEX_COMMAND_APPROVAL_TOOL && kind === "commandExecution") {

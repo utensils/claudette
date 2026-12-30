@@ -40,8 +40,6 @@ type UseChatPanelSessionLifecycleOptions = Pick<
   | "setChatPagination"
   | "setPermissionLevel"
 > & {
-  draftRef: MutableRefObject<string>;
-  historyIndexRef: MutableRefObject<number>;
   historyRef: MutableRefObject<Record<string, string[]>>;
   messagesContainerRef: RefObject<HTMLDivElement | null>;
   restoringChatScrollSessionsRef: MutableRefObject<Set<string>>;
@@ -53,10 +51,8 @@ export function useChatPanelSessionLifecycle({
   activeSessionIdsKey,
   activitiesCount,
   completedTurnsCount,
-  draftRef,
   hasMore,
   hasStreaming,
-  historyIndexRef,
   historyRef,
   hydrateCompletedTurns,
   isLoadingMore,
@@ -114,8 +110,6 @@ export function useChatPanelSessionLifecycle({
 
   useChatHistoryLoader({
     activeSessionId,
-    draftRef,
-    historyIndexRef,
     historyRef,
     hydrateCompletedTurns,
     selectedWorkspaceId,

@@ -228,6 +228,17 @@ impl DocumentsNudge {
             Self::On
         }
     }
+
+    /// [`Self::from_settings`] for one chat session: `Off` in a review
+    /// session, whose document writes are refused (and when that can't be
+    /// read, which refuses them too).
+    #[must_use]
+    pub fn for_session(db: &crate::db::Database, chat_session_id: &str, claude_code: bool) -> Self {
+        match crate::factory::orchestration::document_write_refusal(db, chat_session_id) {
+            Ok(None) => Self::from_settings(db, claude_code),
+            Ok(Some(_)) | Err(_) => Self::Off,
+        }
+    }
 }
 
 /// Which optional sections [`compose_mcp_nudge`] adds. [`MCP_SCHEDULING_NUDGE`]
@@ -448,7 +459,7 @@ fn interaction_nudge_with_blocks() -> String {
 /// `{tool}` the harness's question tool. It points at the wording of
 /// [`RICH_BLOCKS_DECIDE_SENTENCE`]; the question tool stays the only blocking
 /// prompt, for when the agent cannot continue without an answer.
-const RICH_BLOCKS_DECISION_RULE: &str = "- Exception: a decision the user can make in their own time, where options need comparing or evidence showing, is not a question for {tool}. Present it in chat with rich blocks as the Rich blocks section says: a ```callout of kind ask, then a ```choice, and your recommendation in prose. The user's pick arrives as a quoted reply. Use {tool} for such a decision only when you cannot continue without the answer; every other question, approval or confirmation still goes through {tool}.";
+const RICH_BLOCKS_DECISION_RULE: &str = "- Exception: a decision the user can make in their own time, where options need comparing or evidence showing, is not a question for {tool}. Present it in chat with rich blocks as the Rich blocks section says: a ```callout of kind ask, then a ```choice (each holding valid JSON matching the schema below), and your recommendation in prose. The user's pick arrives as a quoted reply. Use {tool} for such a decision only when you cannot continue without the answer; every other question, approval or confirmation still goes through {tool}.";
 
 /// `rules` (a `## Rules` block) with [`RICH_BLOCKS_DECISION_RULE`] inserted
 /// right after its first rule, the question mandate.
@@ -984,6 +995,31 @@ mod builtin_tests {
         assert!(!all_off_but_docs.contains("Inline file delivery"));
     }
 
+    /// A project-page review is refused document writes, so it isn't told to
+    /// publish one; other sessions still are.
+    #[cfg(not(windows))]
+    #[test]
+    fn docs_nudge_is_off_in_a_project_review() {
+        let db = crate::db::test_support::setup_db_with_workspace();
+        let ws = crate::db::test_support::make_workspace("rw", "r1", "review-7");
+        let link = crate::db::NewReviewLink {
+            number: 7,
+            url: "https://github.com/o/r/pull/7",
+            title: "t",
+            head_sha: "a",
+        };
+        assert_eq!(db.insert_review_workspace(&ws, link).unwrap(), None);
+        let review = db.default_session_id_for_workspace("rw").unwrap().unwrap();
+        assert_eq!(
+            DocumentsNudge::for_session(&db, &review, true),
+            DocumentsNudge::Off
+        );
+        assert_ne!(
+            DocumentsNudge::for_session(&db, "plain", true),
+            DocumentsNudge::Off
+        );
+    }
+
     #[test]
     fn docs_nudge_prefer_sentence_is_added_only_for_prefer_mode() {
         assert!(with_docs(DocumentsNudge::OnPreferOverClaudeArtifacts).contains(DOCS_PREFER_NUDGE));
@@ -1149,6 +1185,7 @@ mod builtin_tests {
         for phrase in [
             "decision the user can make in their own time",
             "```callout of kind ask, then a ```choice",
+            "valid JSON matching the schema below",
             "recommendation in prose",
             "quoted reply",
             "for such a decision only when you cannot continue without the answer",

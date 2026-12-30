@@ -42,6 +42,8 @@ const DEFAULT_SORT: SortState = { key: "attention", reversed: false };
 export interface PortfolioViewProps {
   /** Show one project's factories only. */
   repositoryId?: string;
+  /** Override the outer panel class (defaults to the dashboard margin). */
+  className?: string;
 }
 
 /**
@@ -49,7 +51,7 @@ export interface PortfolioViewProps {
  * health with its reason, and spend against budget. Sort and filter are UI
  * state only. A row opens that factory's Overview.
  */
-export function PortfolioView({ repositoryId }: PortfolioViewProps) {
+export function PortfolioView({ repositoryId, className }: PortfolioViewProps) {
   const { t, i18n } = useTranslation("factoryPortfolio");
   const { t: tf } = useTranslation("factory");
   const locale = i18n.language;
@@ -116,7 +118,7 @@ export function PortfolioView({ repositoryId }: PortfolioViewProps) {
 
   return (
     <Panel
-      title={t("title")}
+      title={repositoryId ? t("title_project") : t("title")}
       titleId="factories-portfolio-title"
       count={all.length > 0 ? summary : undefined}
       note={
@@ -131,7 +133,7 @@ export function PortfolioView({ repositoryId }: PortfolioViewProps) {
           </Button>
         </span>
       }
-      className={styles.panel}
+      className={className ?? styles.panel}
     >
       {error && (
         <p className={styles.error} role="alert">
@@ -149,7 +151,16 @@ export function PortfolioView({ repositoryId }: PortfolioViewProps) {
           {shown.length === 0 ? (
             <p className={styles.note}>{t("filter_empty")}</p>
           ) : (
-            <FactoriesTable rows={shown} sort={sort} onSort={onSort} onOpen={open} fmt={fmt} budgetUsd={budgetUsd} today={formatters.cost} />
+            <FactoriesTable
+              rows={shown}
+              sort={sort}
+              onSort={onSort}
+              onOpen={open}
+              fmt={fmt}
+              budgetUsd={budgetUsd}
+              today={formatters.cost}
+              showRepository={!repositoryId}
+            />
           )}
           <div className={styles.inbox} data-testid="portfolio-inbox">
             {inbox.total > 0 && <AgentStatus state="needs-you" decorative />}

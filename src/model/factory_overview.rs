@@ -177,6 +177,10 @@ pub struct NeedItem {
     /// At most 160 characters.
     #[serde(default)]
     pub summary: String,
+    /// Full text of the action or question, preserving newlines and without
+    /// the 160-character summary cap. Absent from older backends (`None`).
+    #[serde(default)]
+    pub body: Option<String>,
     /// When it started waiting, RFC 3339.
     #[serde(default)]
     pub since: String,
@@ -384,6 +388,26 @@ pub struct FinishedItem {
 /// How many done tasks [`FactoryOverview::finished`] lists.
 pub const FINISHED_DONE_LIMIT: usize = 50;
 
+/// How many lead decisions [`FactoryOverview::decisions`] lists: the newest ones.
+pub const OVERVIEW_DECISIONS_LIMIT: u32 = 200;
+
+/// One numbered lead decision, with its full text and optional reason, for
+/// the Overview tab's Lead panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionItem {
+    pub event_id: i64,
+    #[serde(default)]
+    pub seq: Option<i64>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    /// The full decision text (without the appended `\n\nReason: …` suffix).
+    pub text: String,
+    /// The `Reason:` the lead gave, when it gave one.
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub created_at: String,
+}
+
 /// Everything the Overview tab reads beyond the snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FactoryOverview {
@@ -433,6 +457,10 @@ pub struct FactoryOverview {
     #[serde(default)]
     pub lanes: Vec<Lane>,
     pub lead: LeadLane,
+    /// The lead's newest decisions (up to [`OVERVIEW_DECISIONS_LIMIT`]),
+    /// newest first, with full text and optional reason.
+    #[serde(default)]
+    pub decisions: Vec<DecisionItem>,
     /// Board order.
     #[serde(default)]
     pub up_next: Vec<NextItem>,

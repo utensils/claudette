@@ -33,7 +33,19 @@ A delegated agent appears in **Agents** even when its assignment needs no checkl
 
 An agent can report a milestone, a blocker, or a result through Claudette. A reported result and the provider's completion state appear separately. Reopening the chat or reconnecting to a shared desktop reloads the saved run details. A standalone server records the Claude lifecycle events it receives. Claudette’s MCP reporting tool and the Codex and Antigravity harnesses are available on desktop hosts.
 
-When Codex workers ask questions or request approval, each request has its own card in the parent chat. You can answer them in any order, including after the parent turn ends.
+### Requests that need you
+
+When a subagent asks a question or needs approval, its card appears in the parent chat, labelled with the subagent's assignment. You can answer several in any order, including after the parent turn ends. In **Agents**, select an agent that needs approval to go straight to its card.
+
+For Claude Code, what happens to a tool request depends on the chat's permission level, for the main agent and its subagents alike:
+
+| Level | A tool the level doesn't include, such as Bash |
+|---|---|
+| **Full** | Runs without asking |
+| **Standard** | Waits for you: the card shows the command or the tool's input. **Approve** covers that one request; **Deny** can include a reason for the agent |
+| **Read-only** | Refused |
+
+In plan mode, a Standard chat refuses these requests until the agent has presented its plan. Routines, scheduled wakeups and bots also refuse them, because nobody may be there to answer. If you then write in that chat, its later requests ask you. In a [factory](/claudette/features/factories/), a worker's requests go to the lead.
 
 ![Tasks showing two active agents and the result of a completed test run](../../../assets/screenshots/subagent-runs.png)
 

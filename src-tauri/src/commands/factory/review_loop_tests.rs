@@ -159,7 +159,7 @@ async fn three_rounds_run_without_asking_then_the_owner_is_asked_once() {
     assert!(firsts[0].starts_with("# Reviewer brief"), "{}", firsts[0]);
     assert!(firsts[1].starts_with("# Reviewer brief"), "{}", firsts[1]);
     assert!(firsts[2].starts_with("/security-review\n"), "{}", firsts[2]);
-    assert!(!firsts[0].contains("### Prior review rounds"));
+    assert!(!firsts[0].contains("\n<prior_review_rounds>\n"));
     let state = loop_state(&f, &task);
     assert_eq!(state.rounds[0].opened.round, 1);
     assert_eq!(state.state(), Some(ReviewLoopState::Fixing));
@@ -179,7 +179,7 @@ async fn three_rounds_run_without_asking_then_the_owner_is_asked_once() {
     // Round 2: the reviewers see the ledger.
     let firsts = run_round(&f, &task, true).await;
     assert!(
-        firsts[0].contains("### Prior review rounds"),
+        firsts[0].contains("\n<prior_review_rounds>\n"),
         "{}",
         firsts[0]
     );
@@ -292,7 +292,7 @@ async fn a_round_without_blocking_findings_converges() {
     .await
     .unwrap();
     let (prompt, _) = f.sends_to(&fixed.chat_session_id).pop().unwrap();
-    assert!(!prompt.contains("Review ledger ids"), "{prompt}");
+    assert!(!prompt.contains("\n<review_ledger_ids>\n"), "{prompt}");
 }
 
 /// Without a loop (the default recipe), a review round leaves a record and
@@ -347,7 +347,7 @@ async fn without_a_loop_rounds_are_recorded_and_nothing_else_changes() {
     .await
     .unwrap();
     let (prompt, _) = f.sends_to(&fixed.chat_session_id).pop().unwrap();
-    assert!(!prompt.contains("Review ledger ids"), "{prompt}");
+    assert!(!prompt.contains("\n<review_ledger_ids>\n"), "{prompt}");
     submit_report_with(
         &f.host,
         &fixed.chat_session_id,
@@ -358,7 +358,7 @@ async fn without_a_loop_rounds_are_recorded_and_nothing_else_changes() {
     for _ in 0..2 {
         let r = review(&f, &task).await.unwrap().remove(0);
         let first = f.sends_to(&r.chat_session_id).remove(0).0;
-        assert!(!first.contains("### Prior review rounds"), "{first}");
+        assert!(!first.contains("\n<prior_review_rounds>\n"), "{first}");
         submit_report_with(&f.host, &r.chat_session_id, changes_requested()).unwrap();
         resolve_groups_with(&f.host, &f.factory.id).await;
     }
@@ -582,7 +582,7 @@ async fn a_codex_merge_agent_with_a_command_prompt_gets_the_merge_brief() {
     let prompt = f.sends_to(&session).remove(0).0;
     assert!(!prompt.starts_with('/'), "{prompt}");
     assert!(prompt.contains("`/security-review` covers"), "{prompt}");
-    assert!(prompt.contains("Reviewer reports"), "{prompt}");
+    assert!(prompt.contains("\n<reviewer_reports>\n"), "{prompt}");
 }
 
 /// G3: a Claude reviewer sent `/security-review` whose send fails is
@@ -612,4 +612,249 @@ async fn a_codex_fallback_for_a_command_reviewer_gets_the_brief() {
     let first = f.sends_to(&reviews[2].chat_session_id).remove(0).0;
     assert!(!first.starts_with('/'), "{first}");
     assert!(first.contains("`/security-review` covers"), "{first}");
+}
+
+/// Settled review and merge runs release their idle agent processes once on
+/// turn end (never interfering with a later manual turn), and resolving a
+/// review round archives all of its idle review/merge tabs while keeping the
+/// worker's implement tab active.
+#[tokio::test]
+async fn resolved_review_round_releases_idle_processes_and_archives_round_tabs() {
+    let f = loop_fx();
+    let (task, worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    assert_eq!(reviews.len(), 3);
+
+    // Reviewers submit reports and finish their turns: each idle process is
+    // released once immediately on turn end.
+    for r in &reviews {
+        submit_report_with(
+            &f.host,
+            &r.chat_session_id,
+            finding_report("approve", false),
+        )
+        .unwrap();
+        f.fake.set_idle(&r.chat_session_id);
+        on_turn_end_with(
+            &f.host,
+            &r.chat_session_id,
+            TurnEnd {
+                completed_ok: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    let released: Vec<String> = f
+        .fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::ReleaseIdle { session } => Some(session),
+            _ => None,
+        })
+        .collect();
+    for r in &reviews {
+        assert!(
+            released.contains(&r.chat_session_id),
+            "expected idle process release for reviewer {}",
+            r.chat_session_id
+        );
+    }
+
+    // A manual follow-up turn on an already-released reviewer tab does not
+    // release its process a second time.
+    let first_rev = &reviews[0].chat_session_id;
+    f.fake.set_idle(first_rev);
+    on_turn_end_with(
+        &f.host,
+        first_rev,
+        TurnEnd {
+            completed_ok: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let release_count = f
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::ReleaseIdle { session } if session == first_rev))
+        .count();
+    assert_eq!(release_count, 1);
+
+    // Merge spawns, reports, and finishes its turn.
+    resolve_groups_with(&f.host, &f.factory.id).await;
+    wait_until("the merge run", || {
+        runs_of(&f, RoleKind::MergeReview)
+            .iter()
+            .any(|r| r.status == RunStatus::Running)
+    })
+    .await;
+    let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
+    let merge_session = merge.chat_session_id.clone().unwrap();
+    wait_until("the merge prompt", || {
+        !f.sends_to(&merge_session).is_empty()
+    })
+    .await;
+    submit_report_with(&f.host, &merge_session, finding_report("approve", false)).unwrap();
+    f.fake.set_idle(&merge_session);
+    on_turn_end_with(
+        &f.host,
+        &merge_session,
+        TurnEnd {
+            completed_ok: true,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    // Resolving the round archives every reviewer tab and the merge tab, while
+    // leaving the worker's implement tab open. Wait for archiving to finish in
+    // case the debounced wake task won the `resolve_review_round_once` write.
+    resolve_groups_with(&f.host, &f.factory.id).await;
+    let round_sessions: Vec<String> = reviews
+        .iter()
+        .map(|r| r.chat_session_id.clone())
+        .chain(std::iter::once(merge_session.clone()))
+        .collect();
+    wait_until("round sessions archived", || {
+        round_sessions.iter().all(|sid| {
+            f.db()
+                .get_chat_session(sid)
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.status == SessionStatus::Archived)
+        })
+    })
+    .await;
+    let archived: Vec<String> = f
+        .fake
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Archive { session } => Some(session),
+            _ => None,
+        })
+        .collect();
+    for sid in &round_sessions {
+        assert!(archived.contains(sid));
+    }
+    assert_eq!(
+        f.db()
+            .get_chat_session(&worker.chat_session_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        SessionStatus::Active
+    );
+}
+
+/// Resolving a review round skips archiving a tab the user currently has
+/// focused, and defers archiving a session whose turn is still finishing until
+/// its turn ends.
+#[tokio::test]
+async fn resolved_review_round_skips_focused_tab_and_defers_busy_tab() {
+    let f = loop_fx();
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    for r in &reviews {
+        submit_report_with(
+            &f.host,
+            &r.chat_session_id,
+            finding_report("approve", false),
+        )
+        .unwrap();
+        f.fake.set_idle(&r.chat_session_id);
+        on_turn_end_with(
+            &f.host,
+            &r.chat_session_id,
+            TurnEnd {
+                completed_ok: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+
+    // Focus the first reviewer tab so it must not be yanked away on resolve.
+    *f.fake.focused_session.lock().unwrap() = Some(reviews[0].chat_session_id.clone());
+
+    resolve_groups_with(&f.host, &f.factory.id).await;
+    wait_until("the merge run", || {
+        runs_of(&f, RoleKind::MergeReview)
+            .iter()
+            .any(|r| r.status == RunStatus::Running)
+    })
+    .await;
+    let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
+    let merge_session = merge.chat_session_id.clone().unwrap();
+    wait_until("the merge prompt", || {
+        !f.sends_to(&merge_session).is_empty()
+    })
+    .await;
+
+    // Submit merge report while merge turn is still busy (not yet set_idle).
+    submit_report_with(&f.host, &merge_session, finding_report("approve", false)).unwrap();
+    resolve_groups_with(&f.host, &f.factory.id).await;
+
+    // Wait for unfocused idle siblings to finish archiving and the busy merge
+    // session to be deferred (the debounced wake task may win the resolution
+    // write).
+    let unfocused = [&reviews[1].chat_session_id, &reviews[2].chat_session_id];
+    wait_until("unfocused idle siblings archived", || {
+        unfocused.iter().all(|sid| {
+            f.db()
+                .get_chat_session(sid)
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.status == SessionStatus::Archived)
+        }) && f
+            .fake
+            .runtime()
+            .deferred_round_archives
+            .lock()
+            .unwrap()
+            .contains(&merge_session)
+    })
+    .await;
+
+    // Focused tab and busy merge tab stay active.
+    assert_eq!(
+        f.db()
+            .get_chat_session(&reviews[0].chat_session_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        SessionStatus::Active
+    );
+    assert_eq!(
+        f.db()
+            .get_chat_session(&merge_session)
+            .unwrap()
+            .unwrap()
+            .status,
+        SessionStatus::Active
+    );
+
+    // Once the merge turn finishes, the deferred archive completes automatically.
+    f.fake.set_idle(&merge_session);
+    on_turn_end_with(
+        &f.host,
+        &merge_session,
+        TurnEnd {
+            completed_ok: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        f.db()
+            .get_chat_session(&merge_session)
+            .unwrap()
+            .unwrap()
+            .status,
+        SessionStatus::Archived
+    );
 }

@@ -48,6 +48,15 @@ pub fn set_sleeping(
     Ok(false)
 }
 
+/// Whether a send has to wake the workspace first. An error when it may not
+/// (`never_wakes`) and the workspace is `sleeping`: nothing was sent.
+pub fn send_wakes(sleeping: bool, never_wakes: bool) -> Result<bool, String> {
+    match sleeping && never_wakes {
+        true => Err("The workspace is asleep, and a bot does not wake it.".into()),
+        false => Ok(sleeping),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;

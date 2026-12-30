@@ -43,7 +43,7 @@ pub struct RegistrySource {
 
 /// Plugin entries grouped by `PluginKind` discriminant. Mirrors the
 /// JSON shape `plugins.scm[]`, `plugins.env-provider[]`,
-/// `plugins.language-grammar[]`.
+/// `plugins.language-grammar[]`, `plugins.decision[]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginsByKind {
     pub scm: Vec<PluginEntry>,
@@ -51,6 +51,9 @@ pub struct PluginsByKind {
     pub env_provider: Vec<PluginEntry>,
     #[serde(rename = "language-grammar")]
     pub language_grammar: Vec<PluginEntry>,
+    /// Absent from registries generated before this kind existed.
+    #[serde(default)]
+    pub decision: Vec<PluginEntry>,
 }
 
 /// A theme contribution. Themes are always `in-tree` in v1 — the
@@ -113,6 +116,7 @@ pub enum PluginKindWire {
     Scm,
     EnvProvider,
     LanguageGrammar,
+    Decision,
 }
 
 impl PluginKindWire {
@@ -122,6 +126,7 @@ impl PluginKindWire {
             Self::Scm => "scm",
             Self::EnvProvider => "env-providers",
             Self::LanguageGrammar => "language-grammars",
+            Self::Decision => "decisions",
         }
     }
 }
@@ -189,7 +194,8 @@ pub struct InstalledMeta {
     /// reserved for future use.)
     pub source: InstallSource,
     /// Wire-format kind at install time
-    /// (`theme` / `plugin:scm` / `plugin:env-provider` / `plugin:language-grammar`).
+    /// (`theme` / `plugin:scm` / `plugin:env-provider` / `plugin:language-grammar` /
+    /// `plugin:decision`).
     /// Recorded so the lister never has to derive kind from a possibly-
     /// malformed manifest at read time — drift between this field and
     /// the on-disk manifest still resolves to a valid wire kind that
@@ -251,6 +257,12 @@ impl Registry {
                 .iter()
                 .find(|p| p.name == ident)
                 .map(ContributionRef::Plugin),
+            ContributionKind::Plugin(PluginKindWire::Decision) => self
+                .plugins
+                .decision
+                .iter()
+                .find(|p| p.name == ident)
+                .map(ContributionRef::Plugin),
         }
     }
 }
@@ -264,7 +276,7 @@ pub enum ContributionKind {
 
 impl ContributionKind {
     /// Wire form: `"theme"`, `"plugin:scm"`, `"plugin:env-provider"`,
-    /// `"plugin:language-grammar"`.
+    /// `"plugin:language-grammar"`, `"plugin:decision"`.
     pub fn wire(&self) -> String {
         match self {
             Self::Theme => "theme".into(),
@@ -274,6 +286,7 @@ impl ContributionKind {
                     PluginKindWire::Scm => "scm",
                     PluginKindWire::EnvProvider => "env-provider",
                     PluginKindWire::LanguageGrammar => "language-grammar",
+                    PluginKindWire::Decision => "decision",
                 }
             ),
         }
@@ -285,6 +298,7 @@ impl ContributionKind {
             "plugin:scm" => Some(Self::Plugin(PluginKindWire::Scm)),
             "plugin:env-provider" => Some(Self::Plugin(PluginKindWire::EnvProvider)),
             "plugin:language-grammar" => Some(Self::Plugin(PluginKindWire::LanguageGrammar)),
+            "plugin:decision" => Some(Self::Plugin(PluginKindWire::Decision)),
             _ => None,
         }
     }
@@ -406,6 +420,25 @@ mod tests {
     }
 
     #[test]
+    fn registry_without_decision_plugins_still_parses() {
+        let reg: Registry = serde_json::from_str(EXAMPLE_REGISTRY).unwrap();
+        assert!(reg.plugins.decision.is_empty());
+    }
+
+    #[test]
+    fn lookup_finds_decision_plugin() {
+        let mut json: serde_json::Value = serde_json::from_str(EXAMPLE_REGISTRY).unwrap();
+        let mut entry = json["plugins"]["language-grammar"][0].clone();
+        entry["name"] = "router".into();
+        entry["kind"] = "decision".into();
+        json["plugins"]["decision"] = serde_json::json!([entry]);
+        let reg: Registry = serde_json::from_value(json).unwrap();
+        let kind = ContributionKind::Plugin(PluginKindWire::Decision);
+        assert_eq!(reg.lookup(kind, "router").unwrap().ident(), "router");
+        assert!(reg.lookup(kind, "lang-nix").is_none());
+    }
+
+    #[test]
     fn lookup_returns_none_for_missing() {
         let reg: Registry = serde_json::from_str(EXAMPLE_REGISTRY).unwrap();
         assert!(
@@ -421,6 +454,7 @@ mod tests {
             ContributionKind::Plugin(PluginKindWire::Scm),
             ContributionKind::Plugin(PluginKindWire::EnvProvider),
             ContributionKind::Plugin(PluginKindWire::LanguageGrammar),
+            ContributionKind::Plugin(PluginKindWire::Decision),
         ] {
             let wire = k.wire();
             let back = ContributionKind::from_wire(&wire).unwrap();

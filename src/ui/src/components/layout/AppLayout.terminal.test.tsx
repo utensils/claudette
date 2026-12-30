@@ -92,6 +92,7 @@ vi.mock("../app-chat/ClaudetteChatDrawer", () => ({
 }));
 vi.mock("../../hooks/useDocumentsSync", () => ({ useDocumentsSync: vi.fn() }));
 vi.mock("../../hooks/useAppChatStream", () => ({ useAppChatStream: vi.fn() }));
+vi.mock("../chat/bots/workspaceTurn", () => ({ useWorkspaceTurns: vi.fn() }));
 vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
   useQueuedMessageAutoDispatch: vi.fn(),
 }));

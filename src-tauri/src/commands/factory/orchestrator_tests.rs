@@ -21,6 +21,9 @@ use crate::commands::factory::review::{SpawnReviewInput, spawn_review_with};
 use crate::commands::factory::supervisor;
 use crate::commands::factory::wake::{self, Delivery};
 
+#[path = "waiting_sends_tests.rs"]
+mod waiting_sends;
+
 // ----- fixture -----
 
 struct Fx {
@@ -522,6 +525,32 @@ async fn a_run_stopped_during_setup_unlinks_its_workspace() {
     );
 }
 
+/// A brief that meets a bot editing files waits for it, and goes out by
+/// itself: the run neither fails nor gets the brief twice.
+#[tokio::test]
+async fn a_brief_waits_for_a_bot_that_edits_files() {
+    let f = fx();
+    *f.host.runtime().busy_retry.lock().unwrap() = Duration::from_millis(10);
+    *f.fake.busy_sends.lock().unwrap() = 1;
+    let task = f.task("t");
+    let worker = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    wait_until("the brief is taken", || {
+        f.sends_to(&worker.chat_session_id).len() == 2
+    })
+    .await;
+    // The loop found nothing more to do, and stopped.
+    let retrying = &f.host.runtime().retrying;
+    wait_until("the retries end", || {
+        !retrying.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(*f.fake.busy_sends.lock().unwrap(), 0);
+    let sends = f.sends_to(&worker.chat_session_id);
+    assert_eq!(sends.len(), 2, "refused once, then taken");
+    assert_eq!(sends[0].0, sends[1].0);
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+}
+
 /// A stop that lands while the first send is starting the agent waits for
 /// it and then stops the agent, instead of finding nothing to stop and
 /// leaving an agent running for a settled run.
@@ -675,6 +704,85 @@ fn the_bridge_refuses_scheduling_before_handling_any_payload() {
             .collect::<String>()
     );
     assert!(body.contains("return BridgeResponse::err(refusal);"));
+}
+
+/// A reviewer's document writes get a tool error; its document reads, and
+/// a worker's writes, do not. Same session read as the scheduling refusal.
+#[tokio::test]
+async fn a_reviewer_cannot_write_documents() {
+    use crate::agent_mcp_documents::review_write_refusal;
+    use claudette::agent_mcp::tools::documents::parse;
+    let f = fx();
+    let (task, worker) = ready_for_review(&f).await;
+    let reviewer = review(&f, &task).await.unwrap().remove(0);
+    let payload = |name: &str, args: serde_json::Value| parse(name, args).unwrap();
+    let writes = [
+        payload(
+            "doc_create",
+            serde_json::json!({"title": "t", "html": "<p>x</p>"}),
+        ),
+        payload(
+            "doc_edit",
+            serde_json::json!({"id": "d", "base_version": 1, "change_summary": "s",
+                "edits": [{"old_string": "x", "new_string": "y"}]}),
+        ),
+        payload(
+            "doc_replace",
+            serde_json::json!({"id": "d", "base_version": 1, "html": "<p>y</p>",
+                "change_summary": "s"}),
+        ),
+        payload(
+            "doc_update_meta",
+            serde_json::json!({"id": "d", "title": "u"}),
+        ),
+    ];
+    for write in &writes {
+        let refusal = review_write_refusal(write, &f.path, &reviewer.chat_session_id)
+            .unwrap_or_else(|| panic!("{write:?} was not refused"));
+        assert!(!refusal.ok);
+        assert_eq!(
+            refusal.error.as_deref(),
+            Some(orch::DOCUMENT_WRITE_REFUSED),
+            "{write:?}"
+        );
+        assert_eq!(
+            refusal.data.as_ref().unwrap()["message"],
+            orch::DOCUMENT_WRITE_REFUSED
+        );
+        assert!(review_write_refusal(write, &f.path, &worker.chat_session_id).is_none());
+    }
+    let reads = [
+        payload("doc_search", serde_json::json!({})),
+        payload("doc_guide", serde_json::json!({})),
+        payload("doc_get", serde_json::json!({"id": "d"})),
+        payload("doc_versions", serde_json::json!({"id": "d"})),
+    ];
+    for read in &reads {
+        assert!(
+            review_write_refusal(read, &f.path, &reviewer.chat_session_id).is_none(),
+            "{read:?}"
+        );
+    }
+    // An unreadable database refuses a write.
+    let bad = f.path.join("no-such-dir").join("claudette.db");
+    assert!(review_write_refusal(&writes[0], &bad, &worker.chat_session_id).is_some());
+}
+
+#[test]
+fn the_bridge_refuses_reviewer_document_writes_before_handling_them() {
+    let sink = include_str!("../../agent_mcp_sink.rs");
+    let body: String = between(
+        sink,
+        "async fn handle_payload(",
+        "BridgePayload::SendAttachment {",
+    )
+    .split_whitespace()
+    .collect();
+    let check: String = "if let Some(refusal) = crate::agent_mcp_documents::review_write_refusal(\
+         &payload, &db_path, &chat_session_id) { return refusal; } match payload {"
+        .split_whitespace()
+        .collect();
+    assert!(body.contains(&check), "{body}");
 }
 
 // ----- owner Stop in the lead tab -----
@@ -1200,6 +1308,7 @@ async fn a_fix_round_takes_a_fresh_session_with_the_resume_brief_when_the_parent
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     let fix = resume_run_with(
@@ -1289,6 +1398,7 @@ async fn two_racing_report_submissions_settle_once_and_wake_once() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -1520,6 +1630,7 @@ async fn the_leads_turn_end_never_settles_its_run_and_delivers_the_wake() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     submit_report_with(
@@ -1677,6 +1788,7 @@ async fn a_lead_waiting_on_a_question_is_not_interrupted() {
             needs_attention: true,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     assert_eq!(
@@ -1725,6 +1837,7 @@ async fn a_wake_pending_before_a_restart_is_delivered_after_it() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     submit_report_with(
@@ -1816,6 +1929,7 @@ async fn the_tick_syncs_attention_from_the_live_sessions() {
             needs_attention: true,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     supervisor::tick(&f.host, chrono::Utc::now()).await;
@@ -1827,6 +1941,7 @@ async fn the_tick_syncs_attention_from_the_live_sessions() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     supervisor::tick(&f.host, chrono::Utc::now()).await;
@@ -2169,8 +2284,12 @@ fn stop_settles_the_run_before_interrupting() {
         .find("crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;")
         .expect("stop_agent calls the factory hook");
     let interrupt = stop.find("ps.interrupt_turn()").unwrap();
-    let kill = stop.find("pid_to_kill.map(agent::stop_agent)").unwrap();
-    assert!(hook < interrupt && hook < kill);
+    assert!(hook < interrupt);
+    // Each way to kill, and each only once, so none comes earlier.
+    for kill in ["agent::stop_agent(pid)", "::kill_trees("] {
+        assert_eq!(stop.matches(kill).count(), 1, "{kill}");
+        assert!(hook < stop.find(kill).unwrap(), "{kill}");
+    }
 }
 
 #[test]
@@ -3091,6 +3210,7 @@ async fn one_failing_attention_sync_does_not_skip_the_others() {
                 needs_attention: true,
                 background: false,
                 steerable: false,
+                remote_control: false,
             },
         );
     }
@@ -3530,11 +3650,11 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     assert_eq!(spec.permission, "review");
     // D36: reviewers are named by backend/model, so "Raised by:" names a model.
     assert!(
-        prompt.contains("### codex/codex-model\n")
-            && prompt.contains("### antigravity/antigravity-model\n"),
+        prompt.contains("<reviewer_report label=\"codex/codex-model\">\n")
+            && prompt.contains("<reviewer_report label=\"antigravity/antigravity-model\">\n"),
         "{prompt}"
     );
-    assert!(!prompt.contains("### reviewer-1"));
+    assert!(!prompt.contains("label=\"reviewer-1\""));
     assert!(prompt.contains("A ok") && prompt.contains("B found one"));
     // The one finding is stamped with its id, and the panel is listed.
     let id = "antigravity/antigravity-model-1";
@@ -3545,7 +3665,7 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     let recorded: Vec<String> = recorded.unwrap().into_iter().map(|s| s.id).collect();
     assert_eq!(recorded, [id]);
     assert!(
-        prompt.contains("## Review panel\n\n2 of 2 reviewers reported.")
+        prompt.contains("<review_panel>\n2 of 2 reviewers reported.")
             && prompt.contains("- `codex/codex-model`: reported, clean")
             && prompt.contains(&format!(
                 "- `antigravity/antigravity-model`: reported 1 finding: `{id}`"

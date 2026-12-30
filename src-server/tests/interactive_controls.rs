@@ -57,6 +57,7 @@ fn session_with_pending(
         persistent_session: None,
         pending_permissions: pending,
         pending_message_queue: VecDeque::new(),
+        queue_ticket: None,
         spawn_signature: String::new(),
         session_allowed_tools: Vec::new(),
         session_plan_mode: false,
@@ -75,6 +76,7 @@ fn session_empty(workspace_id: &str) -> AgentSessionState {
         persistent_session: None,
         pending_permissions: HashMap::new(),
         pending_message_queue: VecDeque::new(),
+        queue_ticket: None,
         spawn_signature: String::new(),
         session_allowed_tools: Vec::new(),
         session_plan_mode: false,
@@ -165,6 +167,7 @@ async fn steer_queued_chat_message_appends_to_queue() {
                 persistent_session: None,
                 pending_permissions: HashMap::new(),
                 pending_message_queue: VecDeque::new(),
+                queue_ticket: None,
                 spawn_signature: String::new(),
                 session_allowed_tools: Vec::new(),
                 session_plan_mode: false,
@@ -577,4 +580,105 @@ async fn idle_review_posts_are_refused_without_a_prompt() {
     }
     let agents = state.agents.read().await;
     assert!(agents["chat-r"].pending_permissions.is_empty());
+}
+
+/// At `standard`, a child agent's request waits for a client even while the
+/// parent is idle. Two can wait at once, each is answered on its own, and every
+/// client is told when one is settled.
+#[tokio::test]
+async fn idle_standard_requests_wait_for_an_answer() {
+    use claudette::agent::{AgentEvent, PersistentSession, parse_stream_line};
+    use claudette_server::subagents::observe_process;
+
+    // Keeps its directory: whether anyone can answer is read from the database.
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("test.db");
+    claudette::db::Database::open(&db_path).unwrap();
+    let state = Arc::new(ServerState::new(db_path, temp.path().join("ws")));
+    let (ps, stdin_reader, in_tx) = PersistentSession::new_in_memory_for_test(4251);
+    let (rx, replay) = (ps.subscribe(), ps.child_control_replay());
+    let mut session = session_empty("ws-1");
+    session.persistent_session = Some(Arc::new(ps));
+    session.session_allowed_tools = claudette::permissions::tools_for_level("standard");
+    state.agents.write().await.insert("chat-s".into(), session);
+    observe_process(
+        Arc::clone(&state),
+        "ws-1".into(),
+        "chat-s".into(),
+        4251,
+        1,
+        rx,
+        replay,
+    );
+
+    let mut stdin = tokio::io::BufReader::new(stdin_reader);
+    for command in ["git push", "make"] {
+        let line = serde_json::json!({
+            "type": "control_request",
+            "request_id": command,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "Bash",
+                "tool_use_id": command,
+                "input": { "command": command },
+                "agent_id": "worker-1",
+            },
+        });
+        in_tx
+            .send(AgentEvent::Stream(
+                parse_stream_line(&line.to_string()).unwrap(),
+            ))
+            .unwrap();
+    }
+    let id_of = |command: &'static str| {
+        let state = Arc::clone(&state);
+        async move {
+            for _ in 0..200 {
+                let agents = state.agents.read().await;
+                if let Some((id, _)) = agents["chat-s"]
+                    .pending_permissions
+                    .iter()
+                    .find(|(_, p)| p.request_id == command)
+                {
+                    return id.clone();
+                }
+                drop(agents);
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("`{command}` was not held");
+        }
+    };
+    let (push, make) = (id_of("git push").await, id_of("make").await);
+    assert_no_extra_stdin_line(&mut stdin).await;
+
+    // The later one first.
+    for (id, command, approved) in [(make, "make", true), (push, "git push", false)] {
+        let reason = (!approved).then(|| "not yet".to_string());
+        handle_submit_approval(
+            &state,
+            "chat-s",
+            &id,
+            approved,
+            reason,
+            ApprovalKind::AnyApprovalTool,
+        )
+        .await
+        .unwrap();
+        let sent = read_stdin_line(&mut stdin).await;
+        assert_eq!(sent["response"]["request_id"], command);
+        let want = if approved {
+            serde_json::json!({ "behavior": "allow", "updatedInput": { "command": command } })
+        } else {
+            serde_json::json!({
+                "behavior": "deny",
+                "message": "This Bash request was not approved: not yet",
+            })
+        };
+        assert_eq!(sent["response"]["response"], want);
+    }
+    assert!(
+        state.agents.read().await["chat-s"]
+            .pending_permissions
+            .is_empty()
+    );
 }
