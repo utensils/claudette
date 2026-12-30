@@ -1,0 +1,11 @@
+{
+  "banner_state_ended": "Getrennt",
+  "banner_connect_again": "Erneut verbinden",
+  "ended_device_revoked": "Die Sitzung mit {{name}} wurde beendet: Dieses Telefon wurde aus deinem Konto entfernt.",
+  "ended_access_revoked": "Die Sitzung mit {{name}} wurde beendet: Der Zugriff wurde widerrufen.",
+  "ended_device_log_rollback": "Die Sitzung mit {{name}} wurde beendet: Das Relay hat eine ältere Geräteliste geliefert, als {{name}} bereits kannte. Es wurde daher nichts als vertrauenswürdig eingestuft. Das Relay arbeitet möglicherweise fehlerhaft.",
+  "ended_device_log_unavailable": "Die Sitzung mit {{name}} wurde beendet: Deine Geräteliste konnte nicht abgerufen werden, um dieses Telefon zu prüfen. Versuche es erneut.",
+  "ended_ended_by_host": "{{name}} hat die Sitzung beendet.",
+  "ended_connection_lost": "Die Verbindung zu {{name}} wurde unterbrochen.",
+  "ended_unknown": "Die Sitzung mit {{name}} wurde beendet."
+}

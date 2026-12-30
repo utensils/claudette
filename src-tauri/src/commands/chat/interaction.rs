@@ -401,7 +401,7 @@ fn is_user_approval_tool(pending: &PendingPermission) -> bool {
         || is_antigravity_acp_control_input(&pending.original_input)
 }
 
-fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
+pub(crate) fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
     pending.tool_name == "ExitPlanMode"
         && pending
             .original_input
@@ -438,7 +438,7 @@ pub(crate) async fn submit_approval_response_inner(
     .await
 }
 
-async fn submit_approval_response_core(
+pub(crate) async fn submit_approval_response_core(
     app: Option<&AppHandle>,
     state: &AppState,
     session_id: &str,
@@ -535,6 +535,11 @@ async fn submit_approval_response_core(
         let cleared = !session.needs_attention;
         (pending, ps, cleared)
     };
+    // An approved plan ends plan mode: what the session reports to remote
+    // callers follows, so their next message is not sent in plan mode.
+    if approved && pending.tool_name == "ExitPlanMode" {
+        state.turn_settings.plan_approved(session_id);
+    }
 
     if is_synthetic_codex_plan_approval(&pending) {
         if cleared {
@@ -717,11 +722,11 @@ pub(crate) async fn deny_drained_permissions(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::state::AttentionKind;
 
-    fn test_session(session_id: &str) -> AgentSessionState {
+    pub(crate) fn test_session(session_id: &str) -> AgentSessionState {
         AgentSessionState {
             workspace_id: String::new(),
             session_id: session_id.to_string(),

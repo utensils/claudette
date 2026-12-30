@@ -1,0 +1,11 @@
+{
+  "banner_state_ended": "切断済み",
+  "banner_connect_again": "再接続",
+  "ended_device_revoked": "{{name}} とのセッションが終了しました。この電話はアカウントから削除されました。",
+  "ended_access_revoked": "{{name}} とのセッションが終了しました。アクセス権が取り消されました。",
+  "ended_device_log_rollback": "{{name}} とのセッションが終了しました。リレーが {{name}} の確認済みのものより古いデバイス一覧を返したため、何も信頼していません。リレーが正しく動作していない可能性があります。",
+  "ended_device_log_unavailable": "{{name}} とのセッションが終了しました。この電話を確認するためのデバイス一覧を取得できませんでした。もう一度お試しください。",
+  "ended_ended_by_host": "{{name}} がセッションを終了しました。",
+  "ended_connection_lost": "{{name}} との接続が切れました。",
+  "ended_unknown": "{{name}} とのセッションが終了しました。"
+}

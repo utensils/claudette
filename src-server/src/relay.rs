@@ -18,6 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use claudette::db::Database;
+use claudette::model::capabilities;
 use claudette::relay::grants::{GrantsAccess, PersonGrants};
 use claudette::relay::push::{WAKE_MIN_INTERVAL, WakeSink, WakeWatcher, run_wake_watcher};
 use claudette::relay::session::direct::TRANSPORT_MOVED;
@@ -538,7 +539,7 @@ async fn handle_request<L: SessionLink>(
     // The chat the host acts on, read as that host reads it: only it is
     // stopped later, not another chat a second spelling names (#1178).
     let prompted_chat: Option<String> =
-        if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+        if method == "steer_queued_chat_message" || remote_access::is_prompt_method(method) {
             host.prompted_chat(method, &params)
         } else {
             None
@@ -592,7 +593,7 @@ async fn handle_request<L: SessionLink>(
                 }
             }
         }
-        ("send_chat_message" | "steer_queued_chat_message", Ok(_)) => {
+        (m, Ok(_)) if m == "steer_queued_chat_message" || remote_access::is_prompt_method(m) => {
             if let Some(chat) = prompted_chat
                 && !session.track_prompt(&chat, &caller.scope)
             {
@@ -607,7 +608,9 @@ async fn handle_request<L: SessionLink>(
         }
         _ => {}
     }
-    let result = result.map(|v| scoped_result(&*host, &caller, method, v));
+    let result = result
+        .map(|v| scoped_result(&*host, &caller, method, v))
+        .map(|v| capabilities::role::for_caller(&caller, method, v));
     link.respond(&handler::rpc_envelope_with_data(id, result))
         .await;
 }

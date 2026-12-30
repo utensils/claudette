@@ -30,7 +30,7 @@ use claudette::model::{
     CompletedTurnData,
 };
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
-use claudette::rpc::{Capabilities, RpcRequest, RpcResponse};
+use claudette::rpc::{RpcRequest, RpcResponse};
 use claudette::scm::detect;
 use claudette::workflow::bot_tools;
 use interprocess::local_socket::tokio::{Stream, prelude::*};
@@ -54,9 +54,9 @@ use crate::state::AppState;
 /// Wire-protocol identifier sent in the `capabilities` response. Distinct
 /// from the WS server's `"claudette-ws"` so a single client can detect
 /// which surface it's talking to.
-const PROTOCOL_NAME: &str = "claudette-ipc";
+pub(crate) const PROTOCOL_NAME: &str = "claudette-ipc";
 /// Bumps when the IPC wire format changes in a backwards-incompatible way.
-const PROTOCOL_VERSION: u32 = 1;
+pub(crate) const PROTOCOL_VERSION: u32 = 1;
 
 /// All methods this server accepts. Listed once so [`capabilities`]
 /// dispatch and the [`dispatch`] router stay in sync — adding a method
@@ -134,6 +134,10 @@ struct ChatSnapshot {
     pending_controls: Vec<PendingAgentControl>,
     has_more: bool,
     total_count: i64,
+    /// The session's plan mode, model and backend; absent when unknown
+    /// (`claudette::chat_turn_settings`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_settings: Option<claudette::chat_turn_settings::ChatTurnSettings>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -548,13 +552,13 @@ async fn dispatch_method(
         return result.map_err(|e| e.to_string());
     }
     match method {
-        "capabilities" => Ok(serde_json::to_value(&Capabilities {
-            protocol: PROTOCOL_NAME.to_string(),
-            version: PROTOCOL_VERSION,
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            methods: capability_methods(),
-        })
-        .unwrap_or(serde_json::Value::Null)),
+        // Shared with paired devices (`mobile_rpc.rs`); `methods` stays this
+        // list (`capability_methods`), sorted, and the CLI's fields keep
+        // their meaning.
+        "capabilities" => Ok(
+            serde_json::to_value(crate::mobile_rpc::capabilities_reply())
+                .unwrap_or(serde_json::Value::Null),
+        ),
         "version" => Ok(json!({ "version": env!("CARGO_PKG_VERSION") })),
         "list_repositories" => with_db(app, |db| {
             db.list_repositories()
@@ -701,7 +705,7 @@ async fn dispatch_method(
 /// `Capabilities.methods` is documented as a sorted list (see
 /// `claudette::rpc`). `METHODS` and the factory group are in declaration
 /// order for readability, so sort here.
-fn capability_methods() -> Vec<String> {
+pub(crate) fn capability_methods() -> Vec<String> {
     let mut m: Vec<String> = METHODS
         .iter()
         .chain(factory_ipc::METHODS)
@@ -981,6 +985,7 @@ fn build_chat_snapshot(
         pending_controls,
         has_more,
         total_count,
+        turn_settings: None,
     })
 }
 
@@ -1063,7 +1068,8 @@ async fn handle_get_chat_snapshot(
     let session = hydrate_session(session, &agents);
     drop(agents);
 
-    let snapshot = build_chat_snapshot(&db, session, messages, has_more, pending_controls)?;
+    let mut snapshot = build_chat_snapshot(&db, session, messages, has_more, pending_controls)?;
+    snapshot.turn_settings = crate::commands::chat::turn_settings::report(&state, &chat_session_id);
     serde_json::to_value(snapshot).map_err(|e| e.to_string())
 }
 
@@ -2250,6 +2256,24 @@ pub(crate) mod tests {
             .find(|a| a.id == "a-image")
             .unwrap();
         assert!(image.text_content.is_none());
+
+        // Unknown settings leave `turn_settings` out (the shape older phones read).
+        let mut snapshot = snapshot;
+        assert!(
+            serde_json::to_value(&snapshot)
+                .unwrap()
+                .get("turn_settings")
+                .is_none()
+        );
+        snapshot.turn_settings = Some(claudette::chat_turn_settings::ChatTurnSettings {
+            plan_mode: Some(true),
+            model: Some(Some("haiku".into())),
+            backend_id: Some("anthropic".into()),
+        });
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["turn_settings"],
+            json!({"plan_mode": true, "model": "haiku", "backend_id": "anthropic"})
+        );
     }
 
     #[test]

@@ -1,0 +1,71 @@
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--scrim);
+  cursor: default;
+}
+
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: calc(100dvh - var(--safe-top) - var(--space-4));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px calc(var(--space-4) + var(--safe-right)) calc(var(--space-4) + var(--safe-bottom))
+    calc(var(--space-4) + var(--safe-left));
+  border-top: 1px solid var(--divider);
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sheet);
+  color: var(--text-primary);
+  animation: sheetRise 220ms var(--ease-out-quick);
+}
+
+.sheet > * {
+  /* A scrolling sheet scrolls; it never squeezes a field below its text. */
+  flex-shrink: 0;
+}
+
+.sheet:focus-visible {
+  outline-offset: -4px;
+}
+
+.grabber {
+  flex: none;
+  align-self: center;
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+@keyframes sheetRise {
+  from { transform: translateY(24px); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+
+/* A close control for assistive tech: read in order after the content, not drawn. */
+.srClose {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

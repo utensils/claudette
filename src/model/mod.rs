@@ -5,6 +5,7 @@ mod subagent;
 pub use subagent::{SubagentRun, SubagentRunUpdate};
 mod attachment;
 mod author;
+pub mod capabilities;
 pub mod cesp;
 mod chat_message;
 mod chat_session;

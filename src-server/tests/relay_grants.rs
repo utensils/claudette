@@ -28,7 +28,7 @@ use claudette::relay::session::{
     AcceptorHandle, ConnectOptions, JoinApprovals, RelayTransport, SessionError, SessionTimings,
     connect_to_contact, end_reason,
 };
-use claudette::remote_access::methods::REMOTE_METHODS;
+use claudette::remote_access::methods::all_remote_methods;
 use claudette::remote_access::scope::{MethodScope, method_scope};
 use claudette::remote_access::{AuthorizedCall, FORBIDDEN_RPC_CODE, Role};
 use claudette::transport::{ServerEvent, Transport};
@@ -68,7 +68,7 @@ impl RpcHost for Recording {
             .unwrap()
             .push((call.method().to_string(), call.params().clone()));
         // No agent CLI in tests: a prompt is accepted, not run.
-        if call.method() == "send_chat_message" {
+        if matches!(call.method(), "send_chat_message" | "send_chat_photos") {
             return Ok(json!({"ok": true}));
         }
         // The standalone host runs no factories: answer as the desktop
@@ -631,7 +631,7 @@ async fn a_guest_granted_one_workspace_cannot_see_or_call_another() {
     }
 
     // Every method, naming B: refused before reaching the host.
-    for (method, _) in REMOTE_METHODS {
+    for (method, _) in all_remote_methods() {
         let rule = method_scope(method).unwrap();
         if matches!(rule, MethodScope::NoHostData | MethodScope::Listing) {
             continue;
@@ -1279,6 +1279,40 @@ async fn losing_access_stops_the_agents_a_person_started() {
     .await;
 }
 
+/// A photo send is a prompt: the relay tracks the chat it started, so
+/// taking access away stops that agent too.
+#[tokio::test]
+async fn a_photo_send_is_tracked_like_a_prompt() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_photos",
+        json!({
+            "chat_session_id": w.chat_b,
+            "content": "hi",
+            "message_id": "m1",
+            "photos": [],
+        }),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert_eq!(
+        w.acceptor.registry().all()[0].prompted_chats(),
+        vec![w.chat_b.clone()]
+    );
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    wait_until(|| {
+        w.calls_of("stop_agent")
+            .iter()
+            .any(|p| p["chat_session_id"] == w.chat_b.as_str())
+    })
+    .await;
+}
+
 async fn spawn_run(t: &RelayTransport, task: &str) {
     let params = json!({"factory_id": "f", "task_id": task, "role_id": "implement"});
     let v = call(t, "factory_run_spawn", params).await;
@@ -1614,6 +1648,97 @@ async fn a_second_spelling_naming_another_chat_is_not_stopped() {
         "{:?}",
         w.calls_of("stop_agent")
     );
+}
+
+/// `capabilities` tells a person the role their requests are checked with
+/// (#1203), read per request like the role itself: a live downgrade shows
+/// on the next call, a scoped grant reads as the role alone (never its
+/// workspaces or repositories), and a revoked person gets no reply.
+#[tokio::test]
+async fn capabilities_tells_a_guest_its_current_role_and_nothing_of_its_grant() {
+    let w = World::new().await;
+    w.grant_machine(Role::Operator);
+    let t = w.connect().await.unwrap();
+    let caps = call(&t, "capabilities", json!({})).await;
+    assert_eq!(caps["result"]["role"], "operator", "{caps}");
+    assert_eq!(caps["result"]["host_kind"], "server", "{caps}");
+
+    let mut role = t.role();
+    w.grants
+        .set_role(w.kim_account, Role::Viewer, Some(w.acceptor.registry()))
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        role.wait_for(|r| *r == Some(Role::Viewer)),
+    )
+    .await
+    .expect("role_changed")
+    .unwrap();
+    let caps = call(&t, "capabilities", json!({})).await;
+    assert_eq!(caps["result"]["role"], "viewer", "{caps}");
+
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let caps = call(&t, "capabilities", json!({})).await;
+    let mut keys: Vec<&str> = caps["result"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "app_version",
+            "features",
+            "host_kind",
+            "methods",
+            "protocol",
+            "remote_protocol",
+            "role",
+            "version"
+        ],
+        "{caps}"
+    );
+    assert_eq!(caps["result"]["role"], "viewer");
+
+    assert!(
+        w.grants
+            .revoke(w.kim_account, Some(w.acceptor.registry()))
+            .unwrap()
+    );
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
+        Some(end_reason::ACCESS_REVOKED)
+    );
+    match t
+        .send(json!({"method": "capabilities", "params": {}}))
+        .await
+    {
+        Err(_) => {}
+        Ok(v) => assert!(
+            v.get("result").is_none(),
+            "a revoked guest was answered: {v}"
+        ),
+    }
+}
+
+/// A scoped row stored above Viewer is applied as Viewer, and
+/// `capabilities` reports the applied role, not the stored one.
+#[tokio::test]
+async fn capabilities_reports_the_applied_role_of_a_capped_grant() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let db = Database::open(&w.db_path).unwrap();
+    let mut row = db
+        .relay_grant_get(ORIGIN, &w.kim_account.to_string())
+        .unwrap()
+        .unwrap();
+    row.role = "operator".into();
+    db.relay_grant_put(&row).unwrap();
+    let t = w.connect().await.unwrap();
+    let caps = call(&t, "capabilities", json!({})).await;
+    assert_eq!(caps["result"]["role"], "viewer", "{caps}");
 }
 
 /// #1149: the relay is untrusted, so a root it made up ends a teammate's

@@ -103,6 +103,35 @@ test-rust: ## Tests for claudette, -server, -cli (CI: Test; T=<filter>)
 test-ui: $(UI)/node_modules ## Frontend tests with vitest (CI: Frontend; T=<path or pattern>)
 	cd $(UI) && $(RUN) bun run test $(T)
 
+# --- Mobile front end (src/ui-mobile) ----------------------------------------------
+# Separate from the desktop targets above: `lint-mobile` and `test-mobile` mean the
+# claudette-mobile Rust crate. Not part of `make check` or CI yet (CI has no job for it).
+
+UIM := src/ui-mobile
+
+.PHONY: setup-ui-mobile typecheck-ui-mobile lint-ui-mobile test-ui-mobile build-ui-mobile check-ui-mobile
+
+$(UIM)/node_modules: $(UIM)/package.json $(UIM)/bun.lock
+	cd $(UIM) && $(RUN) bun install --frozen-lockfile
+	@touch $@
+
+setup-ui-mobile: $(UIM)/node_modules ## Install the mobile front end's dependencies
+
+typecheck-ui-mobile: $(UIM)/node_modules ## TypeScript project build check for src/ui-mobile
+	cd $(UIM) && $(RUN) bunx tsc -b
+
+lint-ui-mobile: $(UIM)/node_modules ## Raw-colour check + ESLint for src/ui-mobile
+	cd $(UIM) && $(RUN) bun run lint:css
+	cd $(UIM) && $(RUN) bun run lint
+
+test-ui-mobile: $(UIM)/node_modules ## vitest for src/ui-mobile (T=<path or pattern>)
+	cd $(UIM) && $(RUN) bun run test $(T)
+
+build-ui-mobile: $(UIM)/node_modules ## Production build of src/ui-mobile (tsc + vite)
+	cd $(UIM) && $(RUN) bun run build
+
+check-ui-mobile: typecheck-ui-mobile lint-ui-mobile test-ui-mobile build-ui-mobile ## All the src/ui-mobile checks
+
 test-tauri: sidecar ## Tests for claudette-tauri (CI only compiles them; T=<filter>)
 	$(RUN) cargo test -p claudette-tauri $(T)
 
@@ -144,3 +173,28 @@ relay-dev: ## Run the relay locally on PORT (default 4000)
 # (Rust). RELAY_DIR=<path> runs another relay checkout (CI: Relay skew).
 relay-e2e: ## End-to-end: a real relay on a throwaway DB, the Rust client and a headless host
 	cd $(RELAY) && $(RUN) ../scripts/relay-e2e.sh
+
+# --- iOS (src-mobile) ---------------------------------------------------------------
+# macOS with Xcode only. The simulator targets need no signing identity;
+# ios-archive signs with the team in APPLE_DEVELOPMENT_TEAM. src-mobile/gen/ is
+# generated (gitignored); see src-mobile/README.md "Build for the iOS simulator".
+
+.PHONY: ios-setup ios-init ios-sim-build ios-sim-run ios-archive ios-upload
+
+ios-setup: ## iOS Rust targets + src/ui-mobile deps; checks xcodegen, cocoapods, libimobiledevice
+	$(RUN) scripts/ios-sim.sh setup
+
+ios-init: ## Regenerate src-mobile/gen/apple (the Xcode project) from tracked config
+	$(RUN) scripts/ios-sim.sh init
+
+ios-sim-build: ## Debug simulator build (runs ios-init if needed; IOS_BUILD_NUMBER=<n> optional)
+	$(RUN) scripts/ios-sim.sh build
+
+ios-sim-run: ## Install and launch the last simulator build (IOS_SIM_DEVICE="<simulator name>")
+	$(RUN) scripts/ios-sim.sh run
+
+ios-archive: ## Signed App Store Connect IPA (APPLE_DEVELOPMENT_TEAM=<team id> IOS_BUILD_NUMBER=<n>)
+	$(RUN) scripts/ios-sim.sh archive
+
+ios-upload: ## Upload the ios-archive IPA to TestFlight (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH)
+	$(RUN) scripts/ios-sim.sh upload

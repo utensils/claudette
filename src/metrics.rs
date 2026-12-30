@@ -10,10 +10,12 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod cost;
 mod detail;
 mod range;
 mod usage;
 
+pub use cost::dashboard_metrics_with_cost_by_model;
 pub use detail::{LIST_LIMIT, MAX_ALL_SERIES_DAYS, MetricDetailError, metric_detail};
 pub use range::MetricsRange;
 pub use usage::{WorkspaceUsageTotals, workspace_usage_totals};
@@ -272,27 +274,24 @@ fn dashboard_metrics_with(
 
     let turn_usage_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(cost_usd), 0) FROM turn_usage
-         WHERE created_at >= {month_start}"
+            "SELECT COALESCE(SUM(tu.cost_usd), 0) FROM {}",
+            cost::turn_cost_source(&month_start)
         ),
         [],
         |row| row.get(0),
     )?;
     let legacy_live_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(m.cost_usd), 0) FROM chat_messages m
-         WHERE m.created_at >= {month_start}
-           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)"
+            "SELECT COALESCE(SUM(m.cost_usd), 0) FROM {}",
+            cost::untracked_message_cost_source(&month_start)
         ),
         [],
         |row| row.get(0),
     )?;
     let deleted_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(d.total_cost_usd), 0) FROM deleted_workspace_summaries d
-         WHERE d.last_message_at IS NOT NULL
-           AND d.last_message_at >= {month_start}
-           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.workspace_id = d.workspace_id)"
+            "SELECT COALESCE(SUM(d.total_cost_usd), 0) FROM {}",
+            cost::deleted_cost_source(&month_start)
         ),
         [],
         |row| row.get(0),

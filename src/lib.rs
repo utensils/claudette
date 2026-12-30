@@ -10,6 +10,7 @@ pub mod bots;
 pub mod bundle;
 pub mod cesp;
 pub mod chat;
+pub mod chat_turn_settings;
 pub mod checkpoint_backfill;
 pub mod child_run;
 pub mod claude_accounts;

@@ -16,6 +16,7 @@ mod ipc_documents;
 mod ipc_local_cli;
 mod mdns;
 mod missing_cli;
+mod mobile_rpc;
 #[cfg(target_os = "macos")]
 mod notification_macos;
 mod ops_hooks;

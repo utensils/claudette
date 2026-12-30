@@ -409,7 +409,11 @@ pub async fn dispatch(
             claudette::remote_access::check_remote_setting_write(&key)
                 .map_err(|e| e.to_string())?;
             let value = param_str(&params, "value");
-            handle_set_app_setting(state, &key, &value).await
+            let out = handle_set_app_setting(state, &key, &value).await;
+            if out.is_ok() {
+                state.turn_settings.setting_changed(&key, Some(&value));
+            }
+            out
         }
         "list_chat_sessions" => {
             let workspace_id = param_str(&params, "workspace_id");
@@ -479,6 +483,8 @@ pub async fn dispatch(
             *guard = None;
             Ok(json!(null))
         }
+        // Mobile-facing methods live in their own module (`mobile.rs`).
+        m if crate::mobile::handles(m) => crate::mobile::dispatch(state, m, params).await,
         _ => Err(format!("Unknown method: {method}")),
     }
 }
@@ -798,7 +804,24 @@ async fn handle_send_chat_message(
     backend_id: Option<String>,
     mentioned_files: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
+    // A sender that got no reply sends again under the same id. Before all
+    // that can fail: an error would drop the record of who sent the message
+    // that waits, and it would be stored as the owner's.
+    if let Some(id) = &message_id
+        && crate::queued::is_accepted(state, chat_session_id, id).await
+    {
+        return Ok(json!(null));
+    }
     let db = open_db(state)?;
+    // Stored since the claim looked: it must not join the queue below.
+    if let Some(id) = &message_id
+        && db
+            .chat_session_of_message(id)
+            .map_err(|e| e.to_string())?
+            .is_some()
+    {
+        return Err(claudette::attribution::ClaimError::AlreadyStored.to_string());
+    }
 
     let chat_session_id = chat_session_id.to_string();
     let chat_session = db
@@ -1082,6 +1105,13 @@ async fn handle_send_chat_message(
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
         session_rules,
     };
+    // This server runs every turn on Claude Code (no backend id).
+    state.turn_settings.record_turn(
+        &chat_session_id,
+        agent_settings.plan_mode,
+        agent_settings.model.as_deref(),
+        None,
+    );
     if backend_id.as_deref().is_some_and(|id| id != "anthropic") {
         tracing::warn!(
             target: "claudette::ws",
@@ -1660,6 +1690,10 @@ pub async fn handle_submit_approval(
             .expect("checked above");
         (pending, ps)
     };
+    // An approved plan ends plan mode; the reported settings follow.
+    if approved && pending.tool_name == "ExitPlanMode" {
+        state.turn_settings.plan_approved(chat_session_id);
+    }
 
     let response = if approved {
         let updated_input = if pending.child_owned {

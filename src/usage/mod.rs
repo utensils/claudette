@@ -18,6 +18,7 @@ pub mod antigravity_account;
 pub mod codex_account;
 pub mod local_aggregate;
 pub mod openrouter;
+pub mod plan_limits;
 pub mod pricing;
 pub mod session_cost;
 pub mod turn_attribution;
