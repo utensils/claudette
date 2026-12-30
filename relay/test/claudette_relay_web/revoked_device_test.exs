@@ -8,10 +8,11 @@ defmodule ClaudetteRelayWeb.RevokedDeviceTest do
   use ClaudetteRelay.RelayCase
 
   import ClaudetteRelay.ChannelHelpers
+  import ExUnit.CaptureLog
 
-  alias ClaudetteRelay.{Accounts, Devices, PageFixtures, Pipe, Repo, TestMailbox, Tokens}
-  alias ClaudetteRelay.Schemas.Device
-  alias ClaudetteRelayWeb.{DeviceChannel, TeamChannel, UserChannel}
+  alias ClaudetteRelay.{Accounts, Devices, Mailbox, PageFixtures, Pipe, Repo, TestMailbox, Tokens}
+  alias ClaudetteRelay.Schemas.{Device, MailboxDelivery, PushRegistration}
+  alias ClaudetteRelayWeb.{DeviceChannel, TeamChannel, UserChannel, UserSocket}
   alias Phoenix.Socket.Broadcast
 
   setup do
@@ -66,9 +67,12 @@ defmodule ClaudetteRelayWeb.RevokedDeviceTest do
     client
   end
 
-  # Every query on `devices` raises until the table has its name back.
-  defp break_lookup, do: Repo.query!("ALTER TABLE devices RENAME TO devices_gone")
-  defp mend_lookup, do: Repo.query!("ALTER TABLE devices_gone RENAME TO devices")
+  # Every query on the table raises until it has its name back.
+  defp break_lookup(table \\ "devices"),
+    do: Repo.query!("ALTER TABLE #{table} RENAME TO #{table}_gone")
+
+  defp mend_lookup(table \\ "devices"),
+    do: Repo.query!("ALTER TABLE #{table}_gone RENAME TO #{table}")
 
   defp code(conn, status), do: json_response(conn, status)["error"]["code"]
 
@@ -331,6 +335,29 @@ defmodule ClaudetteRelayWeb.RevokedDeviceTest do
       assert {:ok, _} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
     end
 
+    test "a team join whose membership lookup fails is not refused", ctx do
+      owner = join_device(ctx.root, ctx.tokens)
+      ref = push(owner, "team_create", %{"name" => "Crew"})
+      assert_reply ref, :ok, %{team_id: team_id}, 5_000
+      topic = "team:" <> team_id
+
+      client = open_socket(ctx, ctx.port)
+      break_lookup("team_members")
+      client = send_json(client, ["1", "1", topic, "phx_join", %{}])
+      assert {_client, {:close, 1013, "unavailable"}} = WsClient.recv_data(client)
+      mend_lookup("team_members")
+
+      ctx |> open_socket(ctx.port) |> join_ws(topic)
+
+      # Not a member is still a plain refusal.
+      client = open_socket(ctx, ctx.port)
+      topic = "team:" <> Ecto.UUID.generate()
+      client = send_json(client, ["1", "1", topic, "phx_join", %{}])
+      {_client, {:text, reply}} = WsClient.recv_data(client)
+      assert [_, _, _, "phx_reply", %{"response" => response}] = Jason.decode!(reply)
+      assert response["code"] == "unauthorized_topic"
+    end
+
     test "an event gets no reply and the socket is dropped", ctx do
       topic = "device:" <> ctx.dev.device_id
       client = ctx |> open_socket(ctx.port) |> join_ws(topic)
@@ -343,6 +370,176 @@ defmodule ClaudetteRelayWeb.RevokedDeviceTest do
       refute ClaudetteRelay.Realtime.DeviceRegistry.connectable?(ctx.dev.ed_pub)
       refute_received %Broadcast{event: "token_revoked"}
       assert {:ok, _} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
+    end
+  end
+
+  # It joins once and then sends nothing the relay would check.
+  describe "a control socket that only listens" do
+    defp transport_state(ctx), do: {%{}, socket_for(ctx.dev, ctx.dev_tokens)}
+
+    test "is closed by the periodic re-check", ctx do
+      put_keyword(:timeouts, socket_recheck_ms: 20)
+      client = ctx |> open_socket(start_listener()) |> join_ws("user:" <> ctx.account_id)
+      revoke_without_side_effects(ctx)
+      assert {:close, 4010, "token_revoked"} = next_close(client)
+    end
+
+    test "is kept while its device is active, and checked again", ctx do
+      state = transport_state(ctx)
+      put_keyword(:timeouts, socket_recheck_ms: 1)
+      assert {:ok, ^state} = UserSocket.handle_info(:recheck_device, state)
+      assert_receive :recheck_device, 5_000
+
+      revoke_without_side_effects(ctx)
+
+      assert {:stop, {:shutdown, :token_revoked}, {4010, "token_revoked"}, ^state} =
+               UserSocket.handle_info(:recheck_device, state)
+
+      refute_receive :recheck_device, 50
+    end
+
+    @tag :capture_log
+    test "is kept when the check cannot run, and checked again", ctx do
+      state = transport_state(ctx)
+      put_keyword(:timeouts, socket_recheck_ms: 1)
+      break_lookup()
+      assert {:ok, ^state} = UserSocket.handle_info(:recheck_device, state)
+      assert_receive :recheck_device, 5_000
+      refute_received :device_check_unavailable
+      mend_lookup()
+    end
+
+    test "costs one query a time, spread by a fifth either way", ctx do
+      state = transport_state(ctx)
+      test = self()
+      id = "recheck-queries"
+
+      :telemetry.attach(
+        id,
+        [:claudette_relay, :repo, :query],
+        fn _, _, _, _ -> send(test, :query) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(id) end)
+      assert {:ok, _} = UserSocket.handle_info(:recheck_device, state)
+      assert_received :query
+      refute_received :query
+
+      delays = for _ <- 1..200, do: UserSocket.recheck_delay(1_000)
+      assert Enum.all?(delays, &(&1 in 800..1_200))
+      assert Enum.min(delays) < 950 and Enum.max(delays) > 1_050
+    end
+  end
+
+  # The revoke has committed, so every step that can still run must.
+  describe "a side effect of a revoke that fails" do
+    @describetag :capture_log
+
+    # Something for each step to undo, on the revoked device.
+    setup ctx do
+      Repo.insert!(%PushRegistration{
+        device_id: ctx.dev.ed_pub,
+        account_id: ctx.account_id,
+        platform: "fcm",
+        token: "t",
+        token_hash: Keys.sha256("t")
+      })
+
+      item = TestMailbox.item(ctx.root, ctx.account_id, [ctx.dev.ed_pub])
+      me = %{account_id: ctx.account_id, account_bin: ctx.account_bin, device_id: ctx.root.ed_pub}
+      {:ok, _} = Mailbox.post(me, item.body, System.system_time(:millisecond))
+
+      {:ok, pipe} =
+        Pipe.create(%{
+          request_id: Ecto.UUID.bingenerate(),
+          guest_device: ctx.dev.ed_pub,
+          guest_account: ctx.account_id,
+          host_device: ctx.root.ed_pub,
+          host_account: ctx.account_id
+        })
+
+      {:ok, host, _} = WsClient.connect(start_listener(), "/pipe/v1")
+      host = WsClient.send_frame(host, {:text, ticket(pipe.responder_ticket)})
+      {host, {:text, _waiting}} = WsClient.recv_data(host)
+
+      @endpoint.subscribe("device:" <> ctx.dev.device_id)
+      revoke_without_side_effects(ctx)
+      %{pipe_end: host}
+    end
+
+    for {table, step} <- [
+          {"tokens", "revoking the tokens"},
+          {"push_registrations", "deleting the push registrations"},
+          {"mailbox_deliveries", "the mailbox clean-up"}
+        ] do
+      test "is logged and does not skip the others (#{table})", ctx do
+        table = unquote(table)
+        break_lookup(table)
+
+        log =
+          capture_log(fn -> assert :ok = Devices.revoked(ctx.account_id, [ctx.dev.ed_pub]) end)
+
+        mend_lookup(table)
+        assert log =~ "after a device log append, #{unquote(step)} failed (Postgrex.Error)"
+        assert length(String.split(log, "after a device log append")) == 2
+        # The kind only: the error itself names columns and values.
+        refute log =~ "does not exist"
+
+        assert_receive %Broadcast{event: "device_revoked"}, 5_000
+        assert {:close, 4010, "revoked"} = next_close(ctx.pipe_end)
+
+        left =
+          for {name, true} <- [
+                {"tokens",
+                 match?({:ok, _}, Tokens.authenticate_access(ctx.dev_tokens.access_token))},
+                {"push_registrations", Repo.exists?(PushRegistration)},
+                {"mailbox_deliveries", Repo.exists?(MailboxDelivery)}
+              ],
+              do: name
+
+        assert left == [table]
+      end
+    end
+  end
+
+  describe "when a step after a committed append fails" do
+    @describetag :capture_log
+
+    test "the revoke still gets its reply", ctx do
+      ch = join_device(ctx.root, ctx.tokens)
+      entry = revoke_entry(ctx.account_id, ctx.root, ctx.dev)
+      # Where the peers to tell are looked up.
+      break_lookup("recent_connects")
+
+      log =
+        capture_log(fn ->
+          assert_reply push(ch, "device_log_append", %{"entry" => entry}), :ok, %{head: _}, 5_000
+        end)
+
+      mend_lookup("recent_connects")
+      assert log =~ "announcing the new log head failed (Postgrex.Error)"
+      assert Devices.active_device(ctx.dev.ed_pub) == nil
+    end
+
+    test "closing the pipes does not skip the steps after it", ctx do
+      Repo.insert!(%PushRegistration{
+        device_id: ctx.dev.ed_pub,
+        account_id: ctx.account_id,
+        platform: "fcm",
+        token: "t",
+        token_hash: Keys.sha256("t")
+      })
+
+      revoke_without_side_effects(ctx)
+      # The index the pipes are looked up in is gone.
+      :ok = Supervisor.terminate_child(ClaudetteRelay.Supervisor, Pipe.index())
+      on_exit(fn -> Supervisor.restart_child(ClaudetteRelay.Supervisor, Pipe.index()) end)
+
+      log = capture_log(fn -> assert :ok = Devices.revoked(ctx.account_id, [ctx.dev.ed_pub]) end)
+      assert log =~ "closing the pipes failed (ArgumentError)"
+      assert {:error, :token_revoked} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
+      refute Repo.exists?(PushRegistration)
     end
   end
 

@@ -29,7 +29,7 @@ defmodule ClaudetteRelay.ConcurrencyTest do
 
   alias ClaudetteRelay.Pipe.Quota
   alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
-  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest, TeamMember}
+  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest, TeamMember, Token}
   alias Ecto.Adapters.SQL.Sandbox
 
   @racers 16
@@ -174,6 +174,153 @@ defmodule ClaudetteRelay.ConcurrencyTest do
     send(holder.pid, :commit)
     Task.await(holder)
     assert {:error, :device_revoked} = Task.await(issue)
+  end
+
+  # A sign-in enrolment of `dev` with a pre-enrolment pair of its own.
+  defp signin_enrolment(ctx, dev, pre \\ nil) do
+    pre = pre || Tokens.issue_pair(ctx.account_id, nil)
+    {pre, Enrolments.create_signin(token_row(pre), signin_params(ctx, dev))}
+  end
+
+  # A request is taken once, and the time is all that tells two apart.
+  defp signin_params(ctx, dev) do
+    at =
+      System.system_time(:millisecond) +
+        rem(System.unique_integer([:monotonic, :positive]), 9_000)
+
+    {request, sig} =
+      TestDevice.enrol_request(dev, Config.origin(), ctx.account_bin, <<0::256>>, at)
+
+    %{"device" => TestDevice.device_json(dev), "request" => request, "signature" => sig}
+  end
+
+  # Every active device is pushed the request and can post it again. If that
+  # took, the approval would bind the copier's own tokens to the new device.
+  test "copies of one sign-in request, racing: one is taken, and only its tokens are bound" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    params = signin_params(ctx, dev)
+    copies = 5
+    pairs = for _ <- 1..copies, do: Tokens.issue_pair(ctx.account_id, nil)
+    rows = Enum.map(pairs, &token_row/1)
+    put_open_limit(copies)
+
+    # All past the checks before the lock, and waiting for it.
+    holder = hold_row(from a in Account, where: a.id == ^ctx.account_id)
+
+    posts =
+      for row <- rows, do: Task.async(fn -> Enrolments.create_signin(row, params) end)
+
+    assert blocked?(hd(posts))
+    send(holder.pid, :commit)
+    Task.await(holder)
+    results = Task.await_many(posts, 15_000)
+
+    assert oks(results) == 1
+    assert Enum.count(results, &(&1 == {:error, :invalid_request})) == copies - 1
+
+    winner = Enum.find_index(results, &match?({:ok, _}, &1))
+    {:ok, %{enrolment_id: id}} = Enum.at(results, winner)
+    assert {:ok, _} = Task.await(approve(ctx, id, dev))
+
+    for {pair, i} <- Enum.with_index(pairs),
+        do: assert(token_row(pair).device_id == if(i == winner, do: dev.ed_pub))
+  end
+
+  defp put_open_limit(n) do
+    for {key, over} <- [
+          policy: [open_signin_enrolments_per_account: n],
+          rate_limits: [signin_enrolment_account: {n, 3_600}]
+        ] do
+      old = Application.fetch_env!(:claudette_relay, key)
+      Application.put_env(:claudette_relay, key, Keyword.merge(old, over))
+      on_exit(fn -> Application.put_env(:claudette_relay, key, old) end)
+    end
+  end
+
+  # Locks a row of `query` until told to go on.
+  defp hold_row(query) do
+    parent = self()
+
+    holder =
+      Task.async(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(r in query, lock: "FOR UPDATE"))
+          send(parent, :holding)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+    holder
+  end
+
+  defp approve(ctx, id, dev) do
+    entry = add_entry(ctx.account_id, ctx.root, dev)
+    Task.async(fn -> Enrolments.approve(ctx.account_id, ctx.root.ed_pub, id, entry) end)
+  end
+
+  defp unbound_tokens(account_id) do
+    Repo.aggregate(
+      from(t in Token, where: t.account_id == ^account_id and is_nil(t.device_id)),
+      :count
+    )
+  end
+
+  # The approval stops at the access token it has to bind; the refresh token
+  # is free. Were the device committed by then, the refresh would slip in
+  # between and leave a pair without a device, which no revoke of the device
+  # reaches.
+  test "a refresh during an approval leaves no pair without a device" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    {pre, {:ok, %{enrolment_id: id}}} = signin_enrolment(ctx, dev)
+
+    holder = hold_row(from t in Token, where: t.id == ^token_row(pre).id)
+    approve = approve(ctx, id, dev)
+    assert blocked?(approve)
+    refresh = Task.async(fn -> Tokens.refresh(pre.refresh_token) end)
+    # Time to slip in, if it can.
+    blocked?(refresh)
+    send(holder.pid, :commit)
+    Task.await(holder)
+
+    assert {:ok, _} = Task.await(approve)
+    assert {:ok, pair} = Task.await(refresh)
+    assert unbound_tokens(ctx.account_id) == 0
+
+    {:ok, _} = Devices.append(ctx.account_id, revoke_entry(ctx.account_id, ctx.root, dev))
+    assert {:error, :token_revoked} = Tokens.refresh(pair.refresh_token)
+  end
+
+  test "an approval binds every family its device signed in with, and no other" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    {first, {:ok, _}} = signin_enrolment(ctx, dev)
+    {second, {:ok, %{enrolment_id: id}}} = signin_enrolment(ctx, dev)
+    {other, {:ok, _}} = signin_enrolment(ctx, TestDevice.new("Other"))
+
+    assert {:ok, _} = Task.await(approve(ctx, id, dev))
+    for pre <- [first, second], do: assert(token_row(pre).device_id == dev.ed_pub)
+    assert token_row(other).device_id == nil
+  end
+
+  test "a second sign-in enrolment waits for an approval in progress, then is refused" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    {pre, {:ok, %{enrolment_id: id}}} = signin_enrolment(ctx, dev)
+    late = Tokens.issue_pair(ctx.account_id, nil)
+
+    holder = hold_row(from t in Token, where: t.id == ^token_row(pre).id)
+    approve = approve(ctx, id, dev)
+    assert blocked?(approve)
+    second = Task.async(fn -> signin_enrolment(ctx, dev, late) end)
+    assert blocked?(second)
+    send(holder.pid, :commit)
+    Task.await(holder)
+
+    assert {:ok, _} = Task.await(approve)
+    assert {_, {:error, :device_known}} = Task.await(second)
   end
 
   test "a socket nonce is consumed exactly once" do

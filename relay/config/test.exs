@@ -54,7 +54,11 @@ config :claudette_relay, :relay_origin, "https://relay.example.com"
 
 # Polling as fast as tests like; the slow_down test sets its own interval.
 # No background sweeper: tests call ClaudetteRelay.Sweeper.sweep/1 directly.
-config :claudette_relay, :timeouts, login_interval_s: 0, sweep_interval_ms: nil
+# No periodic socket re-check either; its tests switch it on.
+config :claudette_relay, :timeouts,
+  login_interval_s: 0,
+  sweep_interval_ms: nil,
+  socket_recheck_ms: nil
 
 # Mailbox bodies go under relay/tmp (gitignored), one directory per test
 # partition.

@@ -267,7 +267,7 @@ Tokens are **opaque** random strings, not `Phoenix.Token`. The relay stores only
 
 The prefixes let secret scanners recognise leaked tokens. Clients treat tokens as opaque. They store them in the OS keychain next to the device identity, never in SQLite, settings or logs.
 
-Every token pair is bound to an `account_id` and, once the device is enrolled, to a `device_id`. A pair issued before enrolment (5.2, 5.3) is **pre-enrolment**. It may call only `GET /api/v1/account`, `POST /api/v1/devices/root`, `POST /api/v1/enrolments`, `POST /api/v1/tokens/refresh` and `POST /api/v1/tokens/revoke` with `this_device`. The control socket rejects it. (`POST /api/v1/enrolments/poll` and `/enrolments/redeem` take no token; the poll is authorised by its `poll_secret`.) When the device is enrolled, the relay rebinds the pair to the new `device_id`.
+Every token pair is bound to an `account_id` and, once the device is enrolled, to a `device_id`. A pair issued before enrolment (5.2, 5.3) is **pre-enrolment**. It may call only `GET /api/v1/account`, `POST /api/v1/devices/root`, `POST /api/v1/enrolments`, `POST /api/v1/tokens/refresh` and `POST /api/v1/tokens/revoke` with `this_device`. The control socket rejects it. (`POST /api/v1/enrolments/poll` and `/enrolments/redeem` take no token; the poll is authorised by its `poll_secret`.) When the device is enrolled, the relay rebinds the pair to the new `device_id`, in the transaction that appends the device, together with the pair of every other sign-in enrolment (6.4) it still holds for that device.
 
 **Token responses.** Every endpoint that issues tokens returns this object (named `tokens` below):
 
@@ -315,7 +315,7 @@ Authorization: Bearer cra_...            (device-bound)
 
 The requesting device's own tokens are revoked too. It gets new ones through 5.4.
 
-Revoking a device in the device log (6.5) also revokes every token bound to that device. **Every** revocation, whether by this endpoint, refresh reuse, a revoke record or recovery, closes the affected control sockets with close code `4010`, reason `token_revoked`. No token outlives its device: the relay re-checks that the device is active, in the same transaction, whenever it issues tokens. It also re-checks when a token is **used**, so a revoke whose clean-up failed still holds: a bearer token whose device is not active is refused with `401 token_revoked` (the mailbox answers `403 device_revoked`, 21.6), a join or a `device:` event on a control socket still open is answered `device_revoked` and the socket is closed with `4010`, and a pipe ticket of such a device closes the pipe with `4010`; the second end to arrive has both devices checked. Two cases still depend on the clean-up alone: a control socket that only listens keeps receiving pushes until its next join or `device:` event, and a pipe already paired runs until its caps (9.3).
+Revoking a device in the device log (6.5) also revokes every token bound to that device. **Every** revocation, whether by this endpoint, refresh reuse, a revoke record or recovery, closes the affected control sockets with close code `4010`, reason `token_revoked`. No token outlives its device: the relay re-checks that the device is active, in the same transaction, whenever it issues tokens. It also re-checks when a token is **used**, so a revoke whose clean-up failed still holds: a bearer token whose device is not active is refused with `401 token_revoked` (the mailbox answers `403 device_revoked`, 21.6), a join or a `device:` event on a control socket still open is answered `device_revoked` and the socket is closed with `4010`, and a pipe ticket of such a device closes the pipe with `4010`; the second end to arrive has both devices checked. A control socket that only listens is re-checked every 5 minutes, give or take a minute, and closed with `4010` if its device is no longer active; until then it may still receive pushes. A re-check that cannot run (the relay's database is unavailable) changes nothing and is tried again at the next one. One case still depends on the clean-up alone: a pipe already paired runs until its caps (9.3).
 
 ### 5.2 Invite-code sign-in
 
@@ -617,8 +617,11 @@ POST /api/v1/enrolments
 Authorization: Bearer cra_...            (pre-enrolment)
 {"device": {...as above...}, "request": "<enrol_request with account_id set, ticket_hash zero>", "signature": "..."}
 → 200 {"enrolment_id": "...", "poll_secret": "...", "expires_in": 600}
+→ 400 invalid_request                     (this request was already taken; sign a new one)
 → 429 rate_limited                       (3 open sign-in enrolments per account; 10 per hour per account)
 ```
+
+**A sign-in request is taken once.** The relay pushes it to every active device of the account and it does not name the tokens it was posted with, so another device could post a copy with a pre-enrolment token of its own and have that pair bound to the new device on approval (5.1). The relay therefore refuses a request it already took for that account and device with `invalid_request`, whichever token posts it, denied requests included. A client that lost the reply signs a new request, with a new `issued_at`.
 
 The relay pushes `enrol_request` with `"via": "sign_in"` to every online active device of the account. Any of them may approve, with the same mandatory fingerprint comparison. The first approval wins; the relay answers the rest with `enrolment_closed`.
 
@@ -790,7 +793,7 @@ Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger
 | `user:<account_id>` | Any socket of an active device of that account | Presence of the account's own devices, and device-log update notices. |
 | `team:<team_id>` **(phase 2)** | Sockets of member accounts | Team presence for devices their owners chose to share (B8). |
 
-Joining any other topic fails with `{"status": "error", "response": {"code": "unauthorized_topic"}}`. That includes a `team:` topic of a team the account is not in, or with a malformed id. When `teams` is off, a `team:` join fails with `feature_disabled` instead. A join on a socket whose device is no longer active fails with `device_revoked`, and the socket is closed (5.1). When the relay cannot check the device (its database is unavailable), a join or a `device:` event gets no reply and the socket is closed with `1013`: this is not a revocation, and the client reconnects with the backoff of 7.1 and joins again. A `team:` channel that ends because the account left or was removed gets `phx_close`, and the client MUST NOT rejoin it unless `team_list` shows the team again (12.2). A client joins `device:<self>` and `user:<own account>` right after connecting. **Readiness:** a client MUST NOT push any event on `device:<self>` until it has received the `ok` reply to that join. The relay delivers pushes to a device only through a joined `device:` topic. Pushes missed while a device was not joined (`connect_offer`, `enrol_request`, `pipe_ready`) are **not re-delivered** in v1. The guest's request times out (8.4), and the user retries. On every rejoin, a client re-fetches its own log and presence. Join payloads are `{}`, except where a section below says otherwise (`user:` in 7.5, `team:` in 12.2).
+Joining any other topic fails with `{"status": "error", "response": {"code": "unauthorized_topic"}}`. That includes a `team:` topic of a team the account is not in, or with a malformed id. When `teams` is off, a `team:` join fails with `feature_disabled` instead. A join on a socket whose device is no longer active fails with `device_revoked`, and the socket is closed (5.1). When the relay cannot check the device, or the account's team membership for a `team:` join (its database is unavailable), a join or a `device:` event gets no reply and the socket is closed with `1013`: this is not a revocation, and the client reconnects with the backoff of 7.1 and joins again. A `team:` channel that ends because the account left or was removed gets `phx_close`, and the client MUST NOT rejoin it unless `team_list` shows the team again (12.2). A client joins `device:<self>` and `user:<own account>` right after connecting. **Readiness:** a client MUST NOT push any event on `device:<self>` until it has received the `ok` reply to that join. The relay delivers pushes to a device only through a joined `device:` topic. Pushes missed while a device was not joined (`connect_offer`, `enrol_request`, `pipe_ready`) are **not re-delivered** in v1. The guest's request times out (8.4), and the user retries. On every rejoin, a client re-fetches its own log and presence. Join payloads are `{}`, except where a section below says otherwise (`user:` in 7.5, `team:` in 12.2).
 
 ### 7.4 Events
 
@@ -1570,6 +1573,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Host re-validation of guest logs during live sessions | every 10 min |
 | Concurrent logical sessions per guest account (host) | 4 |
 | Channels heartbeat / server timeout | 30 s / 60 s |
+| Relay re-check that an open control socket's device is active | every 5 min (4 to 6) |
 | Socket refusals with the same code before a client retries slowly | 10 in a row |
 | Slow retry while the relay keeps refusing the socket | about every 15 min (12 to 18) |
 | Control socket frame | 1 MiB |
@@ -2099,6 +2103,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | The reconnect backoff starts again only once every topic has joined, not when the socket opens (client-side) | 7.1 | #1426 |
 | Void invites (inviter device no longer active) do not count toward the per-team, per-(team, target) and per-target open-invite caps, and `team_list` does not list them | 12.1, 12.2, 15 | #1171 |
 | A leave whose reply was lost, or that was refused with `unauthorized`, forgets the team if the first `team_list` read after it with no redeem running no longer lists it, unless the account rejoined in between; what a failed redeem may have joined is hidden at once, before a sync quarantines it (client-side; nothing on the wire changes) | 12.3 | #1374 |
+| An open control socket that only listens is re-checked every 5 minutes and closed with `4010` if its device is no longer active; a `team:` join whose membership lookup fails closes the socket with `1013` instead of answering an error; the tokens of a device's sign-in enrolments are bound to it in the transaction that appends it, and a sign-in enrolment racing that append gets `device_known`; a sign-in request is taken once, and a copy gets `invalid_request` | 5.1, 6.4, 7.3, 15 | #1426 |
 
 ## 21. Mailbox (phase 3)
 
