@@ -1,11 +1,22 @@
 import { useEffect } from "react";
 import { reportWindowWork, type WindowWork } from "../services/tauri/windowWork";
 import { useAppStore, type AppState } from "../stores/useAppStore";
+import { hasUnsavedWork } from "../utils/unsavedWork";
 
 const RETRY_MS = 5_000;
 
 /** The parts of the store that `windowWork` reads. */
-const sources = (s: AppState): unknown[] => [s.queuedMessages, s.sessionsByWorkspace];
+const sources = (s: AppState): unknown[] => [
+  s.queuedMessages,
+  s.sessionsByWorkspace,
+  s.unsavedEditors,
+  s.workspaces,
+  s.fileTabsByWorkspace,
+  s.fileBuffers,
+  s.recipeDrafts,
+  s.factories,
+  s.statusByFactory,
+];
 
 export function windowWork(state: AppState): WindowWork {
   const hasQueued = (sessionId: string) => (state.queuedMessages[sessionId]?.length ?? 0) > 0;
@@ -14,6 +25,7 @@ export function windowWork(state: AppState): WindowWork {
       .filter(([, sessions]) => sessions.some((s) => hasQueued(s.id)))
       .map(([workspaceId]) => workspaceId)
       .sort(),
+    unsaved_changes: hasUnsavedWork(state),
   };
 }
 

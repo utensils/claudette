@@ -374,7 +374,7 @@ curl -X POST "$SLACK_WEBHOOK_URL" \
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| App version | Shows the installed version and an inline **Check for updates** button. When an update is available, **Install now** / **When idle** buttons replace it. | — |
+| App version | Shows the installed version and an inline **Check for updates** button. When an update is available, **Install now** / **When idle** buttons replace it. **When idle** installs once no agent is running and [nothing is unsaved](#quitting-with-unsaved-changes). | — |
 | Update channel | Build channel the updater follows: **Stable** or **Nightly**. Opting into Nightly is gated behind a confirmation dialog. Locked while an install is downloading or queued. | Stable |
 | Worktree base directory | Directory where new workspaces are created | `~/.claudette/workspaces` |
 | Archive on merge | Automatically archive a workspace when its pull request is merged, once nothing works in it any more. Only fires when the merge is attributable to that workspace — see [Auto-Archive on Merge](/claudette/features/scm-providers/#auto-archive-on-merge). | Off |
@@ -382,6 +382,16 @@ curl -X POST "$SLACK_WEBHOOK_URL" \
 | System tray | Enable/disable system tray integration | Enabled |
 | Tray icon style | Tray icon rendering: `Auto`, `Light`, `Dark`, or `Color`. Disabled when the system tray is off. | Auto |
 | Language | UI language: English, Spanish, Brazilian Portuguese, Japanese, Simplified Chinese, German, or French. See [Internationalization](/claudette/features/internationalization/). | English |
+
+#### Quitting with unsaved changes
+
+Claudette asks before it quits while agents run, or while you have changes that would be lost: in a file, a workflow, a bot or a factory recipe that you are editing and haven't saved. There is one question for all of it, and none when nothing would be lost. Changes are not kept for the next start.
+
+- **Quit** in the app menu (macOS) or the tray menu asks.
+- Closing the window asks on Windows and Linux, where that quits the app. With the tray on and an agent running, the window hides instead. On macOS, closing always hides the window, and nothing is lost.
+- **Install now** asks before an update restarts Claudette over unsaved changes. An update set to **When idle** never installs over them: it waits until you save or discard them, and the update banner says so.
+
+Claudette can't ask when the system ends the app: on a logout, restart or shutdown, or with **Quit** in the macOS Dock menu.
 
 ### Apps
 

@@ -1,11 +1,13 @@
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
 use crate::boot_probation;
+use crate::quit_guard::Consent;
 use crate::state::AppState;
 
 const STABLE_URL: &str =
@@ -248,22 +250,65 @@ pub async fn check_for_updates_with_channel(
     }
 }
 
+/// How an install ended that did not restart the app.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallOutcome {
+    /// Changes in the window are not saved: the update waits.
+    Held,
+}
+
 /// Download and install the pending update, then restart the app.
 ///
 /// Emits `updater://progress` (u32, 0–100) as bytes arrive so the UI can drive
 /// its progress bar. Returns an error if no update is pending.
+///
+/// `automatic` is for an update that installs by itself. It never does while
+/// there are unsaved changes, also not when they are made during the download.
+/// One that somebody asked for asks them first.
 #[tauri::command]
 pub async fn install_pending_update(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), String> {
-    let update = state
-        .pending_update
-        .lock()
-        .await
-        .take()
-        .ok_or_else(|| "No pending update".to_string())?;
+    automatic: Option<bool>,
+) -> Result<InstallOutcome, String> {
+    let mut consent = Consent::new(automatic.unwrap_or(false));
+    if !consent.holds(&app).await {
+        return Ok(InstallOutcome::Held);
+    }
+    // Installed before, and then held.
+    if !state.update_installed.load(Ordering::SeqCst) {
+        let update = state
+            .pending_update
+            .lock()
+            .await
+            .take()
+            .ok_or_else(|| "No pending update".to_string())?;
 
+        let bytes = back_up_and_download(&app, &update).await?;
+        // On Windows the installer ends this process.
+        if !consent.holds(&app).await {
+            // Nothing was replaced, so the next launch has nothing to prove.
+            let sentinel = boot_probation::sentinel_path(&claudette::path::data_dir());
+            let _ = std::fs::remove_file(sentinel);
+            // A check may have found a newer one meanwhile.
+            state.pending_update.lock().await.get_or_insert(update);
+            return Ok(InstallOutcome::Held);
+        }
+        update.install(bytes).map_err(|e| e.to_string())?;
+        state.update_installed.store(true, Ordering::SeqCst);
+        if !consent.holds(&app).await {
+            return Ok(InstallOutcome::Held);
+        }
+    }
+
+    // `AppHandle::restart` returns `!` (it ends the process), so it satisfies
+    // the return type without an explicit value.
+    app.restart();
+}
+
+/// Prepare the way back for the boot probation, and fetch the update.
+async fn back_up_and_download(app: &AppHandle, update: &Update) -> Result<Vec<u8>, String> {
     let app_for_cb = app.clone();
     let mut total: u64 = 0;
     let mut downloaded: u64 = 0;
@@ -300,7 +345,7 @@ pub async fn install_pending_update(
     let _ = app.emit("updater://preparing", "downloading");
 
     update
-        .download_and_install(
+        .download(
             move |chunk_len, content_len| {
                 if let Some(c) = content_len {
                     total = c;
@@ -316,11 +361,7 @@ pub async fn install_pending_update(
             || {},
         )
         .await
-        .map_err(|e| e.to_string())?;
-
-    // `AppHandle::restart` returns `!` (it ends the process), so it satisfies
-    // the `Result<(), String>` signature without an explicit `Ok(())`.
-    app.restart();
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

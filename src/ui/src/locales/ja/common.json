@@ -1,5 +1,6 @@
 {
   "cancel": "キャンセル",
+  "update_install_when_saved": "変更を保存または破棄するとインストールされます",
   "save": "保存",
   "delete": "削除",
   "close": "閉じる",

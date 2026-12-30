@@ -203,7 +203,7 @@ fn icon_style_from_db(db: &Database) -> TrayIconStyle {
     )
 }
 
-fn locale_from_db(db: &Database) -> Locale {
+pub(crate) fn locale_from_db(db: &Database) -> Locale {
     Locale::from_db_value(db.get_app_setting("language").ok().flatten().as_deref())
 }
 
@@ -315,40 +315,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
                 show_and_focus(app);
                 navigate_to_attention(app);
             } else if id == "quit" {
-                let state = app.state::<AppState>();
-                let running = state
-                    .agents
-                    .try_read()
-                    .map_or(true, |a| has_running_agents(&a));
-                if running {
-                    let handle = app.clone();
-                    // Resolve locale and translated strings synchronously
-                    // on the menu-event thread — capturing them before
-                    // the spawn pins the language to the moment the user
-                    // clicked Quit, even if the setting changes mid-flight.
-                    let locale = Database::open(&handle.state::<AppState>().db_path)
-                        .ok()
-                        .map(|db| locale_from_db(&db))
-                        .unwrap_or(Locale::En);
-                    let title = t(locale, "quit_title");
-                    let message = t(locale, "quit_message");
-                    let confirm = t(locale, "quit_confirm");
-                    let cancel = t(locale, "quit_cancel");
-                    tauri::async_runtime::spawn(async move {
-                        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-                        let confirmed = handle
-                            .dialog()
-                            .message(message)
-                            .title(title)
-                            .buttons(MessageDialogButtons::OkCancelCustom(confirm, cancel))
-                            .blocking_show();
-                        if confirmed {
-                            handle.exit(0);
-                        }
-                    });
-                } else {
-                    app.exit(0);
-                }
+                crate::quit_guard::quit(app);
             }
         })
         .build(app)

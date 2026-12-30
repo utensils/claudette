@@ -1,5 +1,6 @@
 {
   "cancel": "Abbrechen",
+  "update_install_when_saved": "Wird installiert, sobald deine Änderungen gespeichert oder verworfen sind",
   "save": "Speichern",
   "delete": "Löschen",
   "close": "Schließen",

@@ -71,6 +71,7 @@
   "update_downloading": "Téléchargement de la mise à jour...",
   "update_ready": "<version>v{{version}}</version> prête",
   "update_install_when_idle": "S'installera quand tous les agents auront terminé",
+  "update_install_when_saved": "S'installera quand vos modifications seront enregistrées ou abandonnées",
   "update_install_now": "Installer maintenant",
   "update_available": "{{product}} <version>v{{version}}</version> est disponible",
   "update_when_idle": "Quand inactif",

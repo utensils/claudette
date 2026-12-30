@@ -57,6 +57,8 @@ vi.mock("../services/tauri", () => ({
   setAppSetting: mockSetAppSetting,
 }));
 
+vi.mock("./useWindowWork", () => ({ syncWindowWork: () => Promise.resolve() }));
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn().mockResolvedValue(() => {}),
 }));

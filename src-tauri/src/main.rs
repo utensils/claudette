@@ -25,6 +25,7 @@ mod platform_speech;
 mod presence;
 mod pty;
 mod pty_tracker;
+mod quit_guard;
 #[cfg(feature = "server")]
 mod relay_host;
 mod relay_people;
@@ -725,32 +726,7 @@ fn main() {
                     let _ = win.close();
                 }
             } else if event.id().as_ref() == "quit-app" {
-                let state = app.state::<state::AppState>();
-                let running = state
-                    .agents
-                    .try_read()
-                    .map_or(true, |a| tray::has_running_agents(&a));
-                if running {
-                    let handle = app.clone();
-                    {
-                        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-                        handle
-                            .dialog()
-                            .message("Agents are still running. Quit anyway?")
-                            .title("Quit Claudette")
-                            .buttons(MessageDialogButtons::OkCancelCustom(
-                                "Quit".into(),
-                                "Cancel".into(),
-                            ))
-                            .show(move |confirmed| {
-                                if confirmed {
-                                    handle.exit(0);
-                                }
-                            });
-                    }
-                } else {
-                    app.exit(0);
-                }
+                quit_guard::quit(app);
             }
         });
     }
@@ -1113,29 +1089,7 @@ fn main() {
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     window_state::save_main_window_now(window);
-                    // On macOS, Cmd+W always hides (standard behavior).
-                    #[cfg(target_os = "macos")]
-                    {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
-                    // On Linux, hide to tray only when agents are running;
-                    // otherwise let the close proceed normally (quits the app).
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        let state = window.app_handle().state::<state::AppState>();
-                        let has_tray = state.tray_handle.lock().is_ok_and(|g| g.is_some());
-                        // Fail closed: if the lock is contended, assume agents
-                        // are running so we don't accidentally quit mid-task.
-                        let running = state
-                            .agents
-                            .try_read()
-                            .map_or(true, |a| tray::has_running_agents(&a));
-                        if has_tray && running {
-                            api.prevent_close();
-                            let _ = window.hide();
-                        }
-                    }
+                    quit_guard::close_requested(window, api);
                 }
                 _ => {}
             }

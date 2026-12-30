@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import { useAppStore } from "../../../stores/useAppStore";
+import { useUnsavedEditor } from "../../../hooks/useUnsavedEditor";
 import { getRecipeForNewFactory, updateFactorySettings } from "../../../services/tauri";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import type { Factory, Recipe, RecipeSource } from "../../../types/factory";
@@ -57,6 +58,7 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const dirty = !sameRecipe(draft, baseline);
+  useUnsavedEditor(dirty);
   const live = useRecipeIssues(draft, factory.repository_id, loadedLua);
   const changedElsewhere = !refreshing && !saving && !sameRecipe(factory.recipe, seen);
   const canSave = dirty && live.ok && !saving && !archived && !changedElsewhere;
@@ -77,6 +79,8 @@ export function RecipeDrawer({ factory, onClose }: RecipeDrawerProps) {
     },
     [factoryId],
   );
+  // While the drawer is open the draft is here, and the kept one is outdated.
+  useEffect(() => useAppStore.getState().setRecipeDraft(factoryId, null), [factoryId]);
 
   useEffect(() => {
     closeRef.current?.focus();

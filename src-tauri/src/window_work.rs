@@ -1,5 +1,6 @@
 //! What only the window knows and would lose, reported by it and kept in
-//! memory: the workspaces with a queued message.
+//! memory: the workspaces with a queued message, and whether an editor has
+//! unsaved changes.
 //!
 //! A new page starts with none of it, so what an old page reported is forgotten
 //! when a new one is loaded ([`WindowWork::page_loads`]).
@@ -21,6 +22,8 @@ const ON_ITS_WAY: Duration = Duration::from_secs(30);
 pub struct Report {
     /// Workspaces with a message that waits to be sent.
     queued_workspaces: HashSet<String>,
+    /// An editor has changes that are nowhere else.
+    unsaved_changes: bool,
 }
 
 #[derive(Default)]
@@ -56,6 +59,10 @@ impl WindowWork {
         self.known().report = Report::default();
     }
 
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.known().report.unsaved_changes
+    }
+
     pub fn has_queued_message(&self, workspace_id: &str, now: Instant) -> bool {
         let known = self.known();
         known.report.queued_workspaces.contains(workspace_id)
@@ -79,6 +86,14 @@ pub(crate) mod tests {
     pub(crate) fn queued(workspaces: &[&str]) -> Report {
         Report {
             queued_workspaces: workspaces.iter().map(|w| w.to_string()).collect(),
+            unsaved_changes: false,
+        }
+    }
+
+    pub(crate) fn unsaved() -> Report {
+        Report {
+            unsaved_changes: true,
+            ..Report::default()
         }
     }
 
@@ -100,11 +115,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_new_page_has_no_queued_messages() {
+    fn a_new_page_has_nothing_yet() {
         let work = WindowWork::default();
         work.report(queued(&["w"]), Instant::now());
         work.page_loads();
         assert!(!work.has_queued_message("w", Instant::now()));
+        work.report(unsaved(), Instant::now());
+        assert!(work.has_unsaved_changes());
+        work.page_loads();
+        assert!(!work.has_unsaved_changes());
         // The main window's pages say so, before their scripts run.
         let main = include_str!("main.rs");
         let load = &main[main.find(".on_page_load(").unwrap()..];

@@ -5,6 +5,8 @@ import { invoke } from "@tauri-apps/api/core";
 export interface WindowWork {
   /** Workspaces with a message that waits to be sent. */
   queued_workspaces: string[];
+  /** An editor has changes that are nowhere else. */
+  unsaved_changes: boolean;
 }
 
 export function reportWindowWork(report: WindowWork): Promise<void> {

@@ -94,6 +94,7 @@ vi.mock("../../../hooks/useAutoUpdater", () => ({
   checkForUpdate: vi.fn(() => Promise.resolve("up-to-date")),
   installNow: vi.fn(),
   installWhenIdle: vi.fn(),
+  waitsForSaving: () => false,
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
