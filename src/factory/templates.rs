@@ -3,7 +3,7 @@
 //! only skills and commands the repository has (D15).
 
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 
@@ -19,6 +19,12 @@ pub const MAX_TEMPLATE_NAME_CHARS: usize = 80;
 /// Serializes read-modify-write cycles on the templates setting in this
 /// process, so two saves at once cannot lose one of them.
 static TEMPLATES_LOCK: Mutex<()> = Mutex::new(());
+
+/// Hold this while reading, changing and writing back the templates setting.
+/// Take it before a database transaction.
+pub(crate) fn lock() -> MutexGuard<'static, ()> {
+    TEMPLATES_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Why a template could not be saved or deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +92,7 @@ pub fn save_template(
     if !issues.is_empty() {
         return Err(TemplateError::Recipe(issues));
     }
-    let _guard = TEMPLATES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock();
     let mut templates = recipe::load_recipe_templates(db)?;
     let wanted = name.to_lowercase();
     match templates
@@ -104,7 +110,7 @@ pub fn save_template(
 /// matches (trimmed, ignoring case). Returns the new list.
 pub fn delete_template(db: &Database, name: &str) -> Result<Vec<RecipeTemplate>, TemplateError> {
     let wanted = name.trim().to_lowercase();
-    let _guard = TEMPLATES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock();
     let mut templates = recipe::load_recipe_templates(db)?;
     let before = templates.len();
     templates.retain(|t| t.name.to_lowercase() != wanted);

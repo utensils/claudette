@@ -68,8 +68,9 @@ export function getRecipeForNewFactory(repositoryId: string): Promise<NewFactory
   return invoke("get_recipe_for_new_factory", { repositoryId });
 }
 
-export function validateFactoryRecipe(recipe: Recipe): Promise<RecipeIssue[]> {
-  return invoke("validate_factory_recipe", { recipe });
+/** `scriptEdited`: the recipe's Lua script was written or changed here, rather than loaded with it. */
+export function validateFactoryRecipe(recipe: Recipe, scriptEdited: boolean): Promise<RecipeIssue[]> {
+  return invoke("validate_factory_recipe", { recipe, scriptEdited });
 }
 
 export function getFactoryStatus(factoryId: string): Promise<FactoryStatusSnapshot> {

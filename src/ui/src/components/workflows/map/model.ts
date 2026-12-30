@@ -3,7 +3,7 @@
  *  Step ids are arbitrary strings: they are only ever Map keys, never object
  *  keys. */
 
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 
 export const ASK_OWNER = "ask_owner";
 
@@ -53,7 +53,7 @@ const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ?
 /** Text that is only shown, never looked up by. */
 const shown = (v: unknown): string | null => {
   const found = text(v);
-  return found === null ? null : reveal(found);
+  return found === null ? null : revealHidden(found);
 };
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 
@@ -129,9 +129,10 @@ function readStep(id: string, raw: unknown): { step: ModelStep; ok: boolean } {
       routes,
       outcomes,
       agents: strings(obj.use),
-      chooser: choose ? reveal(choose.replace(/^lua:/, "")) : null,
+      chooser: choose ? revealHidden(choose.replace(/^lua:/, "")) : null,
       writes: kind === "agents" && obj.access === "write",
-      run: strings(obj.run).map(reveal),
+      // Quoted as the import preview quotes them: where one ends can be seen.
+      run: strings(obj.run).map((arg) => revealHidden(JSON.stringify(arg))),
       action: shown(obj.action),
       needsApproval: (kind === "command" || kind === "scm") && obj.needs_approval !== false,
       stage: text(obj.stage),

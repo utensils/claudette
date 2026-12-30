@@ -5,7 +5,7 @@ import {
   type WorkflowDefinitionError,
 } from "../../../types/workflowDefinitions";
 import { nameOf, resultName } from "../map";
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 
 /** The codes `DefinitionError` in `src/workflow/error.rs` sends that have their own words. */
 export const ISSUE_CODES = [
@@ -62,7 +62,7 @@ export function issueText(
   else {
     reason = say(err.code === "bad_text" && err.problem ? `issue.bad_text_${err.problem}` : `issue.${err.code}`, {
       ...err,
-      found: reveal(err.found ?? "-"),
+      found: revealHidden(err.found ?? "-"),
       expected: WORKFLOW_FORMAT_VERSION,
       start: err.start ? name(err.start) : "-",
       target: name(err.target),
@@ -71,14 +71,14 @@ export function issueText(
       requires: name(err.requires),
       session: name(err.session),
       gate: name(err.gate),
-      choose: reveal(err.choose ?? "-"),
+      choose: revealHidden(err.choose ?? "-"),
       agent: name(err.agent),
       steps: (err.steps ?? []).map(nameOf).join(", "),
       agents: (err.agents ?? []).map(nameOf).join(", "),
     });
   }
   // What the reader of the file said is the only clue to where it broke.
-  if (err.message) reason = say("issue.detail", { reason, detail: reveal(err.message) });
+  if (err.message) reason = say("issue.detail", { reason, detail: revealHidden(err.message) });
   // The `defaults` block reports itself as a step of that name.
   if (err.step === "defaults") return say("issue.in_defaults", { reason });
   return err.step ? say("issue.in_step", { step: nameOf(err.step), reason }) : reason;

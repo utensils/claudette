@@ -12,6 +12,7 @@ import { BotRow } from "../bots/BotRow";
 import { draftOf, duplicateOf, hasBot, isRaised, newBot } from "../bots/botModel";
 import styles from "../bots/Bots.module.css";
 import { BundleExportModal } from "../bundle/BundleExportModal";
+import { botRow } from "../bundle/exportRows";
 import { BundleImportModal } from "../bundle/BundleImportModal";
 import settings from "../Settings.module.css";
 import { Button, LoadingLabel, Surface } from "../../ui";
@@ -204,7 +205,7 @@ export function BotsSettings() {
       onDetails={() => setDetails({ key: rowKey(b), nth: nthOf(b) })}
       onExport={
         hasBot(b)
-          ? () => setExportInitial({ bot_handles: [b.handle], repository_id: repositoryId })
+          ? () => setExportInitial({ bots: [botRow(bots, b)], repository_id: repositoryId })
           : undefined
       }
       onDelete={() => {
@@ -251,9 +252,9 @@ export function BotsSettings() {
             data-field="bots.export"
             onClick={() =>
               setExportInitial({
-                bot_handles: from("app")
+                bots: from("app")
                   .filter(hasBot)
-                  .map((b) => b.handle),
+                  .map((b) => botRow(bots, b)),
                 repository_id: repositoryId,
               })
             }

@@ -3,17 +3,13 @@
 import { deleteWorkflowDefinition } from "../../../services/tauri";
 import type { ExportSelection } from "../../../types/bundle";
 import type { ListedWorkflow, WorkflowDefinition } from "../../../types/workflowDefinitions";
+import { workflowRow } from "../../settings/bundle/exportRows";
 import type { WorkflowEditing } from "../../settings/workflows/WorkflowEditor";
 import { cloneWorkflow, uniqueWorkflowId } from "../../settings/workflows/workflowModel";
 
 /** A new workflow that starts as `definition`. */
 export function newEditing(definition: WorkflowDefinition): WorkflowEditing {
-  return { originalId: null, definition };
-}
-
-/** An edit of the app workflow `listed`, continuing from `definition`. */
-export function editingFor(listed: ListedWorkflow, definition: WorkflowDefinition): WorkflowEditing {
-  return { originalId: listed.id, definition: cloneWorkflow(definition) };
+  return { originalId: null, revision: null, definition };
 }
 
 /** A copy of `definition` under an id that none of `rows` has. */
@@ -26,13 +22,16 @@ export function duplicateEditing(
   return newEditing(copy);
 }
 
+/** `chosen` are rows of `all`, the list as it was read. */
 export function exportSelection(
+  all: ListedWorkflow[],
   chosen: readonly ListedWorkflow[],
   repositoryId: string | null,
 ): ExportSelection {
-  return { workflow_ids: chosen.map((w) => w.id), repository_id: repositoryId };
+  return { workflows: chosen.map((w) => workflowRow(all, w)), repository_id: repositoryId };
 }
 
+/** Deletes only the version that was listed; rejects with `workflow_changed` otherwise. */
 export function deleteWorkflow(listed: ListedWorkflow): Promise<void> {
-  return deleteWorkflowDefinition(listed.id);
+  return deleteWorkflowDefinition(listed.id, listed.revision ?? null);
 }

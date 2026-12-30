@@ -14,8 +14,9 @@ const mocks = vi.hoisted(() => ({
   listWorkflowDefinitions: vi.fn<(repositoryId: string | null) => Promise<WorkflowList>>(),
   validateWorkflowDefinition: vi.fn(async () => []),
   createWorkflowDefinition: vi.fn(async (def: unknown) => def),
-  updateWorkflowDefinition: vi.fn(async (_id: string, def: unknown) => def),
-  deleteWorkflowDefinition: vi.fn(async (_id: string) => undefined),
+  updateWorkflowDefinition: vi.fn(async (_id: string, def: unknown, _over: unknown) => def),
+  getWorkflowDefinition: vi.fn(),
+  deleteWorkflowDefinition: vi.fn(async (_id: string, _revision: string | null) => undefined),
   listBots: vi.fn<() => Promise<BotList>>(),
   listFactories: vi.fn(async () => []),
   listFactoryRecipeTemplates: vi.fn(async () => []),
@@ -46,6 +47,19 @@ const listed = (over: Partial<ListedWorkflow> & { id: string }): ListedWorkflow 
   shadowed_by: null,
   origin_path: null,
   ...over,
+});
+
+/** A built-in bot as `list_bots` reports it. */
+const builtinBot = (handle: string, access: "review" | "standard"): BotList["bots"][number] => ({
+  source: "builtin",
+  handle,
+  bot: null,
+  issues: [],
+  shadowed_by: null,
+  unavailable: null,
+  approval: "not_needed",
+  access,
+  fingerprint: null,
 });
 
 describe("WorkflowsPage", () => {
@@ -274,7 +288,8 @@ describe("WorkflowsPage", () => {
     await open("app:sly");
     const page = $('[data-testid="workflows-page"]')!.textContent!;
     expect(page).not.toMatch(/[\u200b\u202e]/);
-    expect(page).toContain("a\u27e8U+200B\u27e9b");
+    // Each argument is quoted, as in the import preview.
+    expect(page).toContain('"echo" "a\u27e8U+200B\u27e9b"');
     expect(page).toContain("Tidy\u27e8U+202E\u27e9");
   });
 
@@ -284,9 +299,123 @@ describe("WorkflowsPage", () => {
     await click('[data-field="delete"]');
     expect(mocks.deleteWorkflowDefinition).not.toHaveBeenCalled();
     await click('[data-field="delete-confirm"]');
-    expect(mocks.deleteWorkflowDefinition).toHaveBeenCalledWith("mine");
+    expect(mocks.deleteWorkflowDefinition).toHaveBeenCalledWith("mine", null);
     expect($("h1")?.textContent).toBe("Workflows");
     expect(document.activeElement).toBe($('[data-field="new"]'));
+  });
+
+  const stored = (step: string, revision: string): WorkflowList => ({
+    workflows: [listed({ id: "mine", definition: { ...definition("mine"), title: step }, revision })],
+    repository_problem: null,
+    repository_lua_workflow: null,
+  });
+  const changed = { code: "workflow_changed", message: "x" };
+
+  it("deletes only the version that was read, and shows the newer one instead", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValueOnce(stored("Old", "r1"));
+    mocks.listWorkflowDefinitions.mockResolvedValue(stored("New", "r2"));
+    mocks.deleteWorkflowDefinition.mockRejectedValueOnce(changed);
+    await render();
+    await open("app:mine");
+    await click('[data-field="delete"]');
+    await click('[data-field="delete-confirm"]');
+    expect(mocks.deleteWorkflowDefinition).toHaveBeenLastCalledWith("mine", "r1");
+    expect(host.textContent).toContain("Old was not deleted");
+    expect($("h1")?.textContent).toBe("New");
+    // Deleting the newer version is a new choice.
+    expect($('[data-field="delete-confirm"]')).toBeNull();
+    await click('[data-field="delete"]');
+    await click('[data-field="delete-confirm"]');
+    expect(mocks.deleteWorkflowDefinition).toHaveBeenLastCalledWith("mine", "r2");
+  });
+
+  it("saves over the version that was read, and keeps the edit when it has changed", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue(stored("Old", "r1"));
+    mocks.updateWorkflowDefinition.mockRejectedValueOnce(changed);
+    await render();
+    await open("app:mine");
+    await click('[data-field="edit"]');
+    await new Promise((r) => setTimeout(r, 250));
+    await click('[data-field="workflow.save"]');
+    expect(mocks.updateWorkflowDefinition.mock.calls[0][2]).toEqual({ baseRevision: "r1" });
+    expect($('[data-testid="workflow-editor"]')).toBeTruthy();
+    expect($<HTMLInputElement>('[data-field="workflow.id"]')!.value).toBe("mine");
+    expect(host.textContent).toContain("Overwrite with mine");
+  });
+
+  it("swaps a bot over the version that was read", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue(stored("Old", "r1"));
+    mocks.listBots.mockResolvedValue({ bots: [builtinBot("planner", "review")], repository_problem: null });
+    await render();
+    await open("app:mine");
+    const pick = $<HTMLSelectElement>('[data-field="bot.pick"]')!;
+    await act(async () => {
+      pick.value = "planner";
+      pick.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    await click('[data-field="workflow.save"]');
+    expect(mocks.updateWorkflowDefinition.mock.calls[0][2]).toEqual({ baseRevision: "r1" });
+  });
+
+  it("exports the row that was picked, also an overridden built-in", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [
+        listed({ id: "quick-review" }),
+        listed({ id: "quick-review", source: "builtin", shadowed_by: "app" }),
+      ],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    await render();
+    await open("builtin:quick-review");
+    await click('[data-field="export"]');
+    await act(async () => document.body.querySelector<HTMLElement>('[data-field="bundle-export.copy"]')!.click());
+    await flush();
+    expect(mocks.exportClaudetteBundle).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workflows: [{ source: "builtin", id: "quick-review", nth: 0 }] }),
+    );
+  });
+
+  it.each([
+    ["return {}", 2],
+    ["", 0],
+  ])("shows why the Lua policy %j is broken, with its source only when there is one", async (source, buttons) => {
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [],
+      repository_problem: null,
+      repository_lua_workflow: { origin: ".claudette/workflow.lua", path: "/r/.claudette/workflow.lua", source, summary: null, error: "no hooks" },
+    });
+    useAppStore.setState({ repositories: [{ id: "r1", name: "repo", path: "/r" }] as never });
+    await render();
+    const card = $('[data-testid="repo-lua-workflow-card"]')!;
+    expect(card.querySelector('[role="alert"]')!.textContent).toContain("no hooks");
+    expect(card.querySelectorAll("button")).toHaveLength(buttons);
+    if (source) {
+      await act(async () => card.querySelector("button")!.click());
+      expect(card.querySelector("pre")!.textContent).toBe(source);
+    }
+  });
+
+  it("finds every bot the built-in workflows name among the built-in ones", async () => {
+    const implementing = definition("plan-to-pr", "implementer");
+    const review = implementing.steps.review;
+    if (review.type === "agents") review.access = "write";
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [listed({ id: "plan-to-pr", source: "builtin", definition: implementing })],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    mocks.listBots.mockResolvedValue({
+      bots: [builtinBot("implementer", "standard")],
+      repository_problem: null,
+    });
+    await render();
+    expect(host.textContent).not.toContain("Needs a bot");
+    await open("builtin:plan-to-pr");
+    expect($('[data-testid="step-panel"]')!.textContent).toContain("@implementer");
+    expect($('[data-field="bot.create"]')).toBeNull();
+    expect(host.textContent).not.toContain("Needs a bot");
   });
 
   it("asks Bots settings for the missing bot", async () => {

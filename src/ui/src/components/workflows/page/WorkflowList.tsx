@@ -5,7 +5,7 @@ import type { Repository } from "../../../types/repository";
 import type { WorkflowList as Listing, WorkflowSource } from "../../../types/workflowDefinitions";
 import { Icon, Surface } from "../../ui";
 import { readWorkflow } from "../map";
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { IconStrip } from "./IconStrip";
 import { issueText } from "./issueText";
 import {
@@ -84,7 +84,7 @@ export function WorkflowList({ rows, list, bots, repositories, repository, onOpe
               <>
                 {list.repository_problem ? (
                   <p role="alert" className={styles.error}>
-                    {t("repository_problem", { message: reveal(list.repository_problem) })}
+                    {t("repository_problem", { message: revealHidden(list.repository_problem) })}
                   </p>
                 ) : (
                   group(source)
@@ -170,7 +170,7 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: BotView | null; on
               <span>{t(`bot.${trouble}`, { handle })}</span>
             </p>
           ))}
-          {listed.origin_path && <p className={styles.path}>{reveal(listed.origin_path)}</p>}
+          {listed.origin_path && <p className={styles.path}>{revealHidden(listed.origin_path)}</p>}
         </div>
       </div>
       <IconStrip steps={strip} />

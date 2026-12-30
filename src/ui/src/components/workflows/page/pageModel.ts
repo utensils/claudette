@@ -6,7 +6,7 @@ import { readableName, stepTitle, workflowTitle } from "../../../utils/readableN
 import { handleKey } from "../../settings/bots/botModel";
 import type { IconName } from "../../ui/glyphs.generated";
 import { ASK_OWNER, describeStep, readWorkflow, topology, type WorkflowModel } from "../map";
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 
 /** The order the groups are shown in. */
 export const GROUPS: readonly WorkflowSource[] = ["app", "repository", "builtin"];
@@ -70,12 +70,12 @@ export function localized(
 
 export function titleOf(definition: unknown, listed: ListedWorkflow): string {
   const model = readWorkflow(definition);
-  return model.title ?? reveal(readableName(listed.id) || listed.id);
+  return model.title ?? revealHidden(readableName(listed.id) || listed.id);
 }
 
 export function descriptionOf(definition: unknown): string | null {
   const text = (definition as { description?: unknown } | null)?.description;
-  return typeof text === "string" && text.trim() ? reveal(text) : null;
+  return typeof text === "string" && text.trim() ? revealHidden(text) : null;
 }
 
 /** The bots as seen from the repository; null while they cannot be read. */

@@ -12,6 +12,7 @@
   "delete_confirm": "Confirm delete",
   "saved": "Saved workflow {{id}}",
   "deleted": "Deleted {{name}}",
+  "delete_changed": "{{name}} was not deleted: it was saved somewhere else, for example by Claudette Chat, since you opened it. This is the latest version.",
   "imported": "Imported items updated.",
   "copied": "Copied",
   "untitled": "Untitled workflow",
@@ -46,8 +47,8 @@
   "summary": {
     "steps_one": "{{count}} step",
     "steps_other": "{{count}} steps",
-    "asks_one": "Asks you once",
-    "asks_other": "Asks you {{count}} times",
+    "asks_one": "Asks you at least once",
+    "asks_other": "Asks you at least {{count}} times",
     "read_only": "Never edits files",
     "asks_trouble": "Asks you only if something goes wrong",
     "asks_maybe": "May ask you, depending on the results",

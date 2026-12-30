@@ -5,7 +5,7 @@ import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
 import { isValidHandle } from "../../settings/bots/botModel";
 import { Button, Icon, Surface } from "../../ui";
 import { describeStep, nameOf, type WorkflowModel } from "../map";
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { botFor, botTrouble, swapBot, type BotView } from "./pageModel";
 import { nextRows } from "./stepNext";
 import styles from "./Workflows.module.css";
@@ -143,8 +143,8 @@ function BotLine({
   return (
     <li className={styles.bot}>
       <span>
-        <strong>{bot?.bot?.name ? reveal(bot.bot.name) : nameOf(handle)}</strong>{" "}
-        <span className={styles.path}>@{reveal(handle)}</span>
+        <strong>{bot?.bot?.name ? revealHidden(bot.bot.name) : nameOf(handle)}</strong>{" "}
+        <span className={styles.path}>@{revealHidden(handle)}</span>
       </span>
       {bot?.access && <span className={styles.hint}>{t(`access.${bot.access}`)}</span>}
       {bot?.source === "repository" && <span className={styles.hint}>{t("bot.needs_trust")}</span>}
@@ -159,12 +159,12 @@ function BotLine({
         <>
           <span className={styles.warning}>
             <Icon name="warning" size={14} />
-            <span>{t(`bot.${trouble}`, { handle: reveal(handle) })}</span>
+            <span>{t(`bot.${trouble}`, { handle: revealHidden(handle) })}</span>
           </span>
           <span className={styles.botActions}>
             {trouble === "missing" && isValidHandle(handle) && (
               <Button size="sm" data-field="bot.create" onClick={() => requestNewBot(handle, writes)}>
-                {t("bot.create", { handle: reveal(handle) })}
+                {t("bot.create", { handle: revealHidden(handle) })}
               </Button>
             )}
             {trouble !== "missing" && (
@@ -176,14 +176,14 @@ function BotLine({
               <select
                 className={styles.select}
                 data-field="bot.pick"
-                aria-label={t("bot.pick_label", { handle: reveal(handle) })}
+                aria-label={t("bot.pick_label", { handle: revealHidden(handle) })}
                 value=""
                 onChange={(e) => onSwapBot(swapBot(written, handle, e.target.value))}
               >
                 <option value="">{t("bot.pick")}</option>
                 {others.map((b) => (
                   <option key={b.handle} value={b.handle}>
-                    @{reveal(b.handle)}
+                    @{revealHidden(b.handle)}
                   </option>
                 ))}
               </select>

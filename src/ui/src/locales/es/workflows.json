@@ -12,6 +12,7 @@
   "delete_confirm": "Confirmar eliminación",
   "saved": "Flujo de trabajo {{id}} guardado",
   "deleted": "Se eliminó {{name}}",
+  "delete_changed": "{{name}} no se eliminó: se guardó en otro lugar, por ejemplo desde Claudette Chat, después de que lo abrieras. Esta es la última versión.",
   "imported": "Elementos importados actualizados.",
   "copied": "Copiado",
   "untitled": "Flujo de trabajo sin título",
@@ -46,8 +47,8 @@
   "summary": {
     "steps_one": "{{count}} paso",
     "steps_other": "{{count}} pasos",
-    "asks_one": "Te pregunta una vez",
-    "asks_other": "Te pregunta {{count}} veces",
+    "asks_one": "Te pregunta al menos una vez",
+    "asks_other": "Te pregunta al menos {{count}} veces",
     "read_only": "Nunca edita archivos",
     "asks_trouble": "Solo te pregunta si algo sale mal",
     "asks_maybe": "Puede preguntarte según los resultados",

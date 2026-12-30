@@ -19,6 +19,8 @@ These are Claudette's own workflows. Claude Code has a separate [Workflow tool](
 
 Each row shows the title, description, how many steps it has, when it asks you, and a strip of icons for the usual path. Steps with the person icon wait for you.
 
+The count of times it asks is a minimum, shown as **Asks you at least once**: a result off the usual path, or a failure, can ask again.
+
 A row says **Runs without asking you** only when no step, result or failure can ask. It says **Never edits files** only when the workflow has no command or source control step, and every bot it names is known and has read-only access. A plugin that picks the bots rules that out.
 
 A row also says when:
@@ -47,9 +49,11 @@ If a bot is missing, **Create** opens [Settings → Bots](/claudette/features/se
 | Edit | Changes one of your own. |
 | Duplicate | Opens a copy in the editor. A copy of a built-in keeps the titles as written, in English. |
 | Delete | Deletes one of your own, after you confirm. |
-| Export / Import | Saves or reads a JSON bundle of bots, workflows, factory recipe templates and factory blueprints. **Export** at the top selects all your workflows; on one workflow it selects that one. An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. |
+| Export / Import | Saves or reads a JSON bundle of bots, workflows, factory recipe templates and factory blueprints. **Export** at the top selects all your workflows; on one workflow it selects that one, also when another overrides it. An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. |
 | View JSON | Shows the definition as written, to read or copy. [Workflow files](/claudette/features/workflow-files/) describes the format. |
 | Design in Claudette Chat | Opens [Claudette Chat](/claudette/features/claudette-chat/) beside the page to write or change a workflow. |
 | Reload | Reads the workflows again, for example after you edit a repository file or the chat saves one. |
+
+If a workflow was saved or deleted somewhere else while you were editing it, for example by Claudette Chat, saving is refused and your changes stay in the editor. You can load the latest version instead, or overwrite it with yours. A workflow that was saved somewhere else since you opened it isn't deleted either: the page shows the latest version, and you can delete that one.
 
 An edit you have not saved stays open while you look at another part of Claudette.

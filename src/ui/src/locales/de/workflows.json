@@ -12,6 +12,7 @@
   "delete_confirm": "Löschen bestätigen",
   "saved": "Workflow {{id}} gespeichert",
   "deleted": "{{name}} gelöscht",
+  "delete_changed": "{{name}} wurde nicht gelöscht: Der Workflow wurde an anderer Stelle gespeichert, zum Beispiel durch Claudette Chat, seit du ihn geöffnet hast. Dies ist die neueste Version.",
   "imported": "Importierte Elemente wurden aktualisiert.",
   "copied": "Kopiert",
   "untitled": "Workflow ohne Titel",
@@ -46,8 +47,8 @@
   "summary": {
     "steps_one": "{{count}} Schritt",
     "steps_other": "{{count}} Schritte",
-    "asks_one": "Fragt dich einmal",
-    "asks_other": "Fragt dich {{count}}-mal",
+    "asks_one": "Fragt dich mindestens einmal",
+    "asks_other": "Fragt dich mindestens {{count}}-mal",
     "read_only": "Ändert nie Dateien",
     "asks_trouble": "Fragt dich nur, wenn etwas schiefgeht",
     "asks_maybe": "Fragt dich je nach Ergebnis eventuell",

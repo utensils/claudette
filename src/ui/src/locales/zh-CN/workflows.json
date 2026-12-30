@@ -12,6 +12,7 @@
   "delete_confirm": "确认删除",
   "saved": "已保存工作流 {{id}}",
   "deleted": "已删除 {{name}}",
+  "delete_changed": "{{name}} 未被删除：打开后，它已在别处（例如 Claudette Chat）被保存。这里显示的是最新版本。",
   "imported": "已更新导入的项目。",
   "copied": "已复制",
   "untitled": "未命名工作流",
@@ -46,8 +47,8 @@
   "summary": {
     "steps_one": "{{count}} 个步骤",
     "steps_other": "{{count}} 个步骤",
-    "asks_one": "询问你一次",
-    "asks_other": "询问你 {{count}} 次",
+    "asks_one": "至少询问你一次",
+    "asks_other": "至少询问你 {{count}} 次",
     "read_only": "从不修改文件",
     "asks_trouble": "仅在出现问题时询问你",
     "asks_maybe": "视结果而定，可能会询问你",

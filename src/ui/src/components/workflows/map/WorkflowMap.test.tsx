@@ -193,7 +193,7 @@ describe("WorkflowMap", () => {
       steps: { a: { type: "command", run: ["make", "release"], needs_approval, on: { passed: "a" } } },
     });
     const { container, rerender } = await renderUi(<WorkflowMap definition={run()} />);
-    expect(step(container, "a").textContent).toContain("make release");
+    expect(step(container, "a").textContent).toContain('"make" "release"');
     expect(step(container, "a").textContent).toContain("Only after you approve");
     await rerender(<WorkflowMap definition={run(false)} />);
     expect(step(container, "a").textContent).not.toContain("Only after you approve");

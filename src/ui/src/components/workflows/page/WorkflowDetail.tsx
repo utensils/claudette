@@ -4,7 +4,7 @@ import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-ma
 import type { ListedWorkflow, WorkflowDefinition } from "../../../types/workflowDefinitions";
 import { Button, Icon, Surface } from "../../ui";
 import { readWorkflow, WorkflowMap, type StepDecoration } from "../map";
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { issueText } from "./issueText";
 import { botTrouble, descriptionOf, titleOf, type BotView } from "./pageModel";
 import { StepPanel } from "./StepPanel";
@@ -46,7 +46,9 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
         : (model.steps.keys().next().value ?? null);
   const [showJson, setShowJson] = useState(listed.definition === null);
   const [copied, setCopied] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  // Confirmation is for the version that was shown: a newer one disarms it.
+  const [confirmFor, setConfirmFor] = useState<ListedWorkflow | null>(null);
+  const confirming = confirmFor === listed;
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const del = useRef<HTMLButtonElement>(null);
@@ -99,7 +101,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
     if (!bots || !step || step.chooser) return undefined;
     const problems = step.agents.flatMap((handle) => {
       const trouble = botTrouble(bots, handle);
-      return trouble ? [t(`bot.${trouble}`, { handle: reveal(handle) })] : [];
+      return trouble ? [t(`bot.${trouble}`, { handle: revealHidden(handle) })] : [];
     });
     if (problems.length === 0) return undefined;
     return {
@@ -129,7 +131,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
               {description && <p className={styles.lead}>{description}</p>}
               <p className={styles.meta}>
                 {t(`source.${listed.source}`)}
-                {listed.origin_path && <span className={styles.path}> · {reveal(listed.origin_path)}</span>}
+                {listed.origin_path && <span className={styles.path}> · {revealHidden(listed.origin_path)}</span>}
               </p>
               {listed.shadowed_by && (
                 <p className={styles.warning}>
@@ -159,12 +161,12 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
                     <Button size="sm" variant="destructive" data-field="delete-confirm" onClick={() => props.onDelete(listed)}>
                       {t("delete_confirm")}
                     </Button>
-                    <Button ref={keep} size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+                    <Button ref={keep} size="sm" variant="ghost" onClick={() => setConfirmFor(null)}>
                       {tCommon("cancel")}
                     </Button>
                   </>
                 ) : (
-                  <Button ref={del} size="sm" variant="ghost" data-field="delete" onClick={() => setConfirming(true)}>
+                  <Button ref={del} size="sm" variant="ghost" data-field="delete" onClick={() => setConfirmFor(listed)}>
                     {t("delete")}
                   </Button>
                 ))}
@@ -215,7 +217,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
                 </Button>
               </div>
               <pre className={styles.code} tabIndex={0}>
-                {reveal(json)}
+                {revealHidden(json)}
               </pre>
             </Surface>
           )}

@@ -32,14 +32,17 @@ export interface RecipeIssues {
  * for this exact recipe object arrives, and a late answer for an older one is
  * dropped. `enabled: false` asks nothing and reports `ok`. `checkPrompts:
  * false` skips the skill/command check, for a recipe that belongs to no
- * repository (an app template).
+ * repository (an app template). `loadedLua` is the Lua script the recipe was
+ * opened or last loaded with: settings of a script that do nothing block only
+ * when the script has been edited since.
  */
 export function useRecipeIssues(
   recipe: Recipe,
   repositoryId: string | null,
-  enabled = true,
-  checkPrompts = true,
+  loadedLua: string | null | undefined,
+  { enabled = true, checkPrompts = true }: { enabled?: boolean; checkPrompts?: boolean } = {},
 ): RecipeIssues {
+  const scriptEdited = (recipe.workflow_lua ?? "") !== (loadedLua ?? "");
   const [settled, setSettled] = useState<Settled | null>(null);
 
   useEffect(() => {
@@ -47,7 +50,7 @@ export function useRecipeIssues(
     let cancelled = false;
     const timer = setTimeout(() => {
       Promise.all([
-        validateFactoryRecipe(recipe),
+        validateFactoryRecipe(recipe, scriptEdited),
         checkPrompts ? checkFactoryRecipePrompts(recipe, repositoryId) : Promise.resolve([]),
       ])
         .then(([issues, problems]) => {
@@ -62,7 +65,7 @@ export function useRecipeIssues(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [recipe, repositoryId, enabled, checkPrompts]);
+  }, [recipe, repositoryId, scriptEdited, enabled, checkPrompts]);
 
   if (!enabled) return { issues: [], problems: [], error: null, pending: false, ok: true };
   const current = settled && settled.recipe === recipe ? settled : null;

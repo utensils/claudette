@@ -21,7 +21,7 @@ const seen: { latest: RecipeIssues | null } = { latest: null };
 const latest = () => seen.latest!;
 
 function Probe({ recipe, enabled = true }: { recipe: Recipe; enabled?: boolean }) {
-  seen.latest = useRecipeIssues(recipe, "repo-1", enabled);
+  seen.latest = useRecipeIssues(recipe, "repo-1", null, { enabled });
   return null;
 }
 
@@ -68,7 +68,7 @@ describe("useRecipeIssues", () => {
     expect(latest()).toMatchObject({ pending: true, ok: false, issues: [], problems: [] });
     expect(mocks.validateFactoryRecipe).not.toHaveBeenCalled();
     await settle(VALIDATION_DEBOUNCE_MS);
-    expect(mocks.validateFactoryRecipe).toHaveBeenCalledWith(recipe);
+    expect(mocks.validateFactoryRecipe).toHaveBeenCalledWith(recipe, false);
     expect(mocks.checkFactoryRecipePrompts).toHaveBeenCalledWith(recipe, "repo-1");
     expect(latest()).toMatchObject({ pending: false, ok: true });
   });
@@ -82,7 +82,7 @@ describe("useRecipeIssues", () => {
     await render(last);
     await settle(VALIDATION_DEBOUNCE_MS);
     expect(mocks.validateFactoryRecipe).toHaveBeenCalledTimes(1);
-    expect(mocks.validateFactoryRecipe).toHaveBeenCalledWith(last);
+    expect(mocks.validateFactoryRecipe).toHaveBeenCalledWith(last, false);
   });
 
   it("reports issues and keeps them shown, but pending, while the next answer is awaited", async () => {

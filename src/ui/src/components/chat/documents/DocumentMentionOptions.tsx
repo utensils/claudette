@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import type { DocumentSearchHit } from "../../../types/documents";
 import pickerStyles from "../FileMentionPicker.module.css";
-import { revealInvisible } from "./docRefBlock";
+import { revealInvisible } from "../../../utils/revealInvisible";
 
 /**
  * Documents in the `@` picker, listed after the files so no file option moves.

@@ -1,14 +1,40 @@
-.frame {
-  display: block;
+.box {
+  position: relative;
   width: 100%;
+  overflow: clip;
+}
+
+/* The UI font size is a CSS zoom on <html>. WebKit applies it to a frame's
+   layout size and again to its content, so a document loaded at any size but
+   the default was laid out too narrow (a white strip) or too wide (a cut-off
+   edge). Cancel the zoom here and scale the frame instead: the document fills
+   the box and its text still follows the UI font size. A reported height
+   (inline, in the document's own pixels) scales the same way. */
+.frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: calc(100% / var(--ui-zoom));
+  height: calc(100% / var(--ui-zoom));
   border: 0;
+  zoom: calc(1 / var(--ui-zoom));
+  transform: scale(var(--ui-zoom));
+  transform-origin: 0 0;
+}
+
+/* Transparent, not `visibility: hidden`: the frame must keep rendering, and
+   stay focusable, to report that it is ready. */
+.frame[data-revealed="false"] {
+  opacity: 0;
 }
 
 .fill {
   height: 100%;
 }
 
-.auto {
+.auto,
+.auto > .frame {
   min-height: 120px;
 }
 

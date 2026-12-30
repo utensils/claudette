@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   createWorkflowDefinition,
+  getWorkflowDefinition,
   updateWorkflowDefinition,
   validateWorkflowDefinition,
 } from "../../../services/tauri";
@@ -9,15 +10,17 @@ import { useAppStore } from "../../../stores/useAppStore";
 import { TASK_STAGES, type TaskStage } from "../../../types/factory";
 import {
   ASK_OWNER_TARGET,
+  type ListedWorkflow,
   type WorkflowDefinition,
   type WorkflowDefinitionError,
   type WorkflowReport,
   type WorkflowStep,
 } from "../../../types/workflowDefinitions";
-import { factoryErrorMessage } from "../../../utils/factoryError";
+import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import { Button, Icon, SegmentedControl } from "../../ui";
 import {
   STEP_TYPES,
+  cloneWorkflow,
   defaultStepForType,
   formatWorkflowError,
   orderedStepNames,
@@ -28,7 +31,18 @@ import styles from "./Workflows.module.css";
 export interface WorkflowEditing {
   /** Original id if editing an existing app workflow; `null` when creating a new one. */
   originalId: string | null;
+  /** The stored version this edit started from; `null` when creating. */
+  revision: string | null;
   definition: WorkflowDefinition;
+}
+
+/** An edit of the app workflow `listed`, whose definition is `definition`. */
+export function editingOf(listed: ListedWorkflow, definition: WorkflowDefinition): WorkflowEditing {
+  return {
+    originalId: listed.id,
+    revision: listed.revision ?? null,
+    definition: cloneWorkflow(definition),
+  };
 }
 
 interface WorkflowEditorProps {
@@ -51,6 +65,9 @@ export function WorkflowEditor({ editing, onSaved, onCancel }: WorkflowEditorPro
   const [issues, setIssues] = useState<WorkflowDefinitionError[]>([]);
   const [validating, setValidating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [revision, setRevision] = useState(editing.revision);
+  /** Someone else saved this workflow since it was read. */
+  const [changed, setChanged] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [newStepName, setNewStepName] = useState("");
   const [newStepType, setNewStepType] = useState<StepType>("agents");
@@ -141,7 +158,7 @@ export function WorkflowEditor({ editing, onSaved, onCancel }: WorkflowEditorPro
     setNewStepName("");
   };
 
-  const save = async () => {
+  const save = async (overwrite = false) => {
     if (jsonParseError || issues.length > 0 || saving) return;
     setSaving(true);
     setSaveError(null);
@@ -149,13 +166,33 @@ export function WorkflowEditor({ editing, onSaved, onCancel }: WorkflowEditorPro
       const saved =
         editing.originalId === null
           ? await createWorkflowDefinition(def)
-          : await updateWorkflowDefinition(editing.originalId, def);
+          : await updateWorkflowDefinition(
+              editing.originalId,
+              def,
+              overwrite ? { overwrite } : { baseRevision: revision },
+            );
       onSaved(saved.id);
     } catch (err) {
-      setSaveError(factoryErrorMessage(err));
+      if (factoryErrorCode(err) === "workflow_changed") setChanged(true);
+      else setSaveError(factoryErrorMessage(err));
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Continue from the version stored now, dropping the edits here. */
+  const reload = async () => {
+    if (editing.originalId === null) return;
+    setSaveError(null);
+    const listed = await getWorkflowDefinition(editing.originalId).catch(() => null);
+    if (listed?.source !== "app" || !listed.definition) {
+      setSaveError(t("workflows_changed_gone"));
+      return;
+    }
+    const latest = editingOf(listed, listed.definition);
+    applyDef(latest.definition);
+    setRevision(latest.revision);
+    setChanged(false);
   };
 
   const canSave = !saving && !validating && !jsonParseError && issues.length === 0 && def.id.trim() !== "";
@@ -376,11 +413,31 @@ export function WorkflowEditor({ editing, onSaved, onCancel }: WorkflowEditorPro
         </p>
       )}
 
+      {changed && (
+        <div className={styles.foot}>
+          <span className={styles.fieldError} role="alert">
+            {t("workflows_changed")}
+          </span>
+          <Button size="sm" data-field="workflow.reload" onClick={() => void reload()}>
+            {t("workflows_changed_reload")}
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={!canSave}
+            data-field="workflow.overwrite"
+            onClick={() => void save(true)}
+          >
+            {t("workflows_changed_overwrite")}
+          </Button>
+        </div>
+      )}
+
       <div className={styles.foot}>
         <Button
           size="sm"
           variant="primary"
-          disabled={!canSave}
+          disabled={!canSave || changed}
           data-field="workflow.save"
           onClick={() => void save()}
         >

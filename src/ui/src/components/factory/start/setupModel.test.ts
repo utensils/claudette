@@ -114,6 +114,42 @@ describe("plan editing", () => {
     expect(toNewTasks(rows)[1]).toMatchObject({ risk: "risky", depends_on_index: [0] });
   });
 
+  it("handles missing optional lists and preserves out_of_scope and role pins", () => {
+    const rows = draftFromProposed([
+      {
+        title: "Schema",
+        spec: "Migrate",
+        risk: "risky",
+        out_of_scope: "No UI",
+        implement_role: "implement-risky",
+        review_role: "review",
+      },
+      {
+        title: "API",
+        spec: "Endpoints",
+        risk: null,
+        depends_on: [0],
+      },
+    ]);
+    expect(rows[0].acceptance).toEqual([]);
+    expect(rows[0].hotFiles).toEqual([]);
+    expect(rows[0].after).toEqual([]);
+    expect(rows[1].after).toEqual([rows[0].key]);
+    expect(toNewTasks(rows)).toEqual([
+      expect.objectContaining({
+        title: "Schema",
+        out_of_scope: "No UI",
+        implement_role: "implement-risky",
+        review_role: "review",
+      }),
+      expect.objectContaining({
+        title: "API",
+        out_of_scope: "",
+        depends_on_index: [0],
+      }),
+    ]);
+  });
+
   it("reordering moves positions but keeps who waits for whom; removing drops the dependency", () => {
     const a = blankTask("A");
     const b = { ...blankTask("B"), after: [a.key] };

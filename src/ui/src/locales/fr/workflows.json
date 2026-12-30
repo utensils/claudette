@@ -12,6 +12,7 @@
   "delete_confirm": "Confirmer la suppression",
   "saved": "Workflow {{id}} enregistré",
   "deleted": "{{name}} supprimé",
+  "delete_changed": "{{name}} n'a pas été supprimé : il a été enregistré ailleurs, par exemple par Claudette Chat, depuis que vous l'avez ouvert. Voici la dernière version.",
   "imported": "Éléments importés mis à jour.",
   "copied": "Copié",
   "untitled": "Workflow sans titre",
@@ -46,8 +47,8 @@
   "summary": {
     "steps_one": "{{count}} étape",
     "steps_other": "{{count}} étapes",
-    "asks_one": "Vous sollicite une fois",
-    "asks_other": "Vous sollicite {{count}} fois",
+    "asks_one": "Vous sollicite au moins une fois",
+    "asks_other": "Vous sollicite au moins {{count}} fois",
     "read_only": "Ne modifie jamais de fichiers",
     "asks_trouble": "Ne vous sollicite qu’en cas de problème",
     "asks_maybe": "Peut vous solliciter selon les résultats",

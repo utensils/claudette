@@ -3,15 +3,15 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ExportSelection } from "../../../types/bundle";
 import type { ListedWorkflow } from "../../../types/workflowDefinitions";
-import { factoryErrorMessage } from "../../../utils/factoryError";
+import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import { currentRepositoryId } from "../../documents/library/decisionsModel";
 import { BundleExportModal } from "../../settings/bundle/BundleExportModal";
 import { BundleImportModal } from "../../settings/bundle/BundleImportModal";
-import { WorkflowEditor, type WorkflowEditing } from "../../settings/workflows/WorkflowEditor";
+import { WorkflowEditor, editingOf, type WorkflowEditing } from "../../settings/workflows/WorkflowEditor";
 import { starterWorkflow } from "../../settings/workflows/workflowModel";
 import { PanelHeader } from "../../shared/PanelHeader";
 import { Button, Icon, LoadingLabel } from "../../ui";
-import { reveal } from "../reveal";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { rowsOf, titleOf, localized, rawDefinition } from "./pageModel";
 import { useWorkflowData } from "./useWorkflowData";
 import { WorkflowDetail } from "./WorkflowDetail";
@@ -19,7 +19,6 @@ import { WorkflowList } from "./WorkflowList";
 import {
   deleteWorkflow,
   duplicateEditing,
-  editingFor,
   exportSelection,
   newEditing,
 } from "./workflowActions";
@@ -93,7 +92,8 @@ export function WorkflowsPage() {
     setStatus("");
     setEditing(next);
   };
-  const exportRows = (chosen: ListedWorkflow[]) => setExportInitial(exportSelection(chosen, repositoryId));
+  const exportRows = (chosen: ListedWorkflow[]) =>
+    setExportInitial(exportSelection(list?.workflows ?? [], chosen, repositoryId));
   const openRow = (key: string) => {
     setStatus("");
     returnTo.current = `[data-open="${CSS.escape(key)}"]`;
@@ -102,22 +102,29 @@ export function WorkflowsPage() {
   const remove = async (listed: ListedWorkflow) => {
     setError(null);
     setStatus("");
+    const name = revealHidden(titleOf(rawDefinition(listed), listed));
     try {
       await deleteWorkflow(listed);
     } catch (err) {
-      setError(factoryErrorMessage(err));
+      if (factoryErrorCode(err) === "workflow_changed") {
+        // Show the version that is stored, so deleting it is a choice.
+        await reload();
+        setError(t("delete_changed", { name }));
+      } else {
+        setError(factoryErrorMessage(err));
+      }
       return;
     }
     returnTo.current = NEW_BUTTON;
     select(null);
     await reload();
-    setStatus(t("deleted", { name: titleOf(rawDefinition(listed), listed) }));
+    setStatus(t("deleted", { name }));
   };
 
   const mine = rows.filter((r) => r.listed.source === "app" && r.listed.definition).map((r) => r.listed);
   const actions = {
     onEdit: (listed: ListedWorkflow) => {
-      if (listed.definition) startEditing(editingFor(listed, listed.definition));
+      if (listed.definition) startEditing(editingOf(listed, listed.definition));
     },
     onDuplicate: (listed: ListedWorkflow) => {
       if (listed.definition) startEditing(duplicateEditing(list?.workflows ?? [], listed.definition));
@@ -162,7 +169,7 @@ export function WorkflowsPage() {
           onSwapBot={(definition) =>
             startEditing(
               open.listed.source === "app"
-                ? editingFor(open.listed, definition)
+                ? editingOf(open.listed, definition)
                 : duplicateEditing(list.workflows, definition),
             )
           }
@@ -245,7 +252,7 @@ export function WorkflowsPage() {
       </p>
       {botsProblem && !editing && (
         <p role="alert" className={styles.notice}>
-          {t("bots_problem", { message: reveal(botsProblem) })}
+          {t("bots_problem", { message: revealHidden(botsProblem) })}
         </p>
       )}
       {error && !editing && (

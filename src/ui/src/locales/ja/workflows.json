@@ -12,6 +12,7 @@
   "delete_confirm": "削除を確定",
   "saved": "ワークフロー {{id}} を保存しました",
   "deleted": "{{name}} を削除しました",
+  "delete_changed": "{{name}} は削除されませんでした。開いた後に、Claudette Chat などの別の場所で保存されています。表示しているのは最新版です。",
   "imported": "インポートした項目を反映しました。",
   "copied": "コピーしました",
   "untitled": "無題のワークフロー",
@@ -46,8 +47,8 @@
   "summary": {
     "steps_one": "{{count}} ステップ",
     "steps_other": "{{count}} ステップ",
-    "asks_one": "確認は 1 回",
-    "asks_other": "確認は {{count}} 回",
+    "asks_one": "確認は少なくとも 1 回",
+    "asks_other": "確認は少なくとも {{count}} 回",
     "read_only": "ファイルは編集しません",
     "asks_trouble": "問題が起きたときだけ確認します",
     "asks_maybe": "結果によっては確認することがあります",
