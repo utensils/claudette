@@ -969,5 +969,19 @@
   "bundle_open_factory_setup": "Open in Factory Setup",
   "bundle_importing": "Importing…",
   "bundle_import_confirm": "Import",
-  "bundle_import_done": "Imported items updated."
+  "bundle_import_done": "Imported items updated.",
+  "bundle_overridden_badge": "Overridden",
+  "bundle_preview_updating": "Checking bundle…",
+  "bundle_conflict_builtin": "Replaces built-in",
+  "bundle_conflict_repository": "Replaces {{repo}} item",
+  "bundle_workflow_commands": "Commands this workflow runs",
+  "bundle_command_needs_approval": "Needs approval",
+  "bundle_command_no_approval": "Runs without approval",
+  "bundle_default_recipe_heading": "Default recipe for new factories",
+  "bundle_default_recipe_becomes_msg": "New factories currently use the built-in default recipe. Importing \"{{name}}\" saves it first in your template list, making it the default for new factories unless a repository sets its own.",
+  "bundle_default_recipe_overwrites_msg": "\"{{name}}\" is your current default recipe for new factories. Overwriting it changes the default for new factories.",
+  "bundle_default_recipe_use_imported": "Make \"{{name}}\" the default for new factories",
+  "bundle_default_recipe_keep_builtin": "Keep the built-in default (skip recipe templates)",
+  "bundle_default_recipe_overwrite_default": "Overwrite \"{{name}}\" as the default",
+  "bundle_default_recipe_keep_copy": "Keep \"{{name}}\" as default and import as a copy"
 }

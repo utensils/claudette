@@ -22,7 +22,7 @@ pub struct SavedBot {
     pub warnings: Vec<BotIssue>,
 }
 
-fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, BotError> {
+pub(crate) fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, BotError> {
     match db
         .get_app_setting(APP_BOTS_SETTING_KEY)
         .map_err(settings_error)?
@@ -33,7 +33,7 @@ fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, BotError> {
     }
 }
 
-fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), BotError> {
+pub(crate) fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), BotError> {
     let json = serde_json::to_string(raws).map_err(|e| BotError::Settings(e.to_string()))?;
     db.set_app_setting(APP_BOTS_SETTING_KEY, &json)
         .map_err(settings_error)
@@ -55,7 +55,7 @@ fn change(
     tx.commit().map_err(settings_error)
 }
 
-fn position(raws: &[Box<RawValue>], handle: &str) -> Option<usize> {
+pub(crate) fn position(raws: &[Box<RawValue>], handle: &str) -> Option<usize> {
     let wanted = handle_key(handle);
     raws.iter()
         .position(|raw| entry::raw_handle(raw).is_some_and(|h| handle_key(&h) == wanted))
@@ -74,7 +74,7 @@ fn missing(handle: &str) -> BotError {
     }
 }
 
-fn checked(bot: &Bot) -> Result<Box<RawValue>, BotError> {
+pub(crate) fn checked(bot: &Bot) -> Result<Box<RawValue>, BotError> {
     let issues = model::validate(bot);
     if !issues.is_empty() {
         return Err(BotError::Invalid(issues));

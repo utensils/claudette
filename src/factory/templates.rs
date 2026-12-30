@@ -20,6 +20,12 @@ pub const MAX_TEMPLATE_NAME_CHARS: usize = 80;
 /// process, so two saves at once cannot lose one of them.
 static TEMPLATES_LOCK: Mutex<()> = Mutex::new(());
 
+/// Acquire the in-process lock guarding read-modify-write cycles on the
+/// recipe templates setting.
+pub(crate) fn lock_templates() -> std::sync::MutexGuard<'static, ()> {
+    TEMPLATES_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Why a template could not be saved or deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TemplateError {

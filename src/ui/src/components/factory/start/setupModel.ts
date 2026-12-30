@@ -39,7 +39,10 @@ export interface DraftTask {
   after: string[];
   spec: string;
   acceptance: string[];
+  outOfScope: string;
   hotFiles: string[];
+  implementRole: string | null;
+  reviewRole: string | null;
 }
 
 let nextKey = 1;
@@ -48,7 +51,18 @@ export function newTaskKey(): string {
 }
 
 export function blankTask(title = ""): DraftTask {
-  return { key: newTaskKey(), title, risk: null, after: [], spec: "", acceptance: [], hotFiles: [] };
+  return {
+    key: newTaskKey(),
+    title,
+    risk: null,
+    after: [],
+    spec: "",
+    acceptance: [],
+    outOfScope: "",
+    hotFiles: [],
+    implementRole: null,
+    reviewRole: null,
+  };
 }
 
 /** The plan an agent proposed; its `depends_on` positions become row keys. Out-of-range positions are kept off (core would refuse them). */
@@ -56,14 +70,19 @@ export function draftFromProposed(tasks: readonly ProposedTask[]): DraftTask[] {
   const rows = tasks.map((t) => ({
     key: newTaskKey(),
     title: t.title,
-    risk: t.risk,
+    risk: t.risk ?? null,
     after: [] as string[],
-    spec: t.spec,
-    acceptance: [...t.acceptance],
-    hotFiles: [...t.hot_files],
+    spec: t.spec ?? "",
+    acceptance: [...(t.acceptance ?? [])],
+    outOfScope: t.out_of_scope ?? "",
+    hotFiles: [...(t.hot_files ?? [])],
+    implementRole: t.implement_role ?? null,
+    reviewRole: t.review_role ?? null,
   }));
   tasks.forEach((t, i) => {
-    rows[i].after = t.depends_on.flatMap((d) => (d >= 0 && d < rows.length ? [rows[d].key] : []));
+    rows[i].after = (t.depends_on ?? []).flatMap((d) =>
+      d >= 0 && d < rows.length ? [rows[d].key] : [],
+    );
   });
   return rows;
 }
@@ -99,12 +118,14 @@ export function toNewTasks(tasks: readonly DraftTask[]): NewTaskInput[] {
         title: t.title.trim(),
         spec: t.spec,
         acceptance: t.acceptance,
-        out_of_scope: "",
+        out_of_scope: t.outOfScope,
         risk: t.risk,
         depends_on: [],
         hot_files: t.hotFiles,
       };
       if (deps.length > 0) out.depends_on_index = deps;
+      if (t.implementRole) out.implement_role = t.implementRole;
+      if (t.reviewRole) out.review_role = t.reviewRole;
       return out;
     });
 }

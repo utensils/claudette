@@ -11,12 +11,17 @@ import type {
   BundleImportPreview,
   BundleImportResult,
   ConflictResolution,
+  DefaultRecipeChoice,
   FactoryBlueprint,
+  ImportConflict,
   UnreadableItem,
+  WorkflowCommandPreview,
+  WorkflowImportPreview,
 } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
+import { promptParts } from "../bots/botModel";
 import styles from "./BundleModals.module.css";
 
 /** The badges of the readable items, so both groups name a kind alike. */
@@ -32,21 +37,46 @@ interface BundleImportModalProps {
   onImported?: (result: BundleImportResult) => void;
 }
 
+interface PreviewState {
+  rawJson: string;
+  preview: BundleImportPreview;
+}
+
+function commandsOfWorkflow(wf: WorkflowImportPreview): WorkflowCommandPreview[] {
+  if (wf.commands && wf.commands.length > 0) return wf.commands;
+  const out: WorkflowCommandPreview[] = [];
+  for (const [stepName, step] of Object.entries(wf.definition.steps ?? {})) {
+    if (step.type === "command") {
+      out.push({
+        step: stepName,
+        run: step.run,
+        needs_approval: step.needs_approval !== false,
+      });
+    }
+  }
+  return out;
+}
+
 export function BundleImportModal({ onClose, onImported }: BundleImportModalProps) {
   const { t } = useTranslation("settings");
   const [rawJson, setRawJson] = useState("");
   const [conflictResolution, setConflictResolution] = useState<ConflictResolution>("rename");
-  const [preview, setPreview] = useState<BundleImportPreview | null>(null);
+  const [defaultRecipeChoice, setDefaultRecipeChoice] = useState<DefaultRecipeChoice | null>(null);
+  const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<BundleImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
+  const trimmed = rawJson.trim();
+  const isPreviewCurrent = previewState !== null && previewState.rawJson === trimmed;
+  const preview = isPreviewCurrent ? previewState.preview : null;
+
   useEffect(() => {
-    const trimmed = rawJson.trim();
     if (!trimmed) {
-      setPreview(null);
+      setPreviewState(null);
       setPreviewError(null);
+      setDefaultRecipeChoice(null);
       return;
     }
     let cancelled = false;
@@ -54,14 +84,16 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
       previewClaudetteBundleImport(trimmed)
         .then((res) => {
           if (!cancelled) {
-            setPreview(res);
+            setPreviewState({ rawJson: trimmed, preview: res });
             setPreviewError(null);
+            setDefaultRecipeChoice(null);
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            setPreview(null);
+            setPreviewState(null);
             setPreviewError(factoryErrorMessage(err));
+            setDefaultRecipeChoice(null);
           }
         });
     }, 200);
@@ -69,7 +101,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [rawJson]);
+  }, [trimmed]);
 
   const handleOpenFile = async () => {
     setImportError(null);
@@ -87,13 +119,29 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
     }
   };
 
+  const defaultImpact = preview?.default_recipe_impact ?? null;
+  const needsDefaultChoice = Boolean(
+    defaultImpact &&
+      (defaultImpact.kind === "becomes_default" ||
+        (defaultImpact.kind === "overwrites_default" && conflictResolution === "overwrite")),
+  );
+
+  const canImport =
+    isPreviewCurrent &&
+    preview !== null &&
+    preview.total_items > 0 &&
+    !importing &&
+    (!needsDefaultChoice || defaultRecipeChoice !== null);
+
   const handleImport = async () => {
-    if (!preview || importing) return;
+    if (!previewState || previewState.rawJson !== rawJson.trim() || importing) return;
+    if (needsDefaultChoice && defaultRecipeChoice === null) return;
     setImporting(true);
     setImportError(null);
     try {
-      const res = await applyClaudetteBundleImport(rawJson.trim(), {
+      const res = await applyClaudetteBundleImport(previewState.rawJson, {
         conflict_resolution: conflictResolution,
+        default_recipe_choice: needsDefaultChoice ? defaultRecipeChoice : null,
       });
       setResult(res);
       onImported?.(res);
@@ -116,14 +164,52 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
       deliveryMode: bp.delivery_mode,
       permissions: bp.permissions,
       recipe: bp.recipe,
-      tasks: bp.tasks.map((task) => ({
+      tasks: (bp.tasks ?? []).map((task) => ({
         title: task.title,
-        spec: task.spec,
-        risk: task.risk,
-        hot_files: task.hot_files,
-        acceptance: task.acceptance,
+        spec: task.spec ?? "",
+        risk: task.risk ?? "routine",
+        hot_files: task.hot_files ?? [],
+        acceptance: task.acceptance ?? [],
+        out_of_scope: task.out_of_scope ?? "",
+        depends_on: task.depends_on ?? [],
+        implement_role: task.implement_role ?? null,
+        review_role: task.review_role ?? null,
       })),
     });
+  };
+
+  const conflictLabel = (c: ImportConflict): string => {
+    switch (c.kind) {
+      case "app":
+        return t("bundle_conflict_badge", "Exists");
+      case "builtin":
+        return t("bundle_conflict_builtin", "Replaces built-in");
+      case "repository":
+        return t("bundle_conflict_repository", "Replaces {{repo}} item", {
+          repo: c.repository_name,
+        });
+    }
+  };
+
+  const renderConflictBadges = (conflicts: ImportConflict[] | undefined, fallback: boolean) => {
+    if (conflicts && conflicts.length > 0) {
+      return conflicts.map((c, idx) => (
+        <span
+          key={`${c.kind}:${c.kind === "repository" ? c.repository_name : idx}`}
+          className={`${styles.badge} ${styles.badgeWarn}`}
+        >
+          {conflictLabel(c)}
+        </span>
+      ));
+    }
+    if (fallback) {
+      return (
+        <span className={`${styles.badge} ${styles.badgeWarn}`}>
+          {t("bundle_conflict_badge", "Exists")}
+        </span>
+      );
+    }
+    return null;
   };
 
   const hasConflicts = Boolean(
@@ -154,8 +240,9 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               variant="ghost"
               onClick={() => {
                 setRawJson("");
-                setPreview(null);
+                setPreviewState(null);
                 setPreviewError(null);
+                setDefaultRecipeChoice(null);
                 setResult(null);
                 setImportError(null);
               }}
@@ -182,6 +269,12 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
           }}
         />
 
+        {trimmed !== "" && !isPreviewCurrent && !previewError && (
+          <p className={styles.hint} data-field="bundle-import.checking">
+            {t("bundle_preview_updating", "Checking bundle…")}
+          </p>
+        )}
+
         {previewError && (
           <p className={styles.error} role="alert" data-field="bundle-import.error">
             {previewError}
@@ -200,7 +293,10 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 <SegmentedControl<ConflictResolution>
                   aria-label={t("bundle_conflict_policy", "When an item already exists")}
                   value={conflictResolution}
-                  onChange={setConflictResolution}
+                  onChange={(next) => {
+                    setConflictResolution(next);
+                    setDefaultRecipeChoice(null);
+                  }}
                   options={[
                     { value: "rename", label: t("bundle_conflict_rename", "Rename") },
                     { value: "skip", label: t("bundle_conflict_skip", "Skip") },
@@ -210,61 +306,94 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               )}
             </div>
 
-            {preview.bots.map((bot) => (
-              <div key={`bot:${bot.handle}`} className={styles.previewItem}>
-                <div className={styles.previewRow}>
-                  <div>
-                    <strong>{bot.name || bot.handle}</strong>{" "}
-                    <span className={styles.mono}>@{bot.handle}</span>
-                  </div>
-                  <div className={styles.badges}>
-                    <span className={styles.badge}>bot</span>
-                    <span
-                      className={`${styles.badge} ${bot.elevated_permission ? styles.badgeWarn : ""}`}
-                    >
-                      {bot.permission}
-                    </span>
-                    {bot.elevated_permission && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_elevated_access", "Edits files")}
+            {preview.bots.map((bot) => {
+              const parts = promptParts(bot.bot.instructions);
+              return (
+                <div key={`bot:${bot.handle}`} className={styles.previewItem}>
+                  <div className={styles.previewRow}>
+                    <div>
+                      <strong>{bot.name || bot.handle}</strong>{" "}
+                      <span className={styles.mono}>@{bot.handle}</span>
+                    </div>
+                    <div className={styles.badges}>
+                      <span className={styles.badge}>bot</span>
+                      <span
+                        className={`${styles.badge} ${bot.elevated_permission ? styles.badgeWarn : ""}`}
+                        data-field="bundle-import.bot-permission"
+                      >
+                        {t(`bots_access_${bot.permission}`, bot.permission)}
                       </span>
-                    )}
-                    {bot.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                      {bot.elevated_permission && (
+                        <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                          {t("bundle_elevated_access", "Edits files")}
+                        </span>
+                      )}
+                      {renderConflictBadges(bot.conflicts, bot.conflict)}
+                    </div>
                   </div>
+                  {parts.length > 0 && (
+                    <div className={styles.previewDetails} data-field="bundle-import.bot-instructions">
+                      {parts.map(({ kind, text }) => (
+                        <div key={kind} className={styles.detailBlock}>
+                          <span className={styles.detailLabel}>
+                            {t(`bots_part_${kind}`, kind)}
+                          </span>
+                          <pre className={styles.detailPre}>{text}</pre>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {bot.issues.map((msg, i) => (
+                    <p key={i} className={styles.error}>
+                      {msg}
+                    </p>
+                  ))}
                 </div>
-                {bot.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
-              </div>
-            ))}
+              );
+            })}
 
-            {preview.workflows.map((wf) => (
-              <div key={`wf:${wf.id}`} className={styles.previewItem}>
-                <div className={styles.previewRow}>
-                  <span className={styles.mono}>{wf.id}</span>
-                  <div className={styles.badges}>
-                    <span className={styles.badge}>workflow</span>
-                    <span className={styles.badge}>{wf.step_count} steps</span>
-                    {wf.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+            {preview.workflows.map((wf) => {
+              const commands = commandsOfWorkflow(wf);
+              return (
+                <div key={`wf:${wf.id}`} className={styles.previewItem}>
+                  <div className={styles.previewRow}>
+                    <span className={styles.mono}>{wf.id}</span>
+                    <div className={styles.badges}>
+                      <span className={styles.badge}>workflow</span>
+                      <span className={styles.badge}>{wf.step_count} steps</span>
+                      {renderConflictBadges(wf.conflicts, wf.conflict)}
+                    </div>
                   </div>
+                  {commands.length > 0 && (
+                    <div className={styles.previewDetails} data-field="bundle-import.workflow-commands">
+                      <span className={styles.detailLabel}>
+                        {t("bundle_workflow_commands", "Commands this workflow runs")}
+                      </span>
+                      <ul className={styles.commandList}>
+                        {commands.map((cmd) => (
+                          <li key={cmd.step} className={styles.commandItem}>
+                            <span className={styles.mono}>{cmd.step}:</span>{" "}
+                            <code className={styles.commandCode}>{cmd.run.join(" ")}</code>
+                            <span
+                              className={`${styles.badge} ${!cmd.needs_approval ? styles.badgeWarn : ""}`}
+                            >
+                              {cmd.needs_approval
+                                ? t("bundle_command_needs_approval", "Needs approval")
+                                : t("bundle_command_no_approval", "Runs without approval")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {wf.issues.map((msg, i) => (
+                    <p key={i} className={styles.error}>
+                      {msg}
+                    </p>
+                  ))}
                 </div>
-                {wf.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
-              </div>
-            ))}
+              );
+            })}
 
             {preview.recipe_templates.map((tpl) => (
               <div key={`tpl:${tpl.name}`} className={styles.previewItem}>
@@ -342,6 +471,77 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 ))}
               </div>
             )}
+
+            {needsDefaultChoice && defaultImpact && (
+              <fieldset
+                className={styles.defaultChoiceBox}
+                data-testid="bundle-default-recipe-choice"
+              >
+                <legend className={styles.defaultChoiceLegend}>
+                  {t("bundle_default_recipe_heading", "Default recipe for new factories")}
+                </legend>
+                <p className={styles.hint}>
+                  {defaultImpact.kind === "becomes_default"
+                    ? t(
+                        "bundle_default_recipe_becomes_msg",
+                        "New factories currently use the built-in default recipe. Importing \"{{name}}\" saves it first in your template list, making it the default for new factories unless a repository sets its own.",
+                        { name: defaultImpact.template_name },
+                      )
+                    : t(
+                        "bundle_default_recipe_overwrites_msg",
+                        "\"{{name}}\" is your current default recipe for new factories. Overwriting it changes the default for new factories.",
+                        { name: defaultImpact.template_name },
+                      )}
+                </p>
+                <div className={styles.choiceList}>
+                  <label className={styles.checkLabel}>
+                    <input
+                      type="radio"
+                      name="bundle-default-recipe"
+                      value="use_imported"
+                      data-field="bundle-import.default-use-imported"
+                      checked={defaultRecipeChoice === "use_imported"}
+                      onChange={() => setDefaultRecipeChoice("use_imported")}
+                    />
+                    <span>
+                      {defaultImpact.kind === "becomes_default"
+                        ? t(
+                            "bundle_default_recipe_use_imported",
+                            "Make \"{{name}}\" the default for new factories",
+                            { name: defaultImpact.template_name },
+                          )
+                        : t(
+                            "bundle_default_recipe_overwrite_default",
+                            "Overwrite \"{{name}}\" as the default",
+                            { name: defaultImpact.template_name },
+                          )}
+                    </span>
+                  </label>
+                  <label className={styles.checkLabel}>
+                    <input
+                      type="radio"
+                      name="bundle-default-recipe"
+                      value="keep_current"
+                      data-field="bundle-import.default-keep-current"
+                      checked={defaultRecipeChoice === "keep_current"}
+                      onChange={() => setDefaultRecipeChoice("keep_current")}
+                    />
+                    <span>
+                      {defaultImpact.kind === "becomes_default"
+                        ? t(
+                            "bundle_default_recipe_keep_builtin",
+                            "Keep the built-in default (skip recipe templates)",
+                          )
+                        : t(
+                            "bundle_default_recipe_keep_copy",
+                            "Keep \"{{name}}\" as default and import as a copy",
+                            { name: defaultImpact.template_name },
+                          )}
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            )}
           </div>
         )}
 
@@ -400,7 +600,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             <Button
               size="sm"
               variant="primary"
-              disabled={!preview || preview.total_items === 0 || importing}
+              disabled={!canImport}
               data-field="bundle-import.apply"
               onClick={() => void handleImport()}
             >

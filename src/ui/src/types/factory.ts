@@ -582,6 +582,8 @@ export interface NewTaskInput {
   /** Initial tasks only (`create_factory`): positions of earlier tasks of
    *  the same setup this one waits for. */
   depends_on_index?: number[];
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 /** Only the fields present are changed. */
@@ -854,10 +856,13 @@ export interface ReviewRoundRecord {
 export interface ProposedTask {
   title: string;
   spec: string;
-  acceptance: string[];
+  acceptance?: string[];
+  out_of_scope?: string;
   risk: TaskRisk | null;
-  depends_on: number[];
-  hot_files: string[];
+  depends_on?: number[];
+  hot_files?: string[];
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 export interface ProposalPayload {

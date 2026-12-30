@@ -1,15 +1,19 @@
 // Mirrors `src/bundle.rs`.
-import type { Bot, BotPermission } from "./bots";
+import type { Bot, BotPermission, BotSource } from "./bots";
 import type { DeliveryMode, FactoryPermissions, Recipe, TaskRisk } from "./factory";
 import type { RecipeTemplate } from "./factoryRecipe";
-import type { WorkflowDefinition } from "./workflowDefinitions";
+import type { WorkflowDefinition, WorkflowSource } from "./workflowDefinitions";
 
 export interface FactoryBlueprintTask {
   title: string;
-  spec: string;
-  risk: TaskRisk;
-  hot_files: string[];
-  acceptance: string[];
+  spec?: string;
+  risk?: TaskRisk;
+  hot_files?: string[];
+  acceptance?: string[];
+  out_of_scope?: string;
+  depends_on?: number[];
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 export interface FactoryBlueprint {
@@ -20,12 +24,25 @@ export interface FactoryBlueprint {
   budget_usd?: number | null;
   permissions: FactoryPermissions;
   recipe: Recipe;
-  tasks: FactoryBlueprintTask[];
+  tasks?: FactoryBlueprintTask[];
+}
+
+export interface BotExportRef {
+  handle: string;
+  source?: BotSource | null;
+}
+
+export interface WorkflowExportRef {
+  id: string;
+  source?: WorkflowSource | null;
+  origin_path?: string | null;
 }
 
 export interface ExportSelection {
   bot_handles?: string[];
+  bots?: BotExportRef[];
   workflow_ids?: string[];
+  workflows?: WorkflowExportRef[];
   recipe_template_names?: string[];
   factory_ids?: string[];
   inline_recipe?: RecipeTemplate | null;
@@ -34,12 +51,30 @@ export interface ExportSelection {
 
 export type ConflictResolution = "skip" | "overwrite" | "rename";
 
+export type ImportConflict =
+  | { kind: "app" }
+  | { kind: "builtin" }
+  | { kind: "repository"; repository_name: string };
+
+export interface WorkflowCommandPreview {
+  step: string;
+  run: string[];
+  needs_approval: boolean;
+}
+
+export type DefaultRecipeImpact =
+  | { kind: "becomes_default"; template_name: string }
+  | { kind: "overwrites_default"; template_name: string };
+
+export type DefaultRecipeChoice = "use_imported" | "keep_current";
+
 export interface BotImportPreview {
   handle: string;
   name: string;
   permission: BotPermission;
   elevated_permission: boolean;
   conflict: boolean;
+  conflicts?: ImportConflict[];
   issues: string[];
   bot: Bot;
 }
@@ -48,6 +83,8 @@ export interface WorkflowImportPreview {
   id: string;
   step_count: number;
   conflict: boolean;
+  conflicts?: ImportConflict[];
+  commands?: WorkflowCommandPreview[];
   issues: string[];
   definition: WorkflowDefinition;
 }
@@ -89,6 +126,7 @@ export interface BundleImportPreview {
   /** Without the unreadable ones. */
   total_items: number;
   has_errors: boolean;
+  default_recipe_impact?: DefaultRecipeImpact | null;
 }
 
 export interface BundleImportOptions {
@@ -101,6 +139,7 @@ export interface BundleImportOptions {
   selected_workflow_ids?: string[] | null;
   selected_recipe_template_names?: string[] | null;
   selected_factory_names?: string[] | null;
+  default_recipe_choice?: DefaultRecipeChoice | null;
 }
 
 export interface BundleImportResult {

@@ -499,7 +499,7 @@ fn settings_error(e: rusqlite::Error) -> WorkflowCatalogError {
     WorkflowCatalogError::Settings(e.to_string())
 }
 
-fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCatalogError> {
+pub(crate) fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCatalogError> {
     match db
         .get_app_setting(APP_WORKFLOWS_SETTING_KEY)
         .map_err(settings_error)?
@@ -510,7 +510,7 @@ fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCatalogError> {
     }
 }
 
-fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), WorkflowCatalogError> {
+pub(crate) fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), WorkflowCatalogError> {
     let json =
         serde_json::to_string(raws).map_err(|e| WorkflowCatalogError::Settings(e.to_string()))?;
     db.set_app_setting(APP_WORKFLOWS_SETTING_KEY, &json)
@@ -536,7 +536,7 @@ fn raw_id(raw: &RawValue) -> Option<String> {
         .map(ToString::to_string)
 }
 
-fn position(raws: &[Box<RawValue>], id: &str) -> Option<usize> {
+pub(crate) fn position(raws: &[Box<RawValue>], id: &str) -> Option<usize> {
     let wanted = id_key(id);
     raws.iter()
         .position(|raw| raw_id(raw).is_some_and(|existing| id_key(&existing) == wanted))
@@ -551,7 +551,7 @@ fn missing(id: &str) -> WorkflowCatalogError {
     }
 }
 
-fn checked(def: &Definition) -> Result<Box<RawValue>, WorkflowCatalogError> {
+pub(crate) fn checked(def: &Definition) -> Result<Box<RawValue>, WorkflowCatalogError> {
     validate_id(&def.id).map_err(WorkflowCatalogError::InvalidId)?;
     Workflow::new(def.clone()).map_err(WorkflowCatalogError::Invalid)?;
     serde_json::value::to_raw_value(def).map_err(|e| WorkflowCatalogError::Settings(e.to_string()))
@@ -626,7 +626,7 @@ fn parse_entry(
     }
 }
 
-fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>) {
+pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>) {
     let dir = repo_path.join(REPO_WORKFLOWS_DIR);
     if !dir.exists() {
         return (Vec::new(), None);
