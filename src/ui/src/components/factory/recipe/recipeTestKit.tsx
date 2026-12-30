@@ -62,12 +62,21 @@ export function roleOf(recipe: Recipe, id: string): RecipeRole {
   return role;
 }
 
+/** A policy that sets the roles `makeRecipe()` has. */
+export const ROLES_LUA = "return { roles = {} }";
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
  * A stand-in for the backend's `validate_factory_recipe` that reports the
  * issues the editor's tests care about, with the same tags.
  */
-export function fakeValidate(recipe: Recipe): RecipeIssue[] {
+export function fakeValidate(recipe: Recipe, scriptEdited = false): RecipeIssue[] {
   const issues: RecipeIssue[] = [];
+  // `ROLES_LUA` stands for a policy that returns the roles of `makeRecipe()`.
+  if (recipe.workflow_lua?.includes("roles =") && !sameJson(recipe.roles, makeRecipe().roles)) {
+    issues.push({ issue: "workflow_lua_unused", fields: ["roles"], script_edited: scriptEdited });
+  }
   if (!recipe.roles.some((r) => r.kind === "lead")) issues.push({ issue: "no_lead_role" });
   for (const r of recipe.roles) {
     if (r.agents.length === 0) issues.push({ issue: "no_agents", role: r.id });

@@ -552,7 +552,7 @@ export type RecipeIssue =
   | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string }
   | { issue: "invalid_workflow_lua"; message: string }
   /** The Lua policy sets these, but the recipe's own differ and are the ones used. */
-  | { issue: "workflow_lua_unused"; fields: string[] };
+  | { issue: "workflow_lua_unused"; fields: string[]; script_edited: boolean };
 
 export type RecipeSource = "repo" | "template" | "default";
 

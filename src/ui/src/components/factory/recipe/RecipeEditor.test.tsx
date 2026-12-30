@@ -42,7 +42,7 @@ const seen: { recipe: Recipe; live: RecipeIssues | null } = { recipe: makeRecipe
 
 function Harness({ initial, readOnly = false }: { initial: Recipe; readOnly?: boolean }) {
   const [recipe, setRecipe] = useState(initial);
-  const live = useRecipeIssues(recipe, "repo-1");
+  const live = useRecipeIssues(recipe, "repo-1", initial.workflow_lua);
   seen.recipe = recipe;
   seen.live = live;
   return (
@@ -553,7 +553,7 @@ describe("RecipeEditor", () => {
 
     it("says why a recipe whose Lua policy sets something it does not use can't be saved", async () => {
       mocks.validateFactoryRecipe.mockResolvedValue([
-        { issue: "workflow_lua_unused", fields: ["guidance"] },
+        { issue: "workflow_lua_unused", fields: ["guidance"], script_edited: true },
       ]);
       await mount(makeRecipe());
       expect(seen.live?.ok).toBe(false);

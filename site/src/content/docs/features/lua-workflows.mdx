@@ -38,7 +38,7 @@ A factory runs with its recipe's guidance and roles. The script's `guidance` and
 - **Repository workflow without `factory.recipe`:** the script's guidance and roles go into the recipe a new factory starts from. A script without `roles` is added to your first recipe template, or to the built-in recipe.
 - **Repository workflow with `factory.recipe`:** the recipe in `.claudette.json` wins. The script's guidance is used when the recipe has none. Anything else the script sets differently is ignored, with a warning in the log.
 - **Factory proposal from Claudette Chat:** the script's guidance and roles replace those of the recipe it is attached to.
-- **Recipe editor:** the recipe you see is what runs. When the script sets guidance or roles that differ from it, the recipe can't be saved until you select **Apply … to the recipe** or remove them from the script. **Insert starter policy** adds hooks only.
+- **Recipe editor:** the recipe you see is what runs. When the script sets guidance or roles that differ from it, the editor says that they do nothing. You can still save a recipe that came with its script, for example after you change one role's model. Once you edit the script itself, the recipe can't be saved until you select **Apply … to the recipe** or remove those settings from the script. **Insert starter policy** adds hooks only.
 
 ## Example workflow
 

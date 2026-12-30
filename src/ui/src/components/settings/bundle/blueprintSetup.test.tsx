@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   previewClaudetteBundleImport: vi.fn<() => Promise<BundleImportPreview>>(),
   applyClaudetteBundleImport: vi.fn<() => Promise<BundleImportResult>>(),
   getRecipeForNewFactory: vi.fn(),
-  validateFactoryRecipe: vi.fn(async () => []),
+  validateFactoryRecipe: vi.fn(async (): Promise<unknown[]> => []),
   checkFactoryRecipePrompts: vi.fn(async () => []),
   validateFactorySetup: vi.fn(async () => []),
   factorySetupEstimate: vi.fn(async () => null),
@@ -110,6 +110,7 @@ const titles = () =>
 describe("opening an imported factory blueprint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.validateFactoryRecipe.mockResolvedValue([]);
     mocks.getRecipeForNewFactory.mockResolvedValue({
       recipe: RECIPE,
       source: "default",
@@ -146,6 +147,19 @@ describe("opening an imported factory blueprint", () => {
     expect(document.querySelector<HTMLInputElement>("#factory-name")!.value).toBe("Auth migration");
     await pressNext();
     expect(titles()).toEqual(expected);
+  });
+
+  it("does not block a blueprint whose roles are no longer the ones its Lua policy sets", async () => {
+    mocks.validateFactoryRecipe.mockImplementation((async (_recipe: unknown, scriptEdited: boolean) => [
+      { issue: "workflow_lua_unused", fields: ["roles"], script_edited: scriptEdited },
+    ]) as never);
+    const recipe = { ...fixtureRecipe, workflow_lua: "return { roles = {} }" };
+    await openInSetup(makeBlueprint({ recipe }));
+    await pressNext();
+    await pressNext();
+    await wait(400);
+    await pressNext();
+    expect(mocks.createFactory).toHaveBeenCalledTimes(1);
   });
 
   it("creates the factory with the blueprint's whole plan", async () => {

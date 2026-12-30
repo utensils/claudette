@@ -188,7 +188,12 @@ pub enum RecipeIssue {
     /// The Lua workflow policy sets `fields` (`guidance`, `roles`), but the
     /// recipe's own differ, and those are the ones used. Reported to someone
     /// editing the recipe, never by [`validate_recipe`]: such a recipe runs.
-    WorkflowLuaUnused { fields: Vec<String> },
+    /// Refused only when they wrote or changed the script (`script_edited`):
+    /// a recipe changed since it was made from its script is a warning.
+    WorkflowLuaUnused {
+        fields: Vec<String>,
+        script_edited: bool,
+    },
 }
 
 impl RecipeIssue {
@@ -201,6 +206,10 @@ impl RecipeIssue {
                 | Self::ReviewOverridesRecipe { .. }
                 | Self::FixWithoutLoop { .. }
                 | Self::CommandPromptNotNative { .. }
+                | Self::WorkflowLuaUnused {
+                    script_edited: false,
+                    ..
+                }
         )
     }
 }
@@ -326,7 +335,7 @@ impl fmt::Display for RecipeIssue {
                 )
             }
             Self::InvalidWorkflowLua { message } => write!(f, "invalid workflow_lua: {message}"),
-            Self::WorkflowLuaUnused { fields } => {
+            Self::WorkflowLuaUnused { fields, .. } => {
                 f.write_str(&super::lua_settings::unused_message(fields))
             }
         }

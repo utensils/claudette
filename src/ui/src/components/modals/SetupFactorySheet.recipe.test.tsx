@@ -34,10 +34,13 @@ import { makeFactory } from "../factory/testFixtures";
 import {
   click,
   fakeValidate,
+  field,
   flush,
   makeRecipe,
   mustField,
+  ROLES_LUA,
   roleOf,
+  setSelect,
   setText,
   settle,
 } from "../factory/recipe/recipeTestKit";
@@ -78,7 +81,7 @@ describe("SetupFactorySheet recipe editor", () => {
     mocks.getRecipeForNewFactory.mockResolvedValue({ recipe: makeRecipe(), source: "repo", issues: [], max_workers: 3 });
     mocks.validateFactorySetup.mockResolvedValue([]);
     mocks.factorySetupEstimate.mockResolvedValue(null);
-    mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe) => fakeValidate(r));
+    mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe, scriptEdited: boolean) => fakeValidate(r, scriptEdited));
     mocks.checkFactoryRecipePrompts.mockResolvedValue([]);
     mocks.listFactoryBuiltinBriefs.mockResolvedValue([]);
     mocks.listSlashCommands.mockResolvedValue([]);
@@ -187,6 +190,44 @@ describe("SetupFactorySheet recipe editor", () => {
     await mount();
     expect(submitButton().disabled).toBe(false);
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  describe("a Lua policy that sets roles", () => {
+    const withPolicy = () => ({ ...makeRecipe(), workflow_lua: ROLES_LUA });
+    const pickModel = () =>
+      setSelect(mustField<HTMLSelectElement>("lead.agents.0.model", document), "anthropic::opus");
+    const policy = () => mustField<HTMLTextAreaElement>("workflow_lua", document);
+
+    it("does not block a recipe it seeded when one role's model changes", async () => {
+      mocks.getRecipeForNewFactory.mockResolvedValue({ recipe: withPolicy(), source: "repo", issues: [], max_workers: 3 });
+      await mount();
+      await openEditor();
+      await pickModel();
+      await settle();
+      expect(submitButton().disabled).toBe(false);
+      expect(text()).toContain("The Lua policy sets roles, but this recipe's own are different");
+
+      await setText(policy(), `${ROLES_LUA} -- mine`);
+      await settle();
+      expect(submitButton().disabled).toBe(true);
+      await setText(policy(), ROLES_LUA);
+      await settle();
+      expect(submitButton().disabled).toBe(false);
+    });
+
+    it("does not block a template applied here whose model then changes, but does block one edited here", async () => {
+      mocks.listFactoryRecipeTemplates.mockResolvedValue([{ name: "Team", recipe: withPolicy() }]);
+      await mount();
+      await openEditor();
+      await click(mustField("templates.apply", document));
+      await pickModel();
+      await settle();
+      expect(submitButton().disabled).toBe(false);
+      if (!field("workflow_lua")) await click(mustField("lua-workflow.toggle", document));
+      await setText(policy(), `${ROLES_LUA} -- mine`);
+      await settle();
+      expect(submitButton().disabled).toBe(true);
+    });
   });
 
   it("reads review-loop issues from the loop namespace and blocks on them", async () => {

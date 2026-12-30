@@ -147,6 +147,8 @@ export function SetupFactorySheet() {
   const [recipe, setRecipe] = useState<RecipeState>({ kind: "loading" });
   // The recipe as edited here; `null` while it is still what the backend resolved.
   const [edited, setEdited] = useState<Recipe | null>(data.recipe ?? null);
+  // The template or default applied here, if any: what the recipe was last loaded from.
+  const [applied, setApplied] = useState<Recipe | null>(null);
   const [customizing, setCustomizing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -170,6 +172,7 @@ export function SetupFactorySheet() {
     let cancelled = false;
     setRecipe({ kind: "loading" });
     setEdited(data.recipe ?? null);
+    setApplied(null);
     setCustomizing(false);
     setDeliveryMode(data.deliveryMode ?? null);
     setIntegrationBranch("");
@@ -188,7 +191,10 @@ export function SetupFactorySheet() {
   const ready = recipe.kind === "ready" ? recipe.value : null;
   const effectiveRecipe: Recipe = edited ?? ready?.recipe ?? EMPTY_RECIPE;
   // Until the recipe is edited the backend's own verdict (`ready.issues`) stands.
-  const live = useRecipeIssues(effectiveRecipe, repoId || null, edited !== null);
+  const loadedLua = (applied ?? data.recipe ?? ready?.recipe)?.workflow_lua;
+  const live = useRecipeIssues(effectiveRecipe, repoId || null, loadedLua, {
+    enabled: edited !== null,
+  });
   const recipeIssues = edited !== null ? live.issues : (ready?.issues ?? []);
   const problems = edited !== null ? live.problems : [];
   // A warning (a repo review override, an unknown key) is shown but never blocks.
@@ -568,6 +574,10 @@ export function SetupFactorySheet() {
                       <RecipeCustomizer
                         recipe={effectiveRecipe}
                         onChange={setEdited}
+                        onLoad={(next) => {
+                          setEdited(next);
+                          setApplied(next);
+                        }}
                         issues={recipeIssues}
                         problems={problems}
                         repositoryId={repoId || null}
