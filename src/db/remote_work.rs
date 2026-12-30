@@ -392,6 +392,33 @@ impl Database {
         self.record_remote_work(host, &Work::Run(run_id.to_string()), starter, true)
     }
 
+    /// The next message of the chat is saved: the run that works there may
+    /// have its prompt from now on.
+    pub fn run_prompted(&self, chat_session_id: &str) -> rusqlite::Result<()> {
+        retry_on_busy(|| {
+            self.conn.execute(
+                "UPDATE remote_work SET confirmed = 1
+                  WHERE work = 'run' AND confirmed = 0 AND work_id IN
+                    (SELECT id FROM factory_runs WHERE chat_session_id = ?1
+                        AND status IN ('queued', 'running', 'needs_attention'))",
+                [chat_session_id],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The run failed to start. Unless it may have had its prompt, nothing
+    /// runs for whoever started it: an agent in its chat is somebody else's.
+    pub fn abandon_remote_run(&self, run_id: &str) -> rusqlite::Result<()> {
+        retry_on_busy(|| {
+            self.conn.execute(
+                "DELETE FROM remote_work WHERE work = 'run' AND work_id = ?1 AND confirmed = 0",
+                [run_id],
+            )
+        })?;
+        Ok(())
+    }
+
     fn record_remote_work(
         &self,
         host: &str,
@@ -404,7 +431,7 @@ impl Database {
         };
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
-            insert_in(&tx, work, host, id, already_runs)?;
+            insert_in(&tx, work, host, id, false)?;
             let lost = tx.query_row(
                 &format!(
                     "SELECT EXISTS (SELECT 1 FROM remote_work s

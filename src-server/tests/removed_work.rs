@@ -982,6 +982,37 @@ async fn a_takeover_that_cannot_be_written_is_tried_less_often() {
     running.abort();
 }
 
+/// While the database cannot be read, a stop that waits to be tried again does
+/// not have it asked in a tight loop.
+#[tokio::test(start_paused = true)]
+async fn a_waiting_stop_does_not_hurry_a_database_that_fails() {
+    let w = world().await;
+    w.prompt(&kim(), CHATS[0]).await.unwrap();
+    w.remove_kim();
+    w.fail("stop_agent", u32::MAX);
+    let running = tokio::spawn(w.remover().run());
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let tried = w.stopped().len();
+    assert!(tried > 0);
+    let db = rusqlite::Connection::open(&w.host.db_path).unwrap();
+    db.execute_batch("ALTER TABLE remote_work RENAME TO away")
+        .unwrap();
+    let looks = || w.host.looks.load(std::sync::atomic::Ordering::Relaxed);
+    let before = looks();
+    // Without a pause this would never end.
+    for _ in 0..600 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(looks() - before < 1000, "{}", looks() - before);
+    assert_eq!(w.stopped().len(), tried);
+    db.execute_batch("ALTER TABLE away RENAME TO remote_work")
+        .unwrap();
+    w.fail("stop_agent", 0);
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert!(w.stopped().len() > tried);
+    running.abort();
+}
+
 /// The file lost the phone, then could not be read, and then says what it did
 /// at first. The phone was revoked all the same.
 #[tokio::test(start_paused = true)]

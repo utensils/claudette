@@ -153,7 +153,7 @@ impl Remover {
                 true => INTERVAL,
                 false => SETTLE,
             };
-            for retry in self.retries.values().chain(&self.database) {
+            for retry in self.pending() {
                 wait = wait.min(retry.at.saturating_duration_since(Instant::now()));
             }
             told = tokio::select! {
@@ -165,6 +165,13 @@ impl Remover {
                 }
             };
         }
+    }
+
+    /// What is to be tried again. While the database fails, no stop can be:
+    /// each needs it.
+    fn pending(&self) -> impl Iterator<Item = &Retry> {
+        let stops = self.retries.values().filter(|_| self.database.is_none());
+        stops.chain(&self.database)
     }
 
     /// Bring the database up to date with who has access, before anything
@@ -248,9 +255,11 @@ impl Remover {
             self.retries.clear();
             self.database = None;
         }
-        let mut retries = self.retries.values().chain(&self.database);
-        let due = self.looked.is_none_or(|t| t.elapsed() >= DATABASE_INTERVAL);
-        if !(told || changed || due || retries.any(Retry::is_due)) {
+        let due = match &self.database {
+            Some(retry) => retry.is_due(),
+            None => self.looked.is_none_or(|t| t.elapsed() >= DATABASE_INTERVAL),
+        };
+        if !(told || changed || due || self.pending().any(Retry::is_due)) {
             return;
         }
         let requested = open(&db_path).and_then(|db| {

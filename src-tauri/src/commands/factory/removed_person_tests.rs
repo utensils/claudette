@@ -222,3 +222,67 @@ async fn a_run_is_its_starters_before_it_starts() {
     assert_eq!(review.unwrap_err().message, NO_ACCESS_MESSAGE);
     assert_eq!(f.fake.live.lock().unwrap().len(), sent);
 }
+
+/// Kim resumes a run in the chat of the owner's worker, and the prompt does
+/// not get there: also not later, after a bot was done in the workspace. Her
+/// removal then leaves the owner's agent alone. When the message was saved,
+/// her agent may have started, and is stopped.
+#[tokio::test]
+async fn a_run_that_never_had_its_prompt_is_nobodys() {
+    use crate::commands::remote_work::HOST;
+    use claudette::factory::starter::Starter;
+    use claudette::remote_work::{Work, starting_runs};
+
+    for (saved, waited) in [(false, false), (false, true), (true, false), (true, true)] {
+        let f = fx();
+        let (_, worker) = reviewed(&f).await;
+        let chat = worker.chat_session_id.clone();
+        let phone = Starter::PairedDevice {
+            session_id: "phone".into(),
+        };
+        if waited {
+            *f.fake.busy_sends.lock().unwrap() = 1;
+        } else {
+            f.fake.fail.lock().unwrap().insert("send");
+        }
+        let resume = resume_run_with(&f.host, fix_input(&worker));
+        let resumed = starting_runs(HOST, phone.clone(), async {
+            if saved && !waited {
+                message_is_saved(&f, &chat);
+            }
+            resume.await
+        })
+        .await;
+        assert_eq!(resumed.is_ok(), waited);
+        if waited {
+            f.fake.fail.lock().unwrap().insert("send");
+            if saved {
+                message_is_saved(&f, &chat);
+            }
+            crate::commands::factory::waiting_sends::try_all_now(&f.host).await;
+        }
+        let runs = f.db().list_factory_runs(&f.factory.id).unwrap();
+        let run = runs
+            .iter()
+            .find(|r| r.chat_session_id.as_deref() == Some(&chat) && r.id != worker.run.id);
+        let run = run.expect("the resumed run");
+        assert_eq!(run.status, RunStatus::Failed, "{saved} {waited}");
+        let work = Work::Run(run.id.clone());
+        f.db().request_work_stop(HOST, &work, &phone).unwrap();
+        let stops = f.db().requested_stops(HOST).unwrap();
+        assert_eq!(stops.contains(&work), saved, "{saved} {waited}");
+        assert!(f.fake.live.lock().unwrap().contains_key(&chat));
+    }
+}
+
+/// The next send to `chat` saves its message, as the app does, and then fails.
+fn message_is_saved(f: &Fx, chat: &str) {
+    let chat = chat.to_string();
+    *f.fake.on_send.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let chat = chat.clone();
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            claudette::remote_work::saving(&db, &chat).unwrap();
+        })
+    }));
+}

@@ -353,9 +353,11 @@ pub(super) fn plan_spawning_by<'a>(
         run_id: run.id.clone(),
     };
     // Whose it is, before anything of it starts.
-    let db = open(host)?;
-    if let Err(e) = claudette::remote_work::run_planned(&db, &run.id) {
-        let e = OrchestratorError::new(codes::SEND_FAILED, e);
+    let recorded = open(host).and_then(|db| {
+        claudette::remote_work::run_planned(&db, &run.id)
+            .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
+    });
+    if let Err(e) = recorded {
         return Err(fail_spawn(host, &run, e, None));
     }
     Ok(Some((run, guard)))
@@ -375,6 +377,7 @@ pub(super) fn fail_spawn(
         error.push_str(&format!(" ({what} left for inspection)"));
     }
     match open(host).and_then(|db| {
+        claudette::remote_work::run_failed(&db, &run.id);
         Ok(runs::settle_run(
             &db,
             &run.id,

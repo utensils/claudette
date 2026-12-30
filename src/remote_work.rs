@@ -262,6 +262,8 @@ tokio::task_local! {
 /// puts the chat's messages in order. `Err`: its person was removed while it
 /// waited, and it must be neither saved nor sent.
 pub fn saving(db: &Database, chat_session_id: &str) -> Result<(), String> {
+    db.run_prompted(chat_session_id)
+        .map_err(|e| e.to_string())?;
     DELIVERING
         .try_with(|prompt| match prompt.chat == chat_session_id {
             true => prompt.saving(db),
@@ -463,6 +465,15 @@ pub fn run_planned(db: &Database, run_id: &str) -> Result<(), String> {
             changed();
             Err(NO_ACCESS_MESSAGE.into())
         }
+    }
+}
+
+/// The run failed to start. If its prompt was never delivered, it is nobody's:
+/// it can have been meant for a chat where somebody else's agent runs. Best
+/// effort: a row that stays is one whose stop finds nothing, or that agent.
+pub fn run_failed(db: &Database, run_id: &str) {
+    if let Err(error) = db.abandon_remote_run(run_id) {
+        tracing::warn!(target: "claudette::relay", run_id, %error, "could not forget who started a run that failed to start");
     }
 }
 
