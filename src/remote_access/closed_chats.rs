@@ -129,15 +129,26 @@ pub fn check_factory_prompt(
     }
 }
 
+/// What [`check_queued_prompt`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedPrompt {
+    Allowed,
+    /// It must not be delivered any more, and why.
+    Refused(String),
+    /// That could not be read this time, and why. It must not be delivered
+    /// before a check that worked.
+    Unchecked(String),
+}
+
 /// The check of a send again, for a message that waited in a host's queue
 /// and is delivered now. Who sent it, and whether they acted as the owner,
 /// is what was recorded when it was accepted; a message without a record
-/// counts as not the owner's. `Err` says why it must not be delivered.
+/// counts as not the owner's.
 pub fn check_queued_prompt(
     db_path: &Path,
     chat_session_id: &str,
     message_id: Option<&str>,
-) -> Result<(), String> {
+) -> QueuedPrompt {
     let read = || -> rusqlite::Result<Option<Closed>> {
         let db = Database::open(db_path)?;
         let Some(closed) = factory_closure(&db, chat_session_id)? else {
@@ -151,16 +162,16 @@ pub fn check_queued_prompt(
         Ok((!sent_by_the_owner).then_some(closed))
     };
     let why = match read() {
-        Ok(None) => return Ok(()),
+        Ok(None) => return QueuedPrompt::Allowed,
         Ok(Some(Closed::Factory)) => "this chat belongs to a factory now",
         Ok(Some(Closed::Setup)) => "a factory is being set up in this repository",
         Ok(Some(Closed::Bot)) => "a bot works in this chat now, or is about to",
         Err(error) => {
             tracing::warn!(target: "claudette::remote", chat_session_id, %error, "could not check a queued message");
-            return Err("this machine could not check whether this chat can still be prompted from another device".into());
+            return QueuedPrompt::Unchecked("this machine could not check whether this chat can still be prompted from another device".into());
         }
     };
-    Err(format!(
+    QueuedPrompt::Refused(format!(
         "{why}, and only the Owner of this machine can prompt it"
     ))
 }
@@ -356,22 +367,27 @@ mod tests {
         queue(&paired(Role::Approver), lead, "theirs");
         queue(&paired(Role::Owner), lead, "owners");
         queue(&paired(Role::Approver), plain, "plain");
-        let why = check_queued_prompt(&path, lead, Some("theirs")).unwrap_err();
-        assert!(why.contains("a factory now"), "{why}");
-        check_queued_prompt(&path, lead, Some("owners")).unwrap();
-        check_queued_prompt(&path, plain, Some("plain")).unwrap();
+        let check = |chat, id| check_queued_prompt(&path, chat, id);
+        let refused = |chat, id| match check(chat, id) {
+            QueuedPrompt::Refused(why) => assert!(why.contains("a factory now"), "{why}"),
+            other => panic!("{other:?}"),
+        };
+        refused(lead, Some("theirs"));
+        assert_eq!(check(lead, Some("owners")), QueuedPrompt::Allowed);
+        assert_eq!(check(plain, Some("plain")), QueuedPrompt::Allowed);
         // Nobody knows who sent these.
         for id in [None, Some("unknown")] {
-            check_queued_prompt(&path, lead, id).unwrap_err();
-            check_queued_prompt(&path, plain, id).unwrap();
+            refused(lead, id);
+            assert_eq!(check(plain, id), QueuedPrompt::Allowed);
         }
         // The factory ended.
         db.conn()
             .execute("UPDATE factories SET status = 'completed'", [])
             .unwrap();
-        check_queued_prompt(&path, lead, Some("theirs")).unwrap();
+        assert_eq!(check(lead, Some("theirs")), QueuedPrompt::Allowed);
         // A database that cannot be read lets nothing through.
-        check_queued_prompt(path.parent().unwrap(), plain, Some("plain")).unwrap_err();
+        let unread = check_queued_prompt(path.parent().unwrap(), plain, Some("plain"));
+        assert!(matches!(unread, QueuedPrompt::Unchecked(_)), "{unread:?}");
     }
 
     /// A method that prompts an agent (a phone's photo send included) must

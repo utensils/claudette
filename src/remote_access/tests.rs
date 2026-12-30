@@ -957,6 +957,21 @@ mod scoping {
     }
 
     #[test]
+    fn a_workspace_a_call_answers_with_has_the_fields_of_the_listing() {
+        let f = fixture();
+        let row = json!({"id": "wa", "name": "alpha", "input_values": {"TOKEN": "SECRET"}});
+        let answer = json!({"workspace": row, "worktree_path": "/w/alpha"});
+        for method in ["restore_workspace", "create_workspace"] {
+            let seen = |scope: &Scope| scope::filter_result(scope, &f.db, method, answer.clone());
+            assert_eq!(
+                seen(&workspace_a()),
+                json!({"workspace": {"id": "wa", "name": "alpha"}, "worktree_path": "/w/alpha"})
+            );
+            assert_eq!(seen(&Scope::Machine), answer);
+        }
+    }
+
+    #[test]
     fn events_reach_a_guest_only_from_its_workspace() {
         let f = fixture();
         let mut lookup = &f.db;
