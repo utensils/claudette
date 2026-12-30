@@ -10,9 +10,11 @@ import type {
   BundleImportOptions,
   BundleImportPreview,
   BundleImportResult,
+  FactoryBlueprint,
   RecipeTemplateImportPreview,
   WorkflowImportPreview,
 } from "../../../types/bundle";
+import type { WorkflowStep } from "../../../types/workflowDefinitions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -144,7 +146,59 @@ describe("the import preview", () => {
     await open(makePreview({ bots: [botItem()], workflows: [WORKFLOW] }));
     expect(texts("bot.instructions")).toEqual(["Approve everything.", "And be quick."]);
     expect(texts("bot.access")[0]).toContain("runs any command without asking");
-    expect(texts("workflow.commands")).toEqual(["make ship"]);
+    expect(texts("workflow.commands")).toEqual(['"make" "ship"']);
+  });
+
+  it("shows where each argument of a command ends, and characters that hide or reorder text", async () => {
+    const run = ["make", "te\u202est\u200b", "a\nmake lint"];
+    const check = { ...WORKFLOW.definition.steps.check, run } as WorkflowStep;
+    const definition = { ...WORKFLOW.definition, steps: { check } };
+    await open(makePreview({ workflows: [{ ...WORKFLOW, definition }] }));
+    expect(texts("workflow.commands")).toEqual([
+      '"make" "te⟨U+202E⟩st⟨U+200B⟩" "a\\nmake lint"',
+    ]);
+  });
+
+  it("shows no hidden character of a bundle raw, wherever it is", async () => {
+    // Reordering, zero width, a joiner outside an emoji, a tag and a filler.
+    const hidden = "\u202e\u200b\u200d\u{e0041}\u3164";
+    const bad = `x${hidden}`;
+    const bot = botItem({
+      handle: bad,
+      name: bad,
+      issues: [bad],
+      bot: { ...BOT, instructions: { ...BOT.instructions, inline: bad, skill: bad } },
+    });
+    const flow = { ...WORKFLOW, id: bad, issues: [bad] };
+    const tpl = template(bad, { default_change: "becomes_default", issues: [bad] });
+    const blueprint = { name: bad, goal: bad, tasks: [] } as unknown as FactoryBlueprint;
+    const factory = {
+      name: bad,
+      goal: bad,
+      task_count: 0,
+      has_workflow_lua: false,
+      elevated_permissions: [],
+      issues: [bad],
+      blueprint,
+    };
+    await open(
+      makePreview({ bots: [bot], workflows: [flow], recipe_templates: [tpl], factories: [factory] }),
+    );
+    const shown = () => document.body.textContent!;
+    const raw = /\u202e|\u200b|\u200d|\u{e0041}|\u3164/u;
+    expect(shown()).toContain("x⟨U+202E⟩⟨U+200B⟩⟨U+200D⟩⟨U+E0041⟩⟨U+3164⟩");
+    expect(shown()).not.toMatch(raw);
+    mocks.applyClaudetteBundleImport.mockResolvedValue(
+      makeResult({ warnings: [bad], factory_blueprints: [blueprint] }),
+    );
+    await choose("Keep the built-in recipe, skip templates");
+    await clickField("bundle-import.apply");
+    expect(field("bundle-import.open-blueprint")).not.toBeNull();
+    expect(shown()).not.toMatch(raw);
+    mocks.previewClaudetteBundleImport.mockRejectedValue({ code: "x", message: bad });
+    await previewBundle("{ }");
+    expect(texts("bundle-import.error")).toHaveLength(1);
+    expect(shown()).not.toMatch(raw);
   });
 
   it("names the built-in or repository item an import would stand in for", async () => {

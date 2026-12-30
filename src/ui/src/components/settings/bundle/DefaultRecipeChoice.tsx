@@ -3,6 +3,7 @@ import type {
   ConflictResolution,
   RecipeTemplateImportPreview,
 } from "../../../types/bundle";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { SegmentedControl } from "../../ui";
 import styles from "./BundleModals.module.css";
 
@@ -35,7 +36,7 @@ export function DefaultRecipeChoice({
   return (
     <div className={styles.group} data-testid="bundle-default-recipe">
       <p id="bundle-default-recipe-text">
-        {t(`bundle_default_${kind}`, { name: template.name })}
+        {t(`bundle_default_${kind}`, { name: revealHidden(template.name) })}
       </p>
       <SegmentedControl<DefaultRecipeAnswer | "">
         aria-labelledby="bundle-default-recipe-text"

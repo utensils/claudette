@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
-import { revealInvisible, truncateForDisplay, type DocRef } from "./docRefBlock";
+import { revealInvisible } from "../../../utils/revealInvisible";
+import { truncateForDisplay, type DocRef } from "./docRefBlock";
 import { isChoiceRef, type ChoiceRef, type MessageRef } from "./composerRefs";
 import { useDocumentRecord } from "./useDocumentRecord";
 import styles from "./DocRefPill.module.css";

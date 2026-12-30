@@ -14,6 +14,7 @@ import type {
   FactoryBlueprint,
 } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
 import { blueprintSetupData } from "./blueprintSetup";
@@ -21,6 +22,7 @@ import {
   BotContents,
   ConflictBadges,
   FullContents,
+  Problems,
   WorkflowCommands,
   hidesOthers,
 } from "./BundlePreviewParts";
@@ -193,7 +195,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
 
         {previewError && (
           <p className={styles.error} role="alert" data-field="bundle-import.error">
-            {previewError}
+            {revealHidden(previewError)}
           </p>
         )}
 
@@ -229,8 +231,8 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               <div key={`bot:${bot.handle}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{bot.name || bot.handle}</strong>{" "}
-                    <span className={styles.mono}>@{bot.handle}</span>
+                    <strong>{revealHidden(bot.name || bot.handle)}</strong>{" "}
+                    <span className={styles.mono}>@{revealHidden(bot.handle)}</span>
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>bot</span>
@@ -249,18 +251,14 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 </div>
                 <BotContents bot={bot.bot} />
                 <FullContents value={bot.bot} />
-                {bot.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <Problems messages={bot.issues} />
               </div>
             ))}
 
             {preview.workflows.map((wf) => (
               <div key={`wf:${wf.id}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
-                  <span className={styles.mono}>{wf.id}</span>
+                  <span className={styles.mono}>{revealHidden(wf.id)}</span>
                   <div className={styles.badges}>
                     <span className={styles.badge}>workflow</span>
                     <span className={styles.badge}>{wf.step_count} steps</span>
@@ -269,18 +267,14 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 </div>
                 <WorkflowCommands definition={wf.definition} />
                 <FullContents value={wf.definition} />
-                {wf.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <Problems messages={wf.issues} />
               </div>
             ))}
 
             {preview.recipe_templates.map((tpl) => (
               <div key={`tpl:${tpl.name}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
-                  <strong>{tpl.name}</strong>
+                  <strong>{revealHidden(tpl.name)}</strong>
                   <div className={styles.badges}>
                     <span className={styles.badge}>recipe template</span>
                     <span className={styles.badge}>{tpl.role_count} roles</span>
@@ -293,11 +287,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                   </div>
                 </div>
                 <FullContents value={tpl.template} />
-                {tpl.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <Problems messages={tpl.issues} />
               </div>
             ))}
 
@@ -313,8 +303,8 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               <div key={`bp:${bp.name}:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{bp.name || t("bundle_untitled_factory", "Factory blueprint")}</strong>
-                    {bp.goal && <p className={styles.hint}>{bp.goal}</p>}
+                    <strong>{revealHidden(bp.name) || t("bundle_untitled_factory", "Factory blueprint")}</strong>
+                    {bp.goal && <p className={styles.hint}>{revealHidden(bp.goal)}</p>}
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>factory blueprint</span>
@@ -328,11 +318,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                   </div>
                 </div>
                 <FullContents value={bp.blueprint} />
-                {bp.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <Problems messages={bp.issues} />
               </div>
             ))}
           </div>
@@ -340,7 +326,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
 
         {importError && (
           <p className={styles.error} role="alert">
-            {importError}
+            {revealHidden(importError)}
           </p>
         )}
 
@@ -357,16 +343,12 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 },
               )}
             </p>
-            {result.warnings.map((w, i) => (
-              <p key={i} className={styles.error}>
-                {w}
-              </p>
-            ))}
+            <Problems messages={result.warnings} />
             {result.factory_blueprints.map((bp, idx) => (
               <div key={`launch:${bp.name}:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{bp.name || t("bundle_untitled_factory", "Factory blueprint")}</strong>
+                    <strong>{revealHidden(bp.name) || t("bundle_untitled_factory", "Factory blueprint")}</strong>
                     <p className={styles.hint}>
                       {t(
                         "bundle_blueprint_ready",

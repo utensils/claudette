@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { Bot } from "../../../types/bots";
 import type { NameHolder } from "../../../types/bundle";
 import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
+import { revealHidden } from "../../../utils/revealInvisible";
 import styles from "./BundleModals.module.css";
 
 /** Whether overwriting would stop a built-in or repository item from being used. */
@@ -15,7 +16,7 @@ export function ConflictBadges({ holders }: { holders: readonly NameHolder[] }) 
   const label = (h: NameHolder) => {
     if (h.source === "app") return t("bundle_conflict_badge");
     if (h.source === "builtin") return t("bundle_conflict_badge_builtin");
-    return t("bundle_conflict_badge_repository", { repository: h.repository });
+    return t("bundle_conflict_badge_repository", { repository: revealHidden(h.repository) });
   };
   return holders.map((h, i) => (
     <span key={i} className={`${styles.badge} ${styles.badgeWarn}`} data-field="conflict">
@@ -46,7 +47,7 @@ export function BotContents({ bot }: { bot: Bot }) {
             <div key={label}>
               <p className={styles.hint}>{label}</p>
               <pre className={styles.codePre} data-field="bot.instructions">
-                {text}
+                {revealHidden(text)}
               </pre>
             </div>
           ),
@@ -55,10 +56,13 @@ export function BotContents({ bot }: { bot: Bot }) {
   );
 }
 
-/** The commands a workflow would run, one per line. */
+/**
+ * The commands a workflow would run, one per line, each as its quoted
+ * arguments: where one ends, and a line break in it, can be seen.
+ */
 export function workflowCommands(definition: WorkflowDefinition): string[] {
   return Object.values(definition.steps).flatMap((step) =>
-    step.type === "command" ? [step.run.join(" ")] : [],
+    step.type === "command" ? [revealHidden(step.run.map((arg) => JSON.stringify(arg)).join(" "))] : [],
   );
 }
 
@@ -76,13 +80,22 @@ export function WorkflowCommands({ definition }: { definition: WorkflowDefinitio
   );
 }
 
+/** What is wrong with an item, or with an import. */
+export function Problems({ messages }: { messages: readonly string[] }) {
+  return messages.map((message, i) => (
+    <p key={i} className={styles.error}>
+      {revealHidden(message)}
+    </p>
+  ));
+}
+
 /** The item as it would be imported, so nothing in it goes unseen. */
 export function FullContents({ value }: { value: unknown }) {
   const { t } = useTranslation("settings");
   return (
     <details>
       <summary className={styles.hint}>{t("bundle_full_contents")}</summary>
-      <pre className={styles.codePre}>{JSON.stringify(value, null, 2)}</pre>
+      <pre className={styles.codePre}>{revealHidden(JSON.stringify(value, null, 2))}</pre>
     </details>
   );
 }
