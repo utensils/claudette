@@ -859,6 +859,8 @@ pub(crate) struct DispatchOptions {
     pub quiet_completion: bool,
     /// Refuse the send when the workspace is asleep, instead of waking it.
     pub never_wakes: bool,
+    /// The id the message is saved under (`None`: a new one).
+    pub message_id: Option<String>,
 }
 
 /// The scheduler's dispatch path with every override exposed, for other
@@ -880,9 +882,10 @@ pub(crate) async fn dispatch_prompt_with(
         announce_session,
         quiet_completion,
         never_wakes,
+        message_id,
     } = opts;
     let state = app.state::<AppState>();
-    let message_id = uuid::Uuid::new_v4().to_string();
+    let message_id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
     // App-originated: never the owner's message (it must not release a
     // hold on the lead's wakes).
@@ -924,7 +927,7 @@ pub(crate) async fn dispatch_prompt_with(
         if let Ok(db) = Database::open(&app.state::<AppState>().db_path)
             && let Ok(Some(session)) = db.get_chat_session(&chat_session_id)
         {
-            let user_msg = ChatMessage {
+            let mut user_msg = ChatMessage {
                 id: message_id,
                 workspace_id: session.workspace_id,
                 chat_session_id,
@@ -941,6 +944,7 @@ pub(crate) async fn dispatch_prompt_with(
                 scheduled_task_id,
                 author: None,
             };
+            claudette::attribution::attach_authors(&db, std::slice::from_mut(&mut user_msg));
             let _ = app.emit("chat-message", &user_msg);
         }
     }

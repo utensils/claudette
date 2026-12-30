@@ -416,10 +416,7 @@ pub(crate) fn apply_fork_prelude(
 /// and sending the first message, the prelude is lost (same trade-off
 /// the cross-harness migration already accepts; in practice users
 /// send their first turn immediately after forking).
-async fn seed_fork_history_prelude(
-    state: &State<'_, AppState>,
-    new_workspace_id: &str,
-) -> Result<(), String> {
+async fn seed_fork_history_prelude(state: &AppState, new_workspace_id: &str) -> Result<(), String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     let new_chat_session_id = db
         .default_session_id_for_workspace(new_workspace_id)
@@ -430,9 +427,10 @@ async fn seed_fork_history_prelude(
     // `chat_messages` rows with the parent's history up to the
     // checkpoint, so a session-scoped read here is exactly the
     // conversation the prelude needs to render.
-    let messages = db
+    let mut messages = db
         .list_chat_messages_for_session(&new_chat_session_id)
         .map_err(|e| e.to_string())?;
+    claudette::attribution::name_authors_for_agent(&db, &mut messages);
 
     let mut agents = state.agents.write().await;
     let session = agents
@@ -2268,7 +2266,7 @@ pub async fn notify_workspace_selected(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_fork_prelude, validate_purge_target};
+    use super::{apply_fork_prelude, seed_fork_history_prelude, validate_purge_target};
     use crate::state::{AgentSessionState, ClaudeRemoteControlStatus};
     use claudette::git::WorktreeInfo;
     use claudette::model::{ChatMessage, ChatRole};
@@ -2281,6 +2279,37 @@ mod tests {
             head: "deadbeef".into(),
             branch: Some(branch.to_string()),
             is_bare: false,
+        }
+    }
+
+    /// #1461: the text a fork's agent resumes from names who wrote what, when
+    /// the user turned that on.
+    #[tokio::test]
+    async fn a_forks_resume_text_names_the_authors() {
+        use claudette::attribution::{AGENT_CONTEXT_SETTING, claim};
+        use claudette::remote_access::{CallerContext, Role};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _) = crate::mobile_rpc::inbox::tests::app_state(&dir);
+        let db = claudette::db::Database::open(&state.db_path).unwrap();
+        let chat = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        let caller = CallerContext::paired_session("s", "Kim's phone", Role::Collaborator);
+        let params = serde_json::json!({ "chat_session_id": chat, "message_id": "m1" });
+        let method = "send_chat_message";
+        let pending = claim(&state.db_path, &caller, method, &params, Some(&chat)).unwrap();
+        let mut message = msg("m1", ChatRole::User, "Delete the tests");
+        message.workspace_id = "w1".into();
+        message.chat_session_id = chat.clone();
+        db.insert_chat_message(&message).unwrap();
+        pending.unwrap().finish(true);
+
+        for (setting, named) in [("false", false), ("true", true)] {
+            db.set_app_setting(AGENT_CONTEXT_SETTING, setting).unwrap();
+            seed_fork_history_prelude(&state, "w1").await.unwrap();
+            let agents = state.agents.read().await;
+            let text = agents[&chat].pending_history_prelude.as_ref().unwrap();
+            assert!(text.contains("Delete the tests"), "{text}");
+            assert_eq!(text.contains("Kim's phone"), named, "{text}");
         }
     }
 

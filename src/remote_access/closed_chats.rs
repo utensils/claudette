@@ -1,4 +1,4 @@
-//! Only the machine's owner prompts a factory's agents.
+//! The chats only the machine's owner may prompt: a factory's and a bot's.
 //!
 //! A factory approves and finishes work on what its lead, workers and
 //! reviewers report, and with `auto_approve_tasks` nobody clicks in
@@ -30,7 +30,16 @@
 //! goes on by what its bots report. It stays closed after the run, as a
 //! review tab does. A bot's tab exists a moment before its run names it, so
 //! a chat opened in the workspace while a run has yet to name one counts
-//! too ([`Database::is_workflow_bot_chat`]).
+//! too ([`Database::is_workflow_bot_chat`]). That has no time limit: while a
+//! bot waits for its turn, every chat opened in the workspace since the run
+//! began is closed.
+//!
+//! What this does not close: the other chats of a bot's workspace. An agent
+//! there can edit files, and the diff of the workspace goes into a bot's
+//! prompt, as material and not as instructions.
+//!
+//! A message a host queued is checked again when it is delivered
+//! ([`check_queued_prompt`]), as the chat can have been closed since.
 
 use std::path::Path;
 
@@ -118,6 +127,53 @@ pub fn check_factory_prompt(
         Some(closed) => Err(closed.refusal(caller)),
         None => Ok(()),
     }
+}
+
+/// What [`check_queued_prompt`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueuedPrompt {
+    Allowed,
+    /// It must not be delivered any more, and why.
+    Refused(String),
+    /// That could not be read this time, and why. It must not be delivered
+    /// before a check that worked.
+    Unchecked(String),
+}
+
+/// The check of a send again, for a message that waited in a host's queue
+/// and is delivered now. Who sent it, and whether they acted as the owner,
+/// is what was recorded when it was accepted; a message without a record
+/// counts as not the owner's.
+pub fn check_queued_prompt(
+    db_path: &Path,
+    chat_session_id: &str,
+    message_id: Option<&str>,
+) -> QueuedPrompt {
+    let read = || -> rusqlite::Result<Option<Closed>> {
+        let db = Database::open(db_path)?;
+        let Some(closed) = factory_closure(&db, chat_session_id)? else {
+            return Ok(None);
+        };
+        let id = message_id.unwrap_or_default();
+        let sent_by_the_owner = db
+            .message_attributions(&[id])?
+            .get(id)
+            .is_some_and(|row| row.owner_acting);
+        Ok((!sent_by_the_owner).then_some(closed))
+    };
+    let why = match read() {
+        Ok(None) => return QueuedPrompt::Allowed,
+        Ok(Some(Closed::Factory)) => "this chat belongs to a factory now",
+        Ok(Some(Closed::Setup)) => "a factory is being set up in this repository",
+        Ok(Some(Closed::Bot)) => "a bot works in this chat now, or is about to",
+        Err(error) => {
+            tracing::warn!(target: "claudette::remote", chat_session_id, %error, "could not check a queued message");
+            return QueuedPrompt::Unchecked("this machine could not check whether this chat can still be prompted from another device".into());
+        }
+    };
+    QueuedPrompt::Refused(format!(
+        "{why}, and only the Owner of this machine can prompt it"
+    ))
 }
 
 /// Why a chat is closed to everyone but the owner.
@@ -293,6 +349,45 @@ mod tests {
                 chat
             ));
         }
+    }
+
+    /// A message accepted while the chat was ordinary, delivered now.
+    #[test]
+    fn a_queued_message_is_checked_again_when_it_is_delivered() {
+        let (_dir, path, _) = fx();
+        let db = Database::open(&path).unwrap();
+        let lead = &db.create_chat_session("lead").unwrap().id;
+        let plain = &db.create_chat_session("other").unwrap().id;
+        let queue = |caller: &CallerContext, chat: &str, id: &str| {
+            crate::attribution::claim_sent_for(&path, caller, chat, id)
+                .unwrap()
+                .unwrap()
+                .finish(true);
+        };
+        queue(&paired(Role::Approver), lead, "theirs");
+        queue(&paired(Role::Owner), lead, "owners");
+        queue(&paired(Role::Approver), plain, "plain");
+        let check = |chat, id| check_queued_prompt(&path, chat, id);
+        let refused = |chat, id| match check(chat, id) {
+            QueuedPrompt::Refused(why) => assert!(why.contains("a factory now"), "{why}"),
+            other => panic!("{other:?}"),
+        };
+        refused(lead, Some("theirs"));
+        assert_eq!(check(lead, Some("owners")), QueuedPrompt::Allowed);
+        assert_eq!(check(plain, Some("plain")), QueuedPrompt::Allowed);
+        // Nobody knows who sent these.
+        for id in [None, Some("unknown")] {
+            refused(lead, id);
+            assert_eq!(check(plain, id), QueuedPrompt::Allowed);
+        }
+        // The factory ended.
+        db.conn()
+            .execute("UPDATE factories SET status = 'completed'", [])
+            .unwrap();
+        assert_eq!(check(lead, Some("theirs")), QueuedPrompt::Allowed);
+        // A database that cannot be read lets nothing through.
+        let unread = check_queued_prompt(path.parent().unwrap(), plain, Some("plain"));
+        assert!(matches!(unread, QueuedPrompt::Unchecked(_)), "{unread:?}");
     }
 
     /// A method that prompts an agent (a phone's photo send included) must

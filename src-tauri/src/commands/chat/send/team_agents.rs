@@ -223,8 +223,9 @@ async fn open_claudette_session_for_team_agent(
     };
 
     let state = app.state::<AppState>();
-    let Some((session, runs)) = Database::open(&state.db_path)
-        .and_then(|db| db.create_team_agent_tab(&parent_session_id, &tool_use_id))
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    let Some((session, runs)) = db
+        .create_team_agent_tab(&parent_session_id, &tool_use_id)
         .map_err(|e| e.to_string())?
     else {
         return Ok(());
@@ -234,23 +235,23 @@ async fn open_claudette_session_for_team_agent(
         let _ = app.emit("subagent-run-updated", run);
     }
 
-    let state = app.state::<AppState>();
-    if crate::commands::chat::session::rename_chat_session(
-        session.id.clone(),
-        dispatch.session_name.clone(),
-        state,
-    )
-    .await
-    .is_ok()
-    {
-        let _ = app.emit(
-            "session-renamed",
-            serde_json::json!({
-                "session_id": &session.id,
-                "name": dispatch.session_name,
-            }),
-        );
+    // The agent chose the tab's name, not the owner. Without one it still opens.
+    let name = &dispatch.session_name;
+    match claudette::attribution::rename_by_agent(&db, &session.id, &parent_session_id, name) {
+        Ok(()) => {
+            let _ = app.emit(
+                "session-renamed",
+                serde_json::json!({
+                    "session_id": &session.id,
+                    "name": dispatch.session_name,
+                }),
+            );
+        }
+        Err(error) => {
+            tracing::warn!(target: "claudette::chat", %error, "could not name a teammate's tab");
+        }
     }
+    drop(db);
 
     spawn_claudette_send_chat_child(
         &parent_session_id,

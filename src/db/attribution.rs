@@ -66,7 +66,8 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 /// The author kinds a row may record. `agent` and `factory` are reserved
-/// for factory and agent attribution; nothing writes them yet. The table
+/// for factory and agent attribution; so far only a rename is an `agent`'s
+/// (`crate::attribution::record_agent_rename`). The table
 /// has no CHECK on `author_kind`, so a later release can add kinds without
 /// rebuilding it.
 pub const AUTHOR_KINDS: &[&str] = &["paired_device", "relay", "agent", "factory"];
@@ -78,6 +79,10 @@ fn invalid(what: &str, value: &str) -> rusqlite::Error {
 const COLS: &str = "chat_session_id, action, message_id, tool_use_id, author_kind, session_id, \
      device_name, account_id, account_fingerprint, device_id, display_name, own_account, \
      owner_acting";
+
+/// The end of [`COLS`]: who it was.
+const AUTHOR_COLS: &str = "author_kind, session_id, device_name, account_id, \
+     account_fingerprint, device_id, display_name, own_account, owner_acting";
 
 fn parse_row(row: &rusqlite::Row) -> rusqlite::Result<AttributionRow> {
     Ok(AttributionRow {
@@ -236,5 +241,50 @@ impl Database {
             Ok((row.get("created_at")?, parse_row(row)?))
         })?;
         rows.collect()
+    }
+
+    /// Record the author of `from` as the author of its copy `to` in another
+    /// chat. Nothing when it has none. The row is copied as it is, so an
+    /// author kind of a later release stays what it was.
+    pub fn copy_message_attribution(
+        &self,
+        from: &str,
+        to: &str,
+        to_chat_session_id: &str,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            &format!(
+                "INSERT INTO chat_attributions ({COLS}, created_at)
+                 SELECT ?3, action, ?2, tool_use_id, {AUTHOR_COLS}, created_at
+                   FROM chat_attributions WHERE message_id = ?1"
+            ),
+            params![from, to, to_chat_session_id],
+        )?;
+        Ok(())
+    }
+
+    /// Record the answers and verdicts of a chat, up to the message
+    /// `last_message_id`, in another one. Their keys name the chat they came
+    /// from: a tool call of the new chat may have the same id, and its answer
+    /// has its own author.
+    pub fn copy_tool_attributions(
+        &self,
+        from_chat_session_id: &str,
+        to_chat_session_id: &str,
+        last_message_id: &str,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            &format!(
+                "INSERT INTO chat_attributions ({COLS}, created_at)
+                 SELECT ?2, action, NULL, 'fork:' || ?1 || ':' || tool_use_id, {AUTHOR_COLS},
+                        created_at
+                   FROM chat_attributions
+                  WHERE chat_session_id = ?1 AND tool_use_id IS NOT NULL AND action <> 'rename'
+                    AND created_at <= (SELECT created_at FROM chat_messages WHERE id = ?3)
+                  ORDER BY id"
+            ),
+            params![from_chat_session_id, to_chat_session_id, last_message_id],
+        )?;
+        Ok(())
     }
 }

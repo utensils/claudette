@@ -83,15 +83,7 @@ pub(crate) async fn run_from_args(args: Vec<String>) -> Result<(), String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "create_chat_session response missing id".to_string())?
         .to_string();
-    let _ = rpc_call(
-        &info,
-        "rename_chat_session",
-        json!({
-            "chat_session_id": session_id,
-            "name": format!("{} / {}", launch.team_name, launch.agent_name),
-        }),
-    )
-    .await;
+    let _ = rpc_call(&info, "rename_chat_session", launch.rename(&session_id)).await;
 
     println!(
         "Claudette teammate bridge: session '{}' opened in workspace '{}'; polling Claude Code mailbox for initial instructions",
@@ -154,9 +146,9 @@ pub(crate) async fn run_from_args(args: Vec<String>) -> Result<(), String> {
     }
 }
 
-/// Name the session that started the teammate as the caller of a send, as the
-/// CLI does in an agent's shell, so that the prompt is not saved as the
-/// owner's: an agent wrote it, maybe for another person. The app never looks
+/// Name the session that started the teammate as the caller of a send or a
+/// rename, as the CLI does in an agent's shell, so that the prompt or the title
+/// is not saved as the owner's: an agent wrote it, maybe for another person. The app never looks
 /// this session up for a send; naming one only marks the message and keeps it
 /// from releasing a held lead. So a missing or blank `parent` (an app of an
 /// earlier version starts this one without the flag) still names a caller.
@@ -201,6 +193,15 @@ impl TeammateLaunch {
             plan_mode_required: has_flag(args, "--plan-mode-required"),
             cwd,
         })
+    }
+
+    /// The parameters that name the teammate's tab. The title is an agent's.
+    fn rename(&self, session_id: &str) -> Value {
+        let rename = json!({
+            "chat_session_id": session_id,
+            "name": format!("{} / {}", self.team_name, self.agent_name),
+        });
+        from_an_agent(rename, self.parent_session_id.as_deref())
     }
 
     fn decorate_prompt(&self, prompt: &str) -> String {
@@ -403,6 +404,14 @@ fn name_for(addr: &str) -> Result<Name<'static>, String> {
         let _ = owned;
         Err("unsupported platform".into())
     }
+}
+
+/// What the bridge sends to name a teammate's tab, launched without a parent.
+#[cfg(test)]
+pub(crate) fn rename_for_test(session_id: &str) -> Value {
+    let args = ["--agent-id", "1", "--agent-name", "Kim", "--team-name", "T"];
+    let launch = TeammateLaunch::parse(&args.map(String::from)).unwrap();
+    launch.rename(session_id)
 }
 
 #[cfg(test)]
