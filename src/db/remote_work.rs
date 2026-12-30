@@ -23,6 +23,10 @@ impl Rows {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    pub(crate) fn remove(&mut self, others: &Self) {
+        self.0.retain(|row| !others.0.contains(row));
+    }
 }
 
 fn now() -> String {
@@ -313,14 +317,12 @@ impl Database {
 
     /// The prompt of [`Self::begin_remote_chat`] was delivered. `false`: its
     /// person was removed meanwhile, and the chat's stop is asked for. A
-    /// chat the owner took over since has no row, and is left alone. With
-    /// `takes_over` everybody else's rows go.
+    /// chat the owner took over since has no row, and is left alone.
     pub fn confirm_remote_chat(
         &self,
         host: &str,
         chat_session_id: &str,
         starter: &Starter,
-        takes_over: bool,
     ) -> rusqlite::Result<bool> {
         let Some(id) = identity(starter) else {
             return Ok(true);
@@ -328,24 +330,19 @@ impl Database {
         let work = Work::Chat(chat_session_id.to_string());
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
-            if takes_over {
-                forget_in(&tx, &work)?;
-                insert_in(&tx, &work, host, id, true)?;
-            } else {
-                tx.execute(
-                    &format!("UPDATE remote_work SET confirmed = 1 WHERE {THIS_ROW_SQL}"),
-                    params![
-                        work.kind(),
-                        work.id(),
-                        host,
-                        id[0],
-                        id[1],
-                        id[2],
-                        id[3],
-                        id[4]
-                    ],
-                )?;
-            }
+            tx.execute(
+                &format!("UPDATE remote_work SET confirmed = 1 WHERE {THIS_ROW_SQL}"),
+                params![
+                    work.kind(),
+                    work.id(),
+                    host,
+                    id[0],
+                    id[1],
+                    id[2],
+                    id[3],
+                    id[4]
+                ],
+            )?;
             let lost = starter_lost_access_in(&tx, &work)?;
             if lost {
                 remove_without_access_in(&tx)?;
@@ -384,8 +381,8 @@ impl Database {
         Ok(())
     }
 
-    /// `starter` started a factory run. `false`: they were removed while it
-    /// started, and its stop is asked for.
+    /// `starter` starts a factory run. `false`: they were removed meanwhile,
+    /// and its stop is asked for.
     pub fn record_remote_run(
         &self,
         host: &str,
@@ -439,11 +436,7 @@ impl Database {
     /// The machine's owner prompted the chat: it, and the factory run it
     /// belongs to, are theirs.
     pub fn take_over_chat(&self, chat_session_id: &str) -> rusqlite::Result<()> {
-        retry_on_busy(|| {
-            let tx = self.conn.unchecked_transaction()?;
-            forget_in(&tx, &Work::Chat(chat_session_id.to_string()))?;
-            tx.commit()
-        })
+        self.take_over_rows(&self.chat_rows(chat_session_id)?)
     }
 
     /// Create, edit or resume a routine or wake-up (`write`) for `by`, whose

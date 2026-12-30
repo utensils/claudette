@@ -25,6 +25,8 @@
 //! - **Not stopping the owner's.** The owner's prompt holds the chat's lock
 //!   for reading until its rows are gone, and a stop holds it for writing
 //!   while it checks the row and stops ([`chat_lock`]).
+//!   A takeover that the database does not take counts all the same, and is
+//!   written later ([`save_takeovers`]).
 //! - **Order.** Prompts wait for each other, so whose a chat is follows the
 //!   order in which their messages are saved ([`saving`]): the owner takes
 //!   over what was started before theirs, not what waits behind it.
@@ -150,6 +152,8 @@ static LOCKS: LazyLock<Mutex<HashMap<String, Weak<RwLock<()>>>>> = LazyLock::new
 static STARTING: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
 static REMOVED: LazyLock<Mutex<Removed>> = LazyLock::new(Default::default);
 static REVOKED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// What the owner took over that is not written yet, by database.
+static UNSAVED: Mutex<Vec<(PathBuf, Rows)>> = Mutex::new(Vec::new());
 static CHANGED: LazyLock<Arc<Notify>> = LazyLock::new(Default::default);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -243,7 +247,8 @@ struct Prompt {
     host: &'static str,
     chat: String,
     by: PromptBy,
-    /// What a prompt that takes the chat over found when it was saved.
+    /// What a prompt that takes the chat over found when it began, and then
+    /// when it was saved.
     found: Mutex<Option<Rows>>,
 }
 
@@ -328,7 +333,12 @@ impl ChatStart {
         };
         let by = &prompt.by;
         let taking_over = match prompt.takes_over() {
-            true => Some(chat_lock(chat).read_owned().await),
+            true => {
+                let guard = chat_lock(chat).read_owned().await;
+                let found = open()?.chat_rows(chat).map_err(|e| e.to_string())?;
+                *lock(&prompt.found) = Some(found);
+                Some(guard)
+            }
             false => None,
         };
         // Before the row: a stop that sees the row must also see this.
@@ -370,22 +380,13 @@ impl ChatStart {
         let alone = self.starting.as_ref().is_none_or(Starting::is_alone);
         let p = &*self.prompt;
         let (host, chat) = (p.host, p.chat.as_str());
-        let found = lock(&p.found).take();
+        // Its own row is not among them: that was written again since.
+        if let Some(rows) = lock(&p.found).take().filter(|_| delivered) {
+            take_over(&p.db_path, rows);
+        }
         let done = Database::open(&p.db_path).and_then(|db| match (&p.by, delivered) {
-            (PromptBy::Owner, true) => match &found {
-                Some(rows) => db.take_over_rows(rows),
-                None => db.take_over_chat(chat),
-            },
-            (PromptBy::Owner, false) | (PromptBy::Agent, _) => Ok(()),
-            (PromptBy::Remote(s), true) => {
-                // Its own row was written again when it was saved.
-                if let Some(rows) = &found {
-                    db.take_over_rows(rows)?;
-                }
-                let all = s.takes_over && found.is_none();
-                db.confirm_remote_chat(host, chat, &s.starter, all)
-                    .map(drop)
-            }
+            (PromptBy::Owner | PromptBy::Agent, _) => Ok(()),
+            (PromptBy::Remote(s), true) => db.confirm_remote_chat(host, chat, &s.starter).map(drop),
             (PromptBy::Routine(id), true) => db.confirm_routine_chat(id, chat).map(drop),
             // Another prompt of theirs may have started the agent.
             (_, false) if !alone => Ok(()),
@@ -394,6 +395,73 @@ impl ChatStart {
         });
         if let Err(error) = done {
             tracing::warn!(target: "claudette::relay", %chat, %error, "could not record who prompted a chat");
+        }
+    }
+}
+
+/// The owner has what `rows` are about, from now on, whether or not that can
+/// be written now: their agent may run already.
+fn take_over(db_path: &Path, rows: Rows) {
+    if rows.is_empty() {
+        return;
+    }
+    let saved = Database::open(db_path).and_then(|db| db.take_over_rows(&rows));
+    if let Err(error) = saved {
+        tracing::warn!(target: "claudette::relay", %error, "could not record that a chat is the owner's now; trying again");
+        lock(&UNSAVED).push((db_path.to_path_buf(), rows));
+        changed();
+    }
+}
+
+/// Write the takeovers of `db_path` that failed before.
+pub fn save_takeovers(db: &Database, db_path: &Path) -> rusqlite::Result<()> {
+    let mut unsaved = lock(&UNSAVED);
+    let mut result = Ok(());
+    unsaved.retain(|(path, rows)| {
+        if path == db_path && result.is_ok() {
+            result = db.take_over_rows(rows);
+            return result.is_err();
+        }
+        true
+    });
+    result
+}
+
+/// `rows` without those the owner took over, though that is not written yet.
+pub fn not_taken_over(db_path: &Path, mut rows: Rows) -> Rows {
+    for (path, taken) in lock(&UNSAVED).iter() {
+        if path == db_path {
+            rows.remove(taken);
+        }
+    }
+    rows
+}
+
+tokio::task_local! {
+    /// The program, and who the factory runs are for that the current call
+    /// starts ([`starting_runs`]).
+    static STARTING_RUNS: (&'static str, Starter);
+}
+
+/// Run a call of `starter` that starts factory runs in `host`. The host calls
+/// [`run_planned`] for each.
+pub async fn starting_runs<F: Future>(host: &'static str, starter: Starter, call: F) -> F::Output {
+    STARTING_RUNS.scope((host, starter), call).await
+}
+
+/// The run exists and nothing of it was started yet: from here on it is the
+/// caller's, whatever becomes of the call. `Err`: that could not be recorded,
+/// or the caller was removed meanwhile, and the run must not start.
+pub fn run_planned(db: &Database, run_id: &str) -> Result<(), String> {
+    let recorded = STARTING_RUNS
+        .try_with(|(host, starter)| db.record_remote_run(host, run_id, starter))
+        .unwrap_or(Ok(true));
+    match recorded.map_err(|e| e.to_string())? {
+        true => Ok(()),
+        false => {
+            // Its row is there, and goes at the next look.
+            changed();
+            Err(NO_ACCESS_MESSAGE.into())
         }
     }
 }

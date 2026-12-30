@@ -420,8 +420,7 @@ impl RpcHost for TauriRpcHost {
     }
 
     async fn end_agent(&self, chat_session_id: &str) -> Result<(), String> {
-        crate::commands::remote_work::end_agent(&self.app, chat_session_id).await;
-        Ok(())
+        crate::commands::remote_work::end_agent(&self.app, chat_session_id).await
     }
 
     fn people_removed(&self, removed: &claudette::remote_work::Removed) {

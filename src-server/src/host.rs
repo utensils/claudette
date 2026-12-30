@@ -16,9 +16,10 @@ use std::sync::Arc;
 
 use claudette::attribution::ClaimError;
 use claudette::db::Database;
+use claudette::factory::starter::Starter;
 use claudette::remote_access::scope::{self, ScopeEnv};
 use claudette::remote_access::{self, AccessDenied, AuthorizedCall, CallerContext};
-use claudette::remote_work::{ChatStart, StartedBy};
+use claudette::remote_work::{ChatStart, StartedBy, starting_runs};
 
 use tokio::sync::broadcast;
 
@@ -114,7 +115,7 @@ pub trait RpcHost: Send + Sync + 'static {
     /// runs in the background, after its last person was removed. Nothing of
     /// it may start the agent again. `Ok` only when it is gone: the work is
     /// then forgotten. The default is for a host whose `stop_agent` ends the
-    /// process.
+    /// process. Also asked when it has none: what listens for the chat ends.
     async fn end_agent(&self, chat_session_id: &str) -> Result<(), String> {
         let _ = chat_session_id;
         Ok(())
@@ -275,8 +276,6 @@ pub async fn dispatch_attributed(
         }
         _ => None,
     };
-    let caller = call.caller().clone();
-    let method = call.method().to_string();
     let start = match begin_prompt(host, &call).await {
         Ok(start) => start,
         Err(message) => {
@@ -296,16 +295,27 @@ pub async fn dispatch_attributed(
             start.finish(result.is_ok());
             result
         }
-        None => host.dispatch_rpc(call).await,
+        None => match Starter::from_caller(call.caller()) {
+            Ok(starter) if RUN_METHODS.contains(&call.method()) => {
+                let host_name = host.work_host();
+                starting_runs(host_name, starter, host.dispatch_rpc(call)).await
+            }
+            _ => host.dispatch_rpc(call).await,
+        },
     };
-    if let Ok(value) = &result {
-        crate::remote_work::record_runs(host, &caller, &host.started_runs(&method, value));
-    }
     if let Some(pending) = pending {
         pending.finish(result.is_ok());
     }
     result
 }
+
+/// The methods that start factory runs. A host whose factories they are calls
+/// [`claudette::remote_work::run_planned`] for each run.
+pub const RUN_METHODS: [&str; 3] = [
+    "factory_run_spawn",
+    "factory_run_resume",
+    "factory_review_spawn",
+];
 
 /// Whether `method` hands a chat's agent something to do.
 pub(crate) fn prompts(method: &str) -> bool {

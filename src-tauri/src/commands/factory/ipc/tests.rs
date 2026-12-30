@@ -1070,7 +1070,7 @@ async fn a_resumed_run_is_the_owners() {
         session_id: "phone".into(),
     };
     assert!(db.begin_remote_chat(HOST, &chat, &phone).unwrap());
-    db.confirm_remote_chat(HOST, &chat, &phone, false).unwrap();
+    db.confirm_remote_chat(HOST, &chat, &phone).unwrap();
     let mut resume = run;
     resume["blocking_findings"] = json!([{ "path": "a.rs", "line": 3,
                                            "scenario": "empty input", "fix": "guard it" }]);

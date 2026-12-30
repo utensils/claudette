@@ -77,6 +77,8 @@ impl RpcHost for Recording {
             "factory_run_spawn" => {
                 let id = format!("run-{}", call.params()["task_id"].as_str().unwrap());
                 let caller = call.caller().clone();
+                let db = Database::open(&self.inner.db_path().unwrap()).unwrap();
+                claudette::remote_work::run_planned(&db, &id)?;
                 self.spawn_callers.lock().unwrap().push(caller);
                 let _starting = self.spawning.lock().await;
                 return Ok(json!({"run": {"id": id}}));

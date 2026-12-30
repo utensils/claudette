@@ -352,6 +352,12 @@ pub(super) fn plan_spawning_by<'a>(
         runtime,
         run_id: run.id.clone(),
     };
+    // Whose it is, before anything of it starts.
+    let db = open(host)?;
+    if let Err(e) = claudette::remote_work::run_planned(&db, &run.id) {
+        let e = OrchestratorError::new(codes::SEND_FAILED, e);
+        return Err(fail_spawn(host, &run, e, None));
+    }
     Ok(Some((run, guard)))
 }
 

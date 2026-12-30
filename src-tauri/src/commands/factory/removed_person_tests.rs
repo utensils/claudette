@@ -5,6 +5,7 @@ use claudette::remote_access::{CallerContext, Role, scope::Scope};
 
 use super::*;
 use crate::remote_host::desktop_started_runs;
+use claudette_server::host::RUN_METHODS;
 
 /// The caller the relay cleans up as after a revoke.
 fn cleanup_caller() -> CallerContext {
@@ -48,9 +49,7 @@ async fn a_run_the_owner_resumed_is_theirs() {
             session_id: "phone".into(),
         };
         assert!(f.db().begin_remote_chat(HOST, &chat, &phone).unwrap());
-        f.db()
-            .confirm_remote_chat(HOST, &chat, &phone, false)
-            .unwrap();
+        f.db().confirm_remote_chat(HOST, &chat, &phone).unwrap();
         let resume = resume_run(&f.host, fix_input(&worker));
         let resumed = match (&caller, agent) {
             (Some(caller), _) => as_remote_caller(caller, resume).await,
@@ -82,7 +81,9 @@ async fn the_started_runs_are_read_from_each_calls_result() {
             std::slice::from_ref(&worker_id),
             "{method}"
         );
+        assert!(RUN_METHODS.contains(&method));
     }
+    assert!(RUN_METHODS.contains(&"factory_review_spawn"));
     submit_report_with(
         &f.host,
         &worker.chat_session_id,
@@ -173,4 +174,51 @@ async fn a_stopped_run_does_not_say_that_its_agent_still_runs() {
         assert_eq!(stop.newly_settled, newly_settled);
         assert!(f.fake.live.lock().unwrap()[&worker.chat_session_id].busy);
     }
+}
+
+/// Every run a remote call plans is its caller's before anything of it
+/// starts. When they were removed meanwhile, the run fails and no agent starts.
+#[tokio::test]
+async fn a_run_is_its_starters_before_it_starts() {
+    use crate::commands::remote_work::HOST;
+    use claudette::factory::starter::Starter;
+    use claudette::remote_work::{NO_ACCESS_MESSAGE, PairedSessions, Work, starting_runs};
+
+    let phone = || Starter::PairedDevice {
+        session_id: "phone".into(),
+    };
+    let f = fx();
+    let (task, worker) = starting_runs(HOST, phone(), f.spawned("Add login")).await;
+    let theirs = |id: &str| {
+        let work = Work::Run(id.into());
+        f.db().request_work_stop(HOST, &work, &phone()).unwrap();
+        f.db().requested_stops(HOST).unwrap().contains(&work)
+    };
+    assert!(theirs(&worker.run.id));
+    let (_, owners) = f.spawned("The owner's").await;
+    assert!(!theirs(&owners.run.id));
+
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    // The phone is revoked.
+    let mut held = PairedSessions {
+        config: "server.toml".into(),
+        session_ids: ["phone".to_string()].into(),
+    };
+    f.db().sync_paired_sessions(&held).unwrap();
+    held.session_ids.clear();
+    f.db().sync_paired_sessions(&held).unwrap();
+    let sent = f.fake.live.lock().unwrap().len();
+    let input = SpawnReviewInput {
+        factory_id: f.factory.id.clone(),
+        task_id: task.id.clone(),
+        ..Default::default()
+    };
+    let review = starting_runs(HOST, phone(), spawn_review_with(&f.host, input)).await;
+    assert_eq!(review.unwrap_err().message, NO_ACCESS_MESSAGE);
+    assert_eq!(f.fake.live.lock().unwrap().len(), sent);
 }

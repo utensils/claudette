@@ -686,9 +686,7 @@ fn a_removal_racing_the_owners_prompt_never_asks_for_its_stop() {
         admit(&fx.db, "kim");
         let kim = person("kim");
         assert!(fx.db.begin_remote_chat(APP, &fx.chat, &kim).unwrap());
-        fx.db
-            .confirm_remote_chat(APP, &fx.chat, &kim, false)
-            .unwrap();
+        fx.db.confirm_remote_chat(APP, &fx.chat, &kim).unwrap();
         let chat = fx.chat.clone();
         at_once(
             &fx.path,

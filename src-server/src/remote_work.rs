@@ -15,6 +15,7 @@ use claudette::factory::starter::Starter;
 use claudette::remote_access::{CallerContext, Role};
 use claudette::remote_work::{self, PairedSessions, Work, chat_lock, is_starting};
 use serde_json::{Value, json};
+use tokio::task::{JoinError, JoinSet};
 use tokio::time::Instant;
 
 use crate::auth::ServerConfig;
@@ -27,7 +28,8 @@ const INTERVAL: Duration = Duration::from_secs(5);
 /// counts as revoked, unless this process revoked it: stopping its work
 /// cannot be undone, and an editor may be writing the file.
 const SETTLE: Duration = Duration::from_secs(2);
-/// The same when the program starts, where nothing else goes on meanwhile.
+/// The same when the program starts, which waits for it: the scheduler, which
+/// would run a revoked device's routines, starts only after that.
 const SETTLE_AT_START: Duration = Duration::from_millis(300);
 /// How soon a stop that failed is tried again; doubles up to [`MAX_RETRY`].
 const RETRY: Duration = Duration::from_millis(500);
@@ -62,7 +64,8 @@ fn cleanup_caller(method: &str) -> CallerContext {
 pub struct Remover {
     host: Arc<dyn RpcHost>,
     config: PathBuf,
-    /// The paired sessions last written to the database.
+    /// The paired sessions last written to the database, unless the config
+    /// could not be read since.
     synced: Option<PairedSessions>,
     /// Sessions that are missing from the config, and since when.
     missing: HashMap<String, Instant>,
@@ -70,8 +73,57 @@ pub struct Remover {
     swept: bool,
     /// When the database was last read for stops.
     looked: Option<Instant>,
-    /// Stops are left to try again.
-    pending: bool,
+    /// The stops on their way. One can take minutes, so none waits for
+    /// another.
+    stops: JoinSet<Result<Stop, String>>,
+    /// What each of them stops, and how often that failed before.
+    works: HashMap<tokio::task::Id, (Work, Option<Retry>)>,
+    /// What is left to stop, and when.
+    retries: HashMap<Work, Retry>,
+    /// When the database is tried again, after it failed.
+    database: Option<Retry>,
+}
+
+/// When to try again. What fails is tried less and less often.
+#[derive(Debug, Clone, Copy)]
+struct Retry {
+    at: Instant,
+    /// How long to wait after the next failure.
+    next: Duration,
+}
+
+impl Retry {
+    fn after_failure(last: Option<Self>) -> Self {
+        let wait = last.map_or(RETRY, |r| r.next);
+        Self {
+            at: Instant::now() + wait,
+            next: (wait * 2).min(MAX_RETRY),
+        }
+    }
+
+    /// Not a failure: a prompt is on its way.
+    fn soon(last: Option<Self>) -> Self {
+        Self {
+            at: Instant::now() + RETRY,
+            next: last.map_or(RETRY, |r| r.next),
+        }
+    }
+
+    fn is_due(&self) -> bool {
+        self.at <= Instant::now()
+    }
+}
+
+/// One name for the file, wherever this program was started: the sessions of
+/// another file are another program's.
+fn one_name(config: PathBuf) -> PathBuf {
+    let config = std::path::absolute(&config).unwrap_or(config);
+    // Not of the file itself, which can be a link that is replaced.
+    let dir = config.parent().and_then(|dir| dir.canonicalize().ok());
+    match (dir, config.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => config,
+    }
 }
 
 impl Remover {
@@ -79,41 +131,38 @@ impl Remover {
     pub fn new(host: Arc<dyn RpcHost>, config: PathBuf) -> Self {
         Self {
             host,
-            config,
+            config: one_name(config),
             synced: None,
             missing: HashMap::new(),
             swept: false,
             looked: None,
-            pending: false,
+            stops: JoinSet::new(),
+            works: HashMap::new(),
+            retries: HashMap::new(),
+            database: None,
         }
     }
 
     /// Run until the task is dropped.
     pub async fn run(mut self) {
         let changes = remote_work::changes();
-        let mut backoff = RETRY;
         let mut told = false;
-        // When the stops that are left are tried again. The config is looked
-        // at in between.
-        let mut retry_at: Option<Instant> = None;
         loop {
-            let due = retry_at.is_some_and(|at| at <= Instant::now());
-            if told {
-                backoff = RETRY;
-            }
-            if let Some(left) = self.look(told || due).await {
-                retry_at = left.wait(&mut backoff).map(|wait| Instant::now() + wait);
-            }
+            self.look(told);
             let mut wait = match self.missing.is_empty() {
                 true => INTERVAL,
                 false => SETTLE,
             };
-            if let Some(at) = retry_at {
-                wait = wait.min(at.saturating_duration_since(Instant::now()));
+            for retry in self.retries.values().chain(&self.database) {
+                wait = wait.min(retry.at.saturating_duration_since(Instant::now()));
             }
             told = tokio::select! {
                 _ = changes.notified() => true,
                 _ = tokio::time::sleep(wait) => false,
+                Some(ended) = self.stops.join_next_with_id() => {
+                    self.ended(ended);
+                    false
+                }
             };
         }
     }
@@ -135,8 +184,10 @@ impl Remover {
     fn read_access(&mut self, settle: Duration) -> bool {
         let held = paired_sessions(&self.config);
         if held.is_none() {
-            // Whatever is missing is missing from the next good file or not.
+            // The next good file is news, also when it says what the last one
+            // did: whatever is missing from it is missing since then.
             self.missing.clear();
+            self.synced = None;
         }
         let held = held.filter(|now| self.synced.as_ref() != Some(now) || !self.missing.is_empty());
         let Some(db_path) = self.host.db_path() else {
@@ -176,43 +227,95 @@ impl Remover {
         true
     }
 
-    /// Look once, and try again what is left. `told`: something changed, so
-    /// read the database too.
+    /// Look once, try again what is left, and wait for the stops. `told`:
+    /// something changed, so read the database too.
     pub async fn pass(&mut self, told: bool) {
-        self.look(told || self.pending).await;
+        self.look(told || !self.retries.is_empty() || self.database.is_some());
+        while let Some(ended) = self.stops.join_next_with_id().await {
+            self.ended(ended);
+        }
     }
 
-    /// `stops`: look for stops too, else only every [`DATABASE_INTERVAL`] or
-    /// when somebody's access changed. Returns what is left of them, or
-    /// `None` when it did not look.
-    async fn look(&mut self, stops: bool) -> Option<Left> {
-        let db_path = self.host.db_path()?;
+    /// Begin the stops that are asked for. The database is read for them when
+    /// `told` or when somebody's access changed, when something is to be tried
+    /// again, and every [`DATABASE_INTERVAL`].
+    fn look(&mut self, told: bool) {
+        let Some(db_path) = self.host.db_path() else {
+            return;
+        };
         let changed = self.read_access(SETTLE);
-        let due = self.looked.is_none_or(|t| t.elapsed() >= DATABASE_INTERVAL);
-        if !(stops || due || changed) {
-            return None;
+        if told {
+            self.retries.clear();
+            self.database = None;
         }
-        let host = self.host.work_host();
+        let mut retries = self.retries.values().chain(&self.database);
+        let due = self.looked.is_none_or(|t| t.elapsed() >= DATABASE_INTERVAL);
+        if !(told || changed || due || retries.any(Retry::is_due)) {
+            return;
+        }
         let requested = open(&db_path).and_then(|db| {
-            record_requests(&db, &db_path, host)?;
-            db.requested_stops(host).map_err(|e| e.to_string())
+            // One that still fails holds nothing up.
+            let saved = remote_work::save_takeovers(&db, &db_path).map_err(|e| e.to_string());
+            record_requests(&db, &db_path, self.host.work_host())?;
+            let works = db.requested_stops(self.host.work_host());
+            Ok((works.map_err(|e| e.to_string())?, saved))
         });
         let removed = remote_work::take_removed();
         if !removed.is_empty() {
             self.host.people_removed(&removed);
         }
-        let left = match requested {
-            Ok(works) => {
+        let failed = match requested {
+            Ok((works, saved)) => {
                 self.looked = Some(Instant::now());
-                stop_all(&*self.host, &db_path, &works).await
+                self.begin(&db_path, works);
+                saved.err()
             }
-            Err(error) => {
-                tracing::warn!(target: "claudette::relay", %error, "could not read what removed people started; trying again");
-                Left { busy: 0, failed: 1 }
-            }
+            Err(error) => Some(error),
         };
-        self.pending = left != Left::default();
-        Some(left)
+        self.database = failed.map(|error| {
+            tracing::warn!(target: "claudette::relay", %error, "could not read or write what removed people started; trying again");
+            Retry::after_failure(self.database)
+        });
+    }
+
+    /// Stop `works`, except those that are being stopped or were tried just
+    /// now.
+    fn begin(&mut self, db_path: &Path, works: Vec<Work>) {
+        self.retries.retain(|work, _| works.contains(work));
+        for work in works {
+            let waits = self.retries.get(&work).is_some_and(|r| !r.is_due());
+            if waits || self.works.values().any(|(w, _)| *w == work) {
+                continue;
+            }
+            let (host, path) = (Arc::clone(&self.host), db_path.to_path_buf());
+            let stopped = work.clone();
+            let stop = async move { try_stop(&*host, &path, &stopped).await };
+            let last = self.retries.remove(&work);
+            self.works.insert(self.stops.spawn(stop).id(), (work, last));
+        }
+    }
+
+    fn ended(&mut self, ended: Result<(tokio::task::Id, Result<Stop, String>), JoinError>) {
+        let (id, result) = match ended {
+            Ok(ended) => ended,
+            Err(error) => (error.id(), Err(error.to_string())),
+        };
+        let Some((work, last)) = self.works.remove(&id) else {
+            return;
+        };
+        let retry = match result {
+            Ok(Stop::Done) => {
+                // Another stop of it may have been asked for meanwhile. While
+                // the database fails, that is seen when it is tried again.
+                if self.database.is_none() {
+                    self.looked = None;
+                }
+                return;
+            }
+            Ok(Stop::Busy) => Retry::soon(last),
+            Err(_) => Retry::after_failure(last),
+        };
+        self.retries.insert(work, retry);
     }
 }
 
@@ -242,29 +345,6 @@ enum Stop {
     Done,
     /// Not while a prompt is on its way.
     Busy,
-}
-
-/// How many stops are to be tried again.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Left {
-    busy: usize,
-    failed: usize,
-}
-
-impl Left {
-    /// How long until then. What fails is tried less and less often.
-    fn wait(&self, backoff: &mut Duration) -> Option<Duration> {
-        if self.busy > 0 {
-            return Some(RETRY);
-        }
-        if self.failed == 0 {
-            *backoff = RETRY;
-            return None;
-        }
-        let wait = *backoff;
-        *backoff = (wait * 2).min(MAX_RETRY);
-        Some(wait)
-    }
 }
 
 /// Requests to stop that the database would not take. They are recorded, and
@@ -302,25 +382,20 @@ fn record_requests(db: &Database, db_path: &Path, host: &str) -> Result<(), Stri
     failed
 }
 
-/// Stop `works`, all at once: a factory run can wait minutes for its agent
-/// to start. Returns how many are left to try again.
-async fn stop_all(host: &dyn RpcHost, db_path: &Path, works: &[Work]) -> Left {
-    let stops = works.iter().map(|work| async move {
-        let stopped = stop_requested(host, db_path, work).await;
-        if let Err(error) = &stopped {
-            tracing::warn!(target: "claudette::relay", ?work, %error, "could not stop what a removed person started; trying again");
-        }
-        stopped
-    });
-    let mut left = Left::default();
-    for stopped in futures_util::future::join_all(stops).await {
-        match stopped {
-            Ok(Stop::Done) => {}
-            Ok(Stop::Busy) => left.busy += 1,
-            Err(_) => left.failed += 1,
-        }
+async fn try_stop(host: &dyn RpcHost, db_path: &Path, work: &Work) -> Result<Stop, String> {
+    let stopped = stop_requested(host, db_path, work).await;
+    if let Err(error) = &stopped {
+        tracing::warn!(target: "claudette::relay", ?work, %error, "could not stop what a removed person started; trying again");
     }
-    left
+    stopped
+}
+
+/// Stop `works`, all at once: a factory run can wait minutes for its agent
+/// to start. Returns whether that is done.
+async fn stop_all(host: &dyn RpcHost, db_path: &Path, works: &[Work]) -> bool {
+    let stops = works.iter().map(|work| try_stop(host, db_path, work));
+    let stopped = futures_util::future::join_all(stops).await;
+    stopped.iter().all(|s| matches!(s, Ok(Stop::Done)))
 }
 
 /// Stop `work` if that is still asked for.
@@ -355,6 +430,7 @@ async fn stop_requested(host: &dyn RpcHost, db_path: &Path, work: &Work) -> Resu
     let asked = Database::open(db_path)
         .and_then(|db| db.asked_to_stop(host.work_host(), work))
         .map_err(|e| e.to_string())?;
+    let asked = remote_work::not_taken_over(db_path, asked);
     if asked.is_empty() {
         return Ok(Stop::Done);
     }
@@ -378,8 +454,9 @@ async fn carry_out(
             // Stopping writes a note in the chat, so not without an agent.
             if host.has_live_agent(id).await {
                 stop(host, "stop_agent", json!({ "chat_session_id": id })).await?;
-                host.end_agent(id).await?;
             }
+            // Also without an agent: what it set up can start another.
+            host.end_agent(id).await?;
         }
         Work::Run(id) => {
             stop(host, "factory_run_stop", run_stop_params(id)).await?;
@@ -389,7 +466,6 @@ async fn carry_out(
                 && !Database::open(db_path)
                     .and_then(|db| db.another_run_is_in(chat, id))
                     .map_err(|e| e.to_string())?
-                && host.has_live_agent(chat).await
             {
                 host.end_agent(chat).await?;
             }
@@ -440,40 +516,15 @@ pub(crate) async fn stop_started_by(host: &dyn RpcHost, caller: &CallerContext, 
         work: work.clone(),
     }));
     let recorded = open(&db_path).and_then(|db| record_requests(&db, &db_path, host.work_host()));
-    let left = match recorded {
-        Ok(()) => stop_all(host, &db_path, works).await != Left::default(),
+    let done = match recorded {
+        Ok(()) => stop_all(host, &db_path, works).await,
         Err(error) => {
             tracing::warn!(target: "claudette::relay", ?works, %error, "could not ask for the stop of what a relayed session started; trying again");
-            true
+            false
         }
     };
-    if left {
+    if !done {
         remote_work::changed();
-    }
-}
-
-/// A call by `caller` started these factory runs: they are theirs.
-pub(crate) fn record_runs(host: &dyn RpcHost, caller: &CallerContext, runs: &[String]) {
-    let Some(path) = host.db_path().filter(|_| !runs.is_empty()) else {
-        return;
-    };
-    let recorded = Starter::from_caller(caller)
-        .map_err(|e| e.to_string())
-        .and_then(|starter| {
-            let db = Database::open(&path).map_err(|e| e.to_string())?;
-            for run in runs {
-                // Removed meanwhile: its stop is asked for.
-                if !db
-                    .record_remote_run(host.work_host(), run, &starter)
-                    .map_err(|e| e.to_string())?
-                {
-                    remote_work::changed();
-                }
-            }
-            Ok(())
-        });
-    if let Err(error) = recorded {
-        tracing::warn!(target: "claudette::relay", ?runs, %error, "could not record who started a factory run");
     }
 }
 

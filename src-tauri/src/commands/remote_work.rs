@@ -70,10 +70,11 @@ fn ended() -> MutexGuard<'static, HashMap<String, u64>> {
 }
 
 /// End the chat's agent after a removal, with what it left running. Nothing
-/// that listened to it wakes it again ([`Listener`]).
-pub(crate) async fn end_agent(app: &tauri::AppHandle, chat_session_id: &str) {
+/// that listened to it wakes it again ([`Listener`]). `Err` when a process of
+/// it still runs.
+pub(crate) async fn end_agent(app: &tauri::AppHandle, chat_session_id: &str) -> Result<(), String> {
     forget_listeners(chat_session_id);
-    super::chat::background_stop::end_all(app, chat_session_id).await;
+    super::chat::background_stop::end_all(app, chat_session_id).await
 }
 
 fn forget_listeners(chat_session_id: &str) {
