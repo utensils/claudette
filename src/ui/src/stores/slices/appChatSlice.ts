@@ -27,7 +27,15 @@ export const createAppChatSlice: StateCreator<
   AppChatSlice
 > = (set) => ({
   appChat: { ...INITIAL_APP_CHAT_STATE },
-  setAppChatSnapshot: (snapshot) => set({ appChat: snapshot }),
+  setAppChatSnapshot: (snapshot) => {
+    if (!snapshot || typeof snapshot !== "object") return;
+    set({
+      appChat: {
+        ...INITIAL_APP_CHAT_STATE,
+        ...snapshot,
+      },
+    });
+  },
   appendAppChatDelta: (kind, delta) =>
     set((s) => {
       if (!delta) return s;

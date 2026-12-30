@@ -51,17 +51,12 @@ pub struct AppSettingChangedPayload {
     pub value: String,
 }
 
-pub(crate) async fn set_app_setting_inner(
+async fn apply_app_setting_side_effects(
     key: String,
     value: String,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<(), String> {
-    claudette::bots::refuse_reserved_setting(&key)?;
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    db.set_app_setting(&key, &value)
-        .map_err(|e| e.to_string())?;
-
     // If updating worktree base dir, also update in-memory state.
     if key == "worktree_base_dir" {
         let mut dir = state.worktree_base_dir.write().await;
@@ -72,7 +67,9 @@ pub(crate) async fn set_app_setting_inner(
     if key == "tray_enabled" {
         if value == "true" {
             if let Err(e) = crate::tray::setup_tray(app) {
-                let _ = db.set_app_setting("tray_enabled", "false");
+                if let Ok(db) = Database::open(&state.db_path) {
+                    let _ = db.set_app_setting("tray_enabled", "false");
+                }
                 return Err(format!("Failed to enable tray: {e}"));
             }
             // Immediately sync icon/tooltip to current agent state.
@@ -105,6 +102,21 @@ pub(crate) async fn set_app_setting_inner(
     Ok(())
 }
 
+pub(crate) async fn set_app_setting_inner(
+    key: String,
+    value: String,
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<(), String> {
+    claudette::bots::refuse_reserved_setting(&key)?;
+    {
+        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        db.set_app_setting(&key, &value)
+            .map_err(|e| e.to_string())?;
+    }
+    apply_app_setting_side_effects(key, value, app, state).await
+}
+
 #[tauri::command]
 pub async fn set_app_setting(
     key: String,
@@ -112,7 +124,13 @@ pub async fn set_app_setting(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    set_app_setting_inner(key, value, &app, state.inner()).await
+    claudette::bots::refuse_reserved_setting(&key)?;
+    {
+        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        db.set_app_setting(&key, &value)
+            .map_err(|e| e.to_string())?;
+    }
+    apply_app_setting_side_effects(key, value, &app, state.inner()).await
 }
 
 #[tauri::command]

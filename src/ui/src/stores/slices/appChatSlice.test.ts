@@ -40,6 +40,14 @@ describe("appChatSlice", () => {
     expect(useAppStore.getState().appChat).toEqual(next);
   });
 
+  it("ignores null or malformed snapshots in setAppChatSnapshot", () => {
+    useAppStore
+      .getState()
+      .setAppChatSnapshot(null as unknown as AppChatStateSnapshot);
+
+    expect(useAppStore.getState().appChat).toEqual(INITIAL_APP_CHAT_STATE);
+  });
+
   it("appends text and thinking deltas incrementally", () => {
     useAppStore.getState().appendAppChatDelta("thinking", "Step 1");
     useAppStore.getState().appendAppChatDelta("thinking", " -> Step 2");

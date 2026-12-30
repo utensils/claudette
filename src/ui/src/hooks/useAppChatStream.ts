@@ -9,6 +9,16 @@ import {
 } from "../services/tauri/appChat";
 import { useAppStore } from "../stores/useAppStore";
 
+function isValidAppChatSnapshot(value: unknown): value is AppChatStateSnapshot {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<AppChatStateSnapshot>;
+  return (
+    Array.isArray(candidate.messages) &&
+    Array.isArray(candidate.proposals) &&
+    typeof candidate.status === "string"
+  );
+}
+
 /**
  * Hydrates the ephemeral Claudette Chat snapshot on mount and keeps it in sync
  * with `app-chat-state-updated` and `app-chat-delta` backend events.
@@ -19,7 +29,7 @@ export function useAppChatStream(): void {
 
     appChatGetState()
       .then((snapshot) => {
-        if (!active) return;
+        if (!active || !isValidAppChatSnapshot(snapshot)) return;
         useAppStore.getState().setAppChatSnapshot(snapshot);
       })
       .catch(() => {
@@ -29,7 +39,7 @@ export function useAppChatStream(): void {
     const unlistenStatePromise = listen<AppChatStateSnapshot>(
       APP_CHAT_STATE_UPDATED_EVENT,
       (event) => {
-        if (!active) return;
+        if (!active || !isValidAppChatSnapshot(event.payload)) return;
         useAppStore.getState().setAppChatSnapshot(event.payload);
       },
     ).catch(() => () => {});
@@ -37,9 +47,9 @@ export function useAppChatStream(): void {
     const unlistenDeltaPromise = listen<AppChatDeltaPayload>(
       APP_CHAT_DELTA_EVENT,
       (event) => {
-        if (!active) return;
+        if (!active || !event.payload) return;
         const { kind, delta } = event.payload;
-        if (kind === "text" || kind === "thinking") {
+        if ((kind === "text" || kind === "thinking") && typeof delta === "string") {
           useAppStore.getState().appendAppChatDelta(kind, delta);
         }
       },

@@ -144,6 +144,17 @@ try {
           return [];
         case "get_local_server_status":
           return { running: false, connection_string: null };
+        case "app_chat_get_state":
+          return {
+            messages: [],
+            proposals: [],
+            status: "idle",
+            pending_question: null,
+            streaming_text: "",
+            streaming_thinking: "",
+            active_tool_calls: [],
+            error: null,
+          };
         case "get_app_setting":
         case "boot_ok":
         case "plugin:event|unlisten":
