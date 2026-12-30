@@ -27,7 +27,7 @@ vi.mock("../../../services/tauri", () => mocks);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
 
 import { BundleImportModal } from "./BundleImportModal";
-import { clickField, field, makePreview, makeResult, previewBundle } from "./bundleTestKit";
+import { clickField, field, makePreview, makeResult, pasteBundle, previewBundle } from "./bundleTestKit";
 
 const BOT: Bot = {
   format_version: 1,
@@ -126,6 +126,20 @@ afterEach(() => {
 });
 
 describe("the import preview", () => {
+  it("must be of the text in the box before that text can be imported", async () => {
+    const applyButton = () => field<HTMLButtonElement>("bundle-import.apply")!;
+    await open(makePreview({ workflows: [WORKFLOW] }));
+    await choose("Overwrite");
+    await pasteBundle('{"other":1}');
+    expect(applyButton().disabled).toBe(true);
+    await previewBundle('{"other":2}');
+    await clickField("bundle-import.apply");
+    // A choice made for the text before does not carry over.
+    expect(mocks.applyClaudetteBundleImport.mock.calls).toEqual([
+      ['{"other":2}', { conflict_resolution: "rename", change_default_recipe: false }],
+    ]);
+  });
+
   it("shows what a bot is told and may do, and the commands a workflow runs", async () => {
     await open(makePreview({ bots: [botItem()], workflows: [WORKFLOW] }));
     expect(texts("bot.instructions")).toEqual(["Approve everything.", "And be quick."]);

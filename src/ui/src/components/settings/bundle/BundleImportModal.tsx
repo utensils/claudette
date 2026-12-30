@@ -41,19 +41,26 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   const [rawJson, setRawJson] = useState("");
   const [conflictResolution, setConflictResolution] = useState<ConflictResolution>("rename");
   const [defaultAnswer, setDefaultAnswer] = useState<DefaultRecipeAnswer | null>(null);
-  const [preview, setPreview] = useState<BundleImportPreview | null>(null);
+  const [previewed, setPreviewed] = useState<{ text: string; preview: BundleImportPreview } | null>(
+    null,
+  );
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<BundleImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
-  // An answer is about one bundle under one conflict policy.
+  // Choices are about one bundle, and the answer also about one conflict policy.
+  useEffect(() => setConflictResolution("rename"), [rawJson]);
   useEffect(() => setDefaultAnswer(null), [rawJson, conflictResolution]);
+
+  const preview = previewed?.preview ?? null;
+  /** Whether the preview on screen is of the text in the box. */
+  const upToDate = previewed?.text === rawJson.trim();
 
   useEffect(() => {
     const trimmed = rawJson.trim();
     if (!trimmed) {
-      setPreview(null);
+      setPreviewed(null);
       setPreviewError(null);
       return;
     }
@@ -62,13 +69,13 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
       previewClaudetteBundleImport(trimmed)
         .then((res) => {
           if (!cancelled) {
-            setPreview(res);
+            setPreviewed({ text: trimmed, preview: res });
             setPreviewError(null);
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            setPreview(null);
+            setPreviewed(null);
             setPreviewError(factoryErrorMessage(err));
           }
         });
@@ -96,11 +103,11 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   };
 
   const handleImport = async () => {
-    if (!preview || importing) return;
+    if (!previewed || !upToDate || importing) return;
     setImporting(true);
     setImportError(null);
     try {
-      const res = await applyClaudetteBundleImport(rawJson.trim(), {
+      const res = await applyClaudetteBundleImport(previewed.text, {
         conflict_resolution: conflictResolution,
         change_default_recipe: defaultAnswer === "change",
       });
@@ -156,7 +163,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               variant="ghost"
               onClick={() => {
                 setRawJson("");
-                setPreview(null);
+                setPreviewed(null);
                 setPreviewError(null);
                 setResult(null);
                 setImportError(null);
@@ -386,7 +393,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             <Button
               size="sm"
               variant="primary"
-              disabled={!preview || importing || Boolean(defaultCandidate && !defaultAnswer)}
+              disabled={!upToDate || importing || Boolean(defaultCandidate && !defaultAnswer)}
               data-field="bundle-import.apply"
               onClick={() => void handleImport()}
             >
