@@ -76,7 +76,14 @@ pub async fn update_workflow_definition(
     Ok(definition)
 }
 
+/// `base_revision` is the `revision` listed with the version to delete.
+/// Unless it is still the one stored, nothing is deleted.
 #[tauri::command]
-pub async fn delete_workflow_definition(id: String, state: State<'_, AppState>) -> CmdResult<()> {
-    catalog::delete(&open_db(&state)?, &id).map_err(command_error)
+pub async fn delete_workflow_definition(
+    id: String,
+    base_revision: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let read = Expected::Revision(base_revision.as_deref().unwrap_or_default());
+    catalog::delete(&open_db(&state)?, &id, read).map_err(command_error)
 }

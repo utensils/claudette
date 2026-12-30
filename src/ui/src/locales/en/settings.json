@@ -1383,5 +1383,6 @@
   "workflows_changed": "This workflow was saved or deleted somewhere else, for example by Claudette Chat, while you were editing. Your changes are still here and not saved.",
   "workflows_changed_reload": "Discard mine and load the latest",
   "workflows_changed_overwrite": "Overwrite with mine",
-  "workflows_changed_gone": "The latest version can't be loaded: the workflow was deleted or can't be read. Overwrite to keep yours."
+  "workflows_changed_gone": "The latest version can't be loaded: the workflow was deleted or can't be read. Overwrite to keep yours.",
+  "workflows_delete_changed": "{{id}} was not deleted: it was saved somewhere else, for example by Claudette Chat, since this list was loaded. The list now shows the latest version."
 }

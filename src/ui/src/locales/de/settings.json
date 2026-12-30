@@ -1108,5 +1108,6 @@
   "workflows_changed": "Dieser Workflow wurde während Ihrer Bearbeitung an anderer Stelle gespeichert oder gelöscht, zum Beispiel durch Claudette Chat. Ihre Änderungen sind noch hier und nicht gespeichert.",
   "workflows_changed_reload": "Meine verwerfen und neueste laden",
   "workflows_changed_overwrite": "Mit meinen überschreiben",
-  "workflows_changed_gone": "Die neueste Version kann nicht geladen werden: Der Workflow wurde gelöscht oder ist nicht lesbar. Überschreiben Sie ihn, um Ihre Version zu behalten."
+  "workflows_changed_gone": "Die neueste Version kann nicht geladen werden: Der Workflow wurde gelöscht oder ist nicht lesbar. Überschreiben Sie ihn, um Ihre Version zu behalten.",
+  "workflows_delete_changed": "{{id}} wurde nicht gelöscht: Der Workflow wurde an anderer Stelle gespeichert, zum Beispiel durch Claudette Chat, seit diese Liste geladen wurde. Die Liste zeigt jetzt die neueste Version."
 }

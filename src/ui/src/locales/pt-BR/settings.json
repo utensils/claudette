@@ -980,5 +980,6 @@
   "workflows_changed": "Este fluxo de trabalho foi salvo ou excluído em outro lugar, por exemplo pelo Claudette Chat, enquanto você o editava. Suas alterações continuam aqui, sem salvar.",
   "workflows_changed_reload": "Descartar as minhas e carregar a mais recente",
   "workflows_changed_overwrite": "Sobrescrever com as minhas",
-  "workflows_changed_gone": "Não foi possível carregar a versão mais recente: o fluxo de trabalho foi excluído ou não pode ser lido. Sobrescreva para manter a sua."
+  "workflows_changed_gone": "Não foi possível carregar a versão mais recente: o fluxo de trabalho foi excluído ou não pode ser lido. Sobrescreva para manter a sua.",
+  "workflows_delete_changed": "{{id}} não foi excluído: ele foi salvo em outro lugar, por exemplo pelo Claudette Chat, depois que esta lista foi carregada. A lista agora mostra a versão mais recente."
 }

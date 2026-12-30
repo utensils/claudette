@@ -1,19 +1,19 @@
-//! Saving an app workflow only over the version its writer read.
+//! Saving over or deleting an app workflow only in the version its writer read.
 
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
-use super::{Definition, WorkflowCatalogError, change, checked, position};
+use super::{Definition, WorkflowCatalogError, change, checked, missing, position};
 use crate::db::Database;
 
-/// What a writer expects to find stored under the id it saves.
+/// What a writer expects to find stored under the id it saves or deletes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expected<'a> {
     /// No workflow yet.
     Nothing,
     /// The version it read, by its `ListedWorkflow::revision`.
     Revision(&'a str),
-    /// Whatever is there, or nothing: someone chose to overwrite it.
+    /// Whatever is there, or nothing: someone chose to replace it.
     Anything,
 }
 
@@ -21,6 +21,21 @@ pub enum Expected<'a> {
 /// fields this version of the app does not know count too.
 pub(super) fn revision(raw: &RawValue) -> String {
     format!("{:x}", Sha256::digest(raw.get().as_bytes()))
+}
+
+impl Expected<'_> {
+    fn check(self, id: &str, stored: Option<&RawValue>) -> Result<(), WorkflowCatalogError> {
+        let as_expected = match (stored, self) {
+            (_, Self::Anything) | (None, Self::Nothing) => true,
+            (Some(stored), Self::Revision(read)) => revision(stored) == read,
+            (None, Self::Revision(_)) | (Some(_), Self::Nothing) => false,
+        };
+        if as_expected {
+            Ok(())
+        } else {
+            Err(WorkflowCatalogError::Changed(id.to_string()))
+        }
+    }
 }
 
 /// Save `def` in place of the app workflow `original_id`, or as a new one,
@@ -37,14 +52,7 @@ pub fn save(
     // can come between.
     change(db, |raws| {
         let at = position(raws, original_id);
-        let as_expected = match (at, expected) {
-            (_, Expected::Anything) | (None, Expected::Nothing) => true,
-            (Some(at), Expected::Revision(read)) => revision(&raws[at]) == read,
-            (None, Expected::Revision(_)) | (Some(_), Expected::Nothing) => false,
-        };
-        if !as_expected {
-            return Err(WorkflowCatalogError::Changed(original_id.to_string()));
-        }
+        expected.check(original_id, at.map(|at| &*raws[at]))?;
         if position(raws, &def.id).is_some_and(|other| Some(other) != at) {
             return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
         }
@@ -55,6 +63,16 @@ pub fn save(
         Ok(())
     })?;
     Ok(saved)
+}
+
+/// Delete the app workflow `id`, if what is stored is `expected`.
+pub fn delete(db: &Database, id: &str, expected: Expected<'_>) -> Result<(), WorkflowCatalogError> {
+    change(db, |raws| {
+        let at = position(raws, id).ok_or_else(|| missing(id))?;
+        expected.check(id, Some(&raws[at]))?;
+        raws.remove(at);
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -96,7 +114,7 @@ mod tests {
         assert_eq!(stored(&db).definition, Some(workflow(3)));
 
         // One deleted meanwhile comes back only when that was chosen.
-        delete(&db, "mine").unwrap();
+        delete(&db, "mine", Expected::Anything).unwrap();
         assert!(changed(save(
             &db,
             "mine",
@@ -106,6 +124,20 @@ mod tests {
         assert!(get(&db, None, "mine").is_err());
         save(&db, "mine", Expected::Anything, &workflow(4)).unwrap();
         assert_eq!(stored(&db).definition, Some(workflow(4)));
+    }
+
+    #[test]
+    fn a_delete_never_removes_a_version_that_was_not_read() {
+        let db = Database::open_in_memory().unwrap();
+        let read = save(&db, "mine", Expected::Nothing, &workflow(1)).unwrap();
+        let newer = save(&db, "mine", Expected::Revision(&read), &workflow(2)).unwrap();
+        for stale in [read.as_str(), ""] {
+            assert!(changed(delete(&db, "mine", Expected::Revision(stale))));
+        }
+        assert_eq!(stored(&db).definition, Some(workflow(2)));
+        delete(&db, "mine", Expected::Revision(&newer)).unwrap();
+        let again = delete(&db, "mine", Expected::Revision(&newer));
+        assert_eq!(again, Err(WorkflowCatalogError::NotFound("mine".into())));
     }
 
     #[test]
@@ -146,7 +178,7 @@ mod tests {
         let path = dir.path().join("test.db");
         let db = Database::open(&path).unwrap();
         for round in 0..10 {
-            let _ = delete(&db, "mine");
+            let _ = delete(&db, "mine", Expected::Anything);
             let read = save(&db, "mine", Expected::Nothing, &workflow(0)).unwrap();
             let start = Barrier::new(4);
             let kept: Vec<u32> = std::thread::scope(|scope| {

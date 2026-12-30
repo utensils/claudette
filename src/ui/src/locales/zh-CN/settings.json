@@ -980,5 +980,6 @@
   "workflows_changed": "在你编辑期间，此工作流已在别处（例如 Claudette Chat）被保存或删除。你的更改仍在这里，尚未保存。",
   "workflows_changed_reload": "放弃我的更改并加载最新版本",
   "workflows_changed_overwrite": "用我的更改覆盖",
-  "workflows_changed_gone": "无法加载最新版本：该工作流已被删除或无法读取。如需保留你的版本，请选择覆盖。"
+  "workflows_changed_gone": "无法加载最新版本：该工作流已被删除或无法读取。如需保留你的版本，请选择覆盖。",
+  "workflows_delete_changed": "{{id}} 未被删除：加载此列表后，它已在别处（例如 Claudette Chat）被保存。列表现在显示最新版本。"
 }

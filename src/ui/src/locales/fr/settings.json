@@ -1383,5 +1383,6 @@
   "workflows_changed": "Ce workflow a été enregistré ou supprimé ailleurs, par exemple par Claudette Chat, pendant que vous le modifiiez. Vos modifications sont toujours là, non enregistrées.",
   "workflows_changed_reload": "Abandonner les miennes et charger la dernière version",
   "workflows_changed_overwrite": "Remplacer par les miennes",
-  "workflows_changed_gone": "Impossible de charger la dernière version : le workflow a été supprimé ou est illisible. Remplacez-le pour garder la vôtre."
+  "workflows_changed_gone": "Impossible de charger la dernière version : le workflow a été supprimé ou est illisible. Remplacez-le pour garder la vôtre.",
+  "workflows_delete_changed": "{{id}} n'a pas été supprimé : il a été enregistré ailleurs, par exemple par Claudette Chat, depuis le chargement de cette liste. La liste affiche maintenant la dernière version."
 }

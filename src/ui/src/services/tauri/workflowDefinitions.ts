@@ -43,6 +43,7 @@ export function updateWorkflowDefinition(
   return invoke("update_workflow_definition", { originalId, definition, ...over });
 }
 
-export function deleteWorkflowDefinition(id: string): Promise<void> {
-  return invoke("delete_workflow_definition", { id });
+/** Rejects with the code `workflow_changed` when the stored version is not `baseRevision`. */
+export function deleteWorkflowDefinition(id: string, baseRevision: string | null): Promise<void> {
+  return invoke("delete_workflow_definition", { id, baseRevision });
 }

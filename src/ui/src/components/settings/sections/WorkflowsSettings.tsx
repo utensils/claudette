@@ -9,7 +9,7 @@ import type {
   WorkflowList,
   WorkflowSource,
 } from "../../../types/workflowDefinitions";
-import { factoryErrorMessage } from "../../../utils/factoryError";
+import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import { Button, Icon, LoadingLabel, Surface } from "../../ui";
 import { BundleExportModal } from "../bundle/BundleExportModal";
 import { workflowRow } from "../bundle/exportRows";
@@ -79,16 +79,23 @@ export function WorkflowsSettings() {
     setEditing({ originalId: null, revision: null, definition: copy });
   };
 
-  const handleDelete = async (wfId: string) => {
+  const handleDelete = async ({ id: wfId, revision }: ListedWorkflow) => {
     setError(null);
     setStatus("");
     try {
-      await deleteWorkflowDefinition(wfId);
+      await deleteWorkflowDefinition(wfId, revision ?? null);
       setConfirmDelete(null);
       await load();
       setStatus(t("workflows_deleted", "Deleted workflow {{id}}", { id: wfId }));
     } catch (err) {
-      setError(factoryErrorMessage(err));
+      if (factoryErrorCode(err) === "workflow_changed") {
+        // Show the version that is stored, so deleting it is a choice.
+        setConfirmDelete(null);
+        await load();
+        setError(t("workflows_delete_changed", { id: wfId }));
+      } else {
+        setError(factoryErrorMessage(err));
+      }
     }
   };
 
@@ -192,7 +199,7 @@ export function WorkflowsSettings() {
                   size="sm"
                   variant="destructive"
                   data-field="delete-confirm"
-                  onClick={() => void handleDelete(w.id)}
+                  onClick={() => void handleDelete(w)}
                 >
                   {t("workflows_delete_confirm", "Confirm delete")}
                 </Button>

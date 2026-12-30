@@ -1305,7 +1305,13 @@ fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
         return BridgeResponse::err(format!("workflow failed validation: {}", msgs.join("; ")));
     }
     let step_count = def.steps.len();
-    let expected = match arguments.get("base_revision").and_then(Value::as_str) {
+    // An empty one is a model's way to leave it out.
+    let base_revision = arguments
+        .get("base_revision")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let expected = match base_revision {
         Some(revision) => Expected::Revision(revision),
         None => Expected::Nothing,
     };
@@ -1667,10 +1673,14 @@ return {
             let listed = claudette::workflow::catalog::get(&db, None, "mine").unwrap();
             listed.definition.unwrap().defaults.failed.retry
         };
-        let first = save(1, None).await.data.unwrap();
-        // Without a revision, and with that of a version replaced since.
-        let refused = save(9, None).await.error.unwrap();
-        assert!(refused.contains("base_revision"), "{refused}");
+        // An empty revision is none: it creates, but replaces nothing.
+        let empty = json!(" ");
+        let first = save(1, Some(&empty)).await.data.unwrap();
+        for none in [None, Some(&empty)] {
+            let refused = save(9, none).await.error.unwrap();
+            assert!(refused.contains("base_revision"), "{refused}");
+        }
+        // The revision of a version replaced since.
         assert!(save(2, Some(&first["revision"])).await.ok);
         assert!(!save(9, Some(&first["revision"])).await.ok);
         assert_eq!(retries(), 2);

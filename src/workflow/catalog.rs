@@ -32,7 +32,7 @@ use crate::model::TaskStage;
 
 mod save;
 
-pub use save::{Expected, save};
+pub use save::{Expected, delete, save};
 
 /// App setting holding user-saved app workflow definitions as a JSON array.
 pub const APP_WORKFLOWS_SETTING_KEY: &str = "app_workflows";
@@ -882,36 +882,8 @@ pub fn create(db: &Database, def: Definition) -> Result<Definition, WorkflowCata
     Ok(def)
 }
 
-/// Update an existing app workflow definition (optionally renaming its id),
-/// whatever version is stored. For an edit of a version someone read, use
-/// [`save`].
-pub fn update(
-    db: &Database,
-    original_id: &str,
-    def: Definition,
-) -> Result<Definition, WorkflowCatalogError> {
-    let raw = checked(&def)?;
-    change(db, |raws| {
-        let at = position(raws, original_id).ok_or_else(|| missing(original_id))?;
-        if position(raws, &def.id).is_some_and(|other| other != at) {
-            return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
-        }
-        raws[at] = raw;
-        Ok(())
-    })?;
-    Ok(def)
-}
-
-/// Upsert an app workflow definition (create if absent, replace if present).
-pub fn upsert(db: &Database, def: Definition) -> Result<Definition, WorkflowCatalogError> {
-    let tx = db.immediate_tx().map_err(settings_error)?;
-    put_in_tx(db, &def)?;
-    tx.commit().map_err(settings_error)?;
-    Ok(def)
-}
-
-/// [`upsert`] for a caller that saves more in the same `immediate_tx`, which
-/// it must hold.
+/// Save `def`, over an app workflow with its id if there is one, for a caller
+/// that saves more in the same `immediate_tx`, which it must hold.
 pub(crate) fn put_in_tx(db: &Database, def: &Definition) -> Result<(), WorkflowCatalogError> {
     let raw = checked(def)?;
     change_in_tx(db, |raws| {
@@ -919,15 +891,6 @@ pub(crate) fn put_in_tx(db: &Database, def: &Definition) -> Result<(), WorkflowC
             Some(at) => raws[at] = raw,
             None => raws.push(raw),
         }
-        Ok(())
-    })
-}
-
-/// Delete an app workflow definition.
-pub fn delete(db: &Database, id: &str) -> Result<(), WorkflowCatalogError> {
-    change(db, |raws| {
-        let at = position(raws, id).ok_or_else(|| missing(id))?;
-        raws.remove(at);
         Ok(())
     })
 }
@@ -995,14 +958,14 @@ mod tests {
         // Rename custom workflow.
         let mut renamed = custom.clone();
         renamed.id = "custom-review-v2".into();
-        update(&db, "custom-review", renamed).unwrap();
+        save(&db, "custom-review", Expected::Anything, &renamed).unwrap();
         assert!(get(&db, None, "custom-review").is_err());
         assert!(get(&db, None, "custom-review-v2").is_ok());
 
         // Delete app override restores built-in; deleting built-in fails.
-        delete(&db, "plan-to-pr").unwrap();
+        delete(&db, "plan-to-pr", Expected::Anything).unwrap();
         assert!(matches!(
-            delete(&db, "plan-to-pr"),
+            delete(&db, "plan-to-pr", Expected::Anything),
             Err(WorkflowCatalogError::BuiltinReadOnly(_))
         ));
     }
