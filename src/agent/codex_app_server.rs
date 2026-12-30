@@ -135,6 +135,9 @@ pub struct CodexAppServerSession {
     plan_mode: bool,
     fast_mode: bool,
     reasoning_effort: Option<String>,
+    /// Access program for the next turns; see
+    /// [`Self::set_cyber_access_program`].
+    cyber_access_program: std::sync::Mutex<Option<String>>,
     resume_thread_id: Option<String>,
     custom_instructions: Option<String>,
     additional_dirs: Vec<String>,
@@ -248,6 +251,7 @@ impl CodexAppServerSession {
             plan_mode: options.plan_mode,
             fast_mode: options.fast_mode,
             reasoning_effort: normalize_codex_reasoning_effort(options.reasoning_effort.as_deref()),
+            cyber_access_program: std::sync::Mutex::new(None),
             resume_thread_id: options.resume_thread_id,
             custom_instructions: crate::session_dirs::append_additional_dirs_instructions(
                 options.custom_instructions.as_deref(),
@@ -333,6 +337,7 @@ impl CodexAppServerSession {
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
+            cyber_access_program: std::sync::Mutex::new(None),
             resume_thread_id: None,
             custom_instructions: None,
             additional_dirs: Vec::new(),
@@ -406,6 +411,23 @@ impl CodexAppServerSession {
         }
     }
 
+    /// Choose the access program (Daybreak on or off) for the turns sent
+    /// after this call. `None` lets the server decide. Codex takes it per
+    /// turn, so changing it needs no new process.
+    pub fn set_cyber_access_program(&self, program: Option<String>) {
+        *self
+            .cyber_access_program
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = program;
+    }
+
+    fn cyber_access_program(&self) -> Option<String> {
+        self.cyber_access_program
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub async fn send_turn(
         &self,
         prompt: &str,
@@ -423,6 +445,7 @@ impl CodexAppServerSession {
         }
         let mut broadcast_rx = self.event_tx.subscribe();
         let thread_id = self.ensure_thread().await?;
+        let cyber_access_program = self.cyber_access_program();
         let response = self
             .send_request(build_turn_start_request_with_dirs(
                 CodexTurnStartRequest {
@@ -435,6 +458,7 @@ impl CodexAppServerSession {
                     plan_mode: self.plan_mode,
                     fast_mode: self.fast_mode,
                     reasoning_effort: self.reasoning_effort.as_deref(),
+                    cyber_access_program: cyber_access_program.as_deref(),
                     attachments,
                 },
                 &self.additional_dirs,
@@ -2045,6 +2069,8 @@ pub struct CodexTurnStartRequest<'a> {
     pub plan_mode: bool,
     pub fast_mode: bool,
     pub reasoning_effort: Option<&'a str>,
+    /// Left out of the request when `None`, which lets the server decide.
+    pub cyber_access_program: Option<&'a str>,
     pub attachments: &'a [FileAttachment],
 }
 
@@ -2060,21 +2086,25 @@ pub fn build_turn_start_request_with_dirs(
     let service_tier = params.fast_mode.then_some("priority");
     let collaboration_mode =
         codex_collaboration_mode(params.plan_mode, params.model, params.reasoning_effort);
+    let mut request = json!({
+        "threadId": params.thread_id,
+        "input": build_codex_user_input(params.prompt, params.attachments),
+        "cwd": params.cwd,
+        "approvalPolicy": mapping.approval_policy,
+        "approvalsReviewer": "user",
+        "sandboxPolicy": mapping.turn_sandbox_policy,
+        "model": params.model,
+        "serviceTier": service_tier,
+        "effort": params.reasoning_effort,
+        "collaborationMode": collaboration_mode,
+    });
+    if let Some(program) = params.cyber_access_program {
+        request["cyberAccessProgram"] = json!(program);
+    }
     JsonRpcRequest {
         id: JsonRpcId::Integer(params.id),
         method: "turn/start".to_string(),
-        params: Some(json!({
-            "threadId": params.thread_id,
-            "input": build_codex_user_input(params.prompt, params.attachments),
-            "cwd": params.cwd,
-            "approvalPolicy": mapping.approval_policy,
-            "approvalsReviewer": "user",
-            "sandboxPolicy": mapping.turn_sandbox_policy,
-            "model": params.model,
-            "serviceTier": service_tier,
-            "effort": params.reasoning_effort,
-            "collaborationMode": collaboration_mode,
-        })),
+        params: Some(request),
     }
 }
 
@@ -2226,6 +2256,7 @@ pub struct CodexAppServerModel {
     pub label: String,
     pub hidden: bool,
     pub is_default: bool,
+    pub cyber_access: Option<super::cyber_access::ModelCyberAccess>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2384,6 +2415,7 @@ pub fn model_list_from_response(
                     .get("isDefault")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                cyber_access: super::cyber_access::ModelCyberAccess::from_codex_model(model),
             })
         })
         .collect();
@@ -3851,6 +3883,31 @@ mod tests {
     }
 
     #[test]
+    fn turn_start_sends_the_access_program_only_when_chosen() {
+        for (program, expected) in [(None, None), (Some("daybreakBlue"), Some("daybreakBlue"))] {
+            let request = build_turn_start_request(CodexTurnStartRequest {
+                id: 7,
+                thread_id: "thread",
+                prompt: "hi",
+                cwd: Path::new("/tmp"),
+                model: Some("gpt-6-sol"),
+                permission_level: CodexPermissionLevel::Standard,
+                plan_mode: false,
+                fast_mode: false,
+                reasoning_effort: None,
+                cyber_access_program: program,
+                attachments: &[],
+            });
+            let params = request.params.unwrap();
+            assert_eq!(
+                params.get("cyberAccessProgram"),
+                expected.map(|value| json!(value)).as_ref(),
+                "an unset program must be left out, not sent as null"
+            );
+        }
+    }
+
+    #[test]
     fn router_correlates_responses_to_tracked_requests() {
         let mut router = CodexResponseRouter::default();
         let request = build_turn_start_request(CodexTurnStartRequest {
@@ -3863,6 +3920,7 @@ mod tests {
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
+            cyber_access_program: None,
             attachments: &[],
         });
         router.track_request(&request);
@@ -4060,6 +4118,7 @@ mod tests {
             plan_mode: true,
             fast_mode: true,
             reasoning_effort: Some("xhigh"),
+            cyber_access_program: None,
             attachments: &[],
         });
         let value = serde_json::to_value(request).unwrap();
@@ -4108,6 +4167,7 @@ mod tests {
                 plan_mode: false,
                 fast_mode: false,
                 reasoning_effort: None,
+                cyber_access_program: None,
                 attachments: &[],
             },
             &extra,
@@ -4146,6 +4206,7 @@ mod tests {
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
+            cyber_access_program: None,
             attachments: &attachments,
         });
         let value = serde_json::to_value(request).unwrap();
@@ -4217,6 +4278,7 @@ mod tests {
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
+            cyber_access_program: None,
             attachments: &[],
         });
         let value = serde_json::to_value(request).unwrap();
@@ -4690,12 +4752,14 @@ mod tests {
                         label: "GPT-5.4".to_string(),
                         hidden: false,
                         is_default: true,
+                        cyber_access: None,
                     },
                     CodexAppServerModel {
                         id: "fallback-id".to_string(),
                         label: "fallback-id".to_string(),
                         hidden: false,
                         is_default: false,
+                        cyber_access: None,
                     },
                 ],
                 next_cursor: Some("200".to_string()),

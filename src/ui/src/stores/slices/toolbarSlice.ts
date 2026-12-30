@@ -24,6 +24,11 @@ export interface ToolbarSlice {
   planMode: Record<string, boolean>;
   effortLevel: Record<string, string>;
   chromeEnabled: Record<string, boolean>;
+  /** Codex Daybreak choice per chat: `null` when the user hasn't chosen,
+   *  missing until loaded. */
+  daybreak: Record<string, boolean | null>;
+  /** The preference saved in the Codex CLI, which unchosen chats follow. */
+  codexDaybreakDefault: boolean | null;
   modelSelectorOpen: boolean;
   setSelectedModel: (wsId: string, model: string, providerId?: string) => void;
   setSelectedModelProvider: (wsId: string, providerId: string) => void;
@@ -32,6 +37,8 @@ export interface ToolbarSlice {
   setPlanMode: (wsId: string, enabled: boolean) => void;
   setEffortLevel: (wsId: string, level: string) => void;
   setChromeEnabled: (wsId: string, enabled: boolean) => void;
+  setDaybreak: (sessionId: string, enabled: boolean | null) => void;
+  setCodexDaybreakDefault: (enabled: boolean | null) => void;
   setModelSelectorOpen: (open: boolean) => void;
   applyChatTurnSettings: (settings: ChatTurnSettings) => void;
 }
@@ -49,6 +56,8 @@ export const createToolbarSlice: StateCreator<
   planMode: {},
   effortLevel: {},
   chromeEnabled: {},
+  daybreak: {},
+  codexDaybreakDefault: null,
   modelSelectorOpen: false,
   setSelectedModel: (wsId, model, providerId) =>
     set((s) => ({
@@ -81,6 +90,11 @@ export const createToolbarSlice: StateCreator<
     set((s) => ({
       chromeEnabled: { ...s.chromeEnabled, [wsId]: enabled },
     })),
+  setDaybreak: (sessionId, enabled) =>
+    set((s) => ({
+      daybreak: { ...s.daybreak, [sessionId]: enabled },
+    })),
+  setCodexDaybreakDefault: (enabled) => set({ codexDaybreakDefault: enabled }),
   setModelSelectorOpen: (open) => set({ modelSelectorOpen: open }),
   // Apply settings reported by the backend after a turn lands. Booleans are
   // always part of the resolved AgentSettings (false ≠ "unset"), so they

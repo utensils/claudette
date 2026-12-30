@@ -25,6 +25,17 @@ export interface AgentBackendModel {
   label: string;
   context_window_tokens: number;
   discovered: boolean;
+  /** Codex only; missing when Codex didn't report it. */
+  cyber_access?: ModelCyberAccess;
+}
+
+/** Access programs Codex offers for a model. Mirrors the Rust
+ *  `ModelCyberAccess`; both fields can hold values this build doesn't know. */
+export interface ModelCyberAccess {
+  /** e.g. `standard`, `daybreakBlue`, `daybreakRed` */
+  programs: string[];
+  /** e.g. `available`, `enrollmentRequired`, `unavailableForModel` */
+  availability?: string;
 }
 
 /**
@@ -142,6 +153,11 @@ export function refreshAgentBackendModels(
   backendId: string,
 ): Promise<AgentBackendConfig[]> {
   return invoke("refresh_agent_backend_models", { backendId });
+}
+
+/** The Daybreak preference saved in the Codex CLI; `null` if never saved. */
+export function getCodexDaybreakDefault(): Promise<boolean | null> {
+  return invoke("get_codex_daybreak_default");
 }
 
 export function testAgentBackend(backendId: string): Promise<BackendStatus> {

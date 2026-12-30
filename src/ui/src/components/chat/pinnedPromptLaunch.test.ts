@@ -14,6 +14,8 @@ const appStore = vi.hoisted(() => ({
   selectedModel: {} as Record<string, string>,
   selectedModelProvider: {} as Record<string, string>,
   fastMode: {} as Record<string, boolean>,
+  daybreak: {} as Record<string, boolean | null>,
+  codexDaybreakDefault: null as boolean | null,
   thinkingEnabled: {} as Record<string, boolean>,
   chromeEnabled: {} as Record<string, boolean>,
   planMode: {} as Record<string, boolean>,

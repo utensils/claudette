@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
@@ -16,7 +15,10 @@ import {
 } from "../../../services/tauri";
 import { shouldDisable1mContext } from "../chatHelpers";
 import { isFastSupported } from "../modelCapabilities";
+import { useDaybreak } from "../useDaybreak";
 import { useSelectedModelEntry } from "../useSelectedModelEntry";
+import { DaybreakMenuItem } from "./DaybreakMenuItem";
+import { MenuItem } from "./OverflowMenuItem";
 import styles from "./OverflowMenu.module.css";
 
 interface OverflowMenuProps {
@@ -81,12 +83,19 @@ export function OverflowMenu({
     (currentModel?.runtimeHarness ?? "claude_code") === "claude_code";
   const showFast = currentModel?.supportsFastMode ?? isFastSupported(selectedModel);
   const showChrome = isClaudeCodeHarness;
+  // The choice is saved on this machine, so it can't reach a remote
+  // workspace's Codex.
+  const daybreak = useDaybreak(sessionId, isRemote ? undefined : currentModel);
   const [remoteControlStatus, setRemoteControlStatus] =
     useState<ClaudeRemoteControlStatus>(DISABLED_REMOTE_STATUS);
   const showRemoteControl = !isRemote && isClaudeCodeHarness;
   const remoteControlActive = showRemoteControl && remoteControlStatus.state !== "disabled";
   const anyActive =
-    (showFast && fastMode) || (showChrome && chromeEnabled) || remoteControlActive;
+    (showFast && fastMode) ||
+    (showChrome && chromeEnabled) ||
+    remoteControlActive ||
+    daybreak.status === "on" ||
+    daybreak.status === "required";
 
   // Frontend-only "queued enable" intent. Stored as the sessionId the
   // pending belongs to (or null) — not a plain boolean — so a sessionId
@@ -300,7 +309,7 @@ export function OverflowMenu({
     clearAgentApproval(sessionId);
   }, [sessionId, chromeEnabled, setChromeEnabled, clearAgentQuestion, clearPlanApproval, clearAgentApproval]);
 
-  if (!showFast && !showChrome && !showRemoteControl) {
+  if (!showFast && !showChrome && !showRemoteControl && !daybreak.status) {
     return null;
   }
 
@@ -329,6 +338,13 @@ export function OverflowMenu({
               active={fastMode}
               meta={fastMode ? t("overflow_on") : t("overflow_off")}
               onClick={toggleFast}
+              disabled={mutationDisabled}
+            />
+          )}
+          {daybreak.status && (
+            <DaybreakMenuItem
+              status={daybreak.status}
+              onToggle={daybreak.toggle}
               disabled={mutationDisabled}
             />
           )}
@@ -572,33 +588,4 @@ function remoteControlMeta(
     case "error":
       return i18n.t("chat:overflow_remote_meta_error");
   }
-}
-
-function MenuItem({
-  icon,
-  label,
-  active,
-  meta,
-  onClick,
-  disabled = false,
-}: {
-  icon: ReactNode;
-  label: string;
-  active: boolean;
-  meta: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      className={`${styles.item} ${active ? styles.itemActive : ""}`}
-      onClick={onClick}
-      disabled={disabled}
-    >
-      <span className={styles.itemIcon}>{icon}</span>
-      <span className={styles.itemLabel}>{label}</span>
-      <span className={styles.itemMeta}>{meta}</span>
-    </button>
-  );
 }

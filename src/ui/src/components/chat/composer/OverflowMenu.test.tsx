@@ -27,6 +27,10 @@ interface MockState {
   clearPlanApproval: ReturnType<typeof vi.fn>;
   clearAgentApproval: ReturnType<typeof vi.fn>;
   addToast: ReturnType<typeof vi.fn>;
+  daybreak: Record<string, boolean | null>;
+  codexDaybreakDefault: boolean | null;
+  setDaybreak: ReturnType<typeof vi.fn>;
+  setCodexDaybreakDefault: ReturnType<typeof vi.fn>;
 }
 
 const appStore = vi.hoisted(
@@ -46,6 +50,10 @@ const appStore = vi.hoisted(
       clearPlanApproval: vi.fn(),
       clearAgentApproval: vi.fn(),
       addToast: vi.fn(),
+      daybreak: {},
+      codexDaybreakDefault: null,
+      setDaybreak: vi.fn(),
+      setCodexDaybreakDefault: vi.fn(),
     }) satisfies MockState as MockState,
 );
 
@@ -73,6 +81,8 @@ const serviceMocks = vi.hoisted(() => ({
       }),
   ),
   setAppSetting: vi.fn(() => Promise.resolve()),
+  getAppSetting: vi.fn((_key: string): Promise<string | null> => Promise.resolve(null)),
+  getCodexDaybreakDefault: vi.fn((): Promise<boolean | null> => Promise.resolve(null)),
   openUrl: vi.fn(() => Promise.resolve()),
   resetAgentSession: vi.fn(() => Promise.resolve()),
 }));
@@ -85,6 +95,8 @@ vi.mock("../../../services/tauri", () => ({
   getClaudeRemoteControlStatus: serviceMocks.getClaudeRemoteControlStatus,
   setClaudeRemoteControl: serviceMocks.setClaudeRemoteControl,
   setAppSetting: serviceMocks.setAppSetting,
+  getAppSetting: serviceMocks.getAppSetting,
+  getCodexDaybreakDefault: serviceMocks.getCodexDaybreakDefault,
   openUrl: serviceMocks.openUrl,
   resetAgentSession: serviceMocks.resetAgentSession,
 }));
@@ -101,7 +113,11 @@ const selectedModelEntryMock = vi.hoisted(() => ({
   value: {
     supportsFastMode: true,
     runtimeHarness: "claude_code",
-  } as { supportsFastMode?: boolean; runtimeHarness?: string },
+  } as {
+    supportsFastMode?: boolean;
+    runtimeHarness?: string;
+    cyberAccess?: { programs: string[]; availability?: string };
+  },
 }));
 
 vi.mock("../useSelectedModelEntry", () => ({
@@ -227,6 +243,12 @@ beforeEach(() => {
   appStore.addToast.mockClear();
   appStore.setFastMode.mockClear();
   appStore.setChromeEnabled.mockClear();
+  appStore.daybreak = {};
+  appStore.codexDaybreakDefault = null;
+  appStore.setDaybreak.mockClear();
+  appStore.setCodexDaybreakDefault.mockClear();
+  serviceMocks.getAppSetting.mockClear();
+  serviceMocks.getCodexDaybreakDefault.mockClear();
 });
 
 afterEach(async () => {
@@ -469,5 +491,83 @@ describe("OverflowMenu — harness capability gating", () => {
     const { container } = await renderMenu({ isRunning: false });
     expect(container.querySelector('button[aria-label="More options"]')).toBeNull();
     expect(serviceMocks.getClaudeRemoteControlStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("OverflowMenu — Daybreak", () => {
+  function selectCodexModel(programs?: string[], availability?: string) {
+    selectedModelEntryMock.value = {
+      supportsFastMode: true,
+      runtimeHarness: "codex_app_server",
+      cyberAccess: programs && { programs, availability },
+    };
+  }
+
+  it("turns on for this chat and saves the choice", async () => {
+    selectCodexModel(["standard", "daybreakBlue"], "available");
+    const { container } = await renderMenu({});
+    await openDropdown(container);
+    const row = findMenuItemByLabel(container, "Daybreak");
+    expect(row.textContent).toContain("auto");
+
+    await act(async () => row.click());
+
+    expect(appStore.setDaybreak).toHaveBeenCalledWith("s1", true);
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("daybreak:s1", "true");
+  });
+
+  it("follows the Codex CLI's preference until the chat has its own", async () => {
+    selectCodexModel(["standard", "daybreakBlue"], "available");
+    appStore.codexDaybreakDefault = true;
+    const { container } = await renderMenu({});
+    await openDropdown(container);
+    const row = findMenuItemByLabel(container, "Daybreak");
+    expect(row.textContent).toContain("on");
+
+    await act(async () => row.click());
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("daybreak:s1", "false");
+  });
+
+  it("loads the saved choice and Codex's preference into the store", async () => {
+    selectCodexModel(["standard", "daybreakBlue"], "available");
+    serviceMocks.getAppSetting.mockResolvedValueOnce("false");
+    serviceMocks.getCodexDaybreakDefault.mockResolvedValueOnce(true);
+    await renderMenu({});
+    expect(serviceMocks.getAppSetting).toHaveBeenCalledWith("daybreak:s1");
+    expect(appStore.setDaybreak).toHaveBeenCalledWith("s1", false);
+    expect(appStore.setCodexDaybreakDefault).toHaveBeenCalledWith(true);
+  });
+
+  it.each([
+    ["not available", ["standard"], "unavailableForModel"],
+    ["not enrolled", ["standard"], "enrollmentRequired"],
+    ["always on", ["daybreakBlue"], "available"],
+  ])("shows %s as a status that can't be toggled", async (label, programs, availability) => {
+    selectCodexModel(programs, availability);
+    appStore.daybreak = { s1: true };
+    const { container } = await renderMenu({});
+    await openDropdown(container);
+    const row = findMenuItemByLabel(container, "Daybreak");
+    expect(row.textContent).toContain(label);
+    expect(row.disabled).toBe(true);
+  });
+
+  it("is locked while a turn runs", async () => {
+    selectCodexModel(["standard", "daybreakBlue"], "available");
+    const { container } = await renderMenu({ isRunning: true });
+    await openDropdown(container);
+    expect(findMenuItemByLabel(container, "Daybreak").disabled).toBe(true);
+  });
+
+  it.each([
+    ["Codex didn't report access", () => selectCodexModel(), false],
+    ["the workspace is remote", () => selectCodexModel(["standard", "daybreakBlue"]), true],
+    ["the model runs on Claude Code", () => {}, false],
+  ])("has no row when %s", async (_name, setup, isRemote) => {
+    setup();
+    const { container } = await renderMenu({ isRemote });
+    await openDropdown(container);
+    expect(container.textContent).not.toContain("Daybreak");
+    expect(serviceMocks.getCodexDaybreakDefault).not.toHaveBeenCalled();
   });
 });

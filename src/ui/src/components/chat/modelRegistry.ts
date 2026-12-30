@@ -1,3 +1,5 @@
+import type { ModelCyberAccess } from "../../services/tauri/agentBackends";
+
 /**
  * Model registry — the canonical list of models the UI exposes.
  *
@@ -33,6 +35,8 @@ export type Model = {
   readonly supportsThinking?: boolean;
   readonly supportsEffort?: boolean;
   readonly supportsFastMode?: boolean;
+  /** Access programs (Daybreak) Codex offers for the model. */
+  readonly cyberAccess?: ModelCyberAccess;
   /** Maximum total tokens this model can hold across input + cache + output.
    *  Used by the context meter (SegmentedMeter) to compute utilization as a percentage. */
   readonly contextWindowTokens: number;
@@ -124,6 +128,7 @@ export interface BackendRegistryModel {
   id: string;
   label: string;
   context_window_tokens: number;
+  cyber_access?: ModelCyberAccess;
 }
 
 export interface BackendRegistrySource {
@@ -460,6 +465,7 @@ function collectFlatBackendModels(
       supportsEffort: isNativeCodex || backend.capabilities.effort,
       supportsFastMode: isNativeCodex || backend.capabilities.fast_mode,
       contextWindowTokens: model.context_window_tokens,
+      cyberAccess: model.cyber_access,
     });
   }
 }

@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use claudette::agent::cyber_access::ModelCyberAccess;
 use claudette::agent::{
     AcpDialect, AcpSession, AcpSessionOptions, AntigravityAcpOptions, AntigravityAcpSession,
     CodexAppServerOptions, CodexAppServerSession, apply_antigravity_acp_env,
@@ -60,6 +61,7 @@ pub(super) async fn discover_models(
                         label: id.to_string(),
                         context_window_tokens: backend.context_window_default,
                         discovered: true,
+                        cyber_access: None,
                     })
                 })
                 .collect())
@@ -241,6 +243,7 @@ pub(super) fn codex_models_from_debug_catalog(
                 label: label.to_string(),
                 context_window_tokens: context,
                 discovered: true,
+                cyber_access: ModelCyberAccess::from_codex_model(model),
             })
         })
         .collect())
@@ -291,6 +294,7 @@ pub(super) fn codex_native_models_from_app_server(
                     label: model.label,
                     context_window_tokens,
                     discovered: true,
+                    cyber_access: model.cyber_access,
                 },
                 model.is_default,
             )
@@ -652,6 +656,7 @@ pub(super) fn models_from_openai_shape(
                 label: id.to_string(),
                 context_window_tokens: reported_context_window(model).unwrap_or(default_context),
                 discovered: true,
+                cyber_access: None,
             })
         })
         .collect()

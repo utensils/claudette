@@ -166,6 +166,10 @@ pub struct AgentBackendModel {
     pub label: String,
     pub context_window_tokens: u32,
     pub discovered: bool,
+    /// Access programs Codex offers for this model. `None` for other
+    /// backends, and when Codex didn't report them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyber_access: Option<crate::agent::cyber_access::ModelCyberAccess>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -369,24 +373,28 @@ impl AgentBackendConfig {
                     label: "GPT-6.2 Sol".to_string(),
                     context_window_tokens: 500_000,
                     discovered: false,
+                    cyber_access: None,
                 },
                 AgentBackendModel {
                     id: "gpt-6.3-astra".to_string(),
                     label: "GPT-6.3 Astra".to_string(),
                     context_window_tokens: 272_000,
                     discovered: false,
+                    cyber_access: None,
                 },
                 AgentBackendModel {
                     id: "gpt-6.2-astra".to_string(),
                     label: "GPT-6.2 Astra".to_string(),
                     context_window_tokens: 272_000,
                     discovered: false,
+                    cyber_access: None,
                 },
                 AgentBackendModel {
                     id: "gpt-6-luna".to_string(),
                     label: "GPT-6 Luna".to_string(),
                     context_window_tokens: 272_000,
                     discovered: false,
+                    cyber_access: None,
                 },
             ],
             discovered_models: Vec::new(),
@@ -418,18 +426,21 @@ impl AgentBackendConfig {
                     label: "Gemini 4 Neon".to_string(),
                     context_window_tokens: 1_048_576,
                     discovered: false,
+                    cyber_access: None,
                 },
                 AgentBackendModel {
                     id: "gemini-4-argon".to_string(),
                     label: "Gemini 4 Argon".to_string(),
                     context_window_tokens: 1_048_576,
                     discovered: false,
+                    cyber_access: None,
                 },
                 AgentBackendModel {
                     id: "gemini-3.8-flash".to_string(),
                     label: "Gemini 3.8 Flash".to_string(),
                     context_window_tokens: 1_048_576,
                     discovered: false,
+                    cyber_access: None,
                 },
             ],
             discovered_models: Vec::new(),
@@ -468,6 +479,13 @@ pub struct AgentBackendRuntime {
     /// (see [`crate::claude_accounts`]). `None` is the system login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_config_dir: Option<std::path::PathBuf>,
+    /// Access programs Codex offers for the model this runtime runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyber_access: Option<crate::agent::cyber_access::ModelCyberAccess>,
+    /// Access program to send with each Codex turn; `None` lets the server
+    /// decide. Not part of `hash`: it can change without a respawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyber_access_program: Option<String>,
 }
 
 impl AgentBackendRuntime {

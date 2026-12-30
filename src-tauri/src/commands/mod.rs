@@ -15,6 +15,7 @@ pub mod chat;
 pub mod claude_accounts;
 pub mod claude_flags;
 pub mod cli;
+pub mod codex_daybreak;
 pub mod community;
 pub mod data;
 #[cfg(debug_assertions)]

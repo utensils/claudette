@@ -250,6 +250,7 @@ pub fn extract_acp_session_models(
                     label: label.to_string(),
                     context_window_tokens: default_context_window,
                     discovered: true,
+                    cyber_access: None,
                 })
             })
             .collect();
@@ -281,6 +282,7 @@ pub fn extract_acp_session_models(
                         label: label.to_string(),
                         context_window_tokens: default_context_window,
                         discovered: true,
+                        cyber_access: None,
                     })
                 })
                 .collect()

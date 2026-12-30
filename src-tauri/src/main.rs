@@ -1432,6 +1432,7 @@ fn main() {
             commands::agent_backends::refresh_agent_backend_models,
             commands::agent_backends::test_agent_backend,
             commands::agent_backends::launch_codex_login,
+            commands::codex_daybreak::get_codex_daybreak_default,
             commands::agent_backends::launch_antigravity_login,
             // Claude flags
             commands::claude_flags::list_claude_flags,

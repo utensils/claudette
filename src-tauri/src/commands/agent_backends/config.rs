@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
+use claudette::agent::cyber_access::ModelCyberAccess;
 use claudette::agent_backend::{
     AgentBackendApiProtocol, AgentBackendConfig, AgentBackendKind, AgentBackendModel,
     AgentBackendRuntimeHarness,
@@ -117,12 +118,23 @@ pub(super) fn backend_models_contain(backend: &AgentBackendConfig, model: &str) 
 /// order produces the same signature — otherwise a single discovery call
 /// that returned items in a different order would force an unnecessary DB
 /// write + gateway respawn on every chat send.
-pub(super) fn backend_models_signature(backend: &AgentBackendConfig) -> Vec<(String, u32)> {
-    let mut entries: Vec<(String, u32)> = backend
+///
+/// Codex's access programs are included so a change to them (a new enrollment,
+/// or the first discovery after an upgrade) is persisted too.
+pub(super) fn backend_models_signature(
+    backend: &AgentBackendConfig,
+) -> Vec<(String, u32, Option<ModelCyberAccess>)> {
+    let mut entries: Vec<_> = backend
         .discovered_models
         .iter()
         .chain(backend.manual_models.iter())
-        .map(|model| (model.id.clone(), model.context_window_tokens))
+        .map(|model| {
+            (
+                model.id.clone(),
+                model.context_window_tokens,
+                model.cyber_access.clone(),
+            )
+        })
         .collect();
     entries.sort();
     entries
