@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/android-sign.sh and the split between building and signing in
 # .github/workflows/android.yml. Needs a JDK (keytool, jarsigner, jar), not
-# the Android SDK: apksigner and zipalign are stand-ins here, and the
+# the Android SDK: apksigner, aapt2 and zipalign are stand-ins here, and the
 # Mobile (Android) CI job runs the script with the real ones.
 set -euo pipefail
 
@@ -23,35 +23,85 @@ keystore "$tmp/other.p12" "Someone else"
 mkdir "$tmp/alone" "$tmp/tools"
 cp "$repo_root/scripts/android-sign.sh" "$tmp/alone/"
 
+# Other processes can read a command's arguments, so no tool may get a
+# password as one. `broken <what>` makes one tool misbehave.
+broken() { [ -z "$1" ] || touch "$tmp/broken-$1"; }
+cat > "$tmp/guard" <<GUARD
+for a in "\$@"; do case "\$a" in *"$pass"*) echo "a password in the arguments of \$0" >&2; exit 9 ;; esac; done
+broken() { [ -e "$tmp/broken-\$1" ]; }
+GUARD
+
+# The JDK's own tools behind that guard.
+mkdir -p "$tmp/jdk/bin"
+real_keytool="$(command -v "$(jdk keytool)")"
+real_jarsigner="$(command -v "$(jdk jarsigner)")"
+cat > "$tmp/jdk/bin/keytool" <<STUB
+#!/usr/bin/env bash
+. "$tmp/guard"
+if [ "\$1" = -printcert ] && broken aab-signer; then printf 'SHA256: %064d\n' 0; exit; fi
+exec "$real_keytool" "\$@"
+STUB
+cat > "$tmp/jdk/bin/jarsigner" <<STUB
+#!/usr/bin/env bash
+. "$tmp/guard"
+if [ "\$1" = -verify ] && broken aab-signature; then
+  case "\$2" in "$tmp/signed/"*) echo "jar is unsigned."; exit 0 ;; esac
+fi
+exec "$real_jarsigner" "\$@"
+STUB
+
 # apksigner: `sign` copies the APK; `verify` reports the certificate in
-# $tmp/signer. zipalign: fails if it inherits a password.
+# $tmp/signer. zipalign: fails if it inherits a password. aapt2: prints
+# $tmp/badging.
 cat > "$tmp/tools/apksigner" <<STUB
 #!/usr/bin/env bash
+. "$tmp/guard"
 if [ "\$1" = verify ]; then echo "Signer #1 certificate SHA-256 digest: \$(cat "$tmp/signer")"; exit; fi
 while [ "\$1" != --out ]; do shift; done
 cp "\$3" "\$2"
 STUB
 cat > "$tmp/tools/zipalign" <<STUB
 #!/usr/bin/env bash
-! env | grep -qF "$pass"
+. "$tmp/guard"
+! broken alignment && ! env | grep -qF "$pass"
 STUB
-chmod +x "$tmp/tools/"*
+cat > "$tmp/tools/aapt2" <<STUB
+#!/usr/bin/env bash
+cat "$tmp/badging"
+STUB
+# gh: answers with $tmp/environment through the real --jq filter.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/gh" <<STUB
+#!/usr/bin/env bash
+[ "\$*" = "api repos/o/r/environments/android-release --jq \$4" ] && [ -e "$tmp/environment" ] || exit 1
+jq -r "\$4" "$tmp/environment"
+STUB
+chmod +x "$tmp/tools/"* "$tmp/jdk/bin/"* "$tmp/bin/gh"
 
 run() {
-  env -i PATH="$PATH" HOME="$HOME" ${JAVA_HOME:+JAVA_HOME="$JAVA_HOME"} \
+  env -i PATH="$tmp/bin:$PATH" HOME="$HOME" JAVA_HOME="$tmp/jdk" \
     ANDROID_BUILD_TOOLS="$tmp/tools" ANDROID_BUILD_NUMBER=7 ANDROID_KEY_ALIAS=test \
     ANDROID_KEYSTORE_PATH="$tmp/key.p12" ANDROID_KEYSTORE_PASSWORD="${KS_PASS-$pass}" ANDROID_KEY_PASSWORD="$pass" \
+    ANDROID_APK_SHA256="${APK_SUM:-}" ANDROID_AAB_SHA256="${AAB_SUM:-}" \
+    GITHUB_REPOSITORY=o/r GITHUB_REF="${REF:-refs/heads/main}" \
     "$tmp/alone/android-sign.sh" "$@" > "$tmp/out" 2>&1
 }
 
+badge() { printf '%s\n' "$2" "sdkVersion:'24'" ${1:+"$1"} > "$tmp/badging"; }
+sums() { # the hashes of the unsigned files, as the build job reports them
+  APK_SUM="$(shasum -a 256 "$tmp/in/"*.apk | cut -d' ' -f1)"
+  AAB_SUM="$(shasum -a 256 "$tmp/in/"*.aab | cut -d' ' -f1)"
+}
 fresh() { # a new directory of unsigned files, and the right signer
-  rm -rf "$tmp/in" "$tmp/signed"
+  rm -rf "$tmp/in" "$tmp/signed" "$tmp"/broken-*
+  APK_SUM="" AAB_SUM=""
+  badge "" "package: name='dev.claudette.mobile' versionCode='7' versionName='1.2.3'"
   mkdir "$tmp/in"
   echo app > "$tmp/payload"
   # No META-INF/MANIFEST.MF, like the AAB Gradle leaves.
   "$(jdk jar)" cfM "$tmp/in/Claudette-1.2.3-dev.4-7-unsigned.aab" -C "$tmp" payload
   cp "$tmp/in/Claudette-1.2.3-dev.4-7-unsigned.aab" "$tmp/in/Claudette-1.2.3-dev.4-7-unsigned.apk"
-  run fingerprint
+  run fingerprint || not_ok "reads the keystore's fingerprint"
   cp "$tmp/out" "$tmp/signer"
 }
 
@@ -90,6 +140,55 @@ refuses "refuses an AAB that is already signed" "already signed"
 fresh; printf '%064d\n' 0 > "$tmp/signer"
 refuses "refuses an APK signed by another key" "not signed by the keystore's certificate alone"
 
+for what in \
+  "alignment|not zip-aligned" \
+  "aab-signature|AAB's signature does not verify" \
+  "aab-signer|AAB is not signed by the keystore's certificate alone"; do
+  fresh; broken "${what%%|*}"
+  refuses "checks the signed files: ${what%%|*}" "${what#*|}"
+done
+
+# Before the keystore exists: the files the build job checked, and an APK
+# that is what it should be.
+rejects() { # name, message
+  if run inspect "$tmp/in"; then not_ok "$1: it passed"; fi
+  grep -qF -- "$2" "$tmp/out" || not_ok "$1: wrong message"
+  ok "$1"
+}
+fresh; sums
+run inspect "$tmp/in" || not_ok "accepts the files that were checked"
+run sign "$tmp/in" "$tmp/signed" || not_ok "signs the files that were checked"
+ok "accepts the files that were checked"
+APK_SUM="" rejects "needs a hash" "ANDROID_APK_SHA256 is not a SHA-256"
+for ext in apk aab; do
+  fresh; sums; echo swapped >> "$tmp/in/"*".$ext"
+  rejects "rejects a swapped $ext" ".$ext is not the file that was checked"
+  refuses "does not sign a swapped $ext" ".$ext is not the file that was checked"
+done
+fresh; sums; badge "" "package: name='com.example.other' versionCode='7' versionName='1.2.3'"
+rejects "rejects another application ID" "is not dev.claudette.mobile with version code 7"
+fresh; sums; badge "" "package: name='dev.claudette.mobile' versionCode='2100000000' versionName='1.2.3'"
+rejects "rejects another version code" "is not dev.claudette.mobile with version code 7"
+fresh; sums; badge application-debuggable "package: name='dev.claudette.mobile' versionCode='7' versionName='1.2.3'"
+rejects "rejects a debuggable APK" "the APK is debuggable"
+id="$(jq -r .identifier "$repo_root/src-mobile/tauri.conf.json")"
+grep -qx "app_id=\"$id\"" "$repo_root/scripts/android-sign.sh" || not_ok "has the app's ID from tauri.conf.json"
+ok "has the app's ID from tauri.conf.json"
+
+# Nobody signs unattended, or from another branch's script.
+may_not() { # name, message
+  if run check-environment; then not_ok "$1: it passed"; fi
+  grep -qF -- "$2" "$tmp/out" || not_ok "$1: wrong message"
+  ok "$1"
+}
+may_not "refuses a missing environment" "could not read the environment"
+echo '{"protection_rules": [{"type": "branch_policy"}, {"type": "wait_timer", "wait_timer": 30}]}' > "$tmp/environment"
+may_not "refuses an environment without a reviewer" "has no required reviewer"
+echo '{"protection_rules": [{"type": "required_reviewers", "reviewers": [{"type": "User"}]}]}' > "$tmp/environment"
+run check-environment || not_ok "accepts an environment with a reviewer"
+ok "accepts an environment with a reviewer"
+REF=refs/heads/other may_not "refuses a workflow that is not from main" "only by the workflow on main"
+
 # The workflow: the secrets are only in the `sign` job, and that job runs
 # nothing from the ref that is built.
 job() { awk -v want="$1" '/^  [a-z-]+:$/ { on = ($1 == want ":") } on' "$workflow" | sed -E 's/(^|[[:space:]])#.*//'; }
@@ -109,6 +208,41 @@ if grep -nE 'resolve\.outputs|inputs\.ref|\./\.github/|make |cargo|gradle|bun |r
   not_ok "the sign job uses the ref it signs, or a build tool"
 fi
 ok "the sign job runs nothing from the ref it signs"
+has() { grep -qxF -- "$2" "$1" || not_ok "missing in android.yml: $2"; }
+line() { grep -nxF -- "$1" "$tmp/out" | head -1 | cut -d: -f1 || true; }
+has "$tmp/out" "    if: github.ref == 'refs/heads/main'"
+[ "$(grep -E '^ +ref: ' "$tmp/out")" = "          ref: \${{ github.workflow_sha }}" ] \
+  || not_ok "the signing script is not from the workflow's own commit alone"
+ok "the signing script is from the workflow's own commit, on main"
+if [ "$(tail -3 "$tmp/out")" != "      - name: Remove the keystore
+        if: always()
+        run: rm -rf \"\$RUNNER_TEMP/android-signing\"" ]; then not_ok "the last step does not always remove the keystore"; fi
+ok "the last step always removes the keystore"
+has "$tmp/out" "          artifact-ids: \${{ needs.release-build.outputs.artifact-id }}"
+has "$tmp/out" "      ANDROID_APK_SHA256: \${{ needs.release-build.outputs.apk-sha256 }}"
+has "$tmp/out" "      ANDROID_AAB_SHA256: \${{ needs.release-build.outputs.aab-sha256 }}"
+gate="$(line '        run: scripts/android-sign.sh check-environment')"
+# shellcheck disable=SC2016 # the workflow's own text
+inspect="$(line '          scripts/android-sign.sh inspect "$RUNNER_TEMP/unsigned"')"
+secret="$(grep -nE '\$\{\{[^}]*secrets' "$tmp/out" | head -1 | cut -d: -f1)"
+if [ "${gate:-999}" -ge "$secret" ] || [ "${inspect:-999}" -ge "$secret" ]; then
+  not_ok "a step has a secret before the reviewer and the files are checked"
+fi
+ok "the reviewer and the files are checked before any step has a secret"
+
+job release-build > "$tmp/build"
+if grep -nE 'rust-cache|actions/cache' "$tmp/build"; then not_ok "the release build uses a cache"; fi
+ok "the release build uses no cache"
+hash="$(grep -n 'sha256sum -- ' "$tmp/build" | cut -d: -f1 || true)"
+copy="$(grep -n 'make RUN= android-sign$' "$tmp/build" | cut -d: -f1 || true)"
+again="$(grep -n 'sha256sum --check --strict' "$tmp/build" | cut -d: -f1 || true)"
+if [ "${hash:-999}" -ge "${copy:-0}" ] || [ "${copy:-999}" -ge "${again:-0}" ]; then
+  not_ok "the files are not hashed before and after the check"
+fi
+ok "the build hashes the files before and after it checks them"
+[ "$(grep -c 'uses: actions/checkout@' "$tmp/workflow")" -eq "$(grep -cx ' *persist-credentials: false' "$tmp/workflow")" ] \
+  || not_ok "a checkout keeps its token"
+ok "no checkout keeps its token"
 if grep -E '^[[:space:]]*(- )?uses:' "$workflow" | grep -vE 'uses: (\./|[^@ ]+@[0-9a-f]{40} # )'; then not_ok "an action is not pinned by commit SHA"; fi
 ok "every action is pinned by commit SHA"
 echo "all $n tests passed"

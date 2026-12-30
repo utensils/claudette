@@ -257,6 +257,10 @@ jobs:
           cp -R src-mobile/gen/android/unsigned "$RUNNER_TEMP/unsigned"
           cd "$RUNNER_TEMP/sign-alone"
           export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0" JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:-}}"
+          ANDROID_APK_SHA256="$(sha256sum "$RUNNER_TEMP"/unsigned/*.apk | cut -d' ' -f1)"
+          ANDROID_AAB_SHA256="$(sha256sum "$RUNNER_TEMP"/unsigned/*.aab | cut -d' ' -f1)"
+          export ANDROID_APK_SHA256 ANDROID_AAB_SHA256
+          ./android-sign.sh inspect "$RUNNER_TEMP/unsigned"
           ./android-sign.sh sign "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
       # Hardware acceleration for the emulator (from the emulator runner's
       # README): the runner has KVM, but not for the runner's user.

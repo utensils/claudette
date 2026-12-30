@@ -9,6 +9,10 @@
 # Usage:
 #   scripts/android-sign.sh check                    # the keystore opens with the given password and alias
 #   scripts/android-sign.sh fingerprint              # print the SHA-256 of the keystore's certificate
+#   scripts/android-sign.sh check-environment        # GitHub Actions: the run may sign (workflow from
+#                                                    # main, environment with a required reviewer)
+#   scripts/android-sign.sh inspect UNSIGNED_DIR     # the files are the approved ones, and the APK is this
+#                                                    # app's, of this build and not debuggable; no keystore
 #   scripts/android-sign.sh sign UNSIGNED_DIR OUT_DIR
 #       # UNSIGNED_DIR holds exactly Claudette-<version>-<n>-unsigned.apk
 #       # (already zip-aligned) and the .aab of the same name. Writes
@@ -18,12 +22,21 @@
 #   ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #                         the release keystore, its password, and the key to
 #                         sign with and its password.
-#   ANDROID_BUILD_TOOLS   the SDK's build-tools/<version> directory (`sign` only).
-#   ANDROID_BUILD_NUMBER  optional: the <n> the files must carry.
+#   ANDROID_BUILD_TOOLS   the SDK's build-tools/<version> directory (`inspect`, `sign`).
+#   ANDROID_BUILD_NUMBER  the <n> the files must carry. Optional for `sign`.
+#   ANDROID_APK_SHA256, ANDROID_AAB_SHA256
+#                         what the unsigned files must hash to. Optional for `sign`.
+#   GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF
+#                         `check-environment` only; the token needs `actions: read`.
 #   JAVA_HOME             a JDK, 17 or later. Default: the tools on PATH.
 #
 # Nothing here prints a password.
 set -euo pipefail
+
+# src-mobile/tauri.conf.json's `identifier`. Repeated here because the file
+# belongs to the ref that was built; test-android-sign.sh compares them.
+app_id="dev.claudette.mobile"
+environment="android-release"
 
 die() { echo "android: $*" >&2; exit 1; }
 note() { echo "android: $*"; }
@@ -79,6 +92,51 @@ find_unsigned() { # directory; sets `name`
     || die "expected one unsigned APK and one unsigned AAB in $1"
   [ -z "${ANDROID_BUILD_NUMBER:-}" ] || [ "${name##*-}" = "$ANDROID_BUILD_NUMBER" ] \
     || die "the unsigned files are not from build $ANDROID_BUILD_NUMBER"
+  check_hash "$1/$name-unsigned.apk" "${ANDROID_APK_SHA256:-}"
+  check_hash "$1/$name-unsigned.aab" "${ANDROID_AAB_SHA256:-}"
+}
+
+check_hash() { # file, expected SHA-256 or nothing
+  local got
+  [ -n "$2" ] || return 0
+  got="$( (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1)"
+  [ "$got" = "$2" ] || die "${1##*/} is not the file that was checked (its SHA-256 differs)"
+}
+
+# What can be told about the files without trusting the build that made
+# them. The hashes tie them to what the reviewer was shown. An AAB's
+# manifest is a protobuf the SDK's tools cannot print, so its hash is all
+# there is for it.
+inspect() {
+  local v out line name
+  for v in ANDROID_APK_SHA256 ANDROID_AAB_SHA256; do
+    [[ "${!v:-}" =~ ^[0-9a-f]{64}$ ]] || die "$v is not a SHA-256"
+  done
+  [ -n "${ANDROID_BUILD_NUMBER:-}" ] || die "set ANDROID_BUILD_NUMBER"
+  [ -x "${ANDROID_BUILD_TOOLS:-}/aapt2" ] || die "ANDROID_BUILD_TOOLS has no aapt2 (got \"${ANDROID_BUILD_TOOLS:-}\")"
+  find_unsigned "$1"
+  out="$("$ANDROID_BUILD_TOOLS/aapt2" dump badging "$1/$name-unsigned.apk")" || die "the APK is not readable"
+  line="$(sed -n 1p <<<"$out")"
+  [[ "$line" == "package: name='$app_id' versionCode='$ANDROID_BUILD_NUMBER' "* ]] \
+    || die "the APK is not $app_id with version code $ANDROID_BUILD_NUMBER"
+  if grep -q '^application-debuggable' <<<"$out"; then die "the APK is debuggable"; fi
+  note "the files are the ones that were checked: $app_id, version code $ANDROID_BUILD_NUMBER, not debuggable"
+}
+
+# Signing must wait for a person. GitHub creates an environment that does
+# not exist without any protection, and one without a required reviewer
+# starts the job at once, so look before relying on it.
+check_environment() {
+  local out reviewers
+  [ "${GITHUB_REF:-}" = refs/heads/main ] \
+    || die "a release is signed only by the workflow on main (Run workflow > Use workflow from: main); this is \"${GITHUB_REF:-}\""
+  out="$(gh api "repos/$GITHUB_REPOSITORY/environments/$environment" \
+    --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')" \
+    || die "could not read the environment $environment: it does not exist, or GitHub did not answer. Create it with a required reviewer (Settings > Environments)"
+  reviewers="$out"
+  [[ "$reviewers" =~ ^[1-9][0-9]*$ ]] \
+    || die "the environment $environment has no required reviewer, so nobody would have to approve signing. Add one (Settings > Environments > $environment)"
+  note "the environment $environment requires a reviewer"
 }
 
 sign() {
@@ -124,10 +182,15 @@ open_vars=(ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS)
 case "${1:-}" in
   check) read_keystore "${open_vars[@]}" ANDROID_KEY_PASSWORD; fingerprint >/dev/null ;;
   fingerprint) read_keystore "${open_vars[@]}"; fingerprint ;;
+  check-environment) check_environment ;;
+  inspect)
+    [ "$#" -eq 2 ] || die "inspect needs the directory of unsigned files"
+    inspect "$2"
+    ;;
   sign)
     [ "$#" -eq 3 ] || die "sign needs the directory of unsigned files and the output directory"
     read_keystore "${open_vars[@]}" ANDROID_KEY_PASSWORD
     sign "$2" "$3"
     ;;
-  *) sed -n '2,27p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,33p' "$0" >&2; exit 2 ;;
 esac

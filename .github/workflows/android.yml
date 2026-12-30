@@ -30,8 +30,11 @@ name: Android
 #   JDK tools, and attaches them to the run. It never checks out the ref.
 #   Nothing is uploaded to Google Play.
 #
-# This keeps the signing key from the build. It does not make the build's
-# output trustworthy: what a bad dependency puts in the app is still signed.
+# `sign` signs only the two files the build job checked, by SHA-256, and
+# looks at the APK itself first: this app's ID, this run's version code, not
+# debuggable. An AAB is covered by its hash only. All this binds what was
+# approved. It does not vouch for the contents: a build job that runs hostile
+# code can still produce a bad app, with matching hashes.
 #
 # Environment secrets (names only; values never reach a run: string, the log
 # or an artifact):
@@ -83,14 +86,35 @@ env:
 jobs:
   # Pins the ref to one commit before anything else runs, so a reviewer
   # approving the sign job approves that commit, whatever the branch does
-  # afterwards. No checkout, no secrets, outside the environment.
+  # afterwards. For a release it also refuses early what `sign` would refuse.
+  # No code from the ref, no secrets, outside the environment.
   resolve:
     name: Resolve the ref
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the environment's protection rules
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
     steps:
+      - name: Check out the signing script
+        if: inputs.mode == 'release'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/android-sign.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Before a build is spent on it, and before the `sign` job can make
+      # GitHub create a missing environment, unprotected.
+      - name: Check that signing needs an approval
+        if: inputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/android-sign.sh check-environment
+
       - id: resolve
         name: Resolve the ref to a commit
         env:
@@ -228,6 +252,12 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+    # What `sign` takes, and nothing else: which artifact, and what its two
+    # files hash to.
+    outputs:
+      artifact-id: ${{ steps.handover.outputs.artifact-id }}
+      apk-sha256: ${{ steps.verify.outputs.apk-sha256 }}
+      aab-sha256: ${{ steps.verify.outputs.aab-sha256 }}
     steps:
       - name: Check out the ref to build
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -263,8 +293,10 @@ jobs:
       # here is what gets checked: version, version code, application ID, SDK
       # levels, permissions, backups off, not debuggable, ABIs, and 16 KB
       # page alignment. The key protects nothing, and the copy is not
-      # attached.
-      - name: Check a copy signed with a throwaway key
+      # attached. The unsigned files are hashed before the copy is made and
+      # must be the same after it was checked; `sign` takes no others.
+      - id: verify
+        name: Check a copy signed with a throwaway key
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/throwaway.p12
           ANDROID_KEYSTORE_PASSWORD: throwaway-ci-password
@@ -275,8 +307,46 @@ jobs:
             keytool -genkeypair -keystore "$ANDROID_KEYSTORE_PATH" -storetype PKCS12 -alias "$ANDROID_KEY_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 2 -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" \
               -dname "CN=Claudette throwaway"
+            (cd src-mobile/gen/android/unsigned && sha256sum -- *.apk *.aab) > "$RUNNER_TEMP/unsigned.sha256"
             make RUN= android-sign
+            (cd src-mobile/gen/android/unsigned && sha256sum --check --strict "$RUNNER_TEMP/unsigned.sha256")
           } 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
+          for ext in apk aab; do
+            sum="$(sed -nE "s/^([0-9a-f]{64})  .*\\.$ext\$/\\1/p" "$RUNNER_TEMP/unsigned.sha256")"
+            [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected one unsigned $ext"; exit 1; }
+            echo "$ext-sha256=$sum" >> "$GITHUB_OUTPUT"
+          done
+
+      # Kept as long as a run can wait for approval (30 days).
+      # Before the smoke test, which runs the ref's code again.
+      - id: handover
+        name: Hand over the unsigned APK and AAB
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claudette-android-${{ github.run_number }}-unsigned
+          path: |
+            src-mobile/gen/android/unsigned/*.apk
+            src-mobile/gen/android/unsigned/*.aab
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Summary
+        env:
+          REF: ${{ inputs.ref }}
+          APK_SHA256: ${{ steps.verify.outputs.apk-sha256 }}
+          AAB_SHA256: ${{ steps.verify.outputs.aab-sha256 }}
+          ARTIFACT_ID: ${{ steps.handover.outputs.artifact-id }}
+        run: |
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### Android release build (unsigned)"
+            echo
+            printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
+            grep -E '^android: (application ID|versionName|versionCode|ABIs) = ' "$RUNNER_TEMP/android-build.log" \
+              | awk '!seen[$0]++' | sed -E 's/^android: (.*) = (.*)$/- \1: `\2`/' || true
+            printf -- '- Unsigned files: artifact `%s`\n- APK SHA-256: `%s`\n- AAB SHA-256: `%s`\n' "$ARTIFACT_ID" "$APK_SHA256" "$AAB_SHA256"
+            echo "- A copy of these files, signed with a throwaway key, was checked. Once it has also started on an emulator, the sign job asks for approval. It signs these files and no others."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Launched before anyone is asked to sign it: R8 has shrunk a release
       # build, and a release once crashed in the QR scanner where the debug
@@ -297,31 +367,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: make RUN= android-smoke ARGS=release
 
-      # Kept as long as a run can wait for approval (30 days).
-      - name: Hand over the unsigned APK and AAB
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: claudette-android-${{ github.run_number }}-unsigned
-          path: |
-            src-mobile/gen/android/unsigned/*.apk
-            src-mobile/gen/android/unsigned/*.aab
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Summary
-        env:
-          REF: ${{ inputs.ref }}
-        run: |
-          # shellcheck disable=SC2016 # the backticks are Markdown
-          {
-            echo "### Android release build (unsigned)"
-            echo
-            printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
-            grep -E '^android: (versionName|versionCode|ABIs) = ' "$RUNNER_TEMP/android-build.log" \
-              | awk '!seen[$0]++' | sed -E 's/^android: (.*) = (.*)$/- \1: `\2`/' || true
-            echo "- A copy signed with a throwaway key was checked and smoke-tested on an emulator. The sign job needs approval."
-          } >> "$GITHUB_STEP_SUMMARY"
-
       # No secrets exist in this job, so the log needs no check.
       - name: Attach the build log
         if: always()
@@ -339,6 +384,9 @@ jobs:
   sign:
     name: Sign the release
     needs: release-build
+    # The environment is meant to be limited to main as well. `resolve` says
+    # so in words.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Required reviewers approve each run before the job starts; the four
@@ -346,7 +394,39 @@ jobs:
     environment: android-release
     permissions:
       contents: read
+      actions: read # the environment's protection rules
+    env:
+      ANDROID_APK_SHA256: ${{ needs.release-build.outputs.apk-sha256 }}
+      ANDROID_AAB_SHA256: ${{ needs.release-build.outputs.aab-sha256 }}
     steps:
+      # One file, from the commit this workflow file itself is from (main,
+      # when the environment is limited to it).
+      - name: Check out the signing script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/android-sign.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Again here: a re-run of this job alone skips `resolve`.
+      - name: Check that signing needs an approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/android-sign.sh check-environment
+
+      - name: Fetch the unsigned APK and AAB
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/unsigned
+
+      # Before any step has a secret.
+      - name: Check that these are the approved files
+        run: |
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          scripts/android-sign.sh inspect "$RUNNER_TEMP/unsigned"
+
       # Prints secret names only, never values. The format checks catch a value
       # pasted with a trailing newline or a keystore that is not base64.
       - name: Check the signing secrets
@@ -373,22 +453,6 @@ jobs:
           size="$(printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode 2>/dev/null | wc -c)" || size=0
           [ "${size:-0}" -ge 512 ] || bad ANDROID_KEYSTORE_BASE64 "is not a base64-encoded keystore file"
           exit "$failed"
-
-      # One file, from the commit this workflow file itself is from (main,
-      # when the environment is limited to it).
-      - name: Check out the signing script
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.workflow_sha }}
-          sparse-checkout: scripts/android-sign.sh
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Fetch the unsigned APK and AAB
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: claudette-android-${{ github.run_number }}-unsigned
-          path: ${{ runner.temp }}/unsigned
 
       # Removed by the last step, whatever happens before it.
       - name: Write the keystore
