@@ -63,21 +63,49 @@ export function questionsOf(input: Json): AgentQuestion[] {
   return out;
 }
 
-/**
- * The ACP permission option "Allow once" sends, or `null`. As on the desktop's
- * approval card, the option id goes only when the host offers both allow-once
- * and allow-always; otherwise Approve sends no id and the host picks.
- */
-export function allowOnceOptionId(input: Json): string | null {
-  const options = arr(input, "acpOptions").flatMap((raw) => {
+/** One of an ACP agent's permission options, as it sent it. The kind is empty when it gave none. */
+export interface AcpOption {
+  optionId: string;
+  kind: string;
+  name: string | null;
+}
+
+export function acpOptionsOf(input: Json): AcpOption[] {
+  return arr(input, "acpOptions").flatMap((raw) => {
     const o = asRecord(raw);
     const optionId = o && str(o, "optionId")?.trim();
-    const kind = o && str(o, "kind")?.trim();
-    return optionId && kind ? [{ optionId, kind }] : [];
+    return optionId ? [{ optionId, kind: str(o, "kind") ?? "", name: str(o, "name") }] : [];
   });
-  const once = options.find((o) => o.kind === "allow_once");
-  return once && options.some((o) => o.kind === "allow_always") ? once.optionId : null;
 }
+
+/** The kind as the host compares it, whatever case the agent writes it in. */
+const kindOfOption = (o: AcpOption): string => o.kind.trim().toLowerCase();
+const isReject = (o: AcpOption): boolean => ["reject_once", "reject_always"].includes(kindOfOption(o));
+
+/**
+ * The permission option "Allow once" sends, or `null`. No id goes when the only
+ * option that allows is a plainly written allow-once, which every host picks by
+ * itself. In any other mix a host before D103 could pick a lasting one.
+ */
+export function allowOnceOptionId(options: AcpOption[]): string | null {
+  const once = options.find((o) => kindOfOption(o) === "allow_once");
+  if (!once) return null;
+  return once.kind.trim() !== "allow_once" || options.some((o) => o !== once && !isReject(o)) ? once.optionId : null;
+}
+
+/**
+ * The options to offer by name in place of "Allow once", because the agent has
+ * nothing that allows the request just once (the host refuses a plain approval
+ * then, D103). `null` when "Allow once" is right, also for an agent without
+ * options. Empty when it can only be denied.
+ */
+export function lastingOptions(options: AcpOption[]): AcpOption[] | null {
+  if (options.length === 0 || options.some((o) => kindOfOption(o) === "allow_once")) return null;
+  return options.filter((o) => !isReject(o));
+}
+
+/** Whether the option is known to allow every later request like this one. */
+export const isAlways = (o: AcpOption): boolean => kindOfOption(o) === "allow_always";
 
 export function planOf(input: Json): string {
   return str(input, "plan") ?? "";

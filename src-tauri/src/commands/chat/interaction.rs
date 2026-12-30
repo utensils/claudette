@@ -3,10 +3,10 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
 use claudette::agent::{
-    AgentSession, acp_approval_option_mismatch, acp_approval_response_allows,
-    acp_user_input_response_allows, build_antigravity_approval_response_payload_with_option,
+    AgentSession, acp_approval_response_allows, acp_user_input_response_allows,
+    build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, build_codex_approval_response_payload,
-    build_codex_user_input_response_payload, is_antigravity_acp_control_input,
+    build_codex_user_input_response_payload, check_acp_approval, is_antigravity_acp_control_input,
     is_codex_approval_tool_name,
 };
 
@@ -374,26 +374,26 @@ fn build_attention_response(
 }
 
 /// Judge an ACP prompt's explicit `option_id` by what it will send, before the
-/// pending entry is removed. A denial (`approved = false`) that names an
-/// option granting the request is checked against the review ceiling (the
-/// `approved = true` case already was), then refused as a mismatch for every
-/// session. Other prompt kinds ignore `option_id`, so they pass unchanged.
+/// pending entry is removed, so a refused answer leaves the prompt open. A
+/// denial (`approved = false`) that names an option granting the request is
+/// checked against the review ceiling (the `approved = true` case already
+/// was), then refused as a mismatch for every session. So is an approval that
+/// names no option when nothing allows the request once
+/// (`check_acp_approval`). Other prompt kinds ignore `option_id`, so they pass
+/// unchanged.
 fn check_explicit_option(
     ceiling: &Result<(), String>,
     pending: &PendingPermission,
     approved: bool,
     option_id: Option<&str>,
 ) -> Result<(), String> {
-    if approved || !is_antigravity_acp_control_input(&pending.original_input) {
+    if !is_antigravity_acp_control_input(&pending.original_input) {
         return Ok(());
     }
-    if acp_approval_response_allows(&pending.original_input, approved, option_id) {
+    if !approved && acp_approval_response_allows(&pending.original_input, approved, option_id) {
         ceiling.clone()?;
     }
-    match acp_approval_option_mismatch(&pending.original_input, approved, option_id) {
-        Some(err) => Err(err),
-        None => Ok(()),
-    }
+    check_acp_approval(&pending.original_input, approved, option_id)
 }
 
 fn is_user_approval_tool(pending: &PendingPermission) -> bool {
@@ -1249,6 +1249,64 @@ pub(crate) mod tests {
                 "{sid} prompt must stay pending"
             );
         }
+    }
+
+    /// D103, for every caller, an older phone that sends no option id
+    /// included: a plain approval goes through only when the agent offers a
+    /// one-time one. Otherwise it is refused with the prompt still open, and
+    /// naming the lasting option approves it.
+    #[tokio::test]
+    async fn a_plain_approval_never_takes_a_lasting_option() {
+        let (_dir, state) = review_session_state();
+        let once = serde_json::json!({ "optionId": "o", "kind": "Allow_Once" });
+        let always =
+            serde_json::json!({ "optionId": "a", "name": "Always", "kind": "allow_always" });
+        let prompts = [
+            ("both", serde_json::json!([always, once])),
+            ("always", serde_json::json!([always])),
+        ];
+        let mut session = test_session("s");
+        session.needs_attention = true;
+        for (id, options) in prompts {
+            session.pending_permissions.insert(
+                id.to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: format!("req-{id}"),
+                    tool_name: "CodexCommandApproval".to_string(),
+                    original_input: serde_json::json!({
+                        "acpMethod": "session/request_permission",
+                        "acpOptions": options,
+                    }),
+                },
+            );
+        }
+        state.agents.write().await.insert("s".into(), session);
+        // No live agent: an answer past every check stops there.
+        let sent = "Agent session is not active";
+        for (id, option, expected) in [
+            ("both", None, sent),
+            ("always", None, "approval_option_required"),
+            ("always", Some("missing"), "approval_option_required"),
+            ("always", Some("a"), sent),
+        ] {
+            let err = submit_approval_response_core(
+                None,
+                &state,
+                "s",
+                id,
+                true,
+                None,
+                option.map(String::from),
+                true,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains(expected), "{id} {option:?}: {err}");
+        }
+        let agents = state.agents.read().await;
+        assert_eq!(agents["s"].pending_permissions.len(), 2);
+        assert!(agents["s"].needs_attention);
     }
 
     /// An app state with a workspace made to review pull request 7, and that

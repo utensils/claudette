@@ -151,6 +151,8 @@
   "agent_approval_detail_tool": "Herramienta",
   "agent_approval_detail_input": "Entrada",
   "agent_approval_approve": "Aprobar",
+  "agent_approval_not_once": "Este agente no ofrece una aprobación de una sola vez. Lo que elijas aquí también puede aplicarse a solicitudes posteriores.",
+  "agent_approval_none": "Este agente no ofrece ninguna opción para aprobar esto.",
   "agent_approval_or_deny": "O denegar abajo",
   "agent_approval_feedback_placeholder": "Motivo opcional para denegar…",
   "agent_approval_deny": "Denegar",

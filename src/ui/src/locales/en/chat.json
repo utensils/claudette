@@ -168,6 +168,8 @@
   "agent_approval_detail_tool": "Tool",
   "agent_approval_detail_input": "Input",
   "agent_approval_approve": "Approve",
+  "agent_approval_not_once": "This agent offers no one-time approval. What you choose here can also cover later requests.",
+  "agent_approval_none": "This agent offers no option to approve this with.",
   "agent_approval_or_deny": "Or deny below",
   "agent_approval_feedback_placeholder": "Optional reason for denying…",
   "agent_approval_deny": "Deny",

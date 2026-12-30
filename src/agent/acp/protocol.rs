@@ -979,13 +979,40 @@ pub fn build_acp_approval_response_payload(
 /// including a missing or unknown one, grants it.
 const ACP_REJECT_OPTION_KINDS: &[&str] = &["reject_once", "reject_always"];
 
+/// The one kind a plain approval may select: every other kind that grants is
+/// lasting, or may be (D103).
+const ACP_ALLOW_ONCE_KIND: &str = "allow_once";
+
+/// A permission option's kind as it is compared everywhere, whatever case the
+/// agent writes it in. Empty when it has none.
+fn acp_option_kind(option: &Value) -> String {
+    let kind = option.get("kind").and_then(Value::as_str);
+    kind.unwrap_or_default().trim().to_ascii_lowercase()
+}
+
+/// A permission option's id, unless it is blank.
+fn acp_option_id(option: &Value) -> Option<&str> {
+    option
+        .get("optionId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+}
+
 /// Whether selecting this permission option grants the request: every kind
 /// but a reject kind does, including a missing or unknown one.
-fn acp_option_grants(option: &Value) -> bool {
-    !option
-        .get("kind")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| ACP_REJECT_OPTION_KINDS.contains(&kind))
+pub fn acp_option_grants(option: &Value) -> bool {
+    !ACP_REJECT_OPTION_KINDS.contains(&acp_option_kind(option).as_str())
+}
+
+/// The id of the option that allows a request this once, from a request's
+/// list of `options`. `None`: approving it takes a choice of the user's.
+pub fn acp_allow_once_id(options: &Value) -> Option<&str> {
+    let mut options = options.as_array()?.iter();
+    options.find_map(|o| {
+        (acp_option_kind(o) == ACP_ALLOW_ONCE_KIND)
+            .then(|| acp_option_id(o))
+            .flatten()
+    })
 }
 
 /// The request option an explicit `optionId` names, or `None` when the id is
@@ -1021,41 +1048,65 @@ pub fn acp_approval_response_allows(
     }
 }
 
-/// The error for a denial (`approved = false`) that names an option granting
-/// the request, or `None` when `approved` and the option agree. No UI sends
-/// that pair; refusing it keeps `approved` truthful for every caller.
-pub fn acp_approval_option_mismatch(
+/// Refuse an answer that would do something other than it says, for every
+/// caller:
+///
+/// - a denial (`approved = false`) that names an option granting the request
+///   (no UI sends that pair);
+/// - a plain approval, which names no option the request offers, when nothing
+///   allows it just once. Which lasting grant to give, and whether to, is for
+///   the user to choose by name (D103).
+pub fn check_acp_approval(
     original_input: &Value,
     approved: bool,
     explicit_option_id: Option<&str>,
-) -> Option<String> {
-    (!approved && acp_approval_response_allows(original_input, approved, explicit_option_id)).then(
-        || {
-            format!(
-                "approval_option_mismatch: option {:?} grants the request but approved is false",
-                explicit_option_id.unwrap_or_default().trim()
-            )
-        },
-    )
+) -> Result<(), String> {
+    if find_explicit_acp_option(original_input, explicit_option_id).is_some() {
+        if approved || !acp_approval_response_allows(original_input, approved, explicit_option_id) {
+            return Ok(());
+        }
+        return Err(format!(
+            "approval_option_mismatch: option {:?} grants the request but approved is false",
+            explicit_option_id.unwrap_or_default().trim()
+        ));
+    }
+    let options = original_input.get("acpOptions").unwrap_or(&Value::Null);
+    if !approved || acp_allow_once_id(options).is_some() {
+        return Ok(());
+    }
+    let choices: Vec<String> = options
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| acp_option_grants(o))
+        .filter_map(|o| {
+            let id = acp_option_id(o)?;
+            let name = o.get("name").and_then(Value::as_str).unwrap_or(id);
+            Some(format!("{name:?} (option_id {id:?})"))
+        })
+        .collect();
+    Err(if choices.is_empty() {
+        "approval_option_required: the agent offers no option to approve this with; deny it instead"
+            .to_string()
+    } else {
+        format!(
+            "approval_option_required: the agent offers no one-time approval, so approving takes \
+             one of its own options, which may last: {}. Choose it by name, or deny",
+            choices.join(", ")
+        )
+    })
 }
 
 /// Build the `send_control_response` payload for an ACP approval, optionally
 /// selecting an explicit ACP `optionId` (e.g. `allow_always` vs `allow_once`).
-/// A denial that names a granting option is refused (see
-/// [`acp_approval_option_mismatch`]).
+/// Without one, an approval selects the option that allows the request once
+/// and never another; see [`check_acp_approval`] for what is refused.
 pub fn build_acp_approval_response_payload_with_option(
     original_input: &Value,
     approved: bool,
     explicit_option_id: Option<&str>,
 ) -> Result<Value, String> {
-    if let Some(err) = acp_approval_option_mismatch(original_input, approved, explicit_option_id) {
-        return Err(err);
-    }
-    let options = original_input
-        .get("acpOptions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    check_acp_approval(original_input, approved, explicit_option_id)?;
     if let Some(requested_id) = find_explicit_acp_option(original_input, explicit_option_id)
         .and_then(|opt| opt.get("optionId"))
         .and_then(Value::as_str)
@@ -1070,35 +1121,21 @@ pub fn build_acp_approval_response_payload_with_option(
             },
         }));
     }
-    let preferred_kinds: &[&str] = if approved {
-        &["allow_once", "allow_always"]
+    let options = original_input.get("acpOptions").unwrap_or(&Value::Null);
+    let selected_id = if approved {
+        acp_allow_once_id(options)
     } else {
-        ACP_REJECT_OPTION_KINDS
-    };
-    let selected_id = preferred_kinds.iter().find_map(|wanted| {
-        options.iter().find_map(|opt| {
-            (opt.get("kind").and_then(Value::as_str) == Some(*wanted))
-                .then(|| opt.get("optionId").and_then(Value::as_str))
-                .flatten()
-                .map(str::to_string)
+        let options = options.as_array().map(Vec::as_slice).unwrap_or_default();
+        ACP_REJECT_OPTION_KINDS.iter().find_map(|wanted| {
+            options.iter().find_map(|opt| {
+                (acp_option_kind(opt) == *wanted)
+                    .then(|| opt.get("optionId").and_then(Value::as_str))
+                    .flatten()
+            })
         })
-    });
+    };
     let outcome = match selected_id {
-        Some(option_id) => json!({
-            "outcome": "selected",
-            "optionId": option_id,
-        }),
-        None if approved => {
-            if let Some(first_id) = options
-                .first()
-                .and_then(|o| o.get("optionId"))
-                .and_then(Value::as_str)
-            {
-                json!({ "outcome": "selected", "optionId": first_id })
-            } else {
-                json!({ "outcome": "cancelled" })
-            }
-        }
+        Some(option_id) => json!({ "outcome": "selected", "optionId": option_id }),
         None => json!({ "outcome": "cancelled" }),
     };
     Ok(json!({
@@ -1342,6 +1379,75 @@ mod tests {
         assert_eq!(selected(&build(true, Some("missing"))), "allow-1");
         assert_eq!(selected(&build(false, Some("missing"))), "reject-1");
         assert_eq!(selected(&build(false, None)), "reject-1");
+    }
+
+    /// D103: a plain approval allows the request this once, or is refused with
+    /// the options to choose from. It never picks a lasting grant, whatever
+    /// the agent offers and however it writes the kinds.
+    #[test]
+    fn a_plain_approval_selects_allow_once_or_nothing() {
+        let opt = |id: &str, kind: &str| json!({ "optionId": id, "name": format!("Do {id}"), "kind": kind });
+        let once = opt("once", "allow_once");
+        let always = opt("always", "allow_always");
+        let reject = opt("no", "reject_once");
+        let odd = opt("odd", "something_new");
+        let bare = json!({ "optionId": "bare", "name": "Do bare" });
+        for (offered, picked) in [
+            // Once only, both (in either order), an odd case.
+            (json!([once, reject]), Some("once")),
+            (json!([once, always]), Some("once")),
+            (json!([always, odd, once]), Some("once")),
+            (
+                json!([opt("A", "Allow_Always"), opt("o", " Allow_Once ")]),
+                Some("o"),
+            ),
+            // Always only, in any case; neither; no kind; nothing.
+            (json!([always, reject]), None),
+            (json!([opt("A", "ALLOW_ALWAYS")]), None),
+            (json!([odd, bare, reject]), None),
+            (json!([reject]), None),
+            (json!([opt(" ", "allow_once"), always]), None),
+            (json!([]), None),
+            (Value::Null, None),
+        ] {
+            let input = json!({ "acpMethod": "session/request_permission", "acpOptions": offered });
+            // An id the request does not offer is no choice either.
+            for option in [None, Some("  "), Some("missing")] {
+                let built = build_acp_approval_response_payload_with_option(&input, true, option);
+                match picked {
+                    Some(id) => assert_eq!(selected(&built.unwrap()), id, "{offered}"),
+                    None => {
+                        let err = built.unwrap_err();
+                        assert!(err.starts_with("approval_option_required: "), "{err}");
+                        assert_eq!(check_acp_approval(&input, true, option), Err(err));
+                    }
+                }
+            }
+            // A denial always goes through.
+            assert_eq!(check_acp_approval(&input, false, None), Ok(()));
+        }
+
+        // The refusal names what the user can choose, and choosing it works.
+        let input = json!({ "acpOptions": [always, odd, reject] });
+        let err = check_acp_approval(&input, true, None).unwrap_err();
+        for named in ["\"Do always\" (option_id \"always\")", "\"odd\""] {
+            assert!(err.contains(named), "{err}");
+        }
+        assert!(!err.contains("Do no"), "{err}");
+        for id in ["always", "odd"] {
+            let built = build_acp_approval_response_payload_with_option(&input, true, Some(id));
+            assert_eq!(selected(&built.unwrap()), id);
+        }
+    }
+
+    /// A reject kind declines in any case, so it is neither an approval nor
+    /// what a denial leaves out.
+    #[test]
+    fn reject_kinds_are_known_in_any_case() {
+        let input = json!({ "acpOptions": [{ "optionId": "no", "kind": "Reject_Once" }] });
+        assert!(!acp_approval_response_allows(&input, true, Some("no")));
+        let deny = build_acp_approval_response_payload_with_option(&input, false, None).unwrap();
+        assert_eq!(selected(&deny), "no");
     }
 
     /// An answer to an `interaction_*` question grants exactly when it

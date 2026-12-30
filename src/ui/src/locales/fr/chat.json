@@ -168,6 +168,8 @@
   "agent_approval_detail_tool": "Outil",
   "agent_approval_detail_input": "Entrée",
   "agent_approval_approve": "Approuver",
+  "agent_approval_not_once": "Cet agent ne propose pas d’approbation ponctuelle. Ce choix peut aussi s’appliquer à des demandes ultérieures.",
+  "agent_approval_none": "Cet agent ne propose aucune option pour approuver cette demande.",
   "agent_approval_or_deny": "Ou refusez ci-dessous",
   "agent_approval_feedback_placeholder": "Raison du refus (facultatif)…",
   "agent_approval_deny": "Refuser",

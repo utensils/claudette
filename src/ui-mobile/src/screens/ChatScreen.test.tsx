@@ -543,15 +543,33 @@ describe("optional questions and permission options in the chat", () => {
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: "allow-once-id" });
   });
 
-  it("Allow once sends no option id when a kind differs in case", async () => {
+  it("Allow once sends the allow-once id when its kind differs in case", async () => {
     const [once, always] = ACP_PERMISSION_OPTIONS;
     const params = await allowWith({ command: "git push", acpOptions: [always, { ...once, kind: "Allow_Once" }] }, "Allow once");
-    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: "allow-once-id" });
   });
 
   it("Allow once sends no option id when the host offers only allow once", async () => {
     const params = await allowWith({ command: "git push", acpOptions: [ACP_PERMISSION_OPTIONS[0], ACP_PERMISSION_OPTIONS[2]] }, "Allow once");
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
+  });
+
+  it("offers a lasting option under its own name, and no Allow once, when nothing allows once", async () => {
+    const [, always, reject] = ACP_PERMISSION_OPTIONS;
+    const input = { command: "git push", acpOptions: [{ ...always, name: "Always allow git push" }, reject] };
+    const params = await allowWith(input, "Always allow git push");
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: always.optionId });
+  });
+
+  it("offers only Deny when no option allows", async () => {
+    const { host, renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    const payload = promptWith({ command: "git push", acpOptions: [ACP_PERMISSION_OPTIONS[2]] });
+    act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload }));
+    expect(await screen.findByText(/no option to approve/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deny" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /allow/i })).not.toBeInTheDocument();
   });
 
   it("Allow once sends no option id when the host offers none", async () => {

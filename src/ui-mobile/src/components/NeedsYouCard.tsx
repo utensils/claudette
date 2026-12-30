@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { isAlways, type AcpOption } from "../chat/pending";
 import { useCan } from "../client";
 import { Card, IconButton, PillButton, PillRow, StatusGlyph } from "../design";
 import { shortAgo, useNow } from "../shell/time";
@@ -21,6 +22,8 @@ export interface PromptView {
   /** Steps in a plan, when the host says. */
   stepCount: number | null;
   waitingSince: number | null;
+  /** The agent's options to offer by name in place of Allow once (`lastingOptions`). */
+  lasting?: AcpOption[] | null;
 }
 
 /** Which kinds of prompt this phone's role may act on. Unknown role allows all (the host still checks). */
@@ -50,12 +53,14 @@ export interface NeedsYouCardProps {
   onReviewPlan: () => void;
   onApprove: () => void;
   onDeny: () => void;
-  onAllow: () => void;
+  /** `optionId`: the option chosen by name, when the prompt has `lasting` ones. */
+  onAllow: (optionId?: string) => void;
 }
 
 /**
  * One thing an agent is waiting on, with its primary action inline: Answer,
  * Review plan and Approve, or Deny and Allow once. Only Approve is coral.
+ * An agent that cannot allow a request just once gets its own options by name.
  */
 export function NeedsYouCard({ prompt, canAct, busy, onOpen, onAnswer, onReviewPlan, onApprove, onDeny, onAllow }: NeedsYouCardProps) {
   const { t } = useTranslation("inbox");
@@ -91,6 +96,9 @@ export function NeedsYouCard({ prompt, canAct, busy, onOpen, onAnswer, onReviewP
       ) : prompt.body ? (
         <p className={prompt.kind === "permission" ? styles.command : styles.question}>{prompt.body}</p>
       ) : null}
+      {canAct && prompt.kind === "permission" && prompt.lasting ? (
+        <p className={styles.viewOnly}>{t(prompt.lasting.length > 0 ? "not_once" : "no_allow")}</p>
+      ) : null}
       {!canAct ? (
         <p className={styles.viewOnly}>{t("view_only")}</p>
       ) : (
@@ -105,7 +113,18 @@ export function NeedsYouCard({ prompt, canAct, busy, onOpen, onAnswer, onReviewP
         {prompt.kind === "permission" ? (
           <>
             <PillButton label={t("deny")} variant="ghost" disabled={busy} onPress={onDeny} />
-            <PillButton label={t("allow_once")} disabled={busy} onPress={onAllow} />
+            {prompt.lasting ? (
+              prompt.lasting.map((o) => (
+                <PillButton
+                  key={o.optionId}
+                  label={o.name?.trim() || (isAlways(o) ? t("allow_always") : o.optionId)}
+                  disabled={busy}
+                  onPress={() => onAllow(o.optionId)}
+                />
+              ))
+            ) : (
+              <PillButton label={t("allow_once")} disabled={busy} onPress={() => onAllow()} />
+            )}
           </>
         ) : null}
       </PillRow>

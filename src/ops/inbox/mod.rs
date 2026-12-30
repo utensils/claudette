@@ -131,17 +131,22 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// One of an ACP permission request's options, as the desktop's approval
-/// card reads it (`acpOptions[]`): its id and kind only, passed through as
+/// card reads it (`acpOptions[]`): its id and kind, passed through as
 /// the agent sent them; the phone decides which one Allow sends, by the
-/// same rule as its chat screen. The name is left out: the phone does not
-/// show it, and some agents put part of the command in it.
+/// same rule as its chat screen. The name comes along only when nothing
+/// allows the request once: the user then has to choose by name (D103).
+/// Otherwise the phone does not show it, and some agents put part of the
+/// command in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionOption {
     pub option_id: String,
     /// `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a
-    /// kind this host does not know (kept as sent).
+    /// kind this host does not know (kept as sent; empty when the agent gave
+    /// none).
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One thing waiting for the user.
@@ -489,13 +494,17 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
 }
 
 /// The ACP permission options of a permission prompt's input
-/// (`acpOptions`, see `agent::acp::protocol`): id and kind of each, nothing
-/// else from the option or the input. An option without a non-blank string
-/// id and kind is skipped, as the desktop's card skips it.
+/// (`acpOptions`, see `agent::acp::protocol`): id and kind of each, the name
+/// of the ones to choose from when nothing allows the request once, and
+/// nothing else from the option or the input. An option without a non-blank
+/// string id is skipped, as the desktop's card skips it, and one without a
+/// kind unless it is one to choose from.
 pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
-    let Some(list) = input.get("acpOptions").and_then(Value::as_array) else {
+    let options = input.get("acpOptions").unwrap_or(&Value::Null);
+    let Some(list) = options.as_array() else {
         return Vec::new();
     };
+    let named = crate::agent::acp_allow_once_id(options).is_none();
     let text = |o: &Value, key: &str| {
         o.get(key)
             .and_then(Value::as_str)
@@ -505,8 +514,11 @@ pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
     list.iter()
         .filter_map(|o| {
             let option_id = text(o, "optionId")?;
-            let kind = text(o, "kind")?;
-            Some(PermissionOption { option_id, kind })
+            Some(PermissionOption {
+                option_id,
+                kind: text(o, "kind").or(named.then(String::new))?,
+                name: text(o, "name").filter(|_| named && crate::agent::acp_option_grants(o)),
+            })
         })
         .collect()
 }

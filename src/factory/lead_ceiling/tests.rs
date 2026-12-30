@@ -577,6 +577,14 @@ fn wider_grants_are_the_owner_s_and_plain_acp_tools_the_lead_s() {
         "command": "cargo test",
     });
     assert!(lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &always_only, &s).is_err());
+    // The same request with an allow-once, however its kind is written.
+    let mut once = always_only.clone();
+    once["cwd"] = json!(inside(""));
+    once["acpOptions"][1] = json!({ "kind": "Allow_Once", "optionId": "once" });
+    assert_eq!(
+        lead_may_approve(CODEX_COMMAND_APPROVAL_TOOL, &once, &s),
+        Ok(())
+    );
 
     // An ACP read or MCP call is filed under the permissions tool name: not
     // a grant, so the lead keeps it.

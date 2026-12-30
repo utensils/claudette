@@ -155,6 +155,8 @@
   "agent_approval_detail_tool": "Werkzeug",
   "agent_approval_detail_input": "Eingabe",
   "agent_approval_approve": "Freigeben",
+  "agent_approval_not_once": "Dieser Agent bietet keine einmalige Freigabe an. Diese Auswahl kann auch für spätere Anfragen gelten.",
+  "agent_approval_none": "Dieser Agent bietet keine Option an, um dies freizugeben.",
   "agent_approval_or_deny": "Oder unten ablehnen",
   "agent_approval_feedback_placeholder": "Optionaler Grund für Ablehnung…",
   "agent_approval_deny": "Ablehnen",

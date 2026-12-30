@@ -63,8 +63,10 @@ export interface AgentQuestion {
  */
 export interface PermissionOption {
   optionId: string;
-  /** `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a kind this phone does not know. */
+  /** `allow_once`, `allow_always`, `reject_once`, `reject_always`, a kind this phone does not know, or empty. */
   kind: string;
+  /** Sent only when the user has to choose by name (`lastingOptions`); older hosts never send it. */
+  name: string | null;
 }
 
 export type NeedsYouItem =
@@ -136,8 +138,8 @@ function decodePermissionOption(raw: unknown): PermissionOption | null {
   const o = asRecord(raw);
   const optionId = o && str(o, "option_id");
   const kind = o && str(o, "kind");
-  if (!o || !optionId || !kind) return null;
-  return { optionId, kind };
+  if (!o || !optionId || kind === null) return null;
+  return { optionId, kind, name: str(o, "name") };
 }
 
 function decodeNeedsYou(raw: unknown): NeedsYouItem | null {

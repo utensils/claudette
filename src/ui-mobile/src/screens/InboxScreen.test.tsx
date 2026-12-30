@@ -392,6 +392,34 @@ describe("optional questions and permission options from the Inbox", () => {
     expect(params).toMatchObject({ chat_session_id: "chat-acp", tool_use_id: "call-1", approved: true, option_id: "once-1" });
   });
 
+  it("offers a lasting option under its own name, and no Allow once, when nothing allows once", async () => {
+    const lasting = {
+      ...ACP_ITEM,
+      permission_options: [
+        { option_id: "always-1", kind: "allow_always", name: "Always allow git push" },
+        { option_id: "odd-1", kind: "", name: "Go on" },
+        { option_id: "reject-1", kind: "reject_once" },
+      ],
+    };
+    const { params } = await press("Always allow git push", (h) => {
+      h.setInbox({ needs_you: [lasting], running: [] });
+      h.reply("submit_agent_approval", () => {
+        expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+        expect(inCard("Gemini push", "Go on")).toBeTruthy();
+        expect(screen.getByText(/no one-time approval/)).toBeInTheDocument();
+        return null;
+      });
+    });
+    expect(params).toMatchObject({ approved: true, option_id: "always-1" });
+  });
+
+  it("an older host sends no names, so an always option is still called that", async () => {
+    const { params } = await press("Always allow", (h) =>
+      h.setInbox({ needs_you: [{ ...ACP_ITEM, permission_options: [ACP_ITEM.permission_options[0]] }], running: [] }),
+    );
+    expect(params).toMatchObject({ approved: true, option_id: "always-1" });
+  });
+
   it("Deny sends no option id", async () => {
     const { params } = await press("Deny");
     expect(params).toMatchObject({ approved: false });

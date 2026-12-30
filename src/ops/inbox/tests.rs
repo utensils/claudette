@@ -555,6 +555,27 @@ fn an_acp_permission_item_carries_only_id_and_kind_of_each_option() {
     );
 }
 
+/// D103: with nothing that allows the request once, the phone has to offer
+/// the agent's own options, so their names come along, and an option without a
+/// kind does too. The phone decodes this same literal.
+#[test]
+fn options_the_user_must_choose_from_carry_their_names() {
+    let mut input = acp_permission_input();
+    input["acpOptions"] = json!([
+        {"optionId": "always-1", "name": "Always allow git push", "kind": "Allow_Always"},
+        {"optionId": "bare-1", "name": "Go on"},
+        {"optionId": "reject-1", "name": "Reject", "kind": "reject_once"}
+    ]);
+    assert_eq!(
+        one_item("CodexCommandApproval", input)["permission_options"],
+        json!([
+            {"option_id": "always-1", "kind": "Allow_Always", "name": "Always allow git push"},
+            {"option_id": "bare-1", "kind": "", "name": "Go on"},
+            {"option_id": "reject-1", "kind": "reject_once"}
+        ])
+    );
+}
+
 /// Every other agent's permission item is unchanged on the wire: no
 /// `permission_options` key at all. So are questions and plans that carry
 /// `acpOptions` (formless `interaction_*` questions do): only permission
