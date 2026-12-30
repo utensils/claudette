@@ -163,7 +163,9 @@ pub async fn pair_with_server(
         .and_then(crate::remote::rpc_result)
         .ok();
 
-    manager.add(info.clone(), transport, app).await;
+    manager
+        .add(info.clone(), std::sync::Arc::new(transport), app)
+        .await;
 
     Ok(PairResult {
         connection: info,
@@ -216,7 +218,7 @@ pub async fn connect_remote(
     )?;
 
     // Add to active connections.
-    manager.add(info, transport, app).await;
+    manager.add(info, std::sync::Arc::new(transport), app).await;
 
     Ok(remote_data)
 }
@@ -243,8 +245,7 @@ pub struct RemoveResult {
 }
 
 /// Ask the server to forget the session `transport` authenticated with.
-async fn revoke_over(transport: &WebSocketTransport) -> Result<(), String> {
-    use claudette::transport::Transport;
+async fn revoke_over(transport: &dyn claudette::transport::Transport) -> Result<(), String> {
     let response = transport
         .send(serde_json::json!({ "method": "revoke_session", "params": {} }))
         .await?;
@@ -296,10 +297,10 @@ async fn revoke_saved_session(
                 let _ = transport.close().await;
                 return Err(e);
             }
-            transport
+            transport as std::sync::Arc<dyn Transport>
         }
     };
-    let result = tokio::time::timeout_at(deadline, revoke_over(&transport))
+    let result = tokio::time::timeout_at(deadline, revoke_over(transport.as_ref()))
         .await
         .unwrap_or_else(|_| Err(timed_out()));
     let _ = transport.close().await;
@@ -398,6 +399,35 @@ pub async fn send_remote_command(
 pub struct LocalServerInfo {
     pub running: bool,
     pub connection_string: Option<String>,
+    /// The role the next device to pair gets (`"owner"`, …). `None` when
+    /// sharing is off.
+    pub pairing_role: Option<String>,
+}
+
+impl LocalServerInfo {
+    pub(crate) fn stopped() -> Self {
+        Self {
+            running: false,
+            connection_string: None,
+            pairing_role: None,
+        }
+    }
+
+    #[cfg(feature = "server")]
+    pub(crate) async fn running(handle: &claudette_server::ServerHandle) -> Self {
+        Self {
+            running: true,
+            connection_string: Some(handle.connection_string()),
+            // Unreadable config: the modal shows its default (Owner) and
+            // any change it makes reports the error.
+            pairing_role: handle
+                .pairing()
+                .pairing_role()
+                .await
+                .ok()
+                .map(|role| role.as_str().to_string()),
+        }
+    }
 }
 
 #[tauri::command]
@@ -417,10 +447,7 @@ pub async fn start_local_server(
         let mut server = state.local_server.write().await;
 
         if let Some(ref srv) = *server {
-            return Ok(LocalServerInfo {
-                running: true,
-                connection_string: Some(srv.connection_string.clone()),
-            });
+            return Ok(LocalServerInfo::running(&srv.handle).await);
         }
 
         // Serve in-process so paired clients drive this window's own agent
@@ -436,18 +463,16 @@ pub async fn start_local_server(
                     return Err(format!("Failed to start server: {e}"));
                 }
             };
-        let connection_string = handle.connection_string.clone();
+        let info = LocalServerInfo::running(&handle).await;
+        let pairing_events = crate::commands::share::forward_pairing_changes(&app, &handle);
 
         *server = Some(LocalServerState {
-            connection_string: connection_string.clone(),
             handle,
             host,
+            pairing_events,
         });
 
-        Ok(LocalServerInfo {
-            running: true,
-            connection_string: Some(connection_string),
-        })
+        Ok(info)
     }
 }
 
@@ -487,17 +512,15 @@ pub async fn reset_local_server_pairing(
             srv.handle.stop_and_wait().await;
         }
         let config_path = claudette_server::default_config_path();
-        let mut config = claudette_server::auth::ServerConfig::load_or_create(&config_path)
-            .map_err(|e| e.to_string())?;
-        config.regenerate_token();
-        config.save(&config_path).map_err(|e| e.to_string())?;
+        claudette_server::auth::ServerConfig::edit_file(
+            &config_path,
+            claudette_server::auth::ServerConfig::regenerate_token,
+        )
+        .map_err(|e| e.to_string())?;
         if was_running {
             start_local_server(app, state).await
         } else {
-            Ok(LocalServerInfo {
-                running: false,
-                connection_string: None,
-            })
+            Ok(LocalServerInfo::stopped())
         }
     }
 }
@@ -508,13 +531,10 @@ pub async fn get_local_server_status(
 ) -> Result<LocalServerInfo, String> {
     let server = state.local_server.read().await;
     match server.as_ref() {
-        Some(srv) => Ok(LocalServerInfo {
-            running: true,
-            connection_string: Some(srv.connection_string.clone()),
-        }),
-        None => Ok(LocalServerInfo {
-            running: false,
-            connection_string: None,
-        }),
+        #[cfg(feature = "server")]
+        Some(srv) => Ok(LocalServerInfo::running(&srv.handle).await),
+        #[cfg(not(feature = "server"))]
+        Some(_) => Ok(LocalServerInfo::stopped()),
+        None => Ok(LocalServerInfo::stopped()),
     }
 }

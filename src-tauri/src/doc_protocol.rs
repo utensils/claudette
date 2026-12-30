@@ -581,6 +581,14 @@ impl DocumentHtmlSource for DebugDocuments {
         probe.or_else(|| self.store.html(document_id, version))
     }
 
+    /// Received documents come only from the store: a probe lives in the
+    /// document namespace and is never served as a received one. Without
+    /// this the trait default (`None`) hid every received document in dev
+    /// builds.
+    fn received_html(&self, received_id: &str, version: u32) -> Option<String> {
+        self.store.received_html(received_id, version)
+    }
+
     /// Probes have no resources; stored versions keep theirs (#1220).
     fn resources(&self, document_id: &str, version: u32) -> Option<String> {
         let is_probe = self
@@ -677,5 +685,44 @@ mod tests {
             .insert(("d".into(), 1), "<p>probe</p>".into());
         assert_eq!(debug.resources("d", 1), None);
         assert_eq!(debug.resources("d", 2).as_deref(), Some("{}"));
+    }
+
+    /// The dev wrapper hands on received documents, and a probe with the
+    /// same id and version is not served as one.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_source_forwards_received_documents_and_never_a_probe() {
+        struct Store;
+        impl DocumentHtmlSource for Store {
+            fn html(&self, _: &str, _: u32) -> Option<String> {
+                None
+            }
+            fn received_html(&self, id: &str, version: u32) -> Option<String> {
+                (id == "r" && version == 1).then(|| "<p>received</p>".into())
+            }
+            fn resources(&self, _: &str, _: u32) -> Option<String> {
+                None
+            }
+        }
+        let debug = DebugDocuments {
+            probes: Default::default(),
+            store: Arc::new(Store),
+        };
+        debug
+            .probes
+            .lock()
+            .unwrap()
+            .insert(("r".into(), 1), "<p>probe</p>".into());
+        debug
+            .probes
+            .lock()
+            .unwrap()
+            .insert(("p".into(), 1), "<p>probe</p>".into());
+        assert_eq!(
+            debug.received_html("r", 1).as_deref(),
+            Some("<p>received</p>")
+        );
+        assert_eq!(debug.received_html("r", 2), None);
+        assert_eq!(debug.received_html("p", 1), None);
     }
 }

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { loadInitialData } from "../services/rpc";
-import type { InitialData, SavedConnection, Workspace } from "../types";
+import type { InitialData, ActiveConnection, Workspace } from "../types";
 
 interface Props {
-  connection: SavedConnection;
+  connection: ActiveConnection;
   onOpenWorkspace: (ws: Workspace) => void;
   onDisconnect: () => void;
 }

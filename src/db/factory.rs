@@ -25,6 +25,7 @@ mod ops;
 mod orchestration_ops;
 mod restart_ops;
 mod review_loop_ops;
+mod session_ops;
 mod stall_ops;
 mod waiting_send_ops;
 

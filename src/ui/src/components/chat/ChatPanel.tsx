@@ -18,6 +18,7 @@ import type { AttachmentInput } from "../../types/chat";
 import { dispatchNativeSlash } from "./nativeSlashDispatch";
 import { WorkspacePanelHeader } from "../shared/WorkspacePanelHeader";
 import { SessionTabs } from "./SessionTabs";
+import { WorkspacePresence } from "./WorkspacePresence";
 import styles from "./ChatPanel.module.css";
 import { useChatPanelStore } from "./useChatPanelStore";
 import { useChatPanelAttachments } from "./useChatPanelAttachments";
@@ -513,6 +514,9 @@ export function ChatPanel() {
         !pendingCreateWorkspaceName && (
           <SessionTabs workspaceId={selectedWorkspaceId} />
         )}
+      {selectedWorkspaceId && !pendingForkSourceName && !pendingCreateWorkspaceName && (
+        <WorkspacePresence workspaceId={selectedWorkspaceId} chatSessionId={activeSessionId ?? null} />
+      )}
 
       {pendingCreateWorkspaceName ? (
         // Optimistic-create placeholder: the user clicked New

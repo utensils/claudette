@@ -113,6 +113,7 @@ pub(crate) const METHODS: &[&str] = &[
     "child_run.poll",
     "doc.publish",
     "doc.search",
+    "relay.stats",
     "doc.meta",
     "doc.decisions",
 ];
@@ -523,6 +524,7 @@ pub(crate) async fn dispatch_remote(
     let mut value = dispatch_method(app, Caller::PairedRemote, method, params).await?;
     if method == "capabilities" {
         crate::ipc_documents::hide_from_remote(&mut value);
+        crate::ipc_local_cli::hide_from_remote(&mut value);
     }
     Ok(value)
 }
@@ -535,6 +537,7 @@ async fn dispatch_method(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     crate::ipc_documents::check_caller(caller, method)?;
+    crate::ipc_local_cli::check_caller(caller, method)?;
     // Paired remote clients reach factory methods here, as "code: message".
     if let Some(result) = factory_ipc::dispatch(app, method, params).await {
         return result.map_err(|e| e.to_string());
@@ -685,6 +688,7 @@ async fn dispatch_method(
         m if crate::ipc_documents::is_document_method(m) => {
             crate::ipc_documents::handle(app, m, params.clone()).await
         }
+        "relay.stats" => crate::ipc_local_cli::relay_stats(app).await,
         other => Err(format!("Unknown method: {other}")),
     }
 }
@@ -1048,6 +1052,7 @@ async fn handle_get_chat_snapshot(
         .list_chat_messages_page(&chat_session_id, limit + 1, before_message_id.as_deref())
         .map_err(|e| e.to_string())?;
     let has_more = trim_peeked_message_page(&mut messages, limit);
+    claudette::attribution::attach_authors(&db, &mut messages);
     let agents = state.agents.read().await;
     let pending_controls = pending_controls_for_session(agents.get(&chat_session_id));
     let session = hydrate_session(session, &agents);
@@ -2064,6 +2069,7 @@ pub(crate) mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

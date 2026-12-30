@@ -92,14 +92,14 @@ async fn setup() -> Fixture {
     // Port 0 binds an ephemeral port; the pairing string must carry it.
     assert!(
         handle
-            .connection_string
+            .connection_string()
             .contains(&format!(":{}/", handle.port)),
         "{} does not advertise port {}",
-        handle.connection_string,
+        handle.connection_string(),
         handle.port
     );
     let pairing_token = handle
-        .connection_string
+        .connection_string()
         .rsplit('/')
         .next()
         .unwrap()

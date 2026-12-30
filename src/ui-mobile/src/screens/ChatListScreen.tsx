@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { createChatSession, listChatSessions } from "../services/rpc";
-import type { ChatSession, SavedConnection, Workspace } from "../types";
+import type { ChatSession, ActiveConnection, Workspace } from "../types";
 
 interface Props {
-  connection: SavedConnection;
+  connection: ActiveConnection;
   workspace: Workspace;
   onOpenSession: (session: ChatSession) => void;
   onBack: () => void;
