@@ -954,9 +954,9 @@
   "bundle_paste_placeholder": "Paste exported Claudette bundle JSON here…",
   "bundle_preview_heading": "Ready to import ({{count}} items)",
   "bundle_conflict_policy": "When an item already exists",
-  "bundle_conflict_rename": "Rename",
-  "bundle_conflict_skip": "Skip",
-  "bundle_conflict_overwrite": "Overwrite",
+  "bundle_conflict_rename": "重命名",
+  "bundle_conflict_skip": "跳过",
+  "bundle_conflict_overwrite": "覆盖",
   "bundle_elevated_access": "Edits files",
   "bundle_conflict_badge": "Exists",
   "bundle_untitled_factory": "Factory blueprint",
@@ -965,5 +965,10 @@
   "bundle_open_factory_setup": "Open in Factory Setup",
   "bundle_importing": "Importing…",
   "bundle_import_confirm": "Import",
-  "bundle_import_done": "Imported items updated."
+  "bundle_import_done": "Imported items updated.",
+  "bundle_conflict_badge_builtin": "与内置项同名",
+  "bundle_conflict_badge_repository": "与 {{repository}} 中的项同名",
+  "bundle_conflict_hides_hint": "选择“覆盖”后，所有仓库都会使用导入的项，而不是同名的内置项或仓库项。",
+  "bundle_commands": "它会运行的命令",
+  "bundle_full_contents": "显示全部内容"
 }

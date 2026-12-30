@@ -17,6 +17,13 @@ import { factoryErrorMessage } from "../../../utils/factoryError";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
 import { blueprintSetupData } from "./blueprintSetup";
+import {
+  BotContents,
+  ConflictBadges,
+  FullContents,
+  WorkflowCommands,
+  hidesOthers,
+} from "./BundlePreviewParts";
 import styles from "./BundleModals.module.css";
 
 interface BundleImportModalProps {
@@ -109,6 +116,9 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
         preview.workflows.some((w) => w.conflict) ||
         preview.recipe_templates.some((r) => r.conflict)),
   );
+  const hidesAny = [...(preview?.bots ?? []), ...(preview?.workflows ?? [])].some((item) =>
+    hidesOthers(item.conflict_with),
+  );
 
   return (
     <Modal title={t("bundle_import_title", "Import bots, workflows & factories")} onClose={onClose} wide>
@@ -187,6 +197,12 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               )}
             </div>
 
+            {hidesAny && conflictResolution === "overwrite" && (
+              <p className={styles.hint} role="status">
+                {t("bundle_conflict_hides_hint")}
+              </p>
+            )}
+
             {preview.bots.map((bot) => (
               <div key={`bot:${bot.handle}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
@@ -206,13 +222,11 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                         {t("bundle_elevated_access", "Edits files")}
                       </span>
                     )}
-                    {bot.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                    <ConflictBadges holders={bot.conflict_with} />
                   </div>
                 </div>
+                <BotContents bot={bot.bot} />
+                <FullContents value={bot.bot} />
                 {bot.issues.map((msg, i) => (
                   <p key={i} className={styles.error}>
                     {msg}
@@ -228,13 +242,11 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                   <div className={styles.badges}>
                     <span className={styles.badge}>workflow</span>
                     <span className={styles.badge}>{wf.step_count} steps</span>
-                    {wf.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                    <ConflictBadges holders={wf.conflict_with} />
                   </div>
                 </div>
+                <WorkflowCommands definition={wf.definition} />
+                <FullContents value={wf.definition} />
                 {wf.issues.map((msg, i) => (
                   <p key={i} className={styles.error}>
                     {msg}
@@ -258,6 +270,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                     )}
                   </div>
                 </div>
+                <FullContents value={tpl.template} />
                 {tpl.issues.map((msg, i) => (
                   <p key={i} className={styles.error}>
                     {msg}
@@ -284,6 +297,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                     )}
                   </div>
                 </div>
+                <FullContents value={bp.blueprint} />
                 {bp.issues.map((msg, i) => (
                   <p key={i} className={styles.error}>
                     {msg}

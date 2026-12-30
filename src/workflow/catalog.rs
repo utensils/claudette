@@ -724,6 +724,14 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
     (out, None)
 }
 
+/// The ids of the workflow files in the repository at `repo_path`, usable or
+/// not.
+pub(crate) fn repository_workflow_ids(repo_path: &Path) -> Vec<String> {
+    let (workflows, _) = load_repo_workflows(repo_path);
+    let ids = workflows.into_iter().map(|w| w.id);
+    ids.filter(|id| !id.is_empty()).collect()
+}
+
 /// Inspect a repository's factory Lua workflow policy (`.claudette/workflow.lua`
 /// or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`).
 pub fn inspect_repo_lua_workflow(repo_path: &Path) -> Option<RepoLuaWorkflowInfo> {

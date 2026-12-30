@@ -954,9 +954,9 @@
   "bundle_paste_placeholder": "Paste exported Claudette bundle JSON here…",
   "bundle_preview_heading": "Ready to import ({{count}} items)",
   "bundle_conflict_policy": "When an item already exists",
-  "bundle_conflict_rename": "Rename",
-  "bundle_conflict_skip": "Skip",
-  "bundle_conflict_overwrite": "Overwrite",
+  "bundle_conflict_rename": "Renombrar",
+  "bundle_conflict_skip": "Omitir",
+  "bundle_conflict_overwrite": "Sobrescribir",
   "bundle_elevated_access": "Edits files",
   "bundle_conflict_badge": "Exists",
   "bundle_untitled_factory": "Factory blueprint",
@@ -965,5 +965,10 @@
   "bundle_open_factory_setup": "Open in Factory Setup",
   "bundle_importing": "Importing…",
   "bundle_import_confirm": "Import",
-  "bundle_import_done": "Imported items updated."
+  "bundle_import_done": "Imported items updated.",
+  "bundle_conflict_badge_builtin": "Mismo nombre que uno integrado",
+  "bundle_conflict_badge_repository": "Mismo nombre en {{repository}}",
+  "bundle_conflict_hides_hint": "Con Sobrescribir, el elemento importado se usa en todos los repositorios en lugar del integrado o del repositorio con el mismo nombre.",
+  "bundle_commands": "Comandos que ejecuta",
+  "bundle_full_contents": "Mostrar todo el contenido"
 }

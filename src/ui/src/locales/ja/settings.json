@@ -954,9 +954,9 @@
   "bundle_paste_placeholder": "Paste exported Claudette bundle JSON here…",
   "bundle_preview_heading": "Ready to import ({{count}} items)",
   "bundle_conflict_policy": "When an item already exists",
-  "bundle_conflict_rename": "Rename",
-  "bundle_conflict_skip": "Skip",
-  "bundle_conflict_overwrite": "Overwrite",
+  "bundle_conflict_rename": "名前を変更",
+  "bundle_conflict_skip": "スキップ",
+  "bundle_conflict_overwrite": "上書き",
   "bundle_elevated_access": "Edits files",
   "bundle_conflict_badge": "Exists",
   "bundle_untitled_factory": "Factory blueprint",
@@ -965,5 +965,10 @@
   "bundle_open_factory_setup": "Open in Factory Setup",
   "bundle_importing": "Importing…",
   "bundle_import_confirm": "Import",
-  "bundle_import_done": "Imported items updated."
+  "bundle_import_done": "Imported items updated.",
+  "bundle_conflict_badge_builtin": "組み込みと同じ名前",
+  "bundle_conflict_badge_repository": "{{repository}} に同じ名前あり",
+  "bundle_conflict_hides_hint": "「上書き」を選ぶと、すべてのリポジトリで、同じ名前の組み込みまたはリポジトリの項目の代わりにインポートした項目が使われます。",
+  "bundle_commands": "実行するコマンド",
+  "bundle_full_contents": "内容をすべて表示"
 }

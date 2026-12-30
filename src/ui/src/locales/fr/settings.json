@@ -1357,9 +1357,9 @@
   "bundle_paste_placeholder": "Paste exported Claudette bundle JSON here…",
   "bundle_preview_heading": "Ready to import ({{count}} items)",
   "bundle_conflict_policy": "When an item already exists",
-  "bundle_conflict_rename": "Rename",
-  "bundle_conflict_skip": "Skip",
-  "bundle_conflict_overwrite": "Overwrite",
+  "bundle_conflict_rename": "Renommer",
+  "bundle_conflict_skip": "Ignorer",
+  "bundle_conflict_overwrite": "Écraser",
   "bundle_elevated_access": "Edits files",
   "bundle_conflict_badge": "Exists",
   "bundle_untitled_factory": "Factory blueprint",
@@ -1368,5 +1368,10 @@
   "bundle_open_factory_setup": "Open in Factory Setup",
   "bundle_importing": "Importing…",
   "bundle_import_confirm": "Import",
-  "bundle_import_done": "Imported items updated."
+  "bundle_import_done": "Imported items updated.",
+  "bundle_conflict_badge_builtin": "Même nom qu’un élément intégré",
+  "bundle_conflict_badge_repository": "Même nom dans {{repository}}",
+  "bundle_conflict_hides_hint": "Avec Écraser, l’élément importé est utilisé dans tous les dépôts à la place de l’élément intégré ou du dépôt du même nom.",
+  "bundle_commands": "Commandes exécutées",
+  "bundle_full_contents": "Afficher tout le contenu"
 }

@@ -41,12 +41,19 @@ export interface ExportSelection {
 
 export type ConflictResolution = "skip" | "overwrite" | "rename";
 
+/** Something an imported item would replace. */
+export type NameHolder =
+  | { source: "app" }
+  | { source: "builtin" }
+  | { source: "repository"; repository: string };
+
 export interface BotImportPreview {
   handle: string;
   name: string;
   permission: BotPermission;
   elevated_permission: boolean;
   conflict: boolean;
+  conflict_with: NameHolder[];
   issues: string[];
   bot: Bot;
 }
@@ -55,6 +62,7 @@ export interface WorkflowImportPreview {
   id: string;
   step_count: number;
   conflict: boolean;
+  conflict_with: NameHolder[];
   issues: string[];
   definition: WorkflowDefinition;
 }

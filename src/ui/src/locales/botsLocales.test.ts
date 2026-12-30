@@ -21,7 +21,7 @@ const FILES: [string, Dict, (key: string) => boolean, [string, Dict][]][] = [
   [
     "settings.json",
     en,
-    (k) => k.startsWith("bots_") || k === "nav_bots" || k === "plugins_kind_decision",
+    (k) => /^(bots|bundle|workflows)_/.test(k) || k === "nav_bots" || k === "plugins_kind_decision",
     [["de", de], ["es", es], ["fr", fr], ["ja", ja], ["pt-BR", ptBR], ["zh-CN", zhCN]],
   ],
   [
@@ -32,7 +32,7 @@ const FILES: [string, Dict, (key: string) => boolean, [string, Dict][]][] = [
   ],
 ];
 
-describe.each(FILES)("bot strings in %s", (_file, base, isBotKey, others) => {
+describe.each(FILES)("bot, workflow and bundle strings in %s", (_file, base, isBotKey, others) => {
   const botKeys = (dict: Dict) => Object.keys(dict).filter(isBotKey).sort();
 
   it("are found", () => {

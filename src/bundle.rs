@@ -28,6 +28,7 @@
 //!   the caller so the UI can open `SetupFactorySheet` pre-populated for review.
 
 mod blueprint;
+mod conflict;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -44,6 +45,8 @@ use crate::factory::recipe::{
 use crate::model::{DeliveryMode, FactoryPermissions, Recipe, RecipeAgent, TaskRisk};
 use crate::workflow::catalog::{self as workflow_catalog};
 use crate::workflow::format::Definition as WorkflowDefinition;
+
+pub use conflict::NameHolder;
 
 pub const BUNDLE_SCHEMA: &str = "claudette.bundle";
 pub const BUNDLE_VERSION: u32 = 1;
@@ -168,6 +171,8 @@ pub struct BotImportPreview {
     pub permission: BotPermission,
     pub elevated_permission: bool,
     pub conflict: bool,
+    /// What the item would replace.
+    pub conflict_with: Vec<NameHolder>,
     pub issues: Vec<String>,
     pub bot: Bot,
 }
@@ -177,6 +182,8 @@ pub struct WorkflowImportPreview {
     pub id: String,
     pub step_count: usize,
     pub conflict: bool,
+    /// What the item would replace.
+    pub conflict_with: Vec<NameHolder>,
     pub issues: Vec<String>,
     pub definition: WorkflowDefinition,
 }
@@ -547,19 +554,7 @@ fn elevated_factory_permissions(perms: &FactoryPermissions) -> Vec<String> {
 pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPreview, BundleError> {
     let bundle = parse_bundle(raw_json)?;
 
-    let existing_bot_handles: HashSet<String> = bots::store::load(db)
-        .map_err(|e| BundleError::Storage(e.to_string()))?
-        .into_iter()
-        .map(|entry| bots::model::handle_key(&entry.handle))
-        .collect();
-
-    let existing_workflow_ids: HashSet<String> = workflow_catalog::list(db, None)
-        .map_err(|e| BundleError::Storage(e.to_string()))?
-        .workflows
-        .into_iter()
-        .filter(|w| w.source == workflow_catalog::WorkflowSource::App)
-        .map(|w| workflow_catalog::id_key(&w.id))
-        .collect();
+    let (bot_names, workflow_names) = conflict::names_in_use(db)?;
 
     let existing_template_names: HashSet<String> = load_recipe_templates(db)
         .map_err(|e| BundleError::Storage(e.to_string()))?
@@ -580,14 +575,15 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_bot_handles.contains(&bots::model::handle_key(&bot.handle));
+            let conflict_with = bot_names.holders(&bots::model::handle_key(&bot.handle));
             let elevated = bot.permission.edits_files();
             BotImportPreview {
                 handle: bot.handle.clone(),
                 name: bot.name.clone(),
                 permission: bot.permission,
                 elevated_permission: elevated,
-                conflict,
+                conflict: !conflict_with.is_empty(),
+                conflict_with,
                 issues,
                 bot,
             }
@@ -605,11 +601,12 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_workflow_ids.contains(&workflow_catalog::id_key(&def.id));
+            let conflict_with = workflow_names.holders(&workflow_catalog::id_key(&def.id));
             WorkflowImportPreview {
                 id: def.id.clone(),
                 step_count: def.steps.len(),
-                conflict,
+                conflict: !conflict_with.is_empty(),
+                conflict_with,
                 issues,
                 definition: def,
             }
@@ -761,14 +758,11 @@ pub fn apply_import(
 ) -> Result<BundleImportResult, BundleError> {
     let preview = preview_import(db, raw_json)?;
     let mut result = BundleImportResult::default();
+    let (bot_names, workflow_names) = conflict::names_in_use(db)?;
 
     // 1. Import bots
     if options.import_bots {
-        let mut taken_handles: HashSet<String> = bots::store::load(db)
-            .map_err(|e| BundleError::Storage(e.to_string()))?
-            .into_iter()
-            .map(|e| bots::model::handle_key(&e.handle))
-            .collect();
+        let mut taken_handles: HashSet<String> = bot_names.keys().cloned().collect();
 
         for item in preview.bots {
             if let Some(ref filter) = options.selected_bot_handles
@@ -798,8 +792,12 @@ pub fn apply_import(
                     }
                     ConflictResolution::Overwrite => {
                         let handle = bot.handle.clone();
-                        bots::store::update(db, &handle, bot, lacks_commands)
-                            .map_err(|e| BundleError::Storage(e.to_string()))?;
+                        let saved = if bot_names.holders(&key).contains(&NameHolder::App) {
+                            bots::store::update(db, &handle, bot, lacks_commands)
+                        } else {
+                            bots::store::create(db, bot, lacks_commands)
+                        };
+                        saved.map_err(|e| BundleError::Storage(e.to_string()))?;
                         result.imported_bots.push(handle);
                         continue;
                     }
@@ -818,13 +816,7 @@ pub fn apply_import(
 
     // 2. Import workflows
     if options.import_workflows {
-        let mut taken_ids: HashSet<String> = workflow_catalog::list(db, None)
-            .map_err(|e| BundleError::Storage(e.to_string()))?
-            .workflows
-            .into_iter()
-            .filter(|w| w.source == workflow_catalog::WorkflowSource::App)
-            .map(|w| workflow_catalog::id_key(&w.id))
-            .collect();
+        let mut taken_ids: HashSet<String> = workflow_names.keys().cloned().collect();
 
         for item in preview.workflows {
             if let Some(ref filter) = options.selected_workflow_ids

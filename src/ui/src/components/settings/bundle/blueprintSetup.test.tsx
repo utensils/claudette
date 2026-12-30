@@ -37,6 +37,7 @@ import { fixtureRecipe } from "../../factory/recipe/recipeFixture";
 import { SetupFactorySheet } from "../../modals/SetupFactorySheet";
 import { pressNext, settleSheet } from "../../modals/setupSheetTestKit";
 import { BundleImportModal } from "./BundleImportModal";
+import { clickField, makePreview, makeResult, previewBundle, wait } from "./bundleTestKit";
 
 const RECIPE = { roles: [], guidance: "" };
 
@@ -76,57 +77,29 @@ function without<T extends object>(value: T, key: keyof T): T {
   return copy;
 }
 
-async function wait(ms: number) {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
-  });
-}
-
 let host: HTMLDivElement;
 let root: Root;
 
 /** Import `blueprint` and open it in the real setup sheet. */
 async function openInSetup(blueprint: FactoryBlueprint) {
-  mocks.previewClaudetteBundleImport.mockResolvedValue({
-    bots: [],
-    workflows: [],
-    recipe_templates: [],
-    factories: [
-      {
-        name: blueprint.name,
-        goal: blueprint.goal,
-        task_count: blueprint.tasks?.length ?? 0,
-        has_workflow_lua: false,
-        elevated_permissions: [],
-        issues: [],
-        blueprint,
-      },
-    ],
-    total_items: 1,
-    has_errors: false,
-  });
-  mocks.applyClaudetteBundleImport.mockResolvedValue({
-    imported_bots: [],
-    skipped_bots: [],
-    imported_workflows: [],
-    skipped_workflows: [],
-    imported_recipe_templates: [],
-    skipped_recipe_templates: [],
-    factory_blueprints: [blueprint],
-    warnings: [],
-  });
+  const factory = {
+    name: blueprint.name,
+    goal: blueprint.goal,
+    task_count: blueprint.tasks?.length ?? 0,
+    has_workflow_lua: false,
+    elevated_permissions: [],
+    issues: [],
+    blueprint,
+  };
+  mocks.previewClaudetteBundleImport.mockResolvedValue(makePreview({ factories: [factory] }));
+  mocks.applyClaudetteBundleImport.mockResolvedValue(
+    makeResult({ factory_blueprints: [blueprint] }),
+  );
   await act(async () => root.render(<BundleImportModal onClose={() => {}} />));
-  const input = document.querySelector<HTMLTextAreaElement>('[data-field="bundle-import.json"]')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "{}");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await wait(250);
-  const click = (field: string) =>
-    act(async () => document.querySelector<HTMLButtonElement>(`[data-field="${field}"]`)!.click());
-  await click("bundle-import.apply");
+  await previewBundle();
+  await clickField("bundle-import.apply");
   await wait(10);
-  await click("bundle-import.open-blueprint");
+  await clickField("bundle-import.open-blueprint");
   await act(async () => root.render(<SetupFactorySheet />));
   await settleSheet();
 }
