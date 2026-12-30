@@ -217,7 +217,7 @@ async fn a_message_given_up_on_frees_its_id() {
     use claudette::db::Database;
     use claudette::remote_access::{CallerContext, Role};
 
-    let f = fx(Turn::Free, &[], false).await;
+    let f = fx(Turn::Free, &[], true).await;
     let path = f.state.db_path.clone();
     Database::open(&path).unwrap();
     rusqlite::Connection::open(&path)
@@ -271,12 +271,18 @@ async fn a_message_given_up_on_frees_its_id() {
     .await
     .unwrap();
     assert!(free(&["stopped"]));
+    // The send failed, and with it the rest of the queue.
+    fill(&["failed", "rest"]).await;
+    f.end_turn().await;
+    assert_eq!(f.fake.sent(), ["failed"]);
+    assert!(free(&["failed"]));
+    assert!(free(&["rest"]));
     // Another process, seen by the one that waits.
     fill(&["waited"]).await;
     f.fake.set(Turn::Busy);
     f.end_turn().await;
     *f.fake.0.process.lock().unwrap() = Some(2);
-    f.until(|fake| fake.given_up().len() == 2).await;
+    f.until(|fake| fake.given_up().len() == 4).await;
     assert!(free(&["waited"]));
     // A repeat that runs now keeps its claim, and so does a stored message.
     let running = steer("running").unwrap().unwrap();
@@ -287,6 +293,22 @@ async fn a_message_given_up_on_frees_its_id() {
     fill(&["ended"]).await;
     process_ended(&f.state, "s").await;
     assert!(free(&["ended"]));
+    // Its process could not be used.
+    let mut next = fx(Turn::Free, &[], false)
+        .await
+        .state
+        .agents
+        .write()
+        .await
+        .remove("s");
+    f.state
+        .agents
+        .write()
+        .await
+        .insert("s".into(), next.take().unwrap());
+    fill(&["dropped"]).await;
+    drop_session(&f.state, &mut *f.state.agents.write().await, "s");
+    assert!(free(&["dropped"]));
 }
 
 #[tokio::test]
