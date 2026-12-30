@@ -6,6 +6,8 @@ import { RecipeTemplatesBar } from "./RecipeTemplatesBar";
 interface RecipeCustomizerProps {
   recipe: Recipe;
   onChange: (next: Recipe) => void;
+  /** Replace the recipe with a template or the default. */
+  onLoad: (recipe: Recipe) => void;
   issues: readonly RecipeIssue[];
   problems: readonly PromptProblem[];
   repositoryId: string | null;
@@ -17,6 +19,7 @@ interface RecipeCustomizerProps {
 export function RecipeCustomizer({
   recipe,
   onChange,
+  onLoad,
   issues,
   problems,
   repositoryId,
@@ -27,7 +30,7 @@ export function RecipeCustomizer({
     <>
       <RecipeTemplatesBar
         recipe={recipe}
-        onApply={onChange}
+        onApply={onLoad}
         canSaveTemplate={canSaveTemplate}
         readOnly={readOnly}
       />

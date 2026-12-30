@@ -9,13 +9,14 @@ import type {
   WorkflowList,
   WorkflowSource,
 } from "../../../types/workflowDefinitions";
-import { factoryErrorMessage } from "../../../utils/factoryError";
+import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import { Button, Icon, LoadingLabel, Surface } from "../../ui";
 import { BundleExportModal } from "../bundle/BundleExportModal";
+import { workflowRow } from "../bundle/exportRows";
 import { BundleImportModal } from "../bundle/BundleImportModal";
 import settings from "../Settings.module.css";
 import { WorkflowDetailsDialog } from "../workflows/WorkflowDetailsDialog";
-import { WorkflowEditor, type WorkflowEditing } from "../workflows/WorkflowEditor";
+import { WorkflowEditor, editingOf, type WorkflowEditing } from "../workflows/WorkflowEditor";
 import { cloneWorkflow, starterWorkflow, uniqueWorkflowId } from "../workflows/workflowModel";
 import styles from "../workflows/Workflows.module.css";
 
@@ -75,19 +76,26 @@ export function WorkflowsSettings() {
     copy.id = uniqueWorkflowId(listed.id, allIds);
     setDetails(null);
     setStatus("");
-    setEditing({ originalId: null, definition: copy });
+    setEditing({ originalId: null, revision: null, definition: copy });
   };
 
-  const handleDelete = async (wfId: string) => {
+  const handleDelete = async ({ id: wfId, revision }: ListedWorkflow) => {
     setError(null);
     setStatus("");
     try {
-      await deleteWorkflowDefinition(wfId);
+      await deleteWorkflowDefinition(wfId, revision ?? null);
       setConfirmDelete(null);
       await load();
       setStatus(t("workflows_deleted", "Deleted workflow {{id}}", { id: wfId }));
     } catch (err) {
-      setError(factoryErrorMessage(err));
+      if (factoryErrorCode(err) === "workflow_changed") {
+        // Show the version that is stored, so deleting it is a choice.
+        setConfirmDelete(null);
+        await load();
+        setError(t("workflows_delete_changed", { id: wfId }));
+      } else {
+        setError(factoryErrorMessage(err));
+      }
     }
   };
 
@@ -153,7 +161,7 @@ export function WorkflowsSettings() {
               data-field="edit"
               onClick={() => {
                 setStatus("");
-                setEditing({ originalId: w.id, definition: cloneWorkflow(w.definition!) });
+                setEditing(editingOf(w, w.definition!));
               }}
             >
               {t("workflows_edit", "Edit")}
@@ -176,7 +184,7 @@ export function WorkflowsSettings() {
               data-field="export"
               onClick={() =>
                 setExportInitial({
-                  workflows: [{ id: w.id, source: w.source, origin_path: w.origin_path }],
+                  workflows: [workflowRow(workflows, w)],
                   repository_id: repositoryId,
                 })
               }
@@ -191,7 +199,7 @@ export function WorkflowsSettings() {
                   size="sm"
                   variant="destructive"
                   data-field="delete-confirm"
-                  onClick={() => void handleDelete(w.id)}
+                  onClick={() => void handleDelete(w)}
                 >
                   {t("workflows_delete_confirm", "Confirm delete")}
                 </Button>
@@ -260,7 +268,7 @@ export function WorkflowsSettings() {
               setExportInitial({
                 workflows: bySource("app")
                   .filter((w) => w.definition)
-                  .map((w) => ({ id: w.id, source: w.source, origin_path: w.origin_path })),
+                  .map((w) => workflowRow(workflows, w)),
                 repository_id: repositoryId,
               })
             }
@@ -300,7 +308,11 @@ export function WorkflowsSettings() {
                 data-field="new"
                 onClick={() => {
                   setStatus("");
-                  setEditing({ originalId: null, definition: starterWorkflow(allIds) });
+                  setEditing({
+                    originalId: null,
+                    revision: null,
+                    definition: starterWorkflow(allIds),
+                  });
                 }}
               >
                 {t("workflows_new", "New workflow")}
@@ -399,38 +411,40 @@ export function WorkflowsSettings() {
                     </span>
                   )}
                 </div>
-                <div className={styles.rowActions}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setLuaExpanded((v) => !v)}
-                  >
-                    {luaExpanded
-                      ? t("workflows_hide_source", "Hide source")
-                      : t("workflows_view_source", "View source")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      const src = current.repository_lua_workflow?.source ?? "";
-                      void clipboardWriteText(src).catch(() =>
-                        navigator.clipboard?.writeText(src).catch(() => {}),
-                      );
-                      setStatus(t("workflows_copied", "Copied"));
-                    }}
-                  >
-                    <Icon name="copy" size={14} />
-                    <span>{t("workflows_copy_source", "Copy")}</span>
-                  </Button>
-                </div>
+                {current.repository_lua_workflow.source && (
+                  <div className={styles.rowActions}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setLuaExpanded((v) => !v)}
+                    >
+                      {luaExpanded
+                        ? t("workflows_hide_source", "Hide source")
+                        : t("workflows_view_source", "View source")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const src = current.repository_lua_workflow?.source ?? "";
+                        void clipboardWriteText(src).catch(() =>
+                          navigator.clipboard?.writeText(src).catch(() => {}),
+                        );
+                        setStatus(t("workflows_copied", "Copied"));
+                      }}
+                    >
+                      <Icon name="copy" size={14} />
+                      <span>{t("workflows_copy_source", "Copy")}</span>
+                    </Button>
+                  </div>
+                )}
               </div>
               {current.repository_lua_workflow.error && (
                 <p role="alert" className={styles.fieldError}>
                   {current.repository_lua_workflow.error}
                 </p>
               )}
-              {luaExpanded && (
+              {luaExpanded && current.repository_lua_workflow.source && (
                 <pre className={styles.codePre}>{current.repository_lua_workflow.source}</pre>
               )}
             </Surface>
@@ -445,10 +459,8 @@ export function WorkflowsSettings() {
           onEdit={
             details.source === "app" && details.definition
               ? () => {
-                  const def = cloneWorkflow(details.definition!);
-                  const originalId = details.id;
                   setDetails(null);
-                  setEditing({ originalId, definition: def });
+                  setEditing(editingOf(details, details.definition!));
                 }
               : undefined
           }
@@ -456,13 +468,11 @@ export function WorkflowsSettings() {
           onExport={
             details.definition
               ? () => {
-                  const picked = {
-                    id: details.id,
-                    source: details.source,
-                    origin_path: details.origin_path,
-                  };
                   setDetails(null);
-                  setExportInitial({ workflows: [picked], repository_id: repositoryId });
+                  setExportInitial({
+                    workflows: [workflowRow(workflows, details)],
+                    repository_id: repositoryId,
+                  });
                 }
               : undefined
           }

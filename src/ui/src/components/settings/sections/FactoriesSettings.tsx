@@ -39,7 +39,8 @@ function TemplateEditor({
 }) {
   const { t } = useTranslation("factoryRecipe");
   // A template belongs to no project, so its skill and command names cannot be checked here.
-  const live = useRecipeIssues(editing.recipe, null, true, false);
+  const [loadedLua] = useState(editing.recipe.workflow_lua);
+  const live = useRecipeIssues(editing.recipe, null, loadedLua, { checkPrompts: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = editing.name.trim();

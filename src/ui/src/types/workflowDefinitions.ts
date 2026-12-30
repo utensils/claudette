@@ -119,6 +119,8 @@ export interface ListedWorkflow {
   issues: WorkflowDefinitionError[];
   shadowed_by: WorkflowSource | null;
   origin_path: string | null;
+  /** Names the stored version of an app workflow, to pass back when saving over it. */
+  revision?: string | null;
 }
 
 export interface RepoLuaWorkflowInfo {

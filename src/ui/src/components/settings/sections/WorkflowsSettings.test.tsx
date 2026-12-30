@@ -107,6 +107,48 @@ describe("WorkflowsSettings", () => {
     });
   });
 
+  it("deletes only the version listed, and shows the newer one instead", async () => {
+    const mine = (step: string, revision: string): WorkflowList => {
+      const definition = { ...starterWorkflow([]), id: "mine", start: step };
+      return {
+        workflows: [
+          {
+            source: "app",
+            id: "mine",
+            definition,
+            raw_json: null,
+            issues: [],
+            shadowed_by: null,
+            origin_path: null,
+            revision,
+          },
+        ],
+        repository_problem: null,
+        repository_lua_workflow: null,
+      };
+    };
+    mocks.listWorkflowDefinitions.mockResolvedValueOnce(mine("old", "r1"));
+    mocks.listWorkflowDefinitions.mockResolvedValue(mine("new", "r2"));
+    mocks.deleteWorkflowDefinition.mockRejectedValueOnce({ code: "workflow_changed", message: "x" });
+    const root = createRoot(host);
+    await act(async () => root.render(<WorkflowsSettings />));
+    await flush();
+    const press = async (name: string) => {
+      await act(async () => host.querySelector<HTMLElement>(`[data-field="${name}"]`)!.click());
+      await flush();
+    };
+    await press("delete");
+    await press("delete-confirm");
+    expect(mocks.deleteWorkflowDefinition).toHaveBeenLastCalledWith("mine", "r1");
+    expect(host.textContent).toContain("mine was not deleted");
+    expect(host.textContent).toContain("start: new");
+    expect(host.querySelector('[data-field="delete-confirm"]')).toBeNull();
+    await press("delete");
+    await press("delete-confirm");
+    expect(mocks.deleteWorkflowDefinition).toHaveBeenLastCalledWith("mine", "r2");
+    await act(async () => root.unmount());
+  });
+
   it("opens Export and Import modals from header actions", async () => {
     const root = createRoot(host);
     await act(async () => {

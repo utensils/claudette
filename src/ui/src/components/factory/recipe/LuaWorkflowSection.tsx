@@ -13,8 +13,6 @@ import { Button, Icon } from "../../ui";
 import styles from "./LuaWorkflowSection.module.css";
 
 const STARTER_LUA_POLICY = `return {
-  guidance = "Require extra review depth on sensitive files.",
-
   select_worker = function(ctx)
     if ctx.task.risk == "risky" or ctx.task.attempt >= 2 then
       return { effort = "high", reason = "Escalate risky tasks and retries" }
@@ -92,6 +90,17 @@ export function LuaWorkflowSection({
     onChange({
       ...recipe,
       workflow_lua: trimmed.length === 0 ? null : next,
+    });
+  };
+
+  const unused = summary?.unused ?? [];
+  /** Put the guidance and roles the script returns into the recipe, which is what runs. */
+  const applyToRecipe = () => {
+    if (!summary) return;
+    onChange({
+      ...recipe,
+      guidance: summary.guidance ?? recipe.guidance,
+      roles: summary.recipe?.roles ?? recipe.roles,
     });
   };
 
@@ -221,6 +230,11 @@ export function LuaWorkflowSection({
                   : t("lua.simulate", "Dry-run simulate")}
               </Button>
             )}
+            {!readOnly && unused.length > 0 && (
+              <Button size="sm" data-field="lua-workflow.apply" onClick={applyToRecipe}>
+                {t("lua.apply", { fields: unused.join(", ") })}
+              </Button>
+            )}
             {!readOnly && hasLua && (
               <Button
                 size="sm"
@@ -240,7 +254,7 @@ export function LuaWorkflowSection({
               <Icon name="workflow" size={14} />
               <span>{t("lua.ask_chat", "Design in Claudette Chat")}</span>
             </Button>
-            {hasLua && summary && !validationError && (
+            {hasLua && summary && !validationError && unused.length === 0 && (
               <span className={styles.statusOk} role="status">
                 {t("lua.valid", "Valid Luau policy")}
               </span>

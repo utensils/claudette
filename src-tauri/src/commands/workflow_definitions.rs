@@ -7,7 +7,9 @@
 use tauri::State;
 
 use claudette::db::Database;
-use claudette::workflow::catalog::{self, ListedWorkflow, WorkflowCatalogError, WorkflowList};
+use claudette::workflow::catalog::{
+    self, Expected, ListedWorkflow, WorkflowCatalogError, WorkflowList,
+};
 use claudette::workflow::error::DefinitionError;
 use claudette::workflow::format::Definition;
 
@@ -55,16 +57,33 @@ pub async fn create_workflow_definition(
     catalog::create(&open_db(&state)?, definition).map_err(command_error)
 }
 
+/// `base_revision` is the `revision` listed with the version that was edited.
+/// Unless it is still the one stored, only `overwrite` saves.
 #[tauri::command]
 pub async fn update_workflow_definition(
     original_id: String,
     definition: Definition,
+    base_revision: Option<String>,
+    overwrite: Option<bool>,
     state: State<'_, AppState>,
 ) -> CmdResult<Definition> {
-    catalog::update(&open_db(&state)?, &original_id, definition).map_err(command_error)
+    let expected = match overwrite {
+        Some(true) => Expected::Anything,
+        // An empty revision is no stored one's, so it is refused.
+        _ => Expected::Revision(base_revision.as_deref().unwrap_or_default()),
+    };
+    catalog::save(&open_db(&state)?, &original_id, expected, &definition).map_err(command_error)?;
+    Ok(definition)
 }
 
+/// `base_revision` is the `revision` listed with the version to delete.
+/// Unless it is still the one stored, nothing is deleted.
 #[tauri::command]
-pub async fn delete_workflow_definition(id: String, state: State<'_, AppState>) -> CmdResult<()> {
-    catalog::delete(&open_db(&state)?, &id).map_err(command_error)
+pub async fn delete_workflow_definition(
+    id: String,
+    base_revision: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    let read = Expected::Revision(base_revision.as_deref().unwrap_or_default());
+    catalog::delete(&open_db(&state)?, &id, read).map_err(command_error)
 }

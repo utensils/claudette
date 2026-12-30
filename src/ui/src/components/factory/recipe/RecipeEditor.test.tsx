@@ -42,7 +42,7 @@ const seen: { recipe: Recipe; live: RecipeIssues | null } = { recipe: makeRecipe
 
 function Harness({ initial, readOnly = false }: { initial: Recipe; readOnly?: boolean }) {
   const [recipe, setRecipe] = useState(initial);
-  const live = useRecipeIssues(recipe, "repo-1");
+  const live = useRecipeIssues(recipe, "repo-1", initial.workflow_lua);
   seen.recipe = recipe;
   seen.live = live;
   return (
@@ -549,6 +549,16 @@ describe("RecipeEditor", () => {
       expect(container.querySelector('[data-testid="recipe-editor"] > [role="alert"]')!.textContent).toBe("The recipe has no lead role.");
       // Other roles' fields do not carry them.
       expect(container.querySelector('[data-role="implement-routine"]')!.textContent).not.toContain("timeout of 0");
+    });
+
+    it("says why a recipe whose Lua policy sets something it does not use can't be saved", async () => {
+      mocks.validateFactoryRecipe.mockResolvedValue([
+        { issue: "workflow_lua_unused", fields: ["guidance"], script_edited: true },
+      ]);
+      await mount(makeRecipe());
+      expect(seen.live?.ok).toBe(false);
+      const alert = container.querySelector('[data-testid="recipe-editor"] > [role="alert"]');
+      expect(alert?.textContent).toContain("The Lua policy sets guidance, but this recipe's own are different");
     });
 
     it("shows an unknown skill or command the backend names at the prompt, or at the merge prompt", async () => {

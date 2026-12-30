@@ -22,7 +22,7 @@ pub struct SavedBot {
     pub warnings: Vec<BotIssue>,
 }
 
-pub(crate) fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, BotError> {
+fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, BotError> {
     match db
         .get_app_setting(APP_BOTS_SETTING_KEY)
         .map_err(settings_error)?
@@ -33,7 +33,7 @@ pub(crate) fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, BotError> {
     }
 }
 
-pub(crate) fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), BotError> {
+fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), BotError> {
     let json = serde_json::to_string(raws).map_err(|e| BotError::Settings(e.to_string()))?;
     db.set_app_setting(APP_BOTS_SETTING_KEY, &json)
         .map_err(settings_error)
@@ -49,13 +49,34 @@ fn change(
     change: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), BotError>,
 ) -> Result<(), BotError> {
     let tx = db.immediate_tx().map_err(settings_error)?;
-    let mut raws = load_raw(db)?;
-    change(&mut raws)?;
-    save_raw(db, &raws)?;
+    change_in_tx(db, change)?;
     tx.commit().map_err(settings_error)
 }
 
-pub(crate) fn position(raws: &[Box<RawValue>], handle: &str) -> Option<usize> {
+/// [`change`] inside a transaction the caller took with `immediate_tx`.
+fn change_in_tx(
+    db: &Database,
+    change: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), BotError>,
+) -> Result<(), BotError> {
+    let mut raws = load_raw(db)?;
+    change(&mut raws)?;
+    save_raw(db, &raws)
+}
+
+/// Save an app bot, over the one with its handle if there is one. For a caller
+/// that saves more in the same `immediate_tx`, which it must hold.
+pub(crate) fn put_in_tx(db: &Database, bot: &Bot) -> Result<(), BotError> {
+    let raw = checked(bot)?;
+    change_in_tx(db, |raws| {
+        match position(raws, &bot.handle) {
+            Some(at) => raws[at] = raw,
+            None => raws.push(raw),
+        }
+        Ok(())
+    })
+}
+
+fn position(raws: &[Box<RawValue>], handle: &str) -> Option<usize> {
     let wanted = handle_key(handle);
     raws.iter()
         .position(|raw| entry::raw_handle(raw).is_some_and(|h| handle_key(&h) == wanted))
@@ -74,7 +95,7 @@ fn missing(handle: &str) -> BotError {
     }
 }
 
-pub(crate) fn checked(bot: &Bot) -> Result<Box<RawValue>, BotError> {
+fn checked(bot: &Bot) -> Result<Box<RawValue>, BotError> {
     let issues = model::validate(bot);
     if !issues.is_empty() {
         return Err(BotError::Invalid(issues));

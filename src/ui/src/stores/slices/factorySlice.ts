@@ -58,7 +58,9 @@ export interface FactorySlice {
    *  the drawer is closed or another factory is shown. Never persisted; an
    *  entry is removed when its edits are saved or discarded. */
   recipeDrafts: Record<string, Recipe>;
-  setRecipeDraft: (factoryId: string, recipe: Recipe | null) => void;
+  /** The Lua script each of `recipeDrafts` was last loaded with. */
+  recipeDraftLoadedLua: Record<string, string | null | undefined>;
+  setRecipeDraft: (factoryId: string, recipe: Recipe | null, loadedLua?: string | null) => void;
   /** Re-read one factory's board snapshot. A response that lands after a
    *  newer request for the same factory was started is discarded. */
   loadFactoryStatus: (factoryId: string) => Promise<void>;
@@ -129,15 +131,20 @@ export const createFactorySlice: StateCreator<AppState, [], [], FactorySlice> = 
     insightsErrors: {},
     usageErrors: {},
     recipeDrafts: {},
-    setRecipeDraft: (factoryId, recipe) =>
+    recipeDraftLoadedLua: {},
+    setRecipeDraft: (factoryId, recipe, loadedLua) =>
       set((s) => {
         if (recipe === null) {
           if (!(factoryId in s.recipeDrafts)) return s;
-          const next = { ...s.recipeDrafts };
-          delete next[factoryId];
-          return { recipeDrafts: next };
+          return {
+            recipeDrafts: without(s.recipeDrafts, factoryId),
+            recipeDraftLoadedLua: without(s.recipeDraftLoadedLua, factoryId),
+          };
         }
-        return { recipeDrafts: { ...s.recipeDrafts, [factoryId]: recipe } };
+        return {
+          recipeDrafts: { ...s.recipeDrafts, [factoryId]: recipe },
+          recipeDraftLoadedLua: { ...s.recipeDraftLoadedLua, [factoryId]: loadedLua },
+        };
       }),
 
     setFactoryViewTab: (factoryId, tab) =>
