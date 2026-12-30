@@ -1,0 +1,338 @@
+/* The page behind the map. Line labels and end pills sit on it, so a host on
+ * another surface sets --workflow-map-bg. */
+.root {
+  --map-bg: var(--workflow-map-bg, var(--app-bg));
+  position: relative;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.toggle {
+  margin-bottom: 12px;
+}
+
+.note {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+}
+
+.canvas {
+  position: relative;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.line {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2;
+}
+
+.detour {
+  stroke: var(--text-dim);
+  stroke-width: 1.5;
+}
+
+.arrow {
+  fill: var(--text-muted);
+}
+
+.line_done {
+  stroke: var(--badge-done);
+  fill: var(--badge-done);
+}
+
+.line_running {
+  stroke: var(--accent-primary);
+  fill: var(--accent-primary);
+}
+
+path.line_done,
+path.line_running {
+  fill: none;
+  stroke-width: 2;
+}
+
+.label {
+  position: absolute;
+  box-sizing: border-box;
+  display: block;
+  width: max-content;
+  max-width: 108px;
+  padding: 0 5px;
+  overflow-wrap: anywhere;
+  background: var(--map-bg);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.startMarker {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}
+
+.control {
+  position: absolute;
+  display: flex;
+  transform: translate(-50%, -50%);
+}
+
+/* A step is a level 2 card. */
+.step,
+.end {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border-subtle);
+  font: inherit;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.step {
+  gap: 10px;
+  min-height: 56px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: var(--edge-highlight);
+}
+
+.end {
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--map-bg);
+  border-color: var(--divider);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
+.step:hover,
+.end:hover {
+  background: var(--surface-overlay);
+}
+
+.step:focus-visible,
+.end:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.canvas > .step,
+.canvas > .end {
+  position: absolute;
+}
+
+.list .step,
+.group .step {
+  width: 100%;
+}
+
+.list .end,
+.group .end {
+  display: inline-flex;
+}
+
+.tile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+}
+
+.bot .tile {
+  background: var(--hover-bg);
+}
+
+/* A person's steps are filled, so they stand out from the rest. */
+.person .tile {
+  background: var(--badge-ask);
+  color: var(--app-bg);
+}
+
+.command .tile,
+.scm .tile {
+  background: var(--app-bg);
+  color: var(--text-muted);
+  box-shadow: inset 0 0 0 1px var(--divider);
+}
+
+.broken .tile {
+  color: var(--accent-warning);
+}
+
+.end .tile {
+  width: auto;
+  height: auto;
+}
+
+.finishes .tile {
+  color: var(--badge-done);
+}
+
+.words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-weight: var(--type-body-strong-weight);
+}
+
+.end .title {
+  font-weight: var(--type-caption-weight);
+}
+
+.detail {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.missing {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-warning);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.edits {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
+/* Selection is neutral: coral is for a running step. */
+.selected {
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--text-primary);
+}
+
+.tone_running {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--accent-primary);
+}
+
+.tone_problem {
+  border-color: var(--accent-warning);
+  box-shadow: 0 0 0 1px var(--accent-warning);
+}
+
+.tone_waiting {
+  border-color: var(--badge-ask);
+}
+
+.tone_done {
+  border-color: var(--badge-done);
+}
+
+.tone_upcoming {
+  opacity: 0.62;
+}
+
+.group {
+  margin-top: 20px;
+}
+
+.groupTitle {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-caption-weight);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 520px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.leads {
+  margin: 4px 0 0;
+  padding: 0 0 0 54px;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.leads li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.leadResult {
+  color: var(--text-primary);
+}
+
+.srOnly,
+.measure {
+  position: absolute;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.srOnly {
+  width: 1px;
+  height: 1px;
+}
+
+.measure {
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+  white-space: normal;
+}
+
+/* Measured at their own widths, not the empty box's. */
+.measure > * {
+  position: absolute;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .step,
+  .end {
+    transition:
+      background-color 120ms,
+      border-color 120ms;
+  }
+}
