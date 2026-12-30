@@ -44,7 +44,7 @@ describe("child approval cards", () => {
 
   it("answers a permission asked as a question with the option's id", async () => {
     const options = [{ label: "Go", optionId: "always", kind: "allow_always" }];
-    const control = { ...makeControl("alpha"), input: { questions: [{ question: "Go on?", options }] } };
+    const control = { ...makeControl("alpha"), input: { acpMethod: "session/request_permission", questions: [{ question: "Go on?", options }] } };
     useAppStore.getState().updateSubagentControl("peer", "chat", "alpha", control);
     const container = document.createElement("div");
     const root = createRoot(container);

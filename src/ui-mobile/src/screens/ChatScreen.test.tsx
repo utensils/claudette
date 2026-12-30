@@ -594,7 +594,7 @@ describe("optional questions and permission options in the chat", () => {
     renderUi(ui());
     await screen.findByText(FIRST);
     const options = [{ label: "Go", description: "a", optionId: "a", kind: "allow_always" }];
-    const payload = { ...promptWith({ questions: [{ question: "Go on?", options }] }), tool_name: "AskUserQuestion" };
+    const payload = { ...promptWith({ acpMethod: "session/request_permission", questions: [{ question: "Go on?", options }] }), tool_name: "AskUserQuestion" };
     act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload }));
     await userEvent.click((await screen.findAllByRole("button", { name: "Answer" })).at(-1)!);
     await userEvent.click(await screen.findByRole("button", { name: /^Always allow: Go/ }));

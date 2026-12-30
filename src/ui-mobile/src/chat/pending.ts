@@ -43,6 +43,8 @@ export function pendingFromPrompt(payload: unknown): { chatSessionId: string; co
 
 export function questionsOf(input: Json): AgentQuestion[] {
   const out: AgentQuestion[] = [];
+  // Only the host adds an option's id and kind; another agent's input could only imitate them.
+  const permission = str(input, "acpMethod") !== null;
   for (const raw of arr(input, "questions")) {
     const q = asRecord(raw);
     const question = q && str(q, "question");
@@ -51,7 +53,7 @@ export function questionsOf(input: Json): AgentQuestion[] {
     for (const o of arr(q, "options")) {
       const opt = asRecord(o);
       const label = opt && str(opt, "label");
-      if (opt && label) options.push({ label, description: str(opt, "description"), ...optionRef(str(opt, "optionId"), str(opt, "kind")) });
+      if (opt && label) options.push({ label, description: str(opt, "description"), ...(permission ? optionRef(str(opt, "optionId"), str(opt, "kind")) : {}) });
     }
     out.push({
       question,

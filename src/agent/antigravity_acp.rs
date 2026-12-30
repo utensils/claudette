@@ -641,7 +641,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
                 "toolCall": { "toolCallId": "interaction_1", "title": "Continue?" },
                 "options": [
                     { "optionId": "yes", "name": "Yes", "kind": "allow_once" },
-                    { "optionId": "no", "name": "No", "kind": "reject_once" }
+                    { "optionId": "no", "name": " ", "kind": "reject_once" }
                 ]
             })),
         };
@@ -661,6 +661,8 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
                     input["questions"][0]["options"][0],
                     json!({ "label": "Yes", "description": "yes", "optionId": "yes", "kind": "allow_once" })
                 );
+                // A blank name shows the id, so the option can be told apart.
+                assert_eq!(input["questions"][0]["options"][1]["label"], "no");
                 let mut answers = HashMap::new();
                 answers.insert("Continue?".to_string(), "Yes".to_string());
                 let reply =

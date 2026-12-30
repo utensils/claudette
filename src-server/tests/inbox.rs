@@ -883,8 +883,8 @@ async fn a_lasting_answer_waits_for_an_approver() {
                 .unwrap();
         host.dispatch(call).await
     };
-    for option in [None, Some("always")] {
-        let err = answer(Role::Collaborator, "q1", "Always", option).await;
+    for (name, option) in [("Always", None), ("Allow", Some("always"))] {
+        let err = answer(Role::Collaborator, "q1", name, option).await;
         let err = err.unwrap_err();
         assert!(err.contains("needs the Approver role"), "{err}");
     }
