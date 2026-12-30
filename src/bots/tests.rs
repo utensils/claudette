@@ -1330,3 +1330,27 @@ fn a_stored_recipe_loads_and_serializes_as_before() {
     let recipe: Recipe = serde_json::from_str(text).unwrap();
     assert_eq!(serde_json::to_string(&recipe).unwrap(), text);
 }
+
+#[test]
+fn every_bot_a_builtin_workflow_names_is_a_builtin_that_can_run() {
+    use crate::workflow::format::Step;
+
+    let db = Database::open_in_memory().unwrap();
+    let listed = effective::list(&db, None).unwrap().bots;
+    let mut named = BTreeSet::new();
+    for workflow in crate::workflow::catalog::builtin_workflows() {
+        for step in workflow.steps.into_values() {
+            if let Step::Agents(step) = step {
+                named.extend(step.agents);
+            }
+        }
+    }
+    assert!(named.contains(builtin::IMPLEMENTER), "{named:?}");
+    for handle in named {
+        let bot = listed.iter().find(|b| b.entry.handle == handle);
+        assert!(
+            bot.is_some_and(|b| b.source == BotSource::Builtin && b.access.is_some()),
+            "{handle} is not a built-in bot that can run"
+        );
+    }
+}

@@ -5,6 +5,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { BotList, BotSource, ListedBot } from "../../../types/bots";
 import type { ExportSelection } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
+import { readableName } from "../../../utils/readableName";
 import { BotDetailsDialog } from "../bots/BotDetailsDialog";
 import { BotEditor, type BotEditing } from "../bots/BotEditor";
 import { BotRow } from "../bots/BotRow";
@@ -62,9 +63,12 @@ export function BotsSettings() {
   /** The form on screen, for a save that finishes after it was closed. */
   const form = useRef<BotEditing | null>(null);
   const latest = useRef<Promise<string | null> | null>(null);
+  /** A bot asked for while another draft was open. */
+  const [held, setHeld] = useState<string | null>(null);
 
   const showForm = (next: BotEditing | null) => {
     form.current = next;
+    setHeld(null);
     setEditing(next);
   };
 
@@ -94,6 +98,22 @@ export function BotsSettings() {
       latest.current = null;
     };
   }, [load]);
+
+  // The Workflows page asks for a new bot a step names and nobody has.
+  const requested = useAppStore((s) => s.newBotRequest);
+  const clearRequested = useAppStore((s) => s.clearNewBotRequest);
+  useEffect(() => {
+    if (requested === null) return;
+    clearRequested();
+    const { handle, edits } = requested;
+    // A draft already open is not replaced: say why nothing else opened.
+    if (form.current) {
+      setHeld(handle);
+      return;
+    }
+    const draft = { ...newBot(), handle, name: readableName(handle) };
+    showForm({ original: null, draft: edits ? { ...draft, permission: "standard" } : draft });
+  }, [requested, clearRequested]);
 
   useEffect(() => {
     if (editing || !focusNext.current) return;
@@ -126,20 +146,27 @@ export function BotsSettings() {
 
   if (editing) {
     return (
-      <BotEditor
-        editing={editing}
-        appHandles={handles("app")}
-        builtinHandles={handles("builtin")}
-        onSaved={(handle, warnings) => {
-          setStatus(t("bots_saved", { handle }));
-          // Close only once the list has the bot, so focus can land on its row.
-          return load().then(() => {
-            if (warnings.length > 0 || form.current !== editing) return;
-            closeEditor(`[data-bot="app:${CSS.escape(handle)}"] [data-field="edit"]`);
-          });
-        }}
-        onClose={() => closeEditor('[data-field="new"]')}
-      />
+      <>
+        {held !== null && (
+          <p role="alert" className={styles.fieldError}>
+            {t("bots_finish_first", { handle: held })}
+          </p>
+        )}
+        <BotEditor
+          editing={editing}
+          appHandles={handles("app")}
+          builtinHandles={handles("builtin")}
+          onSaved={(handle, warnings) => {
+            setStatus(t("bots_saved", { handle }));
+            // Close only once the list has the bot, so focus can land on its row.
+            return load().then(() => {
+              if (warnings.length > 0 || form.current !== editing) return;
+              closeEditor(`[data-bot="app:${CSS.escape(handle)}"] [data-field="edit"]`);
+            });
+          }}
+          onClose={() => closeEditor('[data-field="new"]')}
+        />
+      </>
     );
   }
 

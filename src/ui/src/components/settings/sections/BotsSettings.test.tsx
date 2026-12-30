@@ -273,6 +273,35 @@ describe("the form", () => {
     expect(choose.textContent).toContain("shield");
   });
 
+  it("opens a new bot with the handle the Workflows page asked for", async () => {
+    useAppStore.setState({ newBotRequest: { handle: "security-reviewer", edits: false } });
+    await mount();
+    await flush();
+    expect(mustField<HTMLInputElement>("handle").value).toBe("security-reviewer");
+    expect(mustField<HTMLInputElement>("name").value).toBe("Security reviewer");
+    expect(useAppStore.getState().newBotRequest).toBeNull();
+    expect(radio("review").checked).toBe(true);
+  });
+
+  it("starts a bot for a step that edits with that access", async () => {
+    useAppStore.setState({ newBotRequest: { handle: "implementer", edits: true } });
+    await mount();
+    await flush();
+    expect(radio("standard").checked).toBe(true);
+  });
+
+  it("says why a second bot did not open over a draft", async () => {
+    useAppStore.setState({ newBotRequest: null });
+    await mount();
+    await click(mustField("new"));
+    await flush();
+    await act(async () => useAppStore.setState({ newBotRequest: { handle: "implementer", edits: true } }));
+    await flush();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("then create @implementer");
+    expect(mustField<HTMLInputElement>("handle").value).toBe("");
+    expect(useAppStore.getState().newBotRequest).toBeNull();
+  });
+
   it("creates a bot from every field", async () => {
     await mount();
     await click(mustField("new"));

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ExportSelection } from "../../../types/bundle";
 import type { ListedWorkflow, WorkflowList } from "../../../types/workflowDefinitions";
-import { starterWorkflow } from "../workflows/workflowModel";
+import { starterWorkflow } from "../../workflows/edit/create";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
