@@ -20,7 +20,7 @@ use crate::relay_link::{RelayedSession, watch};
 use crate::relay_push;
 use crate::state::{ConnectionManager, OpenTicket, Route};
 
-fn db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_local_data_dir()

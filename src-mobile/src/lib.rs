@@ -24,6 +24,7 @@ pub mod relay;
 pub mod relay_commands;
 pub mod relay_link;
 pub mod relay_push;
+pub mod secret_storage;
 pub mod state;
 pub mod storage;
 #[cfg(test)]
@@ -73,6 +74,8 @@ pub fn run() {
             commands::send_rpc,
             commands::connection_states,
             commands::resume_connections,
+            secret_storage::secret_storage_status,
+            secret_storage::secret_storage_reset,
             relay_commands::classify_scan,
             relay_commands::relay_status,
             relay_commands::relay_begin_enrol,

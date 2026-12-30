@@ -1292,4 +1292,4 @@ pub async fn open_session(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

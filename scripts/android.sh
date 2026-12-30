@@ -12,6 +12,8 @@
 #   scripts/android.sh run            # install and launch the last debug build on the connected emulator or phone
 #   scripts/android.sh smoke [debug|release|APK]  # install and launch, then fail unless the app's
 #                                     # screen shows, its QR scanner opens and nothing crashes
+#   scripts/android.sh smoke-lost-key [debug|release|APK]  # on a throwaway emulator (it clears the
+#                                     # app's data): the app offers a way back from a lost Keystore key
 #   scripts/android.sh release        # signed release APK (to install directly) and AAB (for Google Play)
 #   scripts/android.sh verify [FILE...]  # check .apk / .aab files against tracked config.
 #                                        # Default: what `release` left.
@@ -57,7 +59,7 @@ release_dir="$android/release"
 
 die() { echo "android: $*" >&2; exit 1; }
 note() { echo "android: $*"; }
-usage() { sed -n '2,50p' "$0" >&2; }
+usage() { sed -n '2,52p' "$0" >&2; }
 
 # run_tauri, use_selected_rust, mobile_version, and the branding values
 # app_bg and icon_source: shared with ios-sim.sh.
@@ -690,6 +692,93 @@ cmd_smoke() {
   note "smoke test passed: the scanner opened, $id kept running and Android recorded no crash"
 }
 
+# Waits for the app's screen to show $2, taps it with `tap` as $3.
+wait_for_ui() { # page title, label, [tap]
+  local i pos
+  for i in $(seq 1 40); do
+    if pos="$(ui_locate "$1" "$2")"; then
+      # shellcheck disable=SC2086 # two words on purpose: x and y
+      [ "${3:-}" != tap ] || adb shell input tap $pos
+      return 0
+    fi
+    [ "$i" -eq 40 ] || sleep 3
+  done
+  smoke_diagnostics "$(conf_get identifier)"
+  die "the app's screen did not show \"$2\""
+}
+
+# The app when the Keystore key behind its saved secrets is gone (#1502): it
+# must say so and, once the user clears them, be able to pair again. No unit
+# test reaches that code (src-mobile/src/android.rs calls Android).
+#
+# An app's key cannot be deleted from outside, so this clears the app's data
+# (its key goes too) and plants a secrets file, which then has no key. It
+# needs root, which emulator images other than Google Play's have, and it
+# deletes the app's pairings: for CI and throwaway emulators.
+cmd_smoke_lost_key() {
+  local id apk="${1:-debug}" title prefs owner before after
+  require_device
+  id="$(conf_get identifier)" || exit 1
+  case "$apk" in
+    debug) apk="$debug_apk" ;;
+    release) apk="$(one_file "$release_dir" '*.apk')" ;;
+  esac
+  [ -n "$apk" ] && [ -f "$apk" ] || die "no APK to test; run \`make android-build\` or \`make android-release\` first"
+  adb shell getprop ro.kernel.qemu | grep -q 1 || die "smoke-lost-key deletes the app's data; it only runs on an emulator"
+  title="$(sed -nE 's:.*<title>(.*)</title>.*:\1:p' "$repo_root/src/ui-mobile/index.html" | head -1)"
+  label() {
+    python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' \
+      "$repo_root/src/ui-mobile/src/locales/en/pair.json" "$1"
+  }
+
+  adb root >/dev/null
+  adb wait-for-device
+  adb install -r "$apk" >/dev/null
+  adb shell pm clear "$id" >/dev/null
+  prefs="/data/data/$id/shared_prefs"
+  owner="$(adb shell stat -c %U "/data/data/$id" | tr -d '\r')"
+  # What the store crate writes: its configuration, and one item whose name
+  # has the crate's divider (an @ between two U+FEFF) and whose value here is
+  # not a secret, or anything that decrypts.
+  adb shell "mkdir -p $prefs && cat > $prefs/keyring-claudette.xml" <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="vaultConfig">{&quot;name&quot;:&quot;claudette&quot;,&quot;filename&quot;:&quot;keyring-claudette&quot;,&quot;divider&quot;:&quot;\ufeff@\ufeff&quot;}</string>
+    <string name="paired-connection:planted&#65279;@&#65279;planted">AAAA</string>
+</map>
+XML
+  adb shell "chown -R $owner:$owner $prefs && chmod 771 $prefs && chmod 660 $prefs/keyring-claudette.xml && restorecon -R $prefs"
+
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label storage_reset)" tap
+  wait_for_ui "$title" "$(label storage_confirm)" tap
+  wait_for_ui "$title" "$(label scan)"
+  if adb shell grep -q planted "$prefs/keyring-claudette.xml"; then
+    die "the unreadable secrets are still on disk after they were cleared"
+  fi
+  # A new process opens the store from the disk, with its new key.
+  adb shell am force-stop "$id"
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label scan)"
+  adb shell am force-stop "$id"
+  note "the app offered to clear the lost secrets, and its store works again"
+
+  # The store is intact now, file and key. A file Android cannot read once
+  # must not count as a lost key, and nothing may be cleared or rewritten.
+  before="$(adb shell sha256sum "$prefs/keyring-claudette.xml" | cut -d' ' -f1)"
+  adb shell chmod 000 "$prefs/keyring-claudette.xml"
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label storage_retry)"
+  adb shell am force-stop "$id"
+  adb shell chmod 660 "$prefs/keyring-claudette.xml"
+  after="$(adb shell sha256sum "$prefs/keyring-claudette.xml" | cut -d' ' -f1)"
+  [[ "$before" =~ ^[0-9a-f]{64}$ ]] && [ "$before" = "$after" ] || die "the app changed a store it could not read"
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label scan)"
+  adb shell am force-stop "$id"
+  note "lost key test passed: an intact store that could not be read once was kept"
+}
+
 # --- Signed release -------------------------------------------------------------
 
 # The four signing variables, checked without printing their values, and the
@@ -974,6 +1063,7 @@ case "${1:-}" in
   build) cmd_build ;;
   run) cmd_run ;;
   smoke) cmd_smoke "${2:-}" ;;
+  smoke-lost-key) cmd_smoke_lost_key "${2:-}" ;;
   release) cmd_release ;;
   verify) shift; cmd_verify "$@" ;;
   check-log) cmd_check_log "${2:-}" ;;
