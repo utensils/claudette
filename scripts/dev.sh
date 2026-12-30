@@ -544,6 +544,18 @@ if (( clone_session )); then
   echo "[dev.sh] Note: claudette.db was rsync'd raw — quit the release app first if you need a guaranteed-consistent DB snapshot." >&2
 fi
 
+# Sandboxed sessions get their own dev .app. Otherwise every instance from one
+# worktree shares `target/debug/Claudette Dev.app`, and
+# scripts/macos-dev-app-runner.sh kills whatever already runs from its bundle
+# before it launches, so a second instance took down the first (#1419).
+# Resolved with `pwd` because TMPDIR ends in a slash on macOS: the runner finds
+# its app by matching this path in `ps`, where the double slash is gone.
+if [[ "$(uname -s)" == "Darwin" && -n "$sandbox_root" && -z "${CLAUDETTE_DEV_APP_BUNDLE:-}" ]]; then
+  CLAUDETTE_DEV_APP_BUNDLE="$(cd "$sandbox_root" && pwd)/Claudette Dev.app"
+  export CLAUDETTE_DEV_APP_BUNDLE
+  echo "▸ Dev app bundle:     $CLAUDETTE_DEV_APP_BUNDLE"
+fi
+
 # The effective data dir for this launch: the sandbox path under --new /
 # --clone, otherwise the OS default that `src/path.rs` resolves. Mirrors the
 # resolution in the --clone block above.

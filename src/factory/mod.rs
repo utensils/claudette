@@ -23,6 +23,8 @@
 //! - [`lead_hold`]: holding the lead's wakes after the owner stops it.
 //! - [`budget_hold`]: holding the lead's wakes once spend reaches the budget,
 //!   but for one final wake.
+//! - [`starter`]: who created or last resumed a factory; it pauses when
+//!   that person is removed from this machine.
 //! - [`membership`]: the app's in-memory "could this session be in a
 //!   factory" answer, so ordinary sessions skip factory bookkeeping.
 //! - [`review_merge`]: review groups (several reviewers) and their merge run.
@@ -84,6 +86,7 @@ pub mod runs;
 pub mod session_identity;
 pub mod setup;
 pub mod stall;
+pub mod starter;
 pub mod state;
 pub mod state_machine;
 pub mod status;

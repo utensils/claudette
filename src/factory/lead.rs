@@ -9,11 +9,11 @@ use crate::model::{
     TaskStage,
 };
 
-use super::outcome::FactoryStatusOutcome;
 use super::setup::check_dependency_indexes;
+use super::starter::Starter;
 use super::state::{
     NewFactory, NewTask, clean_hot_files, clean_title, factory_status_sources, map_create_outcome,
-    new_factory_row,
+    map_status_outcome, new_factory_row,
 };
 use super::{FactoryError, Result};
 
@@ -41,7 +41,7 @@ pub fn create_factory_with_lead(
     tasks: Vec<NewTask>,
     lead: NewLeadRun,
 ) -> Result<(Factory, FactoryRun)> {
-    create_with_lead(db, new, tasks, lead, None)
+    create_factory_started_by(db, new, tasks, lead, None, &Starter::Local)
 }
 
 /// [`create_factory_with_lead`] for "Save as draft": the factory is
@@ -57,16 +57,21 @@ pub fn create_draft_factory_with_lead(
     lead: NewLeadRun,
     source_chat_session_id: Option<&str>,
 ) -> Result<(Factory, FactoryRun)> {
-    create_with_lead(db, new, tasks, lead, Some(source_chat_session_id))
+    let draft = Some(source_chat_session_id);
+    create_factory_started_by(db, new, tasks, lead, draft, &Starter::Local)
 }
 
-/// `draft`: `Some(source chat)` for a draft.
-fn create_with_lead(
+/// [`create_factory_with_lead`], or with `draft` (`Some(source chat)`)
+/// [`create_draft_factory_with_lead`], on behalf of `starter`. Those two
+/// create for the person at this machine. A person who no longer has the
+/// whole machine is refused ([`super::starter`]).
+pub fn create_factory_started_by(
     db: &Database,
     mut new: NewFactory,
     tasks: Vec<NewTask>,
     lead: NewLeadRun,
     draft: Option<Option<&str>>,
+    starter: &Starter,
 ) -> Result<(Factory, FactoryRun)> {
     new.lead_session_id = Some(lead.chat_session_id.clone());
     let mut factory = new_factory_row(new.clone())?;
@@ -152,7 +157,7 @@ fn create_with_lead(
         db.insert_factory_draft(&factory.id, source)?;
     }
     let written = db
-        .create_factory_with_lead_checked(&factory, &rows, &run)
+        .create_factory_with_lead_checked(&factory, &rows, &run, starter)
         .map_err(FactoryError::from)
         .and_then(|outcome| {
             map_create_outcome(
@@ -218,10 +223,15 @@ pub enum DraftStartOutcome {
 /// first start in one transaction, so of two concurrent resumes exactly
 /// one is told to send the brief. The other (and any later resume) gets
 /// [`DraftStartOutcome::NotADraft`]. A draft that is not paused (archived)
-/// is refused.
-pub fn start_draft(db: &Database, factory_id: &str) -> Result<DraftStartOutcome> {
+/// is refused, and so is a `starter` who no longer has the whole machine.
+pub fn start_draft(
+    db: &Database,
+    factory_id: &str,
+    starter: &Starter,
+) -> Result<DraftStartOutcome> {
     use crate::db::DraftStart;
-    match db.start_factory_draft(factory_id)? {
+    match db.start_factory_draft(factory_id, starter)? {
+        DraftStart::StarterWithoutAccess => Err(FactoryError::StarterWithoutAccess),
         DraftStart::Started => Ok(DraftStartOutcome::Started),
         DraftStart::AlreadyStarted | DraftStart::NotADraft => Ok(DraftStartOutcome::NotADraft),
         DraftStart::NotPaused => {
@@ -298,19 +308,9 @@ fn end(
     lead_to: RunStatus,
     reason: &str,
 ) -> Result<Factory> {
-    match db.end_factory_with_lead(factory_id, factory_status_sources(to), to, lead_to, reason)? {
-        FactoryStatusOutcome::Changed(f) => Ok(f),
-        FactoryStatusOutcome::Unchanged(f) => Err(FactoryError::IllegalFactoryStatus {
-            factory_id: factory_id.to_string(),
-            from: f.status,
-            to,
-        }),
-        FactoryStatusOutcome::ActiveRuns(count) => Err(FactoryError::FactoryHasActiveRuns {
-            factory_id: factory_id.to_string(),
-            count,
-        }),
-        FactoryStatusOutcome::NotFound => Err(FactoryError::not_found("factory", factory_id)),
-    }
+    let sources = factory_status_sources(to);
+    let outcome = db.end_factory_with_lead(factory_id, sources, to, lead_to, reason)?;
+    map_status_outcome(outcome, factory_id, to)
 }
 
 /// `active | paused` -> `completed`, settling the lead run `completed` in
@@ -754,7 +754,7 @@ mod tests {
                 .never_started
         );
         assert_eq!(
-            start_draft(&db2, &ordinary.id).unwrap(),
+            start_draft(&db2, &ordinary.id, &Starter::Local).unwrap(),
             DraftStartOutcome::NotADraft
         );
     }
@@ -786,7 +786,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let db = Database::open(&path).unwrap();
                     barrier.wait();
-                    start_draft(&db, &id).unwrap()
+                    start_draft(&db, &id, &Starter::Local).unwrap()
                 })
             })
             .collect();
@@ -804,7 +804,7 @@ mod tests {
         // Pause and resume later: never a second first start.
         crate::factory::state::pause_factory(&db, &f.id).unwrap();
         assert_eq!(
-            start_draft(&db, &f.id).unwrap(),
+            start_draft(&db, &f.id, &Starter::Local).unwrap(),
             DraftStartOutcome::NotADraft
         );
         let firsts = db
@@ -823,7 +823,7 @@ mod tests {
         let f = draft(&db);
         archive_factory_with_lead(&db, &f.id).unwrap();
         assert!(matches!(
-            start_draft(&db, &f.id),
+            start_draft(&db, &f.id, &Starter::Local),
             Err(FactoryError::IllegalFactoryStatus { .. })
         ));
         assert!(

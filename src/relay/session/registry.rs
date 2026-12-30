@@ -171,6 +171,8 @@ pub struct GuestIdentity {
 pub struct LogicalSession {
     pub id: Uuid,
     pub guest: GuestIdentity,
+    /// The relay the session came through ([`SessionRegistry::serve_origin`]).
+    relay_origin: Option<String>,
     pub started_at_ms: u64,
     /// Follows the role, for the transports' `role_changed` notices.
     role: watch::Sender<Role>,
@@ -271,6 +273,7 @@ impl LogicalSession {
             self.guest.display_name.clone(),
             self.guest.own_account,
         )
+        .with_relay_origin(self.relay_origin.clone())
     }
 
     pub fn role(&self) -> Role {
@@ -533,6 +536,8 @@ pub struct SessionRegistry {
     tokens: UpgradeTokens,
     /// Where sessions' path counters go (#1130); unset, nothing is kept.
     recorder: OnceLock<PathStatsRecorder>,
+    /// The relay the sessions come through, as person grants name it.
+    origin: OnceLock<String>,
 }
 
 impl SessionRegistry {
@@ -547,6 +552,7 @@ impl SessionRegistry {
                 cleanup,
                 tokens: UpgradeTokens::default(),
                 recorder: OnceLock::new(),
+                origin: OnceLock::new(),
             }),
             rx,
         )
@@ -565,6 +571,13 @@ impl SessionRegistry {
     /// `recorder` (#1130). Only the first call counts.
     pub fn record_paths(&self, recorder: PathStatsRecorder) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Name the relay that sessions created from now on come through, so
+    /// their callers can be matched to their person grants (#1210). Only
+    /// the first call counts.
+    pub fn serve_origin(&self, origin: String) {
+        let _ = self.origin.set(origin);
     }
 
     /// Where sessions' path counters go, once set.
@@ -588,6 +601,7 @@ impl SessionRegistry {
         let session = Arc::new(LogicalSession {
             id,
             guest,
+            relay_origin: self.origin.get().cloned(),
             started_at_ms: crate::relay::encoding::now_ms(),
             role: watch::channel(role).0,
             access: Mutex::new((role, Arc::new(scope))),

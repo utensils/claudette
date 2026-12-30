@@ -41,6 +41,7 @@ const ERROR_KEYS = {
   host_busy: "relay_error_host_busy",
   handshake_failed: "relay_error_handshake_failed",
   keychain: "relay_error_keychain",
+  keychain_item_left: "relay_error_keychain_item_left",
   too_many_pipes: "relay_error_too_many_pipes",
   quota_exceeded: "relay_error_quota_exceeded",
   sign_in_required: "relay_error_sign_in_required",

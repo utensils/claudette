@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::fake::FakePhoenix;
+use super::leave_keychain::StubbornStore;
 use crate::db::Database;
-use crate::device_identity::{MemoryStore, SecretStore};
+use crate::device_identity::SecretStore;
 use crate::relay::RelayClient;
 use crate::relay::channels::ChannelsConfig;
 use crate::relay::client::{RelayDeps, SETTING_ENABLED, SETTING_URL};
@@ -72,8 +73,8 @@ fn panicking_deps() -> DepsFactory {
 pub(super) struct Device {
     _dir: tempfile::TempDir,
     pub(super) db_path: PathBuf,
-    store: Arc<MemoryStore>,
-    identity_account: String,
+    pub(super) store: Arc<StubbornStore>,
+    pub(super) identity_account: String,
     pub(super) control: Arc<RelayControl>,
     hooks: Arc<Hooks>,
 }
@@ -82,12 +83,13 @@ pub(super) fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Devic
     let dir = tempfile::tempdir().unwrap();
     let path = db_with(dir.path(), Some("true"), phoenix.relay.origin.as_str());
     let relay = phoenix.relay.clone();
-    let store = Arc::new(MemoryStore::new());
+    let store = Arc::new(StubbornStore::default());
     let db_path = path.clone();
     let account = format!("relay-device-identity:{instance}");
     let identity_account = account.clone();
     let deps_store = Arc::clone(&store);
     let deps: DepsFactory = Arc::new(move || {
+        deps_store.open()?;
         Ok(RelayDeps {
             http: Arc::new(relay.clone()),
             store: Arc::clone(&deps_store) as _,
@@ -438,10 +440,16 @@ pub(super) async fn root(phoenix: &FakePhoenix, instance: &str) -> Device {
 
 /// `name` joins A's account with a fresh ticket.
 pub(super) async fn join(phoenix: &FakePhoenix, a: &Device, instance: &str, name: &str) -> Device {
-    let ticket = a.control.create_ticket(false).await.unwrap();
     let b = device(phoenix, instance, name);
     b.control.start().await.unwrap();
-    b.control.redeem(&ticket.ticket.code).await.unwrap();
+    enrol_with_code(a, &b.control).await;
+    b
+}
+
+/// `b`, a started control, joins A's account with a fresh ticket.
+pub(super) async fn enrol_with_code(a: &Device, b: &Arc<RelayControl>) {
+    let ticket = a.control.create_ticket(false).await.unwrap();
+    b.redeem(&ticket.ticket.code).await.unwrap();
     let s = wait_for(&a.control, "request", |s| !s.requests.is_empty()).await;
     let r = &s.requests[0];
     a.control
@@ -452,16 +460,11 @@ pub(super) async fn join(phoenix: &FakePhoenix, a: &Device, instance: &str, name
         )
         .await
         .unwrap();
-    wait_for(&b.control, "confirm", |s| {
-        s.phase == RelayPhase::ConfirmAccount
-    })
-    .await;
-    b.control
-        .confirm_account(Some(UserConfirmed::fingerprints_match()))
+    wait_for(b, "confirm", |s| s.phase == RelayPhase::ConfirmAccount).await;
+    b.confirm_account(Some(UserConfirmed::fingerprints_match()))
         .await
         .unwrap();
-    wait_for(&b.control, "joined", |s| s.ready).await;
-    b
+    wait_for(b, "joined", |s| s.ready).await;
 }
 
 /// A `device_revoked` push is only the relay's word. While the verified
@@ -692,6 +695,7 @@ pub(super) fn relaunch(phoenix: &FakePhoenix, d: &Device, name: &str) -> Arc<Rel
     let account = d.identity_account.clone();
     let db_path = d.db_path.clone();
     let deps: DepsFactory = Arc::new(move || {
+        store.open()?;
         Ok(RelayDeps {
             http: Arc::new(relay.clone()),
             store: Arc::clone(&store) as _,

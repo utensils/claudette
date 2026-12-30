@@ -181,9 +181,17 @@ defmodule ClaudetteRelay.Tokens do
   def live?(token_id),
     do: Repo.exists?(from t in Token, where: t.id == ^token_id and is_nil(t.revoked_at))
 
-  @doc "Binds every token of a pre-enrolment family to `device_id` (5.1)."
-  def rebind_family(family_id, device_id) do
-    Repo.update_all(from(t in Token, where: t.family_id == ^family_id),
+  @doc """
+  Binds every token of a pre-enrolment family to `device_id` (5.1). Call it in
+  the transaction that inserts the device, holding the account row `FOR
+  UPDATE`: a refresh in flight then either ends first, and its new pair is
+  bound here, or runs after and issues a bound pair.
+  """
+  def rebind_family(family_id, device_id), do: rebind_families([family_id], device_id)
+
+  @doc "`rebind_family/2` for several families."
+  def rebind_families(family_ids, device_id) do
+    Repo.update_all(from(t in Token, where: t.family_id in ^family_ids),
       set: [device_id: device_id]
     )
   end

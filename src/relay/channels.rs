@@ -94,7 +94,7 @@ pub enum AuthFailure {
 pub trait SocketAuth: Send + Sync {
     /// Build the target for one attempt: fetch a fresh nonce and sign it.
     /// `attempt` is 0 for the first connect and counts failures since the
-    /// last successful one.
+    /// last socket whose topics all joined.
     async fn prepare(&self, attempt: u32) -> Result<SocketTarget, AuthFailure>;
 
     /// The relay refused the upgrade with an HTTP status and (§7.2) an
@@ -298,6 +298,7 @@ impl ChannelsClient {
             pending: HashMap::new(),
             next_ref: 0,
             stop: None,
+            attempt: 0,
         };
         let task = tokio::spawn(runner.run());
         Self {
@@ -492,6 +493,10 @@ struct Runner {
     pending: HashMap<String, Pending>,
     next_ref: u64,
     stop: Option<StopReason>,
+    /// Failures since a socket last had every topic joined. A socket that
+    /// only opened does not count: a relay that cannot check a join closes
+    /// it again with `1013` (§7.3), over and over while its database is down.
+    attempt: u32,
 }
 
 /// Why `serve` returned.
@@ -533,14 +538,13 @@ impl Runner {
     }
 
     async fn run(mut self) {
-        let mut attempt: u32 = 0;
         let mut streak = Refusals::default();
         while self.stop.is_none() {
             // A slow retry does not hide why the client is offline.
             if streak.persistent().is_none() {
                 let _ = self.state.send(ConnectionState::Connecting);
             }
-            let target = match self.auth.prepare(attempt).await {
+            let target = match self.auth.prepare(self.attempt).await {
                 Ok(t) => Some(t),
                 Err(AuthFailure::Fatal(e)) => {
                     self.stop = Some(StopReason::from_error(&e));
@@ -568,7 +572,6 @@ impl Runner {
                 match result {
                     None => break,
                     Some(Ok(ws)) => {
-                        attempt = 0;
                         streak.reset();
                         let _ = self.state.send(ConnectionState::Connected);
                         self.leaving.store(false, Ordering::SeqCst);
@@ -606,21 +609,24 @@ impl Runner {
             if self.stop.is_some() {
                 break;
             }
-            // Fresh attempt counter after a successful session is 0, so
-            // the first retry after a drop waits at most backoff_min.
+            // The counter is 0 after a socket that joined its topics, so the
+            // first retry after such a drop waits at most backoff_min.
             let code = streak.persistent().map(|c| c.as_str().to_string());
             let delay = match code {
                 Some(_) => refusals::slow_delay(self.config.refused_retry),
-                None => backoff_delay(&self.config, attempt),
+                None => backoff_delay(&self.config, self.attempt),
             };
             let delay_ms = delay.as_millis() as u64;
-            attempt = attempt.saturating_add(1);
+            self.attempt = self.attempt.saturating_add(1);
             let _ = self.state.send(match code {
                 Some(code) => {
                     tracing::warn!(target: "claudette::relay", %code, delay_ms, "the relay keeps refusing this device's socket; retrying slowly");
                     ConnectionState::Refused { code, delay_ms }
                 }
-                None => ConnectionState::Reconnecting { attempt, delay_ms },
+                None => ConnectionState::Reconnecting {
+                    attempt: self.attempt,
+                    delay_ms,
+                },
             });
             let sleep = tokio::time::sleep(delay);
             tokio::pin!(sleep);
@@ -777,6 +783,9 @@ impl Runner {
         let mut heartbeat_deadline = Instant::now();
         let mut sweep = tokio::time::interval(Duration::from_millis(100));
         loop {
+            if self.topics.values().all(|t| t.joined) {
+                self.attempt = 0;
+            }
             tokio::select! {
                 cmd = self.cmd_rx.recv() => match cmd {
                     None | Some(Cmd::Shutdown) => {

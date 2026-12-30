@@ -140,6 +140,10 @@ pub struct CallerContext {
     pub display_name: Option<String>,
     /// Relayed sessions: the guest is a device of this host's own account.
     pub own_account: bool,
+    /// Relayed sessions: the relay the session came through, which with
+    /// `account_id` is what a person grant is keyed by. `None` when the
+    /// acceptor has no person grants.
+    pub relay_origin: Option<String>,
 }
 
 impl CallerContext {
@@ -160,6 +164,7 @@ impl CallerContext {
             account_fingerprint: None,
             display_name: None,
             own_account: false,
+            relay_origin: None,
         }
     }
 
@@ -190,7 +195,14 @@ impl CallerContext {
             account_fingerprint: None,
             display_name: None,
             own_account: false,
+            relay_origin: None,
         }
+    }
+
+    /// Add the relay a relayed caller's session came through.
+    pub fn with_relay_origin(mut self, relay_origin: Option<String>) -> Self {
+        self.relay_origin = relay_origin;
+        self
     }
 
     /// Whether this call acts as the machine's owner for owner-only side

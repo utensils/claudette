@@ -906,6 +906,21 @@ fn show_adds_a_health_line_and_keeps_every_old_line_in_order() {
 }
 
 #[test]
+fn show_says_a_factory_paused_because_its_starter_lost_access() {
+    const LINE: &str = "Paused: the person who started this factory no longer has access\n";
+    let old = render(Render::Show, &snapshot(), false);
+    assert!(!old.contains("Paused: "), "{old}");
+    let mut snap = snapshot();
+    snap["pause_reason"] = json!("starter_removed");
+    let out = render(Render::Show, &snap, false);
+    assert!(out.contains(LINE), "{out}");
+    assert_eq!(out.replace(LINE, ""), old);
+    // A reason a later release may add prints nothing.
+    snap["pause_reason"] = json!("something_new");
+    assert_eq!(render(Render::Show, &snap, false), old);
+}
+
+#[test]
 fn every_health_kind_reads_as_a_sentence() {
     let line = |health: Value| {
         let mut snap = snapshot();

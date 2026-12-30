@@ -12,6 +12,8 @@ defmodule ClaudetteRelay.Devices do
 
   import Ecto.Query
 
+  require Logger
+
   alias ClaudetteRelay.{Config, Pipe, Repo, Tokens}
   alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
   alias ClaudetteRelay.Realtime.Notify
@@ -109,6 +111,8 @@ defmodule ClaudetteRelay.Devices do
       transaction after the log rules (enrolment matching, 6.4).
     * `:before_insert` - `fn parsed -> :ok | {:error, code} end`, run inside
       the transaction, holding the account lock, just before the insert.
+    * `:after_insert` - the same, just after the entry and its device row are
+      written: what must commit together with them.
 
   Returns `{:ok, %{head: head, parsed: parsed}}` or `{:error, code}`. Call
   `after_append/2` once the transaction has committed.
@@ -165,7 +169,9 @@ defmodule ClaudetteRelay.Devices do
       })
 
       apply_to_devices(parsed, account, now)
-      {:ok, %{head: %{seq: parsed.seq, hash: Encoding.b64(entry_hash)}, parsed: parsed}}
+
+      with :ok <- run_hook(opts[:after_insert], parsed),
+           do: {:ok, %{head: %{seq: parsed.seq, hash: Encoding.b64(entry_hash)}, parsed: parsed}}
     end
   end
 
@@ -283,40 +289,53 @@ defmodule ClaudetteRelay.Devices do
   """
   def after_append(account_id, %{head: head, parsed: parsed}) do
     if parsed.type == :revoke, do: revoked(account_id, [parsed.subject])
-    announce(account_id, head)
+    # The append has committed: a failure here must not cost its reply.
+    side_effect("announcing the new log head", fn -> announce(account_id, head) end)
     :ok
   end
 
-  @doc "Revocation side effects for devices that are no longer active."
+  @doc """
+  Revocation side effects for devices that are no longer active. Always `:ok`:
+  the revoke has committed, so a step that fails is logged and the others
+  still run, for every device.
+  """
   def revoked(account_id, device_ids) do
     for device_id <- device_ids do
-      Notify.device(device_id, "device_revoked", %{device_id: Encoding.b64(device_id)})
-      Tokens.revoke_device(account_id, device_id)
-      Pipe.close_device(device_id, 4010)
+      # The device hears why before its sockets close.
+      side_effect("the device_revoked push", fn ->
+        Notify.device(device_id, "device_revoked", %{device_id: Encoding.b64(device_id)})
+      end)
+
+      side_effect("revoking the tokens", fn -> Tokens.revoke_device(account_id, device_id) end)
+      side_effect("closing the pipes", fn -> Pipe.close_device(device_id, 4010) end)
     end
 
     # A revoked device is never woken again (13.1).
-    ClaudetteRelay.Push.delete_for_devices(device_ids)
+    side_effect("deleting the push registrations", fn ->
+      ClaudetteRelay.Push.delete_for_devices(device_ids)
+    end)
 
     # Its mailbox deliveries and the items it sent go, and any item left
-    # with no delivery (21.10). Recovery passes every device of the account.
-    mailbox_clean_up(device_ids)
+    # with no delivery (21.10); the sweeper deletes what a failure leaves.
+    # Recovery passes every device of the account.
+    side_effect("the mailbox clean-up", fn ->
+      ClaudetteRelay.Mailbox.delete_for_devices(device_ids)
+    end)
 
     :ok
   end
 
-  # The revoke has committed: a clean-up failure is logged, not raised, and
-  # the sweeper deletes what is left (21.10).
-  defp mailbox_clean_up(device_ids) do
-    ClaudetteRelay.Mailbox.delete_for_devices(device_ids)
+  # Logs the kind of failure only: a database error can quote the row values.
+  defp side_effect(step, fun) do
+    fun.()
   rescue
-    e ->
-      require Logger
-
-      Logger.warning(
-        "mailbox clean-up after a revocation failed: #{Exception.format_banner(:error, e)}"
-      )
+    e -> side_effect_failed(step, inspect(e.__struct__))
+  catch
+    kind, _reason -> side_effect_failed(step, to_string(kind))
   end
+
+  defp side_effect_failed(step, kind),
+    do: Logger.error("after a device log append, #{step} failed (#{kind})")
 
   @doc "Sends `device_log_updated` on `user:<account>` and to recent peers (6.6)."
   def announce(account_id, head) do

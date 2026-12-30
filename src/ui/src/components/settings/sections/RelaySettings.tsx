@@ -89,7 +89,7 @@ export function RelaySettings() {
       {enrolled && <RelayAccount status={status} run={run} busy={busy} />}
       {status.local_account && !accountShown && (
         <SettingGroup title={t("relay_this_device_group")}>
-          <RelayRemoveHere run={run} busy={busy} />
+          <RelayRemoveHere run={run} busy={busy} reason={status.removal_offer} />
         </SettingGroup>
       )}
       <RelayAttributionGroup />

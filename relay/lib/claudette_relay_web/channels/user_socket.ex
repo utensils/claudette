@@ -8,13 +8,29 @@ defmodule ClaudetteRelayWeb.UserSocket do
   the device is active, the single-use nonce was issued for this token (it is
   consumed now whatever happens next), and `sig` verifies over `socket_auth`
   built with the relay's own origin.
+
+  Every `socket_recheck_ms`, give or take a fifth, the socket re-checks that
+  its device is active (5.1). Joins and device events do so themselves; this
+  is for a socket that only listens, whose device was revoked while the side
+  effect that closes it failed.
   """
 
   use Phoenix.Socket
 
+  alias ClaudetteRelay.{Config, Devices, Nonces, Tokens}
+  alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
+  alias ClaudetteRelay.Realtime.Notify
+  alias ClaudetteRelayWeb.ActiveDevice
+
   # Revocation closes the socket with 4010 token_revoked (5.1, 6.5), not the
   # plain 1000 of Phoenix's "disconnect".
-  defoverridable handle_info: 2, handle_in: 2
+  defoverridable init: 1, handle_info: 2, handle_in: 2
+
+  @impl true
+  def init(state) do
+    schedule_recheck()
+    super(state)
+  end
 
   @impl true
   def handle_info(%Phoenix.Socket.Broadcast{event: "token_revoked"}, state),
@@ -22,6 +38,19 @@ defmodule ClaudetteRelayWeb.UserSocket do
 
   # The device re-check of an event could not run (`ActiveDevice`).
   def handle_info(:device_check_unavailable, state), do: drop(state)
+
+  # A failed lookup says nothing about the device, and unlike a join nobody
+  # waits for the answer: keep the socket and ask again next time.
+  def handle_info(:recheck_device, {_channels, socket} = state) do
+    case ActiveDevice.check(socket) do
+      :inactive ->
+        {:stop, {:shutdown, :token_revoked}, {4010, "token_revoked"}, state}
+
+      _active_or_unavailable ->
+        schedule_recheck()
+        {:ok, state}
+    end
+  end
 
   def handle_info(message, state), do: super(message, state)
 
@@ -43,13 +72,23 @@ defmodule ClaudetteRelayWeb.UserSocket do
     end
   end
 
+  # Spread out, so sockets that reconnected together after a restart do not
+  # keep querying together.
+  defp schedule_recheck do
+    with ms when is_integer(ms) <- Config.timeout(:socket_recheck_ms) do
+      Process.send_after(self(), :recheck_device, recheck_delay(ms))
+    end
+  end
+
+  @doc false
+  def recheck_delay(ms) do
+    spread = div(ms, 5)
+    ms - spread + :rand.uniform(2 * spread + 1) - 1
+  end
+
   # 1013, "try again later".
   defp drop(state),
     do: {:stop, {:shutdown, :unavailable}, {1013, "unavailable"}, state}
-
-  alias ClaudetteRelay.{Config, Devices, Nonces, Tokens}
-  alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
-  alias ClaudetteRelay.Realtime.Notify
 
   channel "device:*", ClaudetteRelayWeb.DeviceChannel
   channel "user:*", ClaudetteRelayWeb.UserChannel
