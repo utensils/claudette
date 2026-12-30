@@ -125,6 +125,21 @@ impl Database {
             .collect()
     }
 
+    /// Runs of a workspace's chats that never reported an end, with the app run
+    /// that registered them: the open ones and those marked `lost`.
+    pub fn unfinished_child_runs(
+        &self,
+        workspace_id: &str,
+    ) -> rusqlite::Result<Vec<(ChildRun, String)>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLUMNS}, observer_id FROM child_runs
+             WHERE status IN ('running','lost')
+               AND session_id IN (SELECT id FROM chat_sessions WHERE workspace_id=?1)"
+        ))?;
+        stmt.query_map([workspace_id], |r| Ok((read(r)?, r.get::<_, String>(14)?)))?
+            .collect()
+    }
+
     pub fn update_child_run_summary(
         &self,
         session_id: &str,

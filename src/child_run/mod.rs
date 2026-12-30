@@ -279,25 +279,36 @@ pub fn reconcile_lost(
     Ok(changed)
 }
 
+/// How much later than its row a launcher may seem to have started: Linux
+/// derives the start from a boot time in whole seconds.
+const START_SLACK_MS: u64 = 5_000;
+
 /// Whether a child run started from one of the workspace's chats still works.
 /// One whose launcher is gone does not, though nobody marked it `lost` yet.
+///
+/// A run of an earlier app instance is `lost` because it can't report any more,
+/// and may still work. Its pid may also belong to another process by now, which
+/// then started after the run did. If `started_ms` can't tell, the run is over.
 pub fn works_in_workspace(
     db: &Database,
     instance_id: &str,
     workspace_id: &str,
     is_alive: impl Fn(u32) -> bool,
+    started_ms: impl Fn(u32) -> Option<u64>,
 ) -> rusqlite::Result<bool> {
-    for (run, observer) in db.running_child_runs(None)? {
-        if observer == instance_id
-            && is_alive(run.pid)
-            && db
-                .get_chat_session(&run.session_id)?
-                .is_some_and(|chat| chat.workspace_id == workspace_id)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let is_launcher = |run: &ChildRun| {
+        let registered = chrono::DateTime::parse_from_rfc3339(&run.started_at)
+            .ok()
+            .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
+        registered
+            .zip(started_ms(run.pid))
+            .is_some_and(|(registered, started)| started <= registered + START_SLACK_MS)
+    };
+    let runs = db.unfinished_child_runs(workspace_id)?;
+    Ok(runs.iter().any(|(run, observer)| {
+        let own = observer == instance_id && run.status == ChildRunStatus::Running;
+        is_alive(run.pid) && (own || is_launcher(run))
+    }))
 }
 
 /// `<data dir>/child-runs`, derived from the database location so dev

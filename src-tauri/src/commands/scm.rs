@@ -2213,6 +2213,19 @@ fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
     true
 }
 
+/// What the archive of a merged workspace needs, read before anything is removed.
+struct ArchiveInfo {
+    ws_id: String,
+    ws_name: String,
+    repo_id: String,
+    branch_name: String,
+    created_branch: Option<String>,
+    worktree_path: Option<String>,
+    repo_path: Option<String>,
+    delete_record: bool,
+    resolved: crate::tray::ResolvedSound,
+}
+
 /// Auto-archive a workspace when its PR is merged.
 ///
 /// Performs the same core steps as the `archive_workspace` Tauri command:
@@ -2234,18 +2247,7 @@ async fn auto_archive_workspace(
     // DB mutations are deferred until after async cleanup so the workspace row
     // remains available while worktree removal and agent stop run, and the
     // frozen summary snapshot reflects a fully-quiesced workspace.
-    struct ArchiveInfo {
-        ws_id: String,
-        ws_name: String,
-        repo_id: String,
-        branch_name: String,
-        created_branch: Option<String>,
-        worktree_path: Option<String>,
-        repo_path: Option<String>,
-        delete_record: bool,
-        resolved: crate::tray::ResolvedSound,
-    }
-    let archive_info: Option<ArchiveInfo> = {
+    let info = {
         let db = match Database::open(&app_state.db_path) {
             Ok(db) => db,
             Err(e) => {
@@ -2282,7 +2284,7 @@ async fn auto_archive_workspace(
             crate::tray::NotificationEvent::Finished,
         );
 
-        Some(ArchiveInfo {
+        ArchiveInfo {
             ws_id: ws.id.clone(),
             ws_name: ws.name.clone(),
             repo_id: ws.repository_id.clone(),
@@ -2292,10 +2294,24 @@ async fn auto_archive_workspace(
             repo_path,
             delete_record,
             resolved,
-        })
+        }
     };
 
-    let Some(ArchiveInfo {
+    let ws_id = info.ws_id.clone();
+    super::auto_archive::archive_when_idle(app_state, &ws_id, || {
+        remove_merged_workspace(handle, app_state, info, pr_number)
+    })
+    .await
+}
+
+/// The archive itself, while no new turn starts in the workspace.
+async fn remove_merged_workspace(
+    handle: &AppHandle,
+    app_state: &AppState,
+    info: ArchiveInfo,
+    pr_number: Option<u64>,
+) {
+    let ArchiveInfo {
         ws_id,
         ws_name,
         repo_id,
@@ -2305,16 +2321,7 @@ async fn auto_archive_workspace(
         repo_path,
         delete_record,
         resolved,
-    }) = archive_info
-    else {
-        return Outcome::Settled;
-    };
-
-    // Until this function is done no turn starts here, so none is stopped.
-    let _closing = match super::auto_archive::claim(app_state, &ws_id).await {
-        Ok(closing) => closing,
-        Err(in_use) => return Outcome::Waits(in_use),
-    };
+    } = info;
     tracing::info!(target: "claudette::scm", workspace_id = %ws_id, ?pr_number, "PR merged — auto-archiving workspace");
 
     // As for an archive by hand: bots stop before their worktree goes.
@@ -2406,7 +2413,7 @@ async fn auto_archive_workspace(
             workspace_name = %ws_name,
             "DB mutation failed while auto-archiving workspace"
         );
-        return Outcome::Settled;
+        return;
     }
 
     let deleted = delete_record;
@@ -2459,7 +2466,6 @@ async fn auto_archive_workspace(
         action = %verb,
         "auto-archived workspace"
     );
-    Outcome::Settled
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use claudette::db::NewChildRun;
+use claudette::model::ChildRunStatus;
 use claudette::scm::auto_archive::AutoArchiveVerdict;
 use claudette::scm::types::{PrState, PullRequest};
 use serde_json::json;
@@ -137,12 +138,25 @@ async fn an_agent_started_by_another_one_keeps_the_workspace() {
         })
         .unwrap();
     };
-    // Of an earlier run of the app, and one that is gone.
-    run("old", "earlier", std::process::id());
-    run("gone", f.state.child_auth.instance_id(), i32::MAX as u32);
+    let own = f.state.child_auth.instance_id();
+    run("gone", own, i32::MAX as u32);
+    run("gone earlier", "earlier", i32::MAX as u32);
     assert_eq!(f.waits().await, None);
-    run("live", f.state.child_auth.instance_id(), std::process::id());
+    let finish = |id, observer| {
+        db.finish_child_run(&f.chat, id, observer, ChildRunStatus::Completed, Some(0))
+            .unwrap();
+    };
+    run("live", own, std::process::id());
     assert!(f.waits().await.unwrap().contains("started"));
+    finish("live", own);
+    assert_eq!(f.waits().await, None);
+    // The app ended without its agents, and its next start gives them up.
+    run("old", "earlier", std::process::id());
+    assert!(f.waits().await.unwrap().contains("started"));
+    db.mark_child_run_lost("old").unwrap().unwrap();
+    assert!(f.waits().await.unwrap().contains("started"));
+    finish("old", "earlier");
+    assert_eq!(f.waits().await, None);
 }
 
 /// What can't be read may be work.
@@ -167,6 +181,31 @@ async fn a_send_begins_before_the_archive_or_not_at_all() {
     let refused = begin_turn(&f.state, &f.chat).await.err().unwrap();
     assert!(refused.contains("being archived"), "{refused}");
     drop(closing);
+    assert!(begin_turn(&f.state, &f.chat).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_removal_runs_once_and_only_when_nothing_works() {
+    let f = Fixture::new();
+    let calls = std::cell::Cell::new(0);
+    let archive = || {
+        archive_when_idle(&f.state, &f.workspace, || async {
+            calls.set(calls.get() + 1);
+            let refused = begin_turn(&f.state, &f.chat).await.err().unwrap();
+            assert!(refused.contains("being archived"), "{refused}");
+        })
+    };
+    f.agent(|s| s.active_pid = Some(1)).await;
+    assert!(matches!(archive().await, Outcome::Waits(_)));
+    f.agent(|_| ()).await;
+    let begun = begin_turn(&f.state, &f.chat).await.unwrap();
+    assert!(matches!(archive().await, Outcome::Waits(_)));
+    drop(begun);
+    assert_eq!(calls.get(), 0);
+
+    assert!(matches!(archive().await, Outcome::Settled));
+    assert_eq!(calls.get(), 1);
+    // The removal left the workspace as it was, so it can be used again.
     assert!(begin_turn(&f.state, &f.chat).await.is_ok());
 }
 

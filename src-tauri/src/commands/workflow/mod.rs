@@ -627,21 +627,13 @@ mod tests {
         let workspace = include_str!("../workspace.rs");
         let steps = [runs, bots, "agents.remove(", "ops_workspace::archive("];
         in_order(workspace, "async fn archive_workspace_inner(", &steps);
-        // Nothing is touched before new turns are held back, and no agent is
-        // left in a worktree that is gone.
-        let steps = [
-            "auto_archive_allowed(",
-            "auto_archive::claim(",
-            runs,
-            bots,
-            "agents.remove(",
-            "remove_worktree(",
-        ];
-        in_order(
-            include_str!("../scm.rs"),
-            "async fn auto_archive_workspace(",
-            &steps,
-        );
+        // No agent is left in a worktree that is gone. That new turns are held
+        // back meanwhile is tested in `auto_archive.rs`.
+        let scm = include_str!("../scm.rs");
+        let steps = ["archive_when_idle(", "remove_merged_workspace("];
+        in_order(scm, "async fn auto_archive_workspace(", &steps);
+        let steps = [runs, bots, "agents.remove(", "remove_worktree("];
+        in_order(scm, "async fn remove_merged_workspace(", &steps);
         let all = "end_workspace_sessions(";
         let steps = [runs, all, "remove_worktree(", "forget_deleted("];
         in_order(

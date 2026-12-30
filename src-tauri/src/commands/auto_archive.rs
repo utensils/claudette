@@ -21,10 +21,26 @@ pub(crate) enum Outcome {
     Settled,
 }
 
-/// Hold back new turns in the workspace, if nothing works in it. Call it before
-/// anything of the workspace is stopped or removed, and keep the result until
-/// it is archived.
-pub(crate) async fn claim(state: &AppState, workspace_id: &str) -> Result<Closing, InUse> {
+/// Archive the workspace with `remove`, unless something works in it. No turn
+/// starts there before `remove` is done, so it stops none.
+pub(crate) async fn archive_when_idle<F>(
+    state: &AppState,
+    workspace_id: &str,
+    remove: impl FnOnce() -> F,
+) -> Outcome
+where
+    F: Future<Output = ()>,
+{
+    let _closing = match claim(state, workspace_id).await {
+        Ok(closing) => closing,
+        Err(in_use) => return Outcome::Waits(in_use),
+    };
+    remove().await;
+    Outcome::Settled
+}
+
+/// Hold back new turns in the workspace, if nothing works in it.
+async fn claim(state: &AppState, workspace_id: &str) -> Result<Closing, InUse> {
     turn::close_if_idle(state, workspace_id, working(state, workspace_id)).await
 }
 
@@ -59,6 +75,7 @@ async fn working(state: &AppState, workspace_id: &str) -> Result<(), InUse> {
                 state.child_auth.instance_id(),
                 workspace_id,
                 claudette::child_run::liveness::pid_is_alive,
+                claudette::process_tree::start_time_ms,
             )
         })
         .map_err(|e| InUse::Unknown(e.to_string()))?;
