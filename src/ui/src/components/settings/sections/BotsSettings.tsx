@@ -5,6 +5,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { BotList, BotSource, ListedBot } from "../../../types/bots";
 import type { ExportSelection } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
+import { readableName } from "../../../utils/readableName";
 import { BotDetailsDialog } from "../bots/BotDetailsDialog";
 import { BotEditor, type BotEditing } from "../bots/BotEditor";
 import { BotRow } from "../bots/BotRow";
@@ -93,6 +94,17 @@ export function BotsSettings() {
       latest.current = null;
     };
   }, [load]);
+
+  // The Workflows page asks for a new bot a step names and nobody has.
+  const requested = useAppStore((s) => s.newBotRequest);
+  const clearRequested = useAppStore((s) => s.clearNewBotRequest);
+  useEffect(() => {
+    if (requested === null) return;
+    clearRequested();
+    // A draft already open is not replaced.
+    if (form.current) return;
+    showForm({ original: null, draft: { ...newBot(), handle: requested, name: readableName(requested) } });
+  }, [requested, clearRequested]);
 
   useEffect(() => {
     if (editing || !focusNext.current) return;

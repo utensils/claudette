@@ -1,0 +1,230 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useAppStore } from "../../../stores/useAppStore";
+import type { ExportSelection } from "../../../types/bundle";
+import type { ListedWorkflow } from "../../../types/workflowDefinitions";
+import { factoryErrorMessage } from "../../../utils/factoryError";
+import { currentRepositoryId } from "../../documents/library/decisionsModel";
+import { BundleExportModal } from "../../settings/bundle/BundleExportModal";
+import { BundleImportModal } from "../../settings/bundle/BundleImportModal";
+import { WorkflowEditor, type WorkflowEditing } from "../../settings/workflows/WorkflowEditor";
+import { starterWorkflow } from "../../settings/workflows/workflowModel";
+import { Button, Icon, LoadingLabel } from "../../ui";
+import { rowsOf, titleOf, localized, rawDefinition } from "./pageModel";
+import { useWorkflowData } from "./useWorkflowData";
+import { WorkflowDetail } from "./WorkflowDetail";
+import { WorkflowList } from "./WorkflowList";
+import {
+  deleteWorkflow,
+  duplicateEditing,
+  editingFor,
+  exportSelection,
+  newEditing,
+} from "./workflowActions";
+import styles from "./Workflows.module.css";
+
+/** The Workflows page: the list, one workflow, or the editor. */
+export function WorkflowsPage() {
+  const { t } = useTranslation("workflows");
+  const allRepositories = useAppStore((s) => s.repositories);
+  // A paired server's repositories are not on this machine.
+  const repositories = useMemo(() => allRepositories.filter((r) => !r.remote_connection_id), [allRepositories]);
+  const picked = useAppStore((s) => s.workflowsRepositoryId);
+  const inView = useAppStore((s) =>
+    currentRepositoryId(s.selectedWorkspaceId, s.selectedRepositoryId, s.workspaces),
+  );
+  const repository =
+    repositories.find((r) => r.id === picked) ??
+    repositories.find((r) => r.id === inView) ??
+    repositories[0] ??
+    null;
+  const repositoryId = repository?.id ?? null;
+  const selected = useAppStore((s) => s.workflowsSelected);
+  const select = useAppStore((s) => s.selectWorkflow);
+
+  const { list, bots, error, setError, reload } = useWorkflowData(repositoryId);
+  const rows = useMemo(() => rowsOf(list?.workflows ?? []), [list]);
+  const open = rows.find((r) => r.key === selected);
+
+  const [status, setStatus] = useState("");
+  const [editing, setEditing] = useState<WorkflowEditing | null>(null);
+  const [exportInitial, setExportInitial] = useState<ExportSelection | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  /** The row to put focus back on once the list shows again. */
+  const returnTo = useRef<string | null>(null);
+  const page = useRef<HTMLDivElement>(null);
+
+  const setWorkflowsEditing = useAppStore((s) => s.setWorkflowsEditing);
+  const isEditing = editing !== null;
+  useEffect(() => {
+    setWorkflowsEditing(isEditing);
+    return () => setWorkflowsEditing(false);
+  }, [isEditing, setWorkflowsEditing]);
+
+  useEffect(() => {
+    if (selected !== null || editing || !returnTo.current) return;
+    const target = page.current?.querySelector<HTMLElement>(`[data-open="${CSS.escape(returnTo.current)}"]`);
+    if (!target) return;
+    target.focus();
+    returnTo.current = null;
+  });
+
+  const startEditing = (next: WorkflowEditing) => {
+    setStatus("");
+    setEditing(next);
+  };
+  const exportRows = (chosen: ListedWorkflow[]) => setExportInitial(exportSelection(chosen, repositoryId));
+  const openRow = (key: string) => {
+    setStatus("");
+    returnTo.current = key;
+    select(key);
+  };
+  const remove = async (listed: ListedWorkflow) => {
+    setError(null);
+    setStatus("");
+    try {
+      await deleteWorkflow(listed);
+    } catch (err) {
+      setError(factoryErrorMessage(err));
+      return;
+    }
+    returnTo.current = null;
+    select(null);
+    await reload();
+    setStatus(t("deleted", { name: titleOf(rawDefinition(listed), listed) }));
+  };
+
+  if (editing) {
+    return (
+      <div className={styles.page}>
+        <WorkflowEditor
+          editing={editing}
+          onSaved={(id) => {
+            setEditing(null);
+            setStatus(t("saved", { id }));
+            // Its page, when it was opened from one: the id may be new.
+            if (selected !== null) select(`app:${id}:`);
+            void reload();
+          }}
+          onCancel={() => setEditing(null)}
+        />
+      </div>
+    );
+  }
+
+  const mine = rows.filter((r) => r.listed.source === "app" && r.listed.definition).map((r) => r.listed);
+  const actions = {
+    onEdit: (listed: ListedWorkflow) => {
+      if (listed.definition) startEditing(editingFor(listed, listed.definition));
+    },
+    onDuplicate: (listed: ListedWorkflow) => {
+      if (listed.definition) startEditing(duplicateEditing(list?.workflows ?? [], listed.definition));
+    },
+    onExport: (listed: ListedWorkflow) => exportRows([listed]),
+    onDelete: (listed: ListedWorkflow) => void remove(listed),
+  };
+
+  return (
+    <div ref={page} className={styles.page} data-testid="workflows-page">
+      {!open && (
+        <header className={styles.header}>
+          <div className={styles.headerText}>
+            <h1 className={styles.title}>{t("title")}</h1>
+            <p className={styles.lead}>{t("intro")}</p>
+          </div>
+          <div className={styles.actions}>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-field="workflows.chat"
+              onClick={() => useAppStore.getState().openClaudetteChatDrawer()}
+            >
+              <Icon name="chat" size={14} />
+              <span>{t("design_in_chat")}</span>
+            </Button>
+            <Button size="sm" data-field="workflows.reload" onClick={() => void reload()}>
+              {t("reload")}
+            </Button>
+            <Button size="sm" data-field="workflows.import" onClick={() => setImportOpen(true)}>
+              {t("import")}
+            </Button>
+            <Button size="sm" data-field="workflows.export" onClick={() => exportRows(mine)}>
+              {t("export")}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              data-field="new"
+              disabled={!list}
+              onClick={() => startEditing(newEditing(starterWorkflow((list?.workflows ?? []).map((w) => w.id))))}
+            >
+              <Icon name="add" size={14} />
+              <span>{t("new")}</span>
+            </Button>
+          </div>
+        </header>
+      )}
+
+      <p role="status" className={styles.status}>
+        {status}
+      </p>
+      {error && (
+        <div className={styles.errorRow}>
+          <span role="alert" className={styles.error}>
+            {error}
+          </span>
+          <Button size="sm" onClick={() => void reload()}>
+            {t("reload")}
+          </Button>
+        </div>
+      )}
+      {!list && !error && <LoadingLabel />}
+
+      {list &&
+        (open ? (
+          <WorkflowDetail
+            key={open.key}
+            listed={open.listed}
+            definition={
+              open.listed.definition
+                ? localized(t, open.listed.source, open.listed.definition)
+                : rawDefinition(open.listed)
+            }
+            bots={bots?.bots ?? null}
+            onBack={() => select(null)}
+            onSwapBot={(definition) =>
+              startEditing(
+                open.listed.source === "app"
+                  ? editingFor(open.listed, definition)
+                  : duplicateEditing(list.workflows, definition),
+              )
+            }
+            {...actions}
+          />
+        ) : (
+          <WorkflowList
+            rows={rows}
+            list={list}
+            bots={bots?.bots ?? null}
+            repositories={repositories}
+            repository={repository}
+            onOpen={openRow}
+            onCopied={() => setStatus(t("copied"))}
+          />
+        ))}
+
+      {exportInitial && (
+        <BundleExportModal initialSelection={exportInitial} onClose={() => setExportInitial(null)} />
+      )}
+      {importOpen && (
+        <BundleImportModal
+          onClose={() => setImportOpen(false)}
+          onImported={() => {
+            void reload();
+            setStatus(t("imported"));
+          }}
+        />
+      )}
+    </div>
+  );
+}

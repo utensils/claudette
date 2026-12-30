@@ -1,0 +1,178 @@
+{
+  "title": "Workflows",
+  "intro": "Wiederholbare Aufgaben für deine Bots. Die pinken Schritte warten auf dich.",
+  "design_in_chat": "Im Claudette Chat entwerfen",
+  "reload": "Neu laden",
+  "import": "Importieren",
+  "export": "Exportieren",
+  "new": "Neuer Workflow",
+  "duplicate": "Duplizieren",
+  "edit": "Bearbeiten",
+  "delete": "Löschen",
+  "delete_confirm": "Löschen bestätigen",
+  "saved": "Workflow {{id}} gespeichert",
+  "deleted": "{{name}} gelöscht",
+  "imported": "Importierte Elemente wurden aktualisiert.",
+  "copied": "Kopiert",
+  "untitled": "Workflow ohne Titel",
+  "cannot_use": "Dieser Workflow kann so nicht verwendet werden.",
+  "repository": "Repository",
+  "no_repository": "Füge ein Repository hinzu, um dessen Workflows zu sehen.",
+  "repository_problem": "Die Workflows dieses Repositorys konnten nicht gelesen werden: {{message}}",
+  "view_json": "JSON anzeigen",
+  "hide_json": "JSON ausblenden",
+  "json_title": "Workflow-JSON",
+  "copy_json": "JSON kopieren",
+  "group": {
+    "app": "Deine",
+    "repository": "Aus diesem Repository",
+    "builtin": "Integriert"
+  },
+  "empty": {
+    "app": "Noch keine eigenen Workflows. Erstelle einen, dupliziere einen integrierten oder lass Claudette Chat einen entwerfen.",
+    "repository": "Dieses Repository hat keine Dateien in .claudette/workflows/.",
+    "builtin": "Keine integrierten Workflows."
+  },
+  "source": {
+    "app": "Dein Workflow",
+    "repository": "Aus diesem Repository. Ändere ihn im Repository.",
+    "builtin": "Integriert. Dupliziere ihn, um ihn zu ändern."
+  },
+  "overridden": {
+    "app": "Wird von einem deiner Workflows mit gleichem Namen überschrieben.",
+    "builtin": "Wird vom integrierten Workflow gleichen Namens überschrieben.",
+    "repository": "Wird von einem Workflow gleichen Namens im Repository überschrieben."
+  },
+  "summary": {
+    "steps_one": "{{count}} Schritt",
+    "steps_other": "{{count}} Schritte",
+    "asks_one": "Fragt dich einmal",
+    "asks_other": "Fragt dich {{count}}-mal",
+    "never_asks": "Läuft ohne Rückfrage",
+    "read_only": "Ändert nie Dateien"
+  },
+  "bot": {
+    "missing": "Benötigt einen Bot namens @{{handle}}",
+    "approval": "@{{handle}} wartet auf deine Freigabe",
+    "unusable": "@{{handle}} kann hier nicht laufen",
+    "create": "@{{handle}} erstellen",
+    "open_settings": "Bot-Einstellungen öffnen",
+    "pick": "Anderen Bot verwenden…",
+    "pick_label": "Anderer Bot anstelle von @{{handle}}"
+  },
+  "access": {
+    "readonly": "Bot-Zugriff: nur lesen",
+    "review": "Bot-Zugriff: Review (nur lesen)",
+    "standard": "Bot-Zugriff: darf Dateien ändern",
+    "full": "Bot-Zugriff: voll, einschließlich Befehlsausführung"
+  },
+  "panel": {
+    "who": "Wer das macht",
+    "touches": "Was dabei berührt werden kann",
+    "next": "Was danach passiert",
+    "chosen": "Wird jedes Mal vom Plugin {{name}} ausgewählt",
+    "who_gate": "Du",
+    "who_command": "Claudette führt einen Befehl aus",
+    "who_scm": "Claudette, über deine Versionsverwaltung",
+    "who_end": "Niemand. Der Lauf endet hier.",
+    "who_unknown": "Unbekannt: Dieser Schritt kann nicht gelesen werden",
+    "writes": "Dieser Schritt ändert Dateien. Er arbeitet allein im Workspace.",
+    "reads": "Dieser Schritt soll nur lesen und keine Dateien ändern.",
+    "gate_touches": "Nichts. Er wartet auf deine Antwort.",
+    "command_touches": "Er läuft auf diesem Computer im Workspace.",
+    "scm_pull_request": "Öffnet einen Pull Request.",
+    "scm_other": "Aktion der Versionsverwaltung: {{action}}",
+    "after_approval": "Erst nach deiner Freigabe.",
+    "without_approval": "Ohne vorher zu fragen.",
+    "ends_done": "Die Arbeit ist erledigt.",
+    "ends_stopped": "Der Lauf endet hier, ohne dass die Arbeit fertig ist.",
+    "asks_you": "Fragt dich",
+    "missing_step": "{{step}} (Schritt fehlt)",
+    "no_answer": "Keine Antwort",
+    "retry_then_one": "Einmal wiederholen, dann: {{then}}",
+    "retry_then_other": "{{count}}-mal wiederholen, dann: {{then}}"
+  },
+  "policy": {
+    "title": "Lua-Factory-Richtlinie",
+    "hint": "Code, der die Factories dieses Repositorys steuert. Er gehört nicht zu den Workflows oben.",
+    "view": "Quelltext anzeigen",
+    "hide": "Quelltext ausblenden",
+    "copy": "Kopieren",
+    "invalid": "Die Richtlinie kann nicht verwendet werden: {{message}}"
+  },
+  "issue": {
+    "other": "Er ist ungültig ({{code}}).",
+    "detail": "{{reason}} Details: {{detail}}",
+    "in_step": "Schritt {{step}}: {{reason}}",
+    "malformed": "Claudette konnte ihn nicht lesen.",
+    "unknown_version": "Er hat Version {{found}}; diese App liest Version {{expected}}.",
+    "unknown_step_type": "Claudette kennt seinen Typ ({{found}}) nicht.",
+    "missing_start": "Sein erster Schritt ({{start}}) existiert nicht.",
+    "unknown_target": "Das Ergebnis {{outcome}} führt zu {{target}}, das nicht existiert.",
+    "unknown_outcome": "Diese Art von Schritt hat nie das Ergebnis {{outcome}}.",
+    "unlimited_loop": "Diese Schritte könnten sich endlos wiederholen: {{steps}}.",
+    "no_way_to_end": "Keines seiner Ergebnisse führt zu einem Ende.",
+    "write_step_with_several_agents": "Ein Schritt, der Dateien ändert, darf nur einen Bot haben, nicht {{agents}}.",
+    "no_agents": "Er nennt keinen Bot.",
+    "duplicate_agent": "Er nennt den Bot {{agent}} mehrfach.",
+    "use_and_choose": "Er hat sowohl use als auch choose; behalte nur eines.",
+    "bad_choose": "choose muss die Form lua:<plugin> haben, nicht {{choose}}.",
+    "combine_without_findings": "Er führt Befunde zusammen, meldet aber keine Befunde.",
+    "unknown_session": "Er setzt das Gespräch von {{session}} fort, das kein Bot-Schritt ist.",
+    "exhausted_without_limit": "Er legt fest, was nach der letzten Runde passiert, setzt aber kein Limit.",
+    "limit_out_of_range": "{{field}} muss zwischen {{min}} und {{max}} liegen, nicht {{value}}.",
+    "bad_text_blank": "{{field}} ist leer; lass es stattdessen weg.",
+    "bad_text_too_long": "{{field}} ist länger als {{max}} Zeichen.",
+    "bad_text_not_plain": "{{field}} muss eine Zeile reiner Text sein.",
+    "nothing_to_run": "Er hat nichts auszuführen.",
+    "no_approve_outcome": "Das Gate braucht die Antwort „approve“.",
+    "needs_approval_before_gate": "Er braucht eine Freigabe, ist aber ohne sie erreichbar.",
+    "requirement_needs_approval": "Das Gate verlangt {{requires}}, das selbst eine Freigabe braucht.",
+    "unknown_requirement": "Das Gate verlangt {{requires}}, das weder Befehl noch Review ist.",
+    "requirement_not_before": "Das Gate verlangt {{requires}}, das nicht davor laufen kann.",
+    "requirement_always_stale": "Das Gate braucht {{requires}}, doch danach ändern sich immer Dateien.",
+    "approval_always_stale": "Er braucht die Freigabe von {{gate}}, doch dazwischen ändern sich immer Dateien.",
+    "never_finishes": "Er kann nie enden: Jeder Weg zum Ende braucht eine Freigabe, die eine spätere Änderung aufhebt.",
+    "empty_requires": "requires ist leer; nenne die Schritte oder lass es weg.",
+    "reserved_name": "Dieser Name ist reserviert; benenne den Schritt um."
+  },
+  "builtin": {
+    "plan-to-pr": {
+      "title": "Vom Plan zum PR",
+      "description": "Plant eine Änderung zu deiner Freigabe, setzt sie um, prüft und reviewt sie und öffnet einen Pull Request, sobald du das Ergebnis freigibst.",
+      "steps": {
+        "plan": "Änderung planen",
+        "approve_plan": "Plan freigeben",
+        "implement": "Änderung umsetzen",
+        "checks": "Prüfungen ausführen",
+        "review": "Änderung reviewen",
+        "incorporate": "Probleme beheben",
+        "ask_rounds": "Entscheiden, wie es weitergeht",
+        "approve": "Änderung freigeben",
+        "open_pr": "Pull Request öffnen",
+        "done": "Fertig",
+        "stopped": "Angehalten"
+      }
+    },
+    "review-and-fix": {
+      "title": "Reviewen und beheben",
+      "description": "Reviewt eine Änderung und behebt gefundene Probleme, bis das Review sauber ist oder du entscheidest.",
+      "steps": {
+        "review": "Änderung reviewen",
+        "fix": "Befunde beheben",
+        "ask_rounds": "Entscheiden, wie es weitergeht",
+        "approve": "Änderung freigeben",
+        "done": "Fertig",
+        "stopped": "Angehalten"
+      }
+    },
+    "quick-review": {
+      "title": "Schnelles Review",
+      "description": "Reviewt eine Änderung einmal und berichtet, was gefunden wurde. Ändert nichts.",
+      "steps": {
+        "review": "Änderung reviewen",
+        "done": "Fertig"
+      }
+    }
+  }
+}

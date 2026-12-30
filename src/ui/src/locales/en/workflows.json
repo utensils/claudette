@@ -1,0 +1,178 @@
+{
+  "title": "Workflows",
+  "intro": "Repeatable jobs for your bots. The pink steps wait for you.",
+  "design_in_chat": "Design in Claudette Chat",
+  "reload": "Reload",
+  "import": "Import",
+  "export": "Export",
+  "new": "New workflow",
+  "duplicate": "Duplicate",
+  "edit": "Edit",
+  "delete": "Delete",
+  "delete_confirm": "Confirm delete",
+  "saved": "Saved workflow {{id}}",
+  "deleted": "Deleted {{name}}",
+  "imported": "Imported items updated.",
+  "copied": "Copied",
+  "untitled": "Untitled workflow",
+  "cannot_use": "This workflow cannot be used as it is.",
+  "repository": "Repository",
+  "no_repository": "Add a repository to see the workflows it carries.",
+  "repository_problem": "This repository's workflows could not be read: {{message}}",
+  "view_json": "View JSON",
+  "hide_json": "Hide JSON",
+  "json_title": "Workflow JSON",
+  "copy_json": "Copy JSON",
+  "group": {
+    "app": "Yours",
+    "repository": "From this repository",
+    "builtin": "Built in"
+  },
+  "empty": {
+    "app": "No workflows of your own yet. Create one, duplicate a built-in one, or ask Claudette Chat to design one.",
+    "repository": "This repository has no files in .claudette/workflows/.",
+    "builtin": "No built-in workflows."
+  },
+  "source": {
+    "app": "Your workflow",
+    "repository": "From this repository. Change it in the repository.",
+    "builtin": "Built in. Duplicate it to change it."
+  },
+  "overridden": {
+    "app": "Overridden by one of yours with the same name.",
+    "builtin": "Overridden by the built-in one with the same name.",
+    "repository": "Overridden by one in the repository with the same name."
+  },
+  "summary": {
+    "steps_one": "{{count}} step",
+    "steps_other": "{{count}} steps",
+    "asks_one": "Asks you once",
+    "asks_other": "Asks you {{count}} times",
+    "never_asks": "Runs without asking you",
+    "read_only": "Never edits files"
+  },
+  "bot": {
+    "missing": "Needs a bot named @{{handle}}",
+    "approval": "@{{handle}} waits for your approval",
+    "unusable": "@{{handle}} cannot run here",
+    "create": "Create @{{handle}}",
+    "open_settings": "Open Bots settings",
+    "pick": "Use another bot…",
+    "pick_label": "Another bot instead of @{{handle}}"
+  },
+  "access": {
+    "readonly": "Bot access: read-only",
+    "review": "Bot access: read-only review",
+    "standard": "Bot access: can edit files",
+    "full": "Bot access: full, including running commands"
+  },
+  "panel": {
+    "who": "Who does it",
+    "touches": "What it can touch",
+    "next": "What happens next",
+    "chosen": "Picked each time by the {{name}} plugin",
+    "who_gate": "You",
+    "who_command": "Claudette runs a command",
+    "who_scm": "Claudette, through your source control",
+    "who_end": "Nobody. The run ends here.",
+    "who_unknown": "Unknown: this step cannot be read",
+    "writes": "This step edits files. It works alone in the workspace.",
+    "reads": "This step is meant to read only, not to change files.",
+    "gate_touches": "Nothing. It waits for your answer.",
+    "command_touches": "It runs on this computer, in the workspace.",
+    "scm_pull_request": "Opens a pull request.",
+    "scm_other": "Source control action: {{action}}",
+    "after_approval": "Only after you approve.",
+    "without_approval": "Without asking you first.",
+    "ends_done": "The work is done.",
+    "ends_stopped": "The run ends here with the work unfinished.",
+    "asks_you": "Asks you",
+    "missing_step": "{{step}} (no such step)",
+    "no_answer": "No answer",
+    "retry_then_one": "Retry once, then: {{then}}",
+    "retry_then_other": "Retry {{count}} times, then: {{then}}"
+  },
+  "policy": {
+    "title": "Lua factory policy",
+    "hint": "Code that steers this repository's factories. It is not one of the workflows above.",
+    "view": "View source",
+    "hide": "Hide source",
+    "copy": "Copy",
+    "invalid": "The policy cannot be used: {{message}}"
+  },
+  "issue": {
+    "other": "It is not valid ({{code}}).",
+    "detail": "{{reason}} Details: {{detail}}",
+    "in_step": "Step {{step}}: {{reason}}",
+    "malformed": "Claudette could not read it.",
+    "unknown_version": "It is version {{found}}; this app reads version {{expected}}.",
+    "unknown_step_type": "Its type ({{found}}) is not one Claudette knows.",
+    "missing_start": "Its first step ({{start}}) does not exist.",
+    "unknown_target": "The result {{outcome}} leads to {{target}}, which does not exist.",
+    "unknown_outcome": "This kind of step never has the result {{outcome}}.",
+    "unlimited_loop": "These steps could repeat forever: {{steps}}.",
+    "no_way_to_end": "No result of it leads to an end.",
+    "write_step_with_several_agents": "A step that edits files can have only one bot, not {{agents}}.",
+    "no_agents": "It names no bot.",
+    "duplicate_agent": "It names the bot {{agent}} more than once.",
+    "use_and_choose": "It has both use and choose; keep one.",
+    "bad_choose": "choose must look like lua:<plugin>, not {{choose}}.",
+    "combine_without_findings": "It combines findings but does not report findings.",
+    "unknown_session": "It continues the conversation of {{session}}, which is not a bot step.",
+    "exhausted_without_limit": "It says where to go when rounds run out but sets no limit.",
+    "limit_out_of_range": "{{field}} must be from {{min}} to {{max}}, not {{value}}.",
+    "bad_text_blank": "{{field}} is empty; leave it out instead.",
+    "bad_text_too_long": "{{field}} is longer than {{max}} characters.",
+    "bad_text_not_plain": "{{field}} must be one line of plain text.",
+    "nothing_to_run": "It has nothing to run.",
+    "no_approve_outcome": "The gate needs an approve answer.",
+    "needs_approval_before_gate": "It needs approval but can be reached without one.",
+    "requirement_needs_approval": "The gate requires {{requires}}, which itself needs approval.",
+    "unknown_requirement": "The gate requires {{requires}}, which is not a command or review step.",
+    "requirement_not_before": "The gate requires {{requires}}, which cannot run before it.",
+    "requirement_always_stale": "The gate needs {{requires}}, but files always change after it runs.",
+    "approval_always_stale": "It needs the approval from {{gate}}, but files always change in between.",
+    "never_finishes": "It can never finish: every way to the end needs an approval that a later change undoes.",
+    "empty_requires": "requires is empty; name the steps or leave it out.",
+    "reserved_name": "This name is built in; rename the step."
+  },
+  "builtin": {
+    "plan-to-pr": {
+      "title": "Plan to PR",
+      "description": "Plans a change for you to approve, makes it, then checks and reviews it, and opens a pull request once you approve the result.",
+      "steps": {
+        "plan": "Plan the change",
+        "approve_plan": "Approve the plan",
+        "implement": "Make the change",
+        "checks": "Run the checks",
+        "review": "Review the change",
+        "incorporate": "Fix the problems",
+        "ask_rounds": "Decide how to go on",
+        "approve": "Approve the change",
+        "open_pr": "Open a pull request",
+        "done": "Done",
+        "stopped": "Stopped"
+      }
+    },
+    "review-and-fix": {
+      "title": "Review and fix",
+      "description": "Reviews a change and fixes the problems it finds, until the review is clean or you decide.",
+      "steps": {
+        "review": "Review the change",
+        "fix": "Fix the findings",
+        "ask_rounds": "Decide how to go on",
+        "approve": "Approve the change",
+        "done": "Done",
+        "stopped": "Stopped"
+      }
+    },
+    "quick-review": {
+      "title": "Quick review",
+      "description": "Reviews a change once and reports what it found. It changes nothing.",
+      "steps": {
+        "review": "Review the change",
+        "done": "Done"
+      }
+    }
+  }
+}
