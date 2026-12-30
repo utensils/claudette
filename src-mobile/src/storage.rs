@@ -187,6 +187,11 @@ impl Storage {
         Ok(Self::new(Self::app_path(app)?, SecretBackend::File))
     }
 
+    /// A file next to the records.
+    pub fn sibling(&self, name: &str) -> PathBuf {
+        self.path.with_file_name(name)
+    }
+
     fn app_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         let dir = app
             .path()

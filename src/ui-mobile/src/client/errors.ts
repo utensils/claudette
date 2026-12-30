@@ -70,10 +70,19 @@ export function toRpcError(raw: unknown): RpcError {
   return { kind: "server", message };
 }
 
+// What the phone's own storage layer says (src-mobile's secret_storage.rs and
+// android.rs), wrapped in whichever command failed on it.
+const STORAGE_FAILURES = [
+  ["could not be saved to the phone's storage", "storage_not_saved"],
+  ["Android's secure storage did not answer", "storage_no_answer"],
+] as const;
+
 /**
  * Text for an error of any shape. Old screens used `String(e)`, which
  * renders B1's offline object as `[object Object]`.
  */
 export function errorMessage(e: unknown): string {
-  return toRpcError(e).message;
+  const { message } = toRpcError(e);
+  const storage = STORAGE_FAILURES.find(([text]) => message.includes(text));
+  return storage ? i18n.t(storage[1]) : message;
 }

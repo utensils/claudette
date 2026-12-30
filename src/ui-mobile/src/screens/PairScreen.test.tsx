@@ -142,29 +142,66 @@ describe("PairScreen", () => {
     expect(host.calls.some((c) => c.command === "secret_storage_reset")).toBe(false);
     await userEvent.click(await screen.findByRole("button", { name: "Clear" }));
     expect(await screen.findByRole("button", { name: "Scan QR code" })).toBeInTheDocument();
-    expect(host.calls.filter((c) => c.command === "secret_storage_reset")).toHaveLength(1);
+    const resets = host.calls.filter((c) => c.command === "secret_storage_reset");
+    expect(resets.map((c) => c.args)).toEqual([{ maybeReadable: false }]);
     await waitFor(() => expect(screen.queryByRole("button", { name: /Studio/ })).not.toBeInTheDocument());
   });
 
   it("says why the saved sign-ins could not be cleared", async () => {
     const { host, renderUi } = await setup({ connect: false });
     host.secretStorage = { state: "lost", machines: [], relay_url: null };
-    host.secretStorageResetError = "Close Claudette and open it again.";
+    host.secretStorageResetError = "unfinished";
     renderUi(ui());
     await userEvent.click(await screen.findByRole("button", { name: "Clear and start again" }));
     await userEvent.click(await screen.findByRole("button", { name: "Clear" }));
-    expect(await screen.findByText("Close Claudette and open it again.")).toBeInTheDocument();
+    expect(await screen.findByText(/Clear again to finish/)).toBeInTheDocument();
   });
 
-  it("offers only another try, never clearing, when secure storage did not answer", async () => {
+  it("offers another try first, and clearing only after a warning, when the sign-ins may be recoverable", async () => {
     const { host, renderUi } = await setup({ connect: false });
-    host.secretStorage = { state: "unavailable", message: "keystore busy" };
+    host.secretStorage = { state: "unavailable", reason: "reopen" };
     renderUi(ui());
-    expect(await screen.findByText("keystore busy")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Clear and start again" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Close Claudette and open it again.*restart the phone/)).toBeInTheDocument();
+    const [retry, clear] = ["Try again", "Clear and start again"].map((name) => screen.getByRole("button", { name }));
+    expect(retry.compareDocumentPosition(clear) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(clear.className).not.toBe(retry.className);
+
+    await userEvent.click(clear);
+    expect(await screen.findByText(/might still be recoverable.*deletes them for good/)).toBeInTheDocument();
+    expect(host.calls.some((c) => c.command === "secret_storage_reset")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(await screen.findByRole("button", { name: "Scan QR code" })).toBeInTheDocument();
+    const resets = host.calls.filter((c) => c.command === "secret_storage_reset");
+    expect(resets.map((c) => c.args)).toEqual([{ maybeReadable: true }]);
+  });
+
+  it("goes back to the machines when another try reads the store", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.secretStorage = { state: "unavailable", reason: "no_answer" };
+    renderUi(ui());
+    const retry = await screen.findByRole("button", { name: "Try again" });
     host.secretStorage = { state: "ready" };
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(retry);
     expect(await screen.findByRole("button", { name: /Studio/ })).toBeInTheDocument();
+  });
+
+  it("keeps the notice when asking about the store fails", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.secretStorage = { state: "lost", machines: ["Studio"], relay_url: null };
+    host.secretStorageResetError = "not_deleted";
+    renderUi(ui());
+    await userEvent.click(await screen.findByRole("button", { name: "Clear and start again" }));
+    host.secretStorageStatusError = "storage task failed";
+    await userEvent.click(await screen.findByRole("button", { name: "Clear" }));
+    expect(await screen.findByText(/Restart the phone, then try again/)).toBeInTheDocument();
+    expect(screen.getByText("Pair again with: Studio")).toBeInTheDocument();
+  });
+
+  it("shows a problem, not the machines, when the first look at the store fails", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.secretStorageStatusError = "storage task failed";
+    renderUi(ui());
+    expect(await screen.findByRole("heading", { name: "Secure storage didn't open" })).toBeInTheDocument();
   });
 
   it("shows why a code was refused", async () => {

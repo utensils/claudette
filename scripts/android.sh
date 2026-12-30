@@ -716,7 +716,7 @@ wait_for_ui() { # page title, label, [tap]
 # needs root, which emulator images other than Google Play's have, and it
 # deletes the app's pairings: for CI and throwaway emulators.
 cmd_smoke_lost_key() {
-  local id apk="${1:-debug}" title prefs owner
+  local id apk="${1:-debug}" title prefs owner before after
   require_device
   id="$(conf_get identifier)" || exit 1
   case "$apk" in
@@ -761,7 +761,22 @@ XML
   adb shell am start -W -n "$id/.MainActivity" >/dev/null
   wait_for_ui "$title" "$(label scan)"
   adb shell am force-stop "$id"
-  note "lost key test passed: the app offered to clear the lost secrets, and its store works again"
+  note "the app offered to clear the lost secrets, and its store works again"
+
+  # The store is intact now, file and key. A file Android cannot read once
+  # must not count as a lost key, and nothing may be cleared or rewritten.
+  before="$(adb shell sha256sum "$prefs/keyring-claudette.xml" | cut -d' ' -f1)"
+  adb shell chmod 000 "$prefs/keyring-claudette.xml"
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label storage_retry)"
+  adb shell am force-stop "$id"
+  adb shell chmod 660 "$prefs/keyring-claudette.xml"
+  after="$(adb shell sha256sum "$prefs/keyring-claudette.xml" | cut -d' ' -f1)"
+  [[ "$before" =~ ^[0-9a-f]{64}$ ]] && [ "$before" = "$after" ] || die "the app changed a store it could not read"
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label scan)"
+  adb shell am force-stop "$id"
+  note "lost key test passed: an intact store that could not be read once was kept"
 }
 
 # --- Signed release -------------------------------------------------------------

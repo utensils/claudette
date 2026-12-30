@@ -38,11 +38,12 @@ export interface RelayStatus {
 // Whether this phone's secret store can be read (Android can lose the key
 // that encrypts it). `lost`: nothing saved can be read again, and
 // `secret_storage_reset` clears it so the user can pair and sign in again.
-// `unavailable`: it did not open this time; nothing is cleared.
+// `unavailable`: it did not open this time and may still be fine; the user
+// can have it cleared all the same, after a warning.
 export type SecretStorageStatus =
   | { state: "ready" }
   | { state: "lost"; machines: string[]; relay_url: string | null }
-  | { state: "unavailable"; message: string };
+  | { state: "unavailable"; reason: "reopen" | "no_answer" };
 
 export interface EnrolStarted {
   relay_url: string;

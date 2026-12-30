@@ -17,7 +17,7 @@ use std::sync::Arc;
 use claudette::device_identity::{IdentityError, KEYCHAIN_SERVICE, KeychainStore, SecretStore};
 use jni::objects::{JObject, JValue};
 
-use crate::secret_storage::{Health, Platform, VerifiedStore};
+use crate::secret_storage::{Found, Health, Keys, Platform, VerifiedStore, key_exists};
 
 /// The named store this app keeps its secrets in: a SharedPreferences file
 /// `keyring-claudette.xml`, each value encrypted with an AES-GCM key of the
@@ -76,12 +76,18 @@ impl Platform for Keystore {
         // Looking up an item reads the key too: an open store is kept for
         // the life of the process, so opening it again would not notice a
         // key that went since. The account does not exist.
-        Health::of(open_store().and_then(|store| {
+        let outcome = open_store().and_then(|store| {
             store
                 .build(KEYCHAIN_SERVICE, "store-check", None)?
                 .get_secret()
                 .map(|_| ())
-        }))
+        });
+        Health::of(outcome, || {
+            Ok(Found {
+                key: key_exists(&AndroidKeys, STORE_FILE)?,
+                file: store_file_exists()?,
+            })
+        })
     }
 
     /// The file first: a key without a file is still reported as lost, so
@@ -100,35 +106,149 @@ impl Platform for Keystore {
             if !deleted {
                 return Ok(false);
             }
-            let provider = env.new_string("AndroidKeyStore")?;
-            let keystore = env
+            Ok(true)
+        })
+        .and_then(|deleted| match deleted {
+            // No error if there is no such key.
+            true => AndroidKeys.delete(STORE_FILE),
+            false => Err("Android did not delete the store's file".into()),
+        })
+    }
+}
+
+/// Whether the store's file is on disk, asked of the file system:
+/// `SharedPreferences` answers from memory, and takes a file it could not
+/// read for an empty one. While Android writes the file, the previous one
+/// is there as `.bak`.
+fn store_file_exists() -> Result<bool, String> {
+    let dir = with_app(|env, app| {
+        let dir = env
+            .call_method(app, "getDataDir", "()Ljava/io/File;", &[])?
+            .l()?;
+        let path = env
+            .call_method(&dir, "getPath", "()Ljava/lang/String;", &[])?
+            .l()?;
+        Ok(String::from(env.get_string(&path.into())?))
+    })?;
+    let file = std::path::Path::new(&dir)
+        .join("shared_prefs")
+        .join(format!("{STORE_FILE}.xml"));
+    for file in [file.with_extension("xml.bak"), file] {
+        match std::fs::symlink_metadata(file) {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("could not look for the store's file: {e}")),
+        }
+    }
+    Ok(false)
+}
+
+/// The app's own keys in the Android Keystore.
+struct AndroidKeys;
+
+impl Keys for AndroidKeys {
+    /// `getKey`, as the store crate does, so both see the same thing.
+    fn has(&self, alias: &str) -> Result<bool, String> {
+        with_app(|env, _| {
+            let keystore = load_keystore(env)?;
+            let alias = env.new_string(alias)?;
+            let key = env
+                .call_method(
+                    &keystore,
+                    "getKey",
+                    "(Ljava/lang/String;[C)Ljava/security/Key;",
+                    &[JValue::Object(&alias), JValue::Object(&JObject::null())],
+                )?
+                .l()?;
+            Ok(!key.is_null())
+        })
+    }
+
+    fn create(&self, alias: &str) -> Result<(), String> {
+        with_app(|env, _| {
+            let alias = env.new_string(alias)?;
+            // PURPOSE_ENCRYPT | PURPOSE_DECRYPT, like the store crate's key.
+            let builder = env.new_object(
+                "android/security/keystore/KeyGenParameterSpec$Builder",
+                "(Ljava/lang/String;I)V",
+                &[JValue::Object(&alias), JValue::Int(3)],
+            )?;
+            for (method, value) in [
+                ("setBlockModes", "GCM"),
+                ("setEncryptionPaddings", "NoPadding"),
+            ] {
+                let value = env.new_string(value)?;
+                let values = env.new_object_array(1, "java/lang/String", &value)?;
+                env.call_method(
+                    &builder,
+                    method,
+                    "([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                    &[JValue::Object(&values)],
+                )?;
+            }
+            let spec = env
+                .call_method(
+                    &builder,
+                    "build",
+                    "()Landroid/security/keystore/KeyGenParameterSpec;",
+                    &[],
+                )?
+                .l()?;
+            let algorithm = env.new_string("AES")?;
+            let provider = env.new_string(KEYSTORE_PROVIDER)?;
+            let generator = env
                 .call_static_method(
-                    "java/security/KeyStore",
+                    "javax/crypto/KeyGenerator",
                     "getInstance",
-                    "(Ljava/lang/String;)Ljava/security/KeyStore;",
-                    &[JValue::Object(&provider)],
+                    "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;",
+                    &[JValue::Object(&algorithm), JValue::Object(&provider)],
                 )?
                 .l()?;
             env.call_method(
-                &keystore,
-                "load",
-                "(Ljava/security/KeyStore$LoadStoreParameter;)V",
-                &[JValue::Object(&JObject::null())],
+                &generator,
+                "init",
+                "(Ljava/security/spec/AlgorithmParameterSpec;)V",
+                &[JValue::Object(&spec)],
             )?;
-            // No error if there is no such key.
+            env.call_method(&generator, "generateKey", "()Ljavax/crypto/SecretKey;", &[])?;
+            Ok(())
+        })
+    }
+
+    fn delete(&self, alias: &str) -> Result<(), String> {
+        with_app(|env, _| {
+            let keystore = load_keystore(env)?;
+            let alias = env.new_string(alias)?;
             env.call_method(
                 &keystore,
                 "deleteEntry",
                 "(Ljava/lang/String;)V",
-                &[JValue::Object(&name)],
+                &[JValue::Object(&alias)],
             )?;
-            Ok(true)
-        })
-        .and_then(|deleted| match deleted {
-            true => Ok(()),
-            false => Err("Android could not delete the saved sign-ins. Try again.".into()),
+            Ok(())
         })
     }
+}
+
+const KEYSTORE_PROVIDER: &str = "AndroidKeyStore";
+
+fn load_keystore<'a>(env: &mut jni::JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
+    let provider = env.new_string(KEYSTORE_PROVIDER)?;
+    let keystore = env
+        .call_static_method(
+            "java/security/KeyStore",
+            "getInstance",
+            "(Ljava/lang/String;)Ljava/security/KeyStore;",
+            &[JValue::Object(&provider)],
+        )?
+        .l()?;
+    env.call_method(
+        &keystore,
+        "load",
+        "(Ljava/security/KeyStore$LoadStoreParameter;)V",
+        &[JValue::Object(&JObject::null())],
+    )?;
+    Ok(keystore)
 }
 
 /// Write the store's file out and return whether that worked. The store
@@ -183,7 +303,7 @@ fn with_app<T>(
     let mut env = vm.attach_current_thread().map_err(failed)?;
     // SAFETY: `ndk-context` keeps a global reference to this `Context`.
     let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let result = env.with_local_frame(16, |env| {
+    let result = env.with_local_frame(32, |env| {
         let app = env
             .call_method(
                 &context,
