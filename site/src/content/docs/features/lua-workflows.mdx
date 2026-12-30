@@ -123,3 +123,9 @@ Every workflow evaluation runs in a fresh, pure-computation **Luau** sandbox:
 ## Validating and simulating with Claudette Chat
 
 You can ask [Claudette Chat](/claudette/features/claudette-chat/) to write, validate, and dry-run test a Lua workflow against sample scenarios before attaching it to a factory or saving a recipe template. Claudette Chat runs `claudette_validate_workflow` to check syntax, allowed keys, static role definitions, and simulated hook outputs (including warnings for unknown role IDs) without spawning any agents or spending tokens.
+
+## Managing, editing, and sharing in the UI
+
+- **Factory recipe editor:** Open **Settings → Factories** or click the recipe button in any factory's header and expand **Lua workflow policy** to view, edit, validate, or dry-run simulate a recipe's attached Luau script directly.
+- **Workflows settings:** Open **Settings → Workflows** (or run **Open Workflows** from the Command Palette) to inspect a repository's `.claudette/workflow.lua` policy alongside app, built-in, and `.claudette/workflows/*.json` multi-step workflows.
+- **Export & import:** Use **Export** and **Import** in **Settings → Bots**, **Settings → Workflows**, **Settings → Factories**, a factory's header, or the Command Palette (**Export / Import Bots, Workflows & Factories**) to share portable `.json` bundles. Imported factory blueprints open in Factory Setup so you can choose a repository and review permissions before creating or starting them.

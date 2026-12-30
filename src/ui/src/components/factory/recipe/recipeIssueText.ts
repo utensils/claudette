@@ -66,6 +66,8 @@ function textFor(issue: RecipeIssue, t: TFunction<"factory">, tLoop: TFunction<"
       return t("create.issue_unknown_builtin", { role: issue.role, name: issue.name });
     case "zero_timeout":
       return t("create.issue_zero_timeout", { role: issue.role });
+    case "invalid_workflow_lua":
+      return issue.message;
     case "review_loop_on_non_review_role":
       return tLoop("issue.review_loop_on_non_review_role", { role: issue.role });
     case "auto_rounds_out_of_range":

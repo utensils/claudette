@@ -146,7 +146,8 @@
     "validation_error": "Não foi possível verificar a receita: {{message}}",
     "restored": "Suas alterações não salvas de antes foram restauradas.",
     "changed_elsewhere": "Esta receita foi alterada em outro lugar (a CLI ou outra janela). Salvar está desativado para não sobrescrever essas alterações.",
-    "reload": "Recarregar"
+    "reload": "Recarregar",
+    "export": "Export"
   },
   "settings": {
     "title": "Fábricas",
@@ -186,5 +187,18 @@
   "reviewer": {
     "same_as_role": "Igual ao papel",
     "same_as_role_hint": "Usa o prompt do papel abaixo."
+  },
+  "lua": {
+    "title": "Lua workflow policy",
+    "badge": "Lua policy",
+    "none": "None configured",
+    "hint": "Optional sandboxed Luau script returning guidance, roles, select_worker, select_review, or after_review hooks.",
+    "source_label": "Luau policy source",
+    "insert_starter": "Insert starter policy",
+    "simulate": "Dry-run simulate",
+    "simulating": "Simulating…",
+    "clear": "Remove policy",
+    "ask_chat": "Design in Claudette Chat",
+    "valid": "Valid Luau policy"
   }
 }

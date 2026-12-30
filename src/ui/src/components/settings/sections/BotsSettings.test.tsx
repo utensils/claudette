@@ -130,11 +130,11 @@ afterEach(() => {
 });
 
 describe("the list", () => {
-  it("lets only the owner's bots be changed, and every bot be duplicated", async () => {
+  it("lets only the owner's bots be changed, and every bot be duplicated and exported", async () => {
     await mount();
-    expect(buttons("app:mine")).toEqual(["edit", "duplicate", "delete"]);
-    expect(buttons("builtin:reviewer")).toEqual(["details", "duplicate"]);
-    expect(buttons("repository:repo-bot")).toEqual(["details", "duplicate"]);
+    expect(buttons("app:mine")).toEqual(["edit", "duplicate", "export", "delete"]);
+    expect(buttons("builtin:reviewer")).toEqual(["details", "duplicate", "export"]);
+    expect(buttons("repository:repo-bot")).toEqual(["details", "duplicate", "export"]);
   });
 
   it("offers this machine's repositories and reads the picked one", async () => {

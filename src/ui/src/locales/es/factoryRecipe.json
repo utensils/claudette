@@ -146,7 +146,8 @@
     "validation_error": "No se pudo comprobar la receta: {{message}}",
     "restored": "Se restauraron tus cambios sin guardar de antes.",
     "changed_elsewhere": "Esta receta se cambió en otro sitio (la CLI u otra ventana). Guardar está desactivado para no sobrescribir esos cambios.",
-    "reload": "Recargar"
+    "reload": "Recargar",
+    "export": "Export"
   },
   "settings": {
     "title": "Fábricas",
@@ -186,5 +187,18 @@
   "reviewer": {
     "same_as_role": "Igual que el rol",
     "same_as_role_hint": "Usa el prompt del rol de abajo."
+  },
+  "lua": {
+    "title": "Lua workflow policy",
+    "badge": "Lua policy",
+    "none": "None configured",
+    "hint": "Optional sandboxed Luau script returning guidance, roles, select_worker, select_review, or after_review hooks.",
+    "source_label": "Luau policy source",
+    "insert_starter": "Insert starter policy",
+    "simulate": "Dry-run simulate",
+    "simulating": "Simulating…",
+    "clear": "Remove policy",
+    "ask_chat": "Design in Claudette Chat",
+    "valid": "Valid Luau policy"
   }
 }

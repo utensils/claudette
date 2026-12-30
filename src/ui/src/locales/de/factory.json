@@ -59,7 +59,8 @@
     "integration_branch_title": "Integrations-Branch: {{branch}}",
     "open_pr": "PR öffnen",
     "open_pr_aria": "Fabrik-Pull-Request öffnen",
-    "open_pr_number_aria": "Fabrik-PR #{{number}} öffnen"
+    "open_pr_number_aria": "Fabrik-PR #{{number}} öffnen",
+    "export": "Export"
   },
   "blocked": {
     "not_active": "Neue Arbeit startet nicht: Die Fabrik ist {{status}}.",

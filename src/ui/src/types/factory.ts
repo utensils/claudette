@@ -97,6 +97,7 @@ export interface RecipeRole {
 export interface Recipe {
   roles: RecipeRole[];
   guidance: string;
+  workflow_lua?: string | null;
 }
 
 export interface Factory {
@@ -548,7 +549,8 @@ export type RecipeIssue =
   | { issue: "nothing_understood" }
   /** Warning: a reviewer (`reviewer`, 0-based) or the merge run (no
    * `reviewer`) is sent a slash command its agent's harness cannot run. */
-  | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string };
+  | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string }
+  | { issue: "invalid_workflow_lua"; message: string };
 
 export type RecipeSource = "repo" | "template" | "default";
 

@@ -15,6 +15,7 @@ interface BotRowProps {
   onDetails: () => void;
   onDelete: () => void;
   onRevoke: () => void;
+  onExport?: () => void;
 }
 
 const SHADOW_KEY = {
@@ -23,7 +24,15 @@ const SHADOW_KEY = {
   repository: "bots_shadowed_by_repository",
 } as const satisfies Record<BotSource, string>;
 
-export function BotRow({ listed, onEdit, onDuplicate, onDetails, onDelete, onRevoke }: BotRowProps) {
+export function BotRow({
+  listed,
+  onEdit,
+  onDuplicate,
+  onDetails,
+  onDelete,
+  onRevoke,
+  onExport,
+}: BotRowProps) {
   const { t } = useTranslation("settings");
   const [confirming, setConfirming] = useState(false);
   const keep = useRef<HTMLButtonElement>(null);
@@ -134,6 +143,16 @@ export function BotRow({ listed, onEdit, onDuplicate, onDetails, onDelete, onRev
                 onClick={onDuplicate}
               >
                 {t("bots_duplicate")}
+              </Button>
+            )}
+            {hasBot(listed) && onExport && (
+              <Button
+                size="sm"
+                data-field="export"
+                aria-label={t("bots_action_for", { action: t("bundle_export", "Export"), name })}
+                onClick={onExport}
+              >
+                {t("bundle_export", "Export")}
               </Button>
             )}
             {changeable && (

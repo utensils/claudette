@@ -3,12 +3,15 @@ import { useTranslation } from "react-i18next";
 import { deleteBot, listBots, revokeRepositoryBotApproval } from "../../../services/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { BotList, BotSource, ListedBot } from "../../../types/bots";
+import type { ExportSelection } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { BotDetailsDialog } from "../bots/BotDetailsDialog";
 import { BotEditor, type BotEditing } from "../bots/BotEditor";
 import { BotRow } from "../bots/BotRow";
 import { draftOf, duplicateOf, hasBot, isRaised, newBot } from "../bots/botModel";
 import styles from "../bots/Bots.module.css";
+import { BundleExportModal } from "../bundle/BundleExportModal";
+import { BundleImportModal } from "../bundle/BundleImportModal";
 import settings from "../Settings.module.css";
 import { Button, LoadingLabel, Surface } from "../../ui";
 
@@ -50,6 +53,8 @@ export function BotsSettings() {
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<BotEditing | null>(null);
   const [details, setDetails] = useState<OpenDetails | null>(null);
+  const [exportInitial, setExportInitial] = useState<ExportSelection | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   /** Selector to focus once the list is on screen again. */
   const focusNext = useRef<string | null>(null);
@@ -170,6 +175,11 @@ export function BotsSettings() {
         });
       }}
       onDetails={() => setDetails({ key: rowKey(b), nth: nthOf(b) })}
+      onExport={
+        hasBot(b)
+          ? () => setExportInitial({ bot_handles: [b.handle], repository_id: repositoryId })
+          : undefined
+      }
       onDelete={() => {
         focusNext.current = null;
         void act(() => deleteBot(b.handle), t("bots_deleted", { name: nameOf(b) })).then(() =>
@@ -200,9 +210,30 @@ export function BotsSettings() {
 
   return (
     <div ref={page} className={styles.page}>
-      <header>
-        <h2 className={settings.sectionTitle}>{t("bots_title")}</h2>
-        <p className={settings.sectionDescription}>{t("bots_description")}</p>
+      <header className={styles.groupHead}>
+        <div>
+          <h2 className={settings.sectionTitle}>{t("bots_title")}</h2>
+          <p className={settings.sectionDescription}>{t("bots_description")}</p>
+        </div>
+        <div className={styles.foot}>
+          <Button size="sm" data-field="bots.import" onClick={() => setImportOpen(true)}>
+            {t("bundle_import", "Import")}
+          </Button>
+          <Button
+            size="sm"
+            data-field="bots.export"
+            onClick={() =>
+              setExportInitial({
+                bot_handles: from("app")
+                  .filter(hasBot)
+                  .map((b) => b.handle),
+                repository_id: repositoryId,
+              })
+            }
+          >
+            {t("bundle_export", "Export")}
+          </Button>
+        </div>
       </header>
       <p role="status" className={styles.status}>
         {status}
@@ -320,6 +351,23 @@ export function BotsSettings() {
                 }
               : undefined
           }
+        />
+      )}
+
+      {exportInitial && (
+        <BundleExportModal
+          initialSelection={exportInitial}
+          onClose={() => setExportInitial(null)}
+        />
+      )}
+
+      {importOpen && (
+        <BundleImportModal
+          onClose={() => setImportOpen(false)}
+          onImported={() => {
+            void load();
+            setStatus(t("bundle_import_done", "Imported items updated."));
+          }}
         />
       )}
     </div>

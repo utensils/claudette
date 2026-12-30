@@ -7,11 +7,14 @@ import {
   saveFactoryRecipeTemplate,
 } from "../../../services/tauri";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
+import type { ExportSelection } from "../../../types/bundle";
 import type { Recipe } from "../../../types/factory";
 import type { RecipeTemplate } from "../../../types/factoryRecipe";
 import { RecipeEditor } from "../../factory/recipe/RecipeEditor";
 import { cloneRecipe } from "../../factory/recipe/recipeModel";
 import { useRecipeIssues } from "../../factory/recipe/useRecipeIssues";
+import { BundleExportModal } from "../bundle/BundleExportModal";
+import { BundleImportModal } from "../bundle/BundleImportModal";
 import settings from "../Settings.module.css";
 import { FactorySilenceSetting } from "./FactorySilenceSetting";
 import styles from "../../factory/recipe/RecipeEditor.module.css";
@@ -118,10 +121,19 @@ function TemplateEditor({
  */
 export function FactoriesSettings() {
   const { t } = useTranslation("factoryRecipe");
+  const { t: tSettings } = useTranslation("settings");
   const [templates, setTemplates] = useState<RecipeTemplate[] | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exportInitial, setExportInitial] = useState<ExportSelection | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+
+  const reloadTemplates = () => {
+    listFactoryRecipeTemplates()
+      .then((list) => setTemplates(list))
+      .catch((err) => setError(factoryErrorMessage(err)));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +189,9 @@ export function FactoriesSettings() {
               <span className={styles.templateName}>
                 {tpl.name}
                 {index === 0 && <span className={styles.badge}>{t("templates.default_badge")}</span>}
+                {tpl.recipe.workflow_lua && (
+                  <span className={styles.badge}>{t("lua.badge", "Lua policy")}</span>
+                )}
               </span>
               <button
                 type="button"
@@ -185,6 +200,14 @@ export function FactoriesSettings() {
                 onClick={() => setEditing({ original: tpl.name, name: tpl.name, recipe: cloneRecipe(tpl.recipe) })}
               >
                 {t("settings.edit")}
+              </button>
+              <button
+                type="button"
+                className={styles.btn}
+                data-field="settings.export"
+                onClick={() => setExportInitial({ recipe_template_names: [tpl.name] })}
+              >
+                {tSettings("bundle_export", "Export")}
               </button>
               {confirmDelete === tpl.name ? (
                 <>
@@ -226,11 +249,45 @@ export function FactoriesSettings() {
           onCancel={() => setEditing(null)}
         />
       ) : (
-        <div>
+        <div className={styles.settingsFoot}>
           <button type="button" className={styles.btn} data-field="settings.new" onClick={() => void startNew()}>
             {t("settings.new")}
           </button>
+          <button
+            type="button"
+            className={styles.btn}
+            data-field="settings.import-bundle"
+            onClick={() => setImportOpen(true)}
+          >
+            {tSettings("bundle_import", "Import")}
+          </button>
+          <button
+            type="button"
+            className={styles.btn}
+            data-field="settings.export-bundle"
+            onClick={() =>
+              setExportInitial({
+                recipe_template_names: (templates ?? []).map((tpl) => tpl.name),
+              })
+            }
+          >
+            {tSettings("bundle_export", "Export")}
+          </button>
         </div>
+      )}
+
+      {exportInitial && (
+        <BundleExportModal
+          initialSelection={exportInitial}
+          onClose={() => setExportInitial(null)}
+        />
+      )}
+
+      {importOpen && (
+        <BundleImportModal
+          onClose={() => setImportOpen(false)}
+          onImported={() => reloadTemplates()}
+        />
       )}
     </div>
   );

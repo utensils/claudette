@@ -59,7 +59,8 @@
     "integration_branch_title": "Integration branch: {{branch}}",
     "open_pr": "Open PR",
     "open_pr_aria": "Open factory pull request",
-    "open_pr_number_aria": "Open factory PR #{{number}}"
+    "open_pr_number_aria": "Open factory PR #{{number}}",
+    "export": "Export"
   },
   "blocked": {
     "not_active": "New work is not starting: the factory is {{status}}.",

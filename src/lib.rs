@@ -6,6 +6,7 @@ pub mod agent_mcp;
 pub mod app_chat;
 pub mod audio;
 pub mod bots;
+pub mod bundle;
 pub mod cesp;
 pub mod chat;
 pub mod checkpoint_backfill;

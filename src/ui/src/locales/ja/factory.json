@@ -59,7 +59,8 @@
     "integration_branch_title": "統合ブランチ: {{branch}}",
     "open_pr": "PR を開く",
     "open_pr_aria": "ファクトリーのプルリクエストを開く",
-    "open_pr_number_aria": "ファクトリーの PR #{{number}} を開く"
+    "open_pr_number_aria": "ファクトリーの PR #{{number}} を開く",
+    "export": "Export"
   },
   "blocked": {
     "not_active": "新しい作業は開始されません: ファクトリーは{{status}}です。",

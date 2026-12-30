@@ -5,6 +5,7 @@ import type { PromptProblem } from "../../../types/factoryRecipe";
 import { previewFactoryPrompt } from "../../../services/tauri";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { useModelRegistry } from "../../chat/useModelRegistry";
+import { LuaWorkflowSection } from "./LuaWorkflowSection";
 import { ReviewLoopSection } from "./ReviewLoopSection";
 import { RoleEditor, type PreviewState } from "./RoleEditor";
 import { promptProblemText, recipeIssueText } from "./recipeIssueText";
@@ -220,6 +221,8 @@ export function RecipeEditor({
           {t("editor.add_role")}
         </button>
       </div>
+
+      <LuaWorkflowSection recipe={recipe} onChange={onChange} readOnly={readOnly} />
     </fieldset>
   );
 }

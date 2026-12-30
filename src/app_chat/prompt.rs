@@ -29,6 +29,8 @@ templates, and app settings.\n\
 `claudette_update_setting`).\n\
   - Author, validate, and simulate Lua factory workflow policies (`select_worker`, \
 `select_review`, `after_review`) using `claudette_validate_workflow`.\n\
+  - Inspect and save multi-step workflow definitions (`claudette_list_workflows`, \
+`claudette_save_workflow`), which appear in Settings → Workflows.\n\
   - Save reusable factory recipe templates (`claudette_save_recipe_template`).\n\
   - Propose factories (`claudette_propose_factory`), which displays an inline confirmation card \
 for the user to review and approve before anything starts.\n\n\

@@ -93,6 +93,7 @@ A bot is one agent you set up once: its instructions, model and access. The sect
 | Review | Shows a repository bot's instructions, agent and the access it asks for, then lets you approve it. A repository bot cannot run until you approve it, and an edited one is marked **Changed, needs approval again**. Approval covers the bot's entry in `.claudette.json` and, for a skill or slash command, the text of the repository's file as it is now. If that file changes, the bot needs approval again; if it is missing or cannot be read, the bot does not run. Other files beside a skill's `SKILL.md` are not covered. | Not approved |
 | Access you grant | In the review, what the approved bot may do. You can grant less than it asks for, never more. | Read-only review, or Read-only if that is all it asks for |
 | Withdraw approval | Stops an approved repository bot from running until you approve it again. | — |
+| Export / Import | Export one or more bots (or a multi-item bundle with workflows and factories) to a portable `.json` file or clipboard, and import bots from a bundle with preview and conflict handling. | — |
 
 The form has these fields. A problem that stops a save is shown under its field. **Cancel** and Escape go back to the list, and ask first if there are unsaved changes. Searching settings, opening another section and going back to the app ask too: **Keep editing** stays on the form, and **Discard changes** drops them and carries on. The fields cannot be changed while a save is running.
 
@@ -108,6 +109,19 @@ The form has these fields. A problem that stops a save is shown under its field.
 | Access | **Read-only** reads files and searches the web. **Read-only review** also reads pull requests, issues and git history. **Edit files** creates and changes files without asking. **Full access** also runs any command without asking. Raising a bot to one of the last two needs a separate confirmation. | Read-only review |
 | Answer format | **Text**, **Findings** (a list of problems), **Plan** (steps, without making the change) or **Work report** (what changed and which checks ran). | Text |
 | Time limit (minutes) | How long the bot may run. | 20 |
+
+### Workflows
+
+View, edit, duplicate, and share multi-step workflow definitions (`agents`, `gate`, `command`, `scm`, and `end` steps) and inspect a repository's [Lua workflow policy](/claudette/features/lua-workflows/). You can also ask [Claudette Chat](/claudette/features/claudette-chat/) to design or save a workflow and then inspect or edit it here.
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| New workflow | Opens the workflow editor on a starter workflow. Switch between **Steps** (structured step and transition editor) and **JSON** (raw version-1 JSON) with live validation. | — |
+| View | Opens a read-only step-flow overview and copyable JSON for any app, built-in, or repository workflow. | — |
+| Edit / Delete | Edit or delete your own app workflows. Built-in and repository workflows are read-only; duplicate one to customize it. | — |
+| Repository | Selects which local repository's `.claudette/workflows/*.json` files and `.claudette/workflow.lua` policy to display. | The open workspace's repository |
+| Design in Claudette Chat | Opens the Claudette Chat drawer beside Settings so you can author, validate, or refine workflows conversationally. | — |
+| Export / Import | Save or copy a portable JSON bundle containing any mix of bots, workflows, factory recipe templates, and factory blueprints, or import a bundle with validation and conflict resolution (`Rename`, `Skip`, or `Overwrite`). | — |
 
 ### Claude CLI flags
 
@@ -188,8 +202,9 @@ App-level recipe templates for [factories](/claudette/features/factories/): who 
 | Silence threshold (seconds) | How long a factory run can say nothing before it counts as silent and the factory nudges it. Saved when you leave the field. A value under 30 or over 86400 (one day) is refused with the reason shown, and the saved value stays. | 600 |
 | Recipe templates | The saved recipes, in order. The first one is the recipe a new factory starts from in a project whose `.claudette.json` has no `factory.recipe`, and it is marked **default**. Templates are also saved from a factory's recipe editor. | None (the built-in recipe) |
 | New template | Opens the recipe editor on the built-in recipe. Give the template a name and **Save template**; saving under an existing name replaces it. A recipe with problems cannot be saved. | — |
-| Edit | Opens a template in the editor. Saving under a different name adds a template and keeps the original. | — |
+| Edit | Opens a template in the editor, including its optional collapsible **Lua workflow policy** section with live Luau validation and dry-run simulation. Saving under a different name adds a template and keeps the original. | — |
 | Delete | Removes a template after a confirming second click. | — |
+| Export / Import | Export recipe templates (including attached Lua policies) or full factory blueprints to a portable `.json` bundle, and import bundles. Imported factory blueprints open in Factory Setup for review rather than starting automatically. | — |
 
 ### Repositories
 

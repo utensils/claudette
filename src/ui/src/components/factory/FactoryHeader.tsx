@@ -216,6 +216,18 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
               )}
             </>
           )}
+          <button
+            type="button"
+            className={styles.btn}
+            data-testid="factory-export-btn"
+            onClick={() =>
+              useAppStore
+                .getState()
+                .openModal("exportBundle", { selection: { factory_ids: [factory.id] } })
+            }
+          >
+            {t("header.export", "Export")}
+          </button>
           <RecipeDrawerButton key={factory.id} factory={factory} />
           <RightSidebarToggle />
         </div>

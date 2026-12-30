@@ -67,10 +67,26 @@ export interface SetupFactorySheetData {
   proposalId?: string;
   tasks?: ProposedTask[];
   maxWorkers?: number | null;
+  budgetUsd?: number | null;
+  deliveryMode?: DeliveryMode | null;
+  permissions?: FactoryPermissions;
+  recipe?: Recipe;
 }
 
 function readData(raw: Record<string, unknown>): SetupFactorySheetData {
   const str = (k: string) => (typeof raw[k] === "string" && raw[k] ? (raw[k] as string) : undefined);
+  const deliveryMode =
+    raw.deliveryMode === "per_task_pr" || raw.deliveryMode === "integration_branch"
+      ? raw.deliveryMode
+      : null;
+  const permissions =
+    raw.permissions && typeof raw.permissions === "object"
+      ? (raw.permissions as FactoryPermissions)
+      : undefined;
+  const recipe =
+    raw.recipe && typeof raw.recipe === "object" && Array.isArray((raw.recipe as Recipe).roles)
+      ? (raw.recipe as Recipe)
+      : undefined;
   return {
     repoId: str("repoId"),
     goal: str("goal"),
@@ -79,6 +95,10 @@ function readData(raw: Record<string, unknown>): SetupFactorySheetData {
     proposalId: str("proposalId"),
     tasks: Array.isArray(raw.tasks) ? (raw.tasks as ProposedTask[]) : undefined,
     maxWorkers: typeof raw.maxWorkers === "number" ? raw.maxWorkers : null,
+    budgetUsd: typeof raw.budgetUsd === "number" ? raw.budgetUsd : null,
+    deliveryMode,
+    permissions,
+    recipe,
   };
 }
 
@@ -114,13 +134,19 @@ export function SetupFactorySheet() {
   const [workers, setWorkers] = useState<string | null>(
     data.maxWorkers != null ? String(data.maxWorkers) : null,
   );
-  const [budget, setBudget] = useState("");
-  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | null>(null);
+  const [budget, setBudget] = useState(
+    data.budgetUsd != null ? String(data.budgetUsd) : "",
+  );
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode | null>(
+    data.deliveryMode ?? null,
+  );
   const [integrationBranch, setIntegrationBranch] = useState("");
-  const [permissions, setPermissions] = useState<FactoryPermissions>(NO_PERMISSIONS);
+  const [permissions, setPermissions] = useState<FactoryPermissions>(
+    data.permissions ?? NO_PERMISSIONS,
+  );
   const [recipe, setRecipe] = useState<RecipeState>({ kind: "loading" });
   // The recipe as edited here; `null` while it is still what the backend resolved.
-  const [edited, setEdited] = useState<Recipe | null>(null);
+  const [edited, setEdited] = useState<Recipe | null>(data.recipe ?? null);
   const [customizing, setCustomizing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,9 +169,9 @@ export function SetupFactorySheet() {
     if (!repoId) return;
     let cancelled = false;
     setRecipe({ kind: "loading" });
-    setEdited(null);
+    setEdited(data.recipe ?? null);
     setCustomizing(false);
-    setDeliveryMode(null);
+    setDeliveryMode(data.deliveryMode ?? null);
     setIntegrationBranch("");
     getRecipeForNewFactory(repoId)
       .then((value) => {
@@ -157,7 +183,7 @@ export function SetupFactorySheet() {
     return () => {
       cancelled = true;
     };
-  }, [repoId]);
+  }, [repoId, data.recipe, data.deliveryMode]);
 
   const ready = recipe.kind === "ready" ? recipe.value : null;
   const effectiveRecipe: Recipe = edited ?? ready?.recipe ?? EMPTY_RECIPE;

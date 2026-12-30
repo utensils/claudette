@@ -146,7 +146,8 @@
     "validation_error": "Impossible de vérifier la recette : {{message}}",
     "restored": "Vos modifications non enregistrées de tout à l'heure ont été restaurées.",
     "changed_elsewhere": "Cette recette a été modifiée ailleurs (CLI ou autre fenêtre). L'enregistrement est désactivé pour ne pas écraser ces modifications.",
-    "reload": "Recharger"
+    "reload": "Recharger",
+    "export": "Export"
   },
   "settings": {
     "title": "Fabriques",
@@ -186,5 +187,18 @@
   "reviewer": {
     "same_as_role": "Comme le rôle",
     "same_as_role_hint": "Utilise le prompt du rôle ci-dessous."
+  },
+  "lua": {
+    "title": "Lua workflow policy",
+    "badge": "Lua policy",
+    "none": "None configured",
+    "hint": "Optional sandboxed Luau script returning guidance, roles, select_worker, select_review, or after_review hooks.",
+    "source_label": "Luau policy source",
+    "insert_starter": "Insert starter policy",
+    "simulate": "Dry-run simulate",
+    "simulating": "Simulating…",
+    "clear": "Remove policy",
+    "ask_chat": "Design in Claudette Chat",
+    "valid": "Valid Luau policy"
   }
 }

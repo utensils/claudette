@@ -185,5 +185,11 @@
   "palette_cmd_open_claudette_chat": "打开 Claudette Chat",
   "palette_cmd_open_claudette_chat_desc": "在全屏视图中打开临时助手",
   "palette_cmd_toggle_claudette_chat_drawer": "切换 Claudette Chat 抽屉",
-  "palette_cmd_toggle_claudette_chat_drawer_desc": "在工作区旁显示或隐藏侧边抽屉"
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "在工作区旁显示或隐藏侧边抽屉",
+  "palette_cmd_open_workflows": "Open Workflows",
+  "palette_cmd_open_workflows_desc": "View, edit, and share multi-step workflows and Lua policies",
+  "palette_cmd_export_bundle": "Export Bots, Workflows & Factories",
+  "palette_cmd_export_bundle_desc": "Save or copy a portable JSON bundle of bots, workflows, recipes, and factory blueprints",
+  "palette_cmd_import_bundle": "Import Bots, Workflows & Factories",
+  "palette_cmd_import_bundle_desc": "Import a Claudette bundle JSON file or paste JSON to add bots, workflows, recipes, or factory blueprints"
 }

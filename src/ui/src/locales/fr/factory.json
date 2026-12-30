@@ -59,7 +59,8 @@
     "integration_branch_title": "Branche d’intégration : {{branch}}",
     "open_pr": "Ouvrir la PR",
     "open_pr_aria": "Ouvrir la pull request de la fabrique",
-    "open_pr_number_aria": "Ouvrir la PR n°{{number}} de la fabrique"
+    "open_pr_number_aria": "Ouvrir la PR n°{{number}} de la fabrique",
+    "export": "Export"
   },
   "blocked": {
     "not_active": "Le nouveau travail ne démarre pas : la fabrique est {{status}}.",
