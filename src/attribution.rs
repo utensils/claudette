@@ -677,4 +677,4 @@ fn fold_full_width(c: char) -> char {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
