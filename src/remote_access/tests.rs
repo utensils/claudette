@@ -1267,7 +1267,7 @@ fn every_method_that_reads_attachments_is_checked() {
     let mut structs: BTreeSet<String> = BTreeSet::new();
     let mut hosts = String::new();
     for dir in ["src-tauri/src", "src-server/src"] {
-        for (name, text) in crate::attribution::tests::sources(dir) {
+        for (_, text) in crate::attribution::tests::sources(dir) {
             let text = text.split("mod tests {").next().unwrap();
             for part in text.split("struct ").skip(1) {
                 if part.split("\n}").next().unwrap().contains(" attachments:") {
