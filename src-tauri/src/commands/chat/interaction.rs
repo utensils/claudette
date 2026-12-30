@@ -273,28 +273,40 @@ pub(crate) async fn submit_mcp_answer(
     answer: serde_json::Value,
     notify_factory: bool,
 ) -> Result<(), String> {
-    let cleared = {
+    // Validate before removing anything, against the session the caller
+    // named: the pending control must be in that session, be the expected
+    // kind, and its reply channel must belong to that same session. A
+    // `tool_use_id` is broadcast to every paired device, so without these a
+    // caller could name another (or a bogus) session and resolve a prompt
+    // of a kind it isn't allowed to answer.
+    let (pending, cleared) = {
         let mut agents = state.agents.write().await;
-        if let Some(session) = agents.get_mut(session_id) {
-            if let Some(p) = session.pending_permissions.get(tool_use_id)
-                && p.tool_name != expected_tool
-            {
+        let session = agents.get_mut(session_id).ok_or("Session not found")?;
+        match session.pending_permissions.get(tool_use_id) {
+            None => {
+                return Err(format!(
+                    "No pending MCP interaction for tool_use_id {tool_use_id}"
+                ));
+            }
+            Some(p) if p.tool_name != expected_tool => {
                 return Err(format!(
                     "Pending tool for {tool_use_id} is {}, not {expected_tool}",
                     p.tool_name
                 ));
             }
-            session.pending_permissions.remove(tool_use_id);
-            session.refresh_pending_attention();
-            !session.needs_attention
-        } else {
-            false
+            Some(_) => {}
         }
-    };
-    let Some(pending) = state.take_mcp_reply(tool_use_id).await else {
-        return Err(format!(
-            "No pending MCP interaction for tool_use_id {tool_use_id}"
-        ));
+        let Some(pending) = state
+            .take_mcp_reply_for_session(session_id, tool_use_id)
+            .await
+        else {
+            return Err(format!(
+                "No pending MCP interaction for tool_use_id {tool_use_id} in this session"
+            ));
+        };
+        session.pending_permissions.remove(tool_use_id);
+        session.refresh_pending_attention();
+        (pending, !session.needs_attention)
     };
     tracing::info!(
         target: "claudette::agent_mcp",
@@ -389,7 +401,7 @@ fn is_user_approval_tool(pending: &PendingPermission) -> bool {
         || is_antigravity_acp_control_input(&pending.original_input)
 }
 
-fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
+pub(crate) fn is_synthetic_codex_plan_approval(pending: &PendingPermission) -> bool {
     pending.tool_name == "ExitPlanMode"
         && pending
             .original_input
@@ -426,7 +438,7 @@ pub(crate) async fn submit_approval_response_inner(
     .await
 }
 
-async fn submit_approval_response_core(
+pub(crate) async fn submit_approval_response_core(
     app: Option<&AppHandle>,
     state: &AppState,
     session_id: &str,
@@ -523,6 +535,11 @@ async fn submit_approval_response_core(
         let cleared = !session.needs_attention;
         (pending, ps, cleared)
     };
+    // An approved plan ends plan mode: what the session reports to remote
+    // callers follows, so their next message is not sent in plan mode.
+    if approved && pending.tool_name == "ExitPlanMode" {
+        state.turn_settings.plan_approved(session_id);
+    }
 
     if is_synthetic_codex_plan_approval(&pending) {
         if cleared {
@@ -660,14 +677,22 @@ pub(crate) fn drain_pending_permissions(
 ///   `control_response` is ever written to `ps`).
 /// - CLI-origin prompts receive a deny `control_response` via `ps`.
 ///
+/// `chat_session_id` is the agents-map key the permissions were drained
+/// from: only that session's MCP reply channels are taken, so a stale entry
+/// under the same `tool_use_id` in another session can't cancel this one's.
+///
 /// Caller must have already released the agents lock.
 pub(crate) async fn deny_drained_permissions(
     state: &AppState,
+    chat_session_id: &str,
     drained: DrainedPermissions,
     reason: &str,
 ) {
     for (tool_use_id, pending) in drained.items {
-        if let Some(mcp_reply) = state.take_mcp_reply(&tool_use_id).await {
+        if let Some(mcp_reply) = state
+            .take_mcp_reply_for_session(chat_session_id, &tool_use_id)
+            .await
+        {
             drop(mcp_reply);
             continue;
         }
@@ -697,11 +722,11 @@ pub(crate) async fn deny_drained_permissions(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::state::AttentionKind;
 
-    fn test_session(session_id: &str) -> AgentSessionState {
+    pub(crate) fn test_session(session_id: &str) -> AgentSessionState {
         AgentSessionState {
             workspace_id: String::new(),
             session_id: session_id.to_string(),
@@ -770,6 +795,7 @@ mod tests {
 
         deny_drained_permissions(
             &state,
+            "sess-1",
             drained,
             "User sent a new message instead of answering.",
         )
@@ -1503,6 +1529,131 @@ mod tests {
         for sid in [rev_session, plain_session] {
             assert_eq!(agents[sid].pending_permissions.len(), 2, "{sid}");
         }
+    }
+
+    /// `victim` has a pending MCP plan review (`tu-plan`). `bystander` is
+    /// another live session carrying a stale entry under the same id, so
+    /// only the reply channel's own session can tell them apart.
+    async fn state_with_pending_plan() -> (
+        AppState,
+        tokio::sync::oneshot::Receiver<serde_json::Value>,
+        tempfile::TempDir,
+    ) {
+        use crate::ipc::tests::fresh_agent_state;
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(
+            dir.path().join("claudette.db"),
+            dir.path().join("worktrees"),
+            claudette::plugin_runtime::PluginRegistry::discover(dir.path()),
+        );
+        {
+            let mut agents = state.agents.write().await;
+            let mut victim = fresh_agent_state("cli-victim", None);
+            victim.pending_permissions.insert(
+                "tu-plan".into(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: "tu-plan".into(),
+                    tool_name: "ExitPlanMode".into(),
+                    original_input: serde_json::json!({}),
+                },
+            );
+            let mut bystander = fresh_agent_state("cli-other", None);
+            bystander.pending_permissions.insert(
+                "tu-plan".into(),
+                victim.pending_permissions["tu-plan"].clone(),
+            );
+            agents.insert("victim".into(), victim);
+            agents.insert("bystander".into(), bystander);
+        }
+        let rx = state
+            .register_mcp_reply("tu-plan".into(), "victim".into())
+            .await;
+        (state, rx, dir)
+    }
+
+    #[tokio::test]
+    async fn an_mcp_prompt_is_answered_only_through_its_own_session_and_kind() {
+        let (state, mut rx, _dir) = state_with_pending_plan().await;
+        let approve = || serde_json::json!({"verdict": "approve"});
+
+        // Another session, or one that doesn't exist, can't resolve it.
+        for session in ["bystander", "no-such-session"] {
+            let err = submit_mcp_answer(
+                None,
+                &state,
+                session,
+                "tu-plan",
+                "ExitPlanMode",
+                approve(),
+                false,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.contains("tu-plan") || err.contains("not found"),
+                "{err}"
+            );
+        }
+        // The right session but the wrong kind (an answer, not an approval).
+        let err = submit_mcp_answer(
+            None,
+            &state,
+            "victim",
+            "tu-plan",
+            "AskUserQuestion",
+            approve(),
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("not AskUserQuestion"), "{err}");
+
+        // Nothing was consumed by the refused attempts.
+        assert!(state.is_mcp_pending("tu-plan").await);
+        assert!(rx.try_recv().is_err());
+        assert!(
+            state.agents.read().await["victim"]
+                .pending_permissions
+                .contains_key("tu-plan")
+        );
+
+        submit_mcp_answer(
+            None,
+            &state,
+            "victim",
+            "tu-plan",
+            "ExitPlanMode",
+            approve(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rx.await.unwrap(), approve());
+        assert!(!state.is_mcp_pending("tu-plan").await);
+    }
+
+    /// Cleanup cancels only the drained session's own MCP reply channels:
+    /// a stale entry under the same id in another session leaves the real
+    /// owner's prompt waiting.
+    #[tokio::test]
+    async fn draining_one_session_does_not_cancel_another_sessions_mcp_prompt() {
+        let (state, mut rx, _dir) = state_with_pending_plan().await;
+        let drained = {
+            let mut agents = state.agents.write().await;
+            drain_pending_permissions(agents.get_mut("bystander").unwrap()).unwrap()
+        };
+        deny_drained_permissions(&state, "bystander", drained, "Session reset.").await;
+        assert!(state.is_mcp_pending("tu-plan").await);
+        assert!(rx.try_recv().is_err());
+
+        let drained = {
+            let mut agents = state.agents.write().await;
+            drain_pending_permissions(agents.get_mut("victim").unwrap()).unwrap()
+        };
+        deny_drained_permissions(&state, "victim", drained, "Session reset.").await;
+        assert!(!state.is_mcp_pending("tu-plan").await);
+        assert!(rx.await.is_err());
     }
 
     #[tokio::test]

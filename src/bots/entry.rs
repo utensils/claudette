@@ -45,7 +45,8 @@ pub(super) fn raw_handle(raw: &RawValue) -> Option<String> {
         .map(|p| p.handle)
 }
 
-fn parse(raw: &RawValue) -> BotEntry {
+/// Read one stored bot, or one from a bundle.
+pub(crate) fn parse(raw: &RawValue) -> BotEntry {
     let newer = serde_json::from_str::<Header>(raw.get())
         .ok()
         .and_then(|h| Some((h.handle, h.format_version?)))

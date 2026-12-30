@@ -2,13 +2,12 @@
   "$schema": "https://schema.tauri.app/config/2.0.0",
   "productName": "Claudette",
   "mainBinaryName": "claudette-mobile",
-  "version": "0.24.0",
   "identifier": "dev.claudette.mobile",
   "build": {
     "frontendDist": "../src/ui-mobile/dist",
     "devUrl": "http://localhost:14254",
-    "beforeDevCommand": "cd ../src/ui-mobile && bun run dev",
-    "beforeBuildCommand": "cd ../src/ui-mobile && bun run build"
+    "beforeDevCommand": { "script": "bun install --frozen-lockfile && bun run dev", "cwd": "../src/ui-mobile" },
+    "beforeBuildCommand": { "script": "bun install --frozen-lockfile && bun run build", "cwd": "../src/ui-mobile" }
   },
   "app": {
     "windows": [
@@ -35,6 +34,9 @@
     ],
     "iOS": {
       "minimumSystemVersion": "16.0"
+    },
+    "android": {
+      "minSdkVersion": 24
     }
   }
 }

@@ -1,0 +1,103 @@
+.user,
+.assistant,
+.system {
+  margin: 0;
+  font-size: var(--type-row-size);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 10px 13px;
+  border: 1px solid var(--divider);
+  border-radius: 18px 18px 4px 18px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.assistant {
+  color: var(--text-primary);
+}
+
+.system {
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 6px 10px;
+  border: 1px solid var(--divider-soft);
+  border-radius: var(--radius-xl);
+  background: var(--surface-inset);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+}
+
+.tool svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.toolText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toolName {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.agents {
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-xl);
+}
+
+.agentsHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--type-meta-size);
+}
+
+.agentsCount {
+  font-weight: 600;
+}
+
+.agentsRunning {
+  color: var(--text-dim);
+}
+
+.agentsModel {
+  margin-left: auto;
+}
+
+.agentsLive {
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}

@@ -311,6 +311,7 @@
   "bot_error_unknown": "Este bot não existe mais. Remova-o e escolha outro.",
   "bot_error_not_trusted": "Este bot vem do repositório, e os bots de repositório só são executados em um workspace cujo código você permite.",
   "bot_error_needs_approval": "Este bot precisa antes da sua aprovação nas Configurações.",
+  "bot_error_approved_gone": "Você aprovou o bot próprio do repositório com este identificador, e ele não foi encontrado agora. Para usar o integrado, retire essa aprovação nas Configurações.",
   "bot_error_review_workspace": "Este bot edita arquivos, e este workspace é para revisar um pull request.",
   "bot_error_edits_alone": "Um bot que edita arquivos trabalha sozinho. Remova os outros bots ou este.",
   "bot_error_from_bot": "Bots não podem chamar outros bots.",

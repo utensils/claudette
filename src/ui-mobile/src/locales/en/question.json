@@ -1,0 +1,13 @@
+{
+  "sheet_label": "The agent is asking",
+  "progress": "Question {{current}} of {{total}}",
+  "optional": "Optional",
+  "options_label": "Answers",
+  "something_else": "Something else",
+  "something_else_hint": "Type your own answer.",
+  "other_label": "Your answer",
+  "skip": "Skip",
+  "next": "Next",
+  "send": "Send",
+  "send_failed": "Not sent"
+}

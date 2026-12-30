@@ -12,11 +12,20 @@ import type {
   BundleImportResult,
   ConflictResolution,
   FactoryBlueprint,
+  UnreadableItem,
 } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
 import styles from "./BundleModals.module.css";
+
+/** The badges of the readable items, so both groups name a kind alike. */
+const KIND_BADGE = {
+  bot: "bot",
+  workflow: "workflow",
+  recipe_template: "recipe template",
+  factory: "factory blueprint",
+} as const satisfies Record<UnreadableItem["kind"], string>;
 
 interface BundleImportModalProps {
   onClose: () => void;
@@ -305,6 +314,34 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 ))}
               </div>
             ))}
+
+            {preview.unreadable.length > 0 && (
+              <div className={styles.group} role="alert" data-testid="bundle-import-unreadable">
+                <h3 className={styles.groupTitle}>
+                  {t("bundle_unreadable_heading", "Can't be read and will be skipped ({{count}})", {
+                    count: preview.unreadable.length,
+                  })}
+                </h3>
+                {preview.unreadable.map((item) => (
+                  <div key={`${item.kind}:${item.position}`} className={styles.previewItem}>
+                    <div className={styles.previewRow}>
+                      <span className={styles.mono}>
+                        {item.name ??
+                          t("bundle_unreadable_unnamed", "Item {{position}}, without a name", {
+                            position: item.position,
+                          })}
+                      </span>
+                      <span className={styles.badge}>{KIND_BADGE[item.kind]}</span>
+                    </div>
+                    {item.issues.map((msg, i) => (
+                      <p key={i} className={styles.error}>
+                        {msg}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -363,7 +400,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             <Button
               size="sm"
               variant="primary"
-              disabled={!preview || importing}
+              disabled={!preview || preview.total_items === 0 || importing}
               data-field="bundle-import.apply"
               onClick={() => void handleImport()}
             >

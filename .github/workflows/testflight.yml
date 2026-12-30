@@ -7,7 +7,7 @@ name: TestFlight
 #
 # Every build step runs a script or make target from the checked-out ref, not
 # from this file's branch, so this file can live on main while it builds
-# feat/mobile. The ref must have the TestFlight tooling (#1192); each job
+# another. The ref must have the TestFlight tooling (#1192); each job
 # checks for it.
 #
 # Modes (the `mode` input):
@@ -40,7 +40,7 @@ on:
         description: Branch, tag or commit SHA to build
         type: string
         required: true
-        default: feat/mobile
+        default: main
       mode:
         description: simulator (no secrets, no approval) / testflight-dry-run (signed, not uploaded) / testflight (signed and uploaded)
         type: choice
@@ -118,7 +118,7 @@ jobs:
           REF: ${{ inputs.ref }}
         run: |
           if ! grep -qE '^  redact-log\)' scripts/ios-sim.sh 2>/dev/null; then
-            echo "::error title=Ref too old::$REF has no TestFlight support in scripts/ios-sim.sh (added by #1192). Build feat/mobile or a later ref."
+            echo "::error title=Ref too old::$REF has no TestFlight support in scripts/ios-sim.sh (added by #1192). Build main or a later ref."
             exit 1
           fi
           echo "Building $REF at $(git rev-parse HEAD)"
@@ -282,7 +282,7 @@ jobs:
           REF: ${{ inputs.ref }}
         run: |
           if ! grep -qE '^  redact-log\)' scripts/ios-sim.sh 2>/dev/null; then
-            echo "::error title=Ref too old::$REF has no TestFlight support in scripts/ios-sim.sh (added by #1192). Build feat/mobile or a later ref."
+            echo "::error title=Ref too old::$REF has no TestFlight support in scripts/ios-sim.sh (added by #1192). Build main or a later ref."
             exit 1
           fi
           echo "Building $REF at $(git rev-parse HEAD)"

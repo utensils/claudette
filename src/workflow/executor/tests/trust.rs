@@ -158,6 +158,23 @@ async fn trust_does_not_replace_approval_of_the_present_text() {
     f.running(&["looker"]).await;
 }
 
+#[tokio::test]
+async fn an_approved_implementer_that_is_gone_is_not_replaced_by_the_built_in() {
+    let f = Fixture::with_repository_bots();
+    let file = f.repo().join(".claudette.json");
+    let without = std::fs::read(&file).unwrap();
+    let own = json!({"bots": [
+        {"handle": "implementer", "name": "Ours", "purpose": "Looks.",
+         "instructions": {"inline": "Look."}, "answer_format": "text"},
+    ]});
+    std::fs::write(&file, own.to_string()).unwrap();
+    approve(&f.db(), "r1", "implementer", BotPermission::Readonly);
+    std::fs::write(&file, without).unwrap();
+    let code = f.refused(&["implementer"]).await.code();
+    assert_eq!(code, "bot_approved_gone");
+    assert_eq!(f.host.calls(), []);
+}
+
 // ----- trust withdrawn after the start -----
 
 #[tokio::test]

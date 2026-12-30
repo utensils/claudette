@@ -1,0 +1,13 @@
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.icon :global(.f) {
+  fill: currentColor;
+  stroke: none;
+}

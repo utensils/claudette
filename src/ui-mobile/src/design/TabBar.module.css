@@ -1,0 +1,60 @@
+.bar {
+  display: flex;
+  flex: none;
+  justify-content: space-around;
+  padding: var(--space-2) calc(var(--space-2) + var(--safe-right)) calc(var(--space-2) + var(--safe-bottom))
+    calc(var(--space-2) + var(--safe-left));
+  border-top: 1px solid var(--divider-soft);
+  background: color-mix(in srgb, var(--app-bg) 96%, transparent);
+}
+
+.tab {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.on {
+  color: var(--text-primary);
+}
+
+.iconWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.badge {
+  position: absolute;
+  top: -6px;
+  left: 60%;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--badge-ask);
+  color: var(--on-accent);
+  font-size: 10px; /* a badge is an icon-sized mark: it does not grow with text */
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* A tab label grows with Dynamic Type up to a cap, as the system tab bar's
+   does, so four labels still fit across 375pt at the largest size. */
+.text {
+  max-width: 100%;
+  font-size: min(var(--type-micro-size), 14px);
+  font-weight: 500;
+  line-height: var(--type-micro-lh);
+  overflow-wrap: anywhere;
+}

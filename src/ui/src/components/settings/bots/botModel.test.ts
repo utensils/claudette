@@ -26,6 +26,7 @@ const listed = (b: Bot, over: Partial<ListedBot> = {}): ListedBot & { bot: Bot }
   handle: b.handle,
   issues: [],
   shadowed_by: null,
+  unavailable: null,
   approval: "not_needed",
   access: b.permission,
   fingerprint: null,

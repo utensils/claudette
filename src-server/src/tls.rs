@@ -8,6 +8,15 @@ use sha2::{Digest, Sha256};
 pub fn load_or_generate_tls(
     config_dir: &Path,
 ) -> Result<Arc<rustls::ServerConfig>, Box<dyn std::error::Error>> {
+    load_or_generate_tls_pinned(config_dir).map(|(config, _)| config)
+}
+
+/// [`load_or_generate_tls`], plus the raw SHA-256 of the certificate the
+/// returned config presents, computed from the same DER (no second read,
+/// so the fingerprint cannot describe another file than the one served).
+pub fn load_or_generate_tls_pinned(
+    config_dir: &Path,
+) -> Result<(Arc<rustls::ServerConfig>, [u8; 32]), Box<dyn std::error::Error>> {
     let cert_path = config_dir.join("cert.pem");
     let key_path = config_dir.join("key.pem");
 
@@ -21,13 +30,15 @@ pub fn load_or_generate_tls(
     let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut &cert_pem[..])
         .filter_map(|r| r.ok())
         .collect();
+    let leaf = certs.first().ok_or("No certificate found")?;
+    let fingerprint: [u8; 32] = Sha256::digest(leaf.as_ref()).into();
     let key = rustls_pemfile::private_key(&mut &key_pem[..])?.ok_or("No private key found")?;
 
     let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
 
-    Ok(Arc::new(config))
+    Ok((Arc::new(config), fingerprint))
 }
 
 fn generate_self_signed(config_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {

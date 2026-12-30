@@ -1,0 +1,125 @@
+name: Mobile toolchain
+description: >
+  Installs what a build of src-mobile needs, at the versions the checked-out
+  ref pins: Rust and the Tauri CLI from mise.toml (what `make setup` installs
+  locally), bun, and for Android a JDK and the SDK packages
+  `scripts/android.sh sdk-packages` lists. Run it after actions/checkout.
+
+# Shared by the Android jobs (ci.yml, android.yml). The iOS steps of
+# testflight.yml are the same up to the Tauri CLI; that workflow keeps its own
+# copy for now because its file on main builds refs that predate this action.
+#
+# Action versions are pinned by commit SHA because android.yml's release job,
+# which signs, uses this action.
+
+inputs:
+  rust-targets:
+    description: Comma-separated Rust targets to install, e.g. x86_64-linux-android
+    required: true
+  rust-cache-key:
+    description: >
+      Key for the Rust build cache. Empty (the default) neither restores nor
+      saves a cache, which is what a signed build wants.
+    required: false
+    default: ""
+  android:
+    description: Set to "true" to install JDK 17 and the pinned Android SDK packages.
+    required: false
+    default: "false"
+
+outputs:
+  rust:
+    description: The Rust version from mise.toml
+    value: ${{ steps.pins.outputs.rust }}
+  tauri:
+    description: The Tauri CLI version from mise.toml
+    value: ${{ steps.pins.outputs.tauri }}
+
+runs:
+  using: composite
+  steps:
+    - id: pins
+      name: Read toolchain pins from mise.toml
+      shell: bash
+      run: |
+        rust="$(sed -nE 's/^rust[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' mise.toml | head -1)"
+        tauri="$(sed -nE 's#^"npm:@tauri-apps/cli"[[:space:]]*=[[:space:]]*"([^"]+)".*#\1#p' mise.toml | head -1)"
+        for v in "$rust" "$tauri"; do
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::mise.toml has no exact rust or @tauri-apps/cli version (got \"$v\")"; exit 1; }
+        done
+        echo "Rust $rust, Tauri CLI $tauri"
+        { echo "rust=$rust"; echo "tauri=$tauri"; } >> "$GITHUB_OUTPUT"
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      with:
+        toolchain: ${{ steps.pins.outputs.rust }}
+        targets: ${{ inputs.rust-targets }}
+
+    - name: Rust cache
+      if: inputs.rust-cache-key != ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ inputs.rust-cache-key }}
+
+    - name: Install bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: "latest"
+
+    # The build scripts start the CLI as `bun run tauri` from src-mobile/,
+    # which finds a `tauri` on PATH (scripts/_mobile-common.sh).
+    - name: Install the Tauri CLI
+      shell: bash
+      env:
+        TAURI_CLI_VERSION: ${{ steps.pins.outputs.tauri }}
+      run: |
+        bun add --global "@tauri-apps/cli@$TAURI_CLI_VERSION"
+        bun pm bin -g >> "$GITHUB_PATH"
+        PATH="$(bun pm bin -g):$PATH" tauri --version
+
+    - name: Install JDK 17
+      if: inputs.android == 'true'
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    # Gradle's own downloads (its distribution, the Android Gradle plugin,
+    # Kotlin, AndroidX). Without a cache every run fetches them from Maven
+    # Central, which rate-limits shared runners (HTTP 429) and fails the
+    # build. Keyed on what decides them: the Tauri CLI version (the project
+    # template), the Android pins and the crates that ship Android code.
+    # Like the Rust cache, a signed build neither restores nor saves it.
+    - name: Gradle cache
+      if: inputs.android == 'true' && inputs.rust-cache-key != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ inputs.rust-cache-key }}-${{ hashFiles('mise.toml', 'scripts/android.sh', 'Cargo.lock') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-${{ inputs.rust-cache-key }}-
+
+    # The runner image ships an Android SDK with its licences accepted and
+    # several NDKs. This installs exactly the packages the ref pins, so a
+    # build never depends on what the image happens to have, and Gradle has
+    # nothing left to download by itself.
+    - name: Install the pinned Android SDK packages
+      if: inputs.android == 'true'
+      shell: bash
+      run: |
+        sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+        [ -n "$sdk" ] && [ -d "$sdk" ] || { echo "::error::this runner has no Android SDK (ANDROID_HOME is unset)"; exit 1; }
+        sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+        [ -x "$sdkmanager" ] || { echo "::error::no sdkmanager at $sdkmanager"; exit 1; }
+        packages=()
+        while IFS= read -r p; do packages+=("$p"); done < <(scripts/android.sh sdk-packages)
+        [ "${#packages[@]}" -gt 0 ] || { echo "::error::scripts/android.sh sdk-packages printed nothing"; exit 1; }
+        echo "Installing: ${packages[*]}"
+        # sdkmanager draws a progress bar per package; keep it out of the log
+        # unless the install fails.
+        "$sdkmanager" --sdk_root="$sdk" --install "${packages[@]}" > "$RUNNER_TEMP/sdkmanager.log" 2>&1 \
+          || { tail -40 "$RUNNER_TEMP/sdkmanager.log"; echo "::error::sdkmanager could not install ${packages[*]}"; exit 1; }
+        echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"

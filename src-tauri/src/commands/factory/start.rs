@@ -93,13 +93,18 @@ pub(crate) async fn resume_or_start_factory_with<H: FactoryHost>(
                     AGENT_CANNOT_START_MESSAGE,
                 ));
             }
-            lead::start_draft(&db, factory_id)? == DraftStartOutcome::Started
+            lead::start_draft(&db, factory_id, &super::started_by::starter()?)?
+                == DraftStartOutcome::Started
         } else {
             false
         }
     };
     if !started {
-        return resume_factory_with(host, factory_id);
+        return resume_factory_with(
+            host,
+            factory_id,
+            &super::started_by::resumed_by(from_agent)?,
+        );
     }
     send_first_brief(host, factory_id).await;
     host.factory_updated(factory_id);

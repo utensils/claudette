@@ -79,7 +79,7 @@ Manage [pinned prompts](/claudette/features/pinned-prompts/): reusable prompt sn
 
 ### Bots
 
-A bot is one agent you set up once: its instructions, model and access. The section lists your own bots, the ones built into Claudette, and the ones a repository defines under `bots` in its `.claudette.json`. When two have the same handle, yours is used first, then the built-in one, then the repository's. [Bots](/claudette/features/bots/) explains how to use one in a chat.
+A bot is one agent you set up once: its instructions, model and access. The section lists your own bots, the ones built into Claudette, and the ones a repository defines under `bots` in its `.claudette.json`. When two have the same handle, yours is used first, then the built-in one, then the repository's. Only for `implementer` does the repository's come before the built-in one. [Bots](/claudette/features/bots/) explains how to use one in a chat.
 
 | Setting | Description | Default |
 |---------|-------------|---------|
@@ -92,7 +92,7 @@ A bot is one agent you set up once: its instructions, model and access. The sect
 | Reload | Reads the bots again, for example after you edit `.claudette.json`. | — |
 | Review | Shows a repository bot's instructions, agent and the access it asks for, then lets you approve it. A repository bot cannot run until you approve it, and an edited one is marked **Changed, needs approval again**. Approval covers the bot's entry in `.claudette.json` and, for a skill or slash command, the text of the repository's file as it is now. If that file changes, the bot needs approval again; if it is missing or cannot be read, the bot does not run. Other files beside a skill's `SKILL.md` are not covered. | Not approved |
 | Access you grant | In the review, what the approved bot may do. You can grant less than it asks for, never more. | Read-only review, or Read-only if that is all it asks for |
-| Withdraw approval | Stops an approved repository bot from running until you approve it again. | — |
+| Withdraw approval | Stops an approved repository bot from running until you approve it again. Also on the built-in **Implementer** when a repository's `implementer` you approved is gone: withdraw that approval to use the built-in one there. | — |
 | Export / Import | Export one or more bots (or a multi-item bundle with workflows and factories) to a portable `.json` file or clipboard, and import bots from a bundle with preview and conflict handling. | — |
 
 The form has these fields. A problem that stops a save is shown under its field. **Cancel** and Escape go back to the list, and ask first if there are unsaved changes. Searching settings, opening another section and going back to the app ask too: **Keep editing** stays on the form, and **Discard changes** drops them and carries on. The fields cannot be changed while a save is running.
@@ -112,7 +112,7 @@ The form has these fields. A problem that stops a save is shown under its field.
 
 ### Workflows
 
-View, edit, duplicate, and share multi-step workflow definitions (`agents`, `gate`, `command`, `scm`, and `end` steps) and inspect a repository's [Lua workflow policy](/claudette/features/lua-workflows/). You can also ask [Claudette Chat](/claudette/features/claudette-chat/) to design or save a workflow and then inspect or edit it here.
+View, edit, duplicate, and share multi-step workflow definitions (`agents`, `gate`, `command`, `scm`, and `end` steps) and inspect a repository's [Lua workflow policy](/claudette/features/lua-workflows/). You can also ask [Claudette Chat](/claudette/features/claudette-chat/) to design or save a workflow and then inspect or edit it here. [Workflow files](/claudette/features/workflow-files/) describes the format.
 
 | Setting | Description | Default |
 |---------|-------------|---------|
@@ -121,7 +121,7 @@ View, edit, duplicate, and share multi-step workflow definitions (`agents`, `gat
 | Edit / Delete | Edit or delete your own app workflows. Built-in and repository workflows are read-only; duplicate one to customize it. | — |
 | Repository | Selects which local repository's `.claudette/workflows/*.json` files and `.claudette/workflow.lua` policy to display. | The open workspace's repository |
 | Design in Claudette Chat | Opens the Claudette Chat drawer beside Settings so you can author, validate, or refine workflows conversationally. | — |
-| Export / Import | Save or copy a portable JSON bundle containing any mix of bots, workflows, factory recipe templates, and factory blueprints, or import a bundle with validation and conflict resolution (`Rename`, `Skip`, or `Overwrite`). | — |
+| Export / Import | Save or copy a portable JSON bundle containing any mix of bots, workflows, factory recipe templates, and factory blueprints, or import a bundle with validation and conflict resolution (`Rename`, `Skip`, or `Overwrite`). An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. | — |
 
 ### Claude CLI flags
 
@@ -404,6 +404,23 @@ Controls for the workspace toolbar's **Open in app** menu (the split button that
 | Install CLI on PATH | Installs (or reinstalls / updates / uninstalls) the bundled `claudette` command-line client to a directory on your `PATH`. When the installed copy is stale, the button offers an **Update**. If the target directory isn't on `PATH`, a hint shows how to add it. | Not installed |
 
 See [CLI Client](/claudette/features/cli-client/) for what the `claudette` command can do.
+
+### Relay
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| Use a relay | Turns the optional [relay](/claudette/features/relay/) on. When off, nothing relay-related runs at launch or later. Turning it off ends relayed sessions and disconnects from the relay. | Off |
+| Relay URL | The relay's origin, for example `https://relay.example.com` (`http://` only for `localhost`). Saved in canonical form; changing it reconnects to the new relay. This device has a separate key, account and per-relay settings for each relay, and changing back to a relay picks them up again. | Empty |
+| Direct connections | Lets a relayed session move to a direct connection when both machines can reach each other. Works on relays and app versions that support it. Takes effect at once: if this machine is serving through the relay, it reconnects to open or close its direct listener, which ends sessions open to it. Saved per relay. | On |
+| Status | The relay's version, protocol, offered features (invite codes, single sign-on, relayed sessions, direct connections, teams) and this device's connection. | — |
+| Sign in | Invite code (with your name) or single sign-on in the browser, shown only when the relay offers them; or **Add to an existing account** with a code from another of your devices. Shows this device's fingerprint. | — |
+| Account | Account name and fingerprint, this device's fingerprint, and **Sign out**, which removes this device from the account and replaces its relay key. | — |
+| Remove relay from this device | Shown whenever this device holds account data for the configured relay, even with the relay off, and after the relay refuses to add this device because its key [already belongs to an account](/claudette/features/relay/#this-device-already-belongs-to-an-account). Works offline, after a confirmation: deletes this device's key, tokens and account data for that relay, and resets the relay settings. Accounts on other relays stay. If the OS keychain refuses to delete the key or tokens, the rest is removed and Claudette says they [may remain](/claudette/features/relay/#your-devices-removing-one-and-signing-out). Offered automatically when the relay refuses **Sign out**, when signing out stopped partway, and when the relay says this device was removed. The device stays in your account until another device removes it. | — |
+| Tell the agent who sent each message | Under **Shared chats**. When a prompt comes from a paired device or another relay account, the agent receives it with a first line naming the sender; a relay-supplied name is called unverified. The chat shows the prompt as sent. Only this computer can change it. See [who sent what](/claudette/features/relay/#who-sent-what-and-who-is-here). | Off |
+| Connections | Which path relayed sessions ran on (through the relay, direct, or iroh, which is not available yet), with sessions, time, bytes received and sent per path, and how direct upgrades went (offered, tried, succeeded, failed, fell back to the relay). Counted on this computer only and never sent anywhere; no addresses or device names are kept. Kept 90 days, up to 5,000 sessions. **Refresh** reloads it. Also `claudette relay stats`. See [connection counters](/claudette/features/relay/#connection-counters). | — |
+| Devices asking to join | Each request shows the new device's fingerprint to compare before **Fingerprints match, approve** or **Deny**. | — |
+| Your devices | Every device in the account with presence and fingerprint. **Remove** revokes a device at once. | — |
+| Add a device | **Show a code** shows a one-time code and its link as a QR code (10 minutes), hidden once it expires; **Code for a headless server** lasts 60 minutes. **Withdraw** cancels it. | — |
 
 ### Plugins
 

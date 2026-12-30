@@ -277,6 +277,11 @@ mod tests {
         files(&src, &mut all);
         let known = ["send.rs", "background_tasks.rs", "turn.rs"];
         for path in all {
+            // Claudette Chat runs in a folder of its own, never in a
+            // workspace, so it has no turn to wait for.
+            if path.ends_with("app_chat/runner.rs") {
+                continue;
+            }
             let text = std::fs::read_to_string(&path).unwrap();
             let name = path.file_name().unwrap().to_str().unwrap();
             let found = starts.iter().any(|s| text.contains(s));
