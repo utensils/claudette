@@ -163,4 +163,15 @@ mod tests {
         assert!(issues[0].contains("only 1 tasks"), "{issues:?}");
         assert!(issues[1].contains("ghost"), "{issues:?}");
     }
+
+    #[test]
+    fn tasks_that_wait_for_each_other_are_reported() {
+        let tasks = ["a", "b"].map(|id| task(id, TaskStage::Backlog, &[]));
+        let mut tasks = exported_tasks(tasks.into(), &default_recipe());
+        tasks[0].depends_on = vec![1];
+        tasks[1].depends_on = vec![0];
+        let issues = previewed(&blueprint(tasks)).issues;
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("cycle"), "{issues:?}");
+    }
 }

@@ -275,6 +275,7 @@ export function BundleExportModal({ initialSelection, onClose }: BundleExportMod
                           onChange={() => toggle(setSelectedWorkflows, key)}
                         />
                         <span className={styles.mono}>{w.id}</span>
+                        {w.origin_path && <span className={styles.hint}>{w.origin_path}</span>}
                       </label>
                       {sourceBadges(w)}
                     </li>

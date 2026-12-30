@@ -859,10 +859,11 @@ export interface ReviewRoundRecord {
 export interface ProposedTask {
   title: string;
   spec: string;
-  acceptance: string[];
+  /** An imported blueprint leaves out empty lists. */
+  acceptance?: string[];
   risk: TaskRisk | null;
-  depends_on: number[];
-  hot_files: string[];
+  depends_on?: number[];
+  hot_files?: string[];
   /** Only from an imported blueprint. */
   out_of_scope?: string;
   implement_role?: string | null;

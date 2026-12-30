@@ -82,25 +82,37 @@ export function BotContents({ bot }: { bot: Bot }) {
 }
 
 /**
- * The commands a workflow would run, one per line, each as its quoted
- * arguments: where one ends, and a line break in it, can be seen.
+ * The commands a workflow would run, and whether each waits for approval.
+ * Arguments are quoted: where one ends, and a line break in it, can be seen.
  */
-export function workflowCommands(definition: WorkflowDefinition): string[] {
-  return Object.values(definition.steps).flatMap((step) =>
-    step.type === "command" ? [revealHidden(step.run.map((arg) => JSON.stringify(arg)).join(" "))] : [],
-  );
-}
-
 export function WorkflowCommands({ definition }: { definition: WorkflowDefinition }) {
   const { t } = useTranslation("settings");
-  const commands = workflowCommands(definition);
+  const commands = Object.entries(definition.steps).flatMap(([name, step]) =>
+    step.type === "command" ? [{ name, step }] : [],
+  );
   if (commands.length === 0) return null;
   return (
     <div>
       <p className={styles.hint}>{t("bundle_commands")}</p>
-      <pre className={styles.codePre} data-field="workflow.commands">
-        {commands.join("\n")}
-      </pre>
+      <ul className={styles.commandList}>
+        {commands.map(({ name, step }) => (
+          <li key={name} className={styles.commandItem}>
+            <span className={styles.mono}>{revealHidden(name)}</span>
+            <code className={styles.commandCode} data-field="workflow.command">
+              {revealHidden(step.run.map((arg) => JSON.stringify(arg)).join(" "))}
+            </code>
+            {step.needs_approval === false ? (
+              <span className={`${styles.badge} ${styles.badgeWarn}`} data-field="command.approval">
+                {t("bundle_command_no_approval")}
+              </span>
+            ) : (
+              <span className={styles.badge} data-field="command.approval">
+                {t("bots_approval_needed")}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -240,7 +240,7 @@ mod tests {
         let import = |conflict_resolution| {
             let options = BundleImportOptions {
                 conflict_resolution,
-                change_default_recipe: true,
+                change_default_recipe: Some(true),
                 ..BundleImportOptions::default()
             };
             let db = Database::open_in_memory().unwrap();

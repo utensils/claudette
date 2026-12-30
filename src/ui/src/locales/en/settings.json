@@ -1593,5 +1593,7 @@
   "workflows_delete_changed": "{{id}} was not deleted: it was saved somewhere else, for example by Claudette Chat, since this list was loaded. The list now shows the latest version.",
   "bundle_conflict_badge_bundle": "Same name as an earlier item in this bundle",
   "bundle_bot_renamed": "This bot gets a new name. Workflows in this bundle that use @{{handle}} ({{workflows}}) will use the bot that already has that name, not this one.",
-  "bundle_unreadable_repositories": "Bots or workflows in these repositories couldn't be read, so items with the same name as theirs may not be marked: {{repositories}}."
+  "bundle_unreadable_repositories": "Bots or workflows in these repositories couldn't be read, so items with the same name as theirs may not be marked: {{repositories}}.",
+  "bundle_preview_updating": "Checking bundle…",
+  "bundle_command_no_approval": "Runs without approval"
 }

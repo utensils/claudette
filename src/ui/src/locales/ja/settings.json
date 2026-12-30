@@ -988,5 +988,7 @@
   "workflows_delete_changed": "{{id}} は削除されませんでした。この一覧を読み込んだ後に、Claudette Chat などの別の場所で保存されています。一覧には最新版が表示されています。",
   "bundle_conflict_badge_bundle": "このバンドル内の前の項目と同じ名前",
   "bundle_bot_renamed": "このボットには新しい名前が付きます。このバンドル内で @{{handle}} を使うワークフロー（{{workflows}}）は、このボットではなく、すでにその名前を持つボットを使います。",
-  "bundle_unreadable_repositories": "次のリポジトリのボットまたはワークフローを読み取れなかったため、同じ名前の項目に印が付いていない場合があります: {{repositories}}"
+  "bundle_unreadable_repositories": "次のリポジトリのボットまたはワークフローを読み取れなかったため、同じ名前の項目に印が付いていない場合があります: {{repositories}}",
+  "bundle_preview_updating": "バンドルを確認中…",
+  "bundle_command_no_approval": "承認なしで実行"
 }

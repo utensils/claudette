@@ -327,10 +327,11 @@ pub struct BundleImportOptions {
     #[serde(default)]
     pub conflict_resolution: ConflictResolution,
     /// Whether the import may change the recipe new factories start from.
-    /// Without it, a template that would become the default is not imported,
-    /// and one that would overwrite the default is imported as a copy.
+    /// `false`: a template that would become the default is not imported, and
+    /// one that would overwrite the default is imported as a copy. An import
+    /// that would change it is refused without an answer.
     #[serde(default)]
-    pub change_default_recipe: bool,
+    pub change_default_recipe: Option<bool>,
     #[serde(default = "default_true")]
     pub import_bots: bool,
     #[serde(default = "default_true")]
@@ -357,7 +358,7 @@ impl Default for BundleImportOptions {
     fn default() -> Self {
         Self {
             conflict_resolution: ConflictResolution::Rename,
-            change_default_recipe: false,
+            change_default_recipe: None,
             import_bots: true,
             import_workflows: true,
             import_recipe_templates: true,
@@ -823,7 +824,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             new_default_seen |= becomes_default;
             let default_change = if becomes_default {
                 Some(DefaultRecipeChange::BecomesDefault)
-            } else if saved_templates.first() == Some(&key) {
+            } else if issues.is_empty() && saved_templates.first() == Some(&key) {
                 Some(DefaultRecipeChange::ReplacesDefault)
             } else {
                 None
@@ -1043,7 +1044,22 @@ pub fn apply_import(
                 continue;
             }
             let mut tpl = item.template;
-            if saved.is_empty() && !options.change_default_recipe {
+            let changes_default = match saved.first() {
+                None => true,
+                Some(first) => {
+                    policy == ConflictResolution::Overwrite
+                        && template_key(&first.name) == template_key(&tpl.name)
+                }
+            };
+            let keep_default = changes_default
+                && !options.change_default_recipe.ok_or_else(|| {
+                    BundleError::Invalid(format!(
+                        "importing the recipe template {:?} would change the recipe new \
+                         factories start from; choose whether to change it or keep it",
+                        tpl.name
+                    ))
+                })?;
+            if saved.is_empty() && keep_default {
                 result.warnings.push(format!(
                     "Skipped recipe template {:?}: new factories would start from it",
                     tpl.name
@@ -1051,9 +1067,6 @@ pub fn apply_import(
                 result.skipped_recipe_templates.push(tpl.name);
                 continue;
             }
-            let keep_default = !options.change_default_recipe
-                && policy == ConflictResolution::Overwrite
-                && template_key(&saved[0].name) == template_key(&tpl.name);
             let place = if keep_default {
                 Some(naming.place_copy(&tpl.name))
             } else {
@@ -1266,7 +1279,7 @@ mod tests {
         );
 
         let options = BundleImportOptions {
-            change_default_recipe: true,
+            change_default_recipe: Some(true),
             ..BundleImportOptions::default()
         };
         let applied = apply_import(&target_db, &json, &options, &no_lack).unwrap();

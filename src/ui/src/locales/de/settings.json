@@ -1116,5 +1116,7 @@
   "workflows_delete_changed": "{{id}} wurde nicht gelöscht: Der Workflow wurde an anderer Stelle gespeichert, zum Beispiel durch Claudette Chat, seit diese Liste geladen wurde. Die Liste zeigt jetzt die neueste Version.",
   "bundle_conflict_badge_bundle": "Gleicher Name wie ein früheres Element in diesem Paket",
   "bundle_bot_renamed": "Dieser Bot erhält einen neuen Namen. Workflows in diesem Paket, die @{{handle}} verwenden ({{workflows}}), nutzen den Bot, der diesen Namen bereits hat, nicht diesen.",
-  "bundle_unreadable_repositories": "Bots oder Workflows in diesen Repositorys konnten nicht gelesen werden. Elemente mit demselben Namen sind daher möglicherweise nicht markiert: {{repositories}}."
+  "bundle_unreadable_repositories": "Bots oder Workflows in diesen Repositorys konnten nicht gelesen werden. Elemente mit demselben Namen sind daher möglicherweise nicht markiert: {{repositories}}.",
+  "bundle_preview_updating": "Paket wird geprüft…",
+  "bundle_command_no_approval": "Läuft ohne Freigabe"
 }

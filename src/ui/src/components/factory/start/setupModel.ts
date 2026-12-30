@@ -63,14 +63,16 @@ export function draftFromProposed(tasks: readonly ProposedTask[]): DraftTask[] {
     risk: t.risk,
     after: [] as string[],
     spec: t.spec,
-    acceptance: [...t.acceptance],
-    hotFiles: [...t.hot_files],
+    acceptance: [...(t.acceptance ?? [])],
+    hotFiles: [...(t.hot_files ?? [])],
     ...(t.out_of_scope && { outOfScope: t.out_of_scope }),
     ...(t.implement_role && { implementRole: t.implement_role }),
     ...(t.review_role && { reviewRole: t.review_role }),
   }));
   tasks.forEach((t, i) => {
-    rows[i].after = t.depends_on.flatMap((d) => (d >= 0 && d < rows.length ? [rows[d].key] : []));
+    rows[i].after = (t.depends_on ?? []).flatMap((d) =>
+      d >= 0 && d < rows.length ? [rows[d].key] : [],
+    );
   });
   return rows;
 }

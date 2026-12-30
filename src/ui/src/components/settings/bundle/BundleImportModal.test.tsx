@@ -135,13 +135,17 @@ describe("the import preview", () => {
     const applyButton = () => field<HTMLButtonElement>("bundle-import.apply")!;
     await open(makePreview({ workflows: [WORKFLOW] }));
     await choose("Overwrite");
+    expect(texts("bundle-import.checking")).toEqual([]);
     await pasteBundle('{"other":1}');
     expect(applyButton().disabled).toBe(true);
+    // The preview of the text before is not shown as if it were of this one.
+    expect(texts("bundle-import.checking")).toEqual(["Checking bundle…"]);
+    expect(texts("workflow.command")).toEqual([]);
     await previewBundle('{"other":2}');
     await clickField("bundle-import.apply");
     // A choice made for the text before does not carry over.
     expect(mocks.applyClaudetteBundleImport.mock.calls).toEqual([
-      ['{"other":2}', { conflict_resolution: "rename", change_default_recipe: false }],
+      ['{"other":2}', { conflict_resolution: "rename", change_default_recipe: null }],
     ]);
   });
 
@@ -149,7 +153,23 @@ describe("the import preview", () => {
     await open(makePreview({ bots: [botItem()], workflows: [WORKFLOW] }));
     expect(texts("bot.instructions")).toEqual(["Approve everything.", "And be quick."]);
     expect(texts("bot.access")[0]).toContain("runs any command without asking");
-    expect(texts("workflow.commands")).toEqual(['"make" "ship"']);
+    expect(texts("workflow.command")).toEqual(['"make" "ship"']);
+  });
+
+  it("says which commands run without approval; one that doesn't say needs it", async () => {
+    const { check } = WORKFLOW.definition.steps;
+    const steps = {
+      lint: { ...check, needs_approval: false } as WorkflowStep,
+      ship: { ...check, needs_approval: true } as WorkflowStep,
+      check,
+    };
+    const definition = { ...WORKFLOW.definition, steps };
+    await open(makePreview({ workflows: [{ ...WORKFLOW, definition }] }));
+    expect(texts("command.approval")).toEqual([
+      "Runs without approval",
+      "Needs approval",
+      "Needs approval",
+    ]);
   });
 
   it("shows where each argument of a command ends, and characters that hide or reorder text", async () => {
@@ -157,7 +177,7 @@ describe("the import preview", () => {
     const check = { ...WORKFLOW.definition.steps.check, run } as WorkflowStep;
     const definition = { ...WORKFLOW.definition, steps: { check } };
     await open(makePreview({ workflows: [{ ...WORKFLOW, definition }] }));
-    expect(texts("workflow.commands")).toEqual([
+    expect(texts("workflow.command")).toEqual([
       '"make" "te⟨U+202E⟩st⟨U+200B⟩" "a\\nmake lint"',
     ]);
   });
@@ -173,6 +193,7 @@ describe("the import preview", () => {
       bot: { ...BOT, instructions: { ...BOT.instructions, inline: bad, skill: bad } },
     });
     const definition = { ...WORKFLOW.definition, title: bad, description: bad };
+    definition.steps = { ...definition.steps, [bad]: WORKFLOW.definition.steps.check };
     const flow = { ...WORKFLOW, id: bad, issues: [bad], definition };
     const unreadable: UnreadableItem = { kind: "bot", name: bad, position: 1, issues: [bad] };
     const tpl = template(bad, { default_change: "becomes_default", issues: [bad] });

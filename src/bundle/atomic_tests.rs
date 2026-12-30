@@ -27,7 +27,7 @@ fn bundle() -> String {
 
 fn options() -> BundleImportOptions {
     BundleImportOptions {
-        change_default_recipe: true,
+        change_default_recipe: Some(true),
         ..BundleImportOptions::default()
     }
 }

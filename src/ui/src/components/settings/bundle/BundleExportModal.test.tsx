@@ -68,3 +68,21 @@ it("exports the overridden row that was picked, not the one that overrides it", 
   await clickField("bundle-export.copy");
   expect(mocks.exportClaudetteBundle.mock.calls[0][0].workflows).toEqual([builtin]);
 });
+
+it("tells two files of one repository workflow apart", async () => {
+  const files = ["a.json", "b.json"].map((name) => `.claudette/workflows/${name}`);
+  mocks.listWorkflowDefinitions.mockResolvedValue({
+    workflows: files.map((origin_path) => listed({ source: "repository", origin_path })),
+    repository_problem: null,
+    repository_lua_workflow: null,
+  });
+  const second = { source: "repository", id: "plan-to-pr", nth: 1 } as const;
+  await act(async () =>
+    root.render(<BundleExportModal initialSelection={{ workflows: [second] }} onClose={() => {}} />),
+  );
+  await wait(0);
+  const picked = document.querySelector('input[type="checkbox"]:checked')!.closest("label")!;
+  expect(picked.textContent).toContain("b.json");
+  await clickField("bundle-export.copy");
+  expect(mocks.exportClaudetteBundle.mock.calls[0][0].workflows).toEqual([second]);
+});

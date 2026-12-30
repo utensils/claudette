@@ -66,9 +66,8 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   useEffect(() => setConflictResolution("rename"), [rawJson]);
   useEffect(() => setDefaultAnswer(null), [rawJson, conflictResolution]);
 
-  const preview = previewed?.preview ?? null;
-  /** Whether the preview on screen is of the text in the box. */
-  const upToDate = previewed?.text === rawJson.trim();
+  /** Of the text in the box, and of no other. */
+  const preview = previewed?.text === rawJson.trim() ? previewed.preview : null;
 
   useEffect(() => {
     const trimmed = rawJson.trim();
@@ -116,13 +115,13 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   };
 
   const handleImport = async () => {
-    if (!previewed || !upToDate || importing) return;
+    if (!previewed || !preview || importing) return;
     setImporting(true);
     setImportError(null);
     try {
       const res = await applyClaudetteBundleImport(previewed.text, {
         conflict_resolution: conflictResolution,
-        change_default_recipe: defaultAnswer === "change",
+        change_default_recipe: defaultAnswer && defaultAnswer === "change",
       });
       setResult(res);
       onImported?.(res);
@@ -204,6 +203,12 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
           }}
         />
 
+        {rawJson.trim() && !preview && !previewError && (
+          <p className={styles.hint} role="status" data-field="bundle-import.checking">
+            {t("bundle_preview_updating")}
+          </p>
+        )}
+
         {previewError && (
           <p className={styles.error} role="alert" data-field="bundle-import.error">
             {revealHidden(previewError)}
@@ -258,7 +263,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                     <span
                       className={`${styles.badge} ${bot.elevated_permission ? styles.badgeWarn : ""}`}
                     >
-                      {bot.permission}
+                      {t(`bots_access_${bot.permission}`)}
                     </span>
                     {bot.elevated_permission && (
                       <span className={`${styles.badge} ${styles.badgeWarn}`}>
@@ -426,7 +431,6 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               size="sm"
               variant="primary"
               disabled={
-                !upToDate ||
                 !preview ||
                 preview.total_items === 0 ||
                 importing ||
