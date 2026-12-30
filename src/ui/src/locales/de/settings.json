@@ -912,6 +912,8 @@
   "bots_shadowed_by_app": "Nicht in Verwendung: Einer deiner Bots hat dasselbe Kürzel.",
   "bots_shadowed_by_builtin": "Nicht in Verwendung: Ein integrierter Bot hat dasselbe Kürzel.",
   "bots_shadowed_by_repository": "Nicht in Verwendung: Ein Repository-Bot hat dasselbe Kürzel.",
+  "bots_unavailable_repository_unreadable": "In diesem Repository nicht verfügbar: Seine Bots sind nicht lesbar, und es könnte einen eigenen Bot mit diesem Kürzel haben.",
+  "bots_unavailable_approval_left": "In diesem Repository nicht verfügbar: Du hast dessen eigenen Bot mit diesem Kürzel freigegeben, und er ist jetzt nicht auffindbar. Ziehe die Freigabe zurück, um den integrierten zu verwenden.",
   "bots_editor_new": "Neuer Bot",
   "bots_editor_edit": "{{handle}} bearbeiten",
   "bots_name": "Name",

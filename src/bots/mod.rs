@@ -18,7 +18,8 @@
 //! owner already knows; the owner can replace a built-in by creating an app
 //! bot with its handle. The one exception is `implementer`, which came later:
 //! there the repository's bot wins over the built-in, and still runs only once
-//! the owner approved it. Until then neither runs.
+//! the owner approved it. Until then neither runs, and while an approval is
+//! stored the built-in does not run either, even when the bot is gone.
 
 pub mod approval;
 pub mod builtin;
@@ -37,7 +38,7 @@ use std::fmt;
 pub(crate) mod test_support;
 
 pub use approval::ApprovalStatus;
-pub use effective::{BotList, BotSource, ListedBot};
+pub use effective::{BotList, BotSource, ListedBot, Unavailable};
 pub use entry::{BotEntry, RepoBots};
 pub use instructions::InstructionFile;
 pub use model::{AnswerFormat, Bot, BotIssue, BotPermission, BotPicture};

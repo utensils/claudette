@@ -769,6 +769,7 @@
   "bot_error_unknown": "This bot no longer exists. Remove it and pick another.",
   "bot_error_not_trusted": "This bot comes from the repository, and a repository's bots run only in a workspace whose code you allow to run.",
   "bot_error_needs_approval": "This bot needs your approval in Settings first.",
+  "bot_error_approved_gone": "You approved the repository's own bot with this handle, and it can't be found now. To use the built-in one, withdraw that approval in Settings.",
   "bot_error_review_workspace": "This bot edits files, and this workspace is for reviewing a pull request.",
   "bot_error_edits_alone": "A bot that edits files works alone. Remove the other bots, or this one.",
   "bot_error_from_bot": "Bots cannot call other bots.",

@@ -1187,6 +1187,8 @@
   "bots_shadowed_by_app": "Not in use: one of your bots has the same handle.",
   "bots_shadowed_by_builtin": "Not in use: a built-in bot has the same handle.",
   "bots_shadowed_by_repository": "Not in use: a repository bot has the same handle.",
+  "bots_unavailable_repository_unreadable": "Not available in this repository: its bots can't be read, and it may have its own bot with this handle.",
+  "bots_unavailable_approval_left": "Not available in this repository: you approved its own bot with this handle, and that bot can't be found now. Withdraw the approval to use the built-in one.",
   "bots_editor_new": "New bot",
   "bots_editor_edit": "Edit {{handle}}",
   "bots_name": "Name",

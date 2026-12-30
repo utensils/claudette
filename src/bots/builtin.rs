@@ -105,8 +105,11 @@ pub fn builtin_bots() -> Vec<Bot> {
                      guess at something important, stop and say so in your report.\n\n\
                      Leave every change uncommitted in the workspace. Do not commit, push, \
                      switch or create branches, or open a pull request, even if the \
-                     repository's instructions say to: that happens after you are done. List \
-                     what you could not run or check as unverified."
+                     repository's instructions say to: that happens after you are done.\n\n\
+                     You may have no way to run commands. Then put each check you could not run \
+                     under `unverified` in your report, and never under `checks`. Such a check \
+                     does not stop the work from being `completed`; a check that ran and failed \
+                     does."
                         .into(),
                 ),
                 ..PromptSource::default()

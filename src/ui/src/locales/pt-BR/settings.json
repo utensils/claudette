@@ -784,6 +784,8 @@
   "bots_shadowed_by_app": "Fora de uso: um dos seus bots tem o mesmo identificador.",
   "bots_shadowed_by_builtin": "Fora de uso: um bot integrado tem o mesmo identificador.",
   "bots_shadowed_by_repository": "Fora de uso: um bot do repositório tem o mesmo identificador.",
+  "bots_unavailable_repository_unreadable": "Indisponível neste repositório: não é possível ler os bots dele, e ele pode ter um próprio com este identificador.",
+  "bots_unavailable_approval_left": "Indisponível neste repositório: você aprovou o bot próprio dele com este identificador, e ele não foi encontrado agora. Retire a aprovação para usar o integrado.",
   "bots_editor_new": "Novo bot",
   "bots_editor_edit": "Editar {{handle}}",
   "bots_name": "Nome",

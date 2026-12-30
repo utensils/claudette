@@ -274,6 +274,7 @@ fn builtin_bots_are_valid_and_only_the_implementer_edits_files() {
     );
     let text = bots[4].instructions.inline.as_deref().unwrap();
     assert!(text.contains("Do not commit, push"));
+    assert!(text.contains("could not run under `unverified`"));
 }
 
 #[test]
@@ -609,11 +610,55 @@ fn a_repositorys_implementer_is_not_replaced_by_the_built_in() {
 fn the_built_in_implementer_does_not_run_while_the_repositorys_bots_are_unreadable() {
     let f = fixture();
     f.write_config("{nope");
-    assert_eq!(f.list().find("implementer").unwrap().access, None);
+    let list = f.list();
+    let builtin = list.find("implementer").unwrap();
+    assert_eq!(builtin.access, None);
+    assert_eq!(builtin.unavailable, Some(Unavailable::RepositoryUnreadable));
     assert!(matches!(
         f.check_trusted("implementer"),
         Err(BotRefusal::Unreadable { .. })
     ));
+}
+
+/// The owner approved a read-only bot; another branch must not turn a call of it
+/// into a call of one that edits files.
+#[test]
+fn the_built_in_implementer_does_not_replace_an_approved_bot_that_is_gone() {
+    let f = fixture();
+    for (gone, bots) in [
+        ("removed", json!([])),
+        (
+            "unreadable handle",
+            json!([{ "handle": 7, "instructions": { "inline": "Look." } }]),
+        ),
+    ] {
+        f.write_bots(json!([repo_bot("Implementer")]));
+        f.approve("Implementer", BotPermission::Review);
+        f.write_bots(bots);
+        let list = f.list();
+        let builtin = list.find("implementer").unwrap();
+        assert_eq!(builtin.source, BotSource::Builtin, "{gone}");
+        assert_eq!(builtin.access, None, "{gone}");
+        assert_eq!(builtin.unavailable, Some(Unavailable::ApprovalLeft));
+        assert_eq!(
+            f.check_trusted("implementer"),
+            Err(BotRefusal::ApprovedBotGone {
+                handle: "implementer".into()
+            }),
+            "{gone}"
+        );
+
+        // Withdrawing it by the built-in's handle is enough.
+        approval::revoke(&f.db, REPO, "implementer").unwrap();
+        assert_eq!(f.list().find("implementer").unwrap().unavailable, None);
+        let run = f.check_trusted("implementer").unwrap();
+        assert_eq!(run.source(), BotSource::Builtin, "{gone}");
+    }
+    // Only for the handle that yields: the others were never the repository's.
+    f.write_bots(json!([repo_bot("reviewer")]));
+    f.approve("reviewer", BotPermission::Review);
+    f.write_bots(json!([]));
+    assert!(f.check_trusted("reviewer").is_ok());
 }
 
 #[test]

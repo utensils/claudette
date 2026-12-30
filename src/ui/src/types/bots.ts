@@ -52,6 +52,11 @@ export interface ListedBot {
   issues: BotIssue[];
   /** The source whose bot answers to this handle instead. */
   shadowed_by: BotSource | null;
+  /**
+   * Why a built-in does not run in this repository: its bots cannot be read, or
+   * an approval is left of its own bot with this handle, which is gone.
+   */
+  unavailable: "repository_unreadable" | "approval_left" | null;
   approval: ApprovalStatus;
   /** The access it runs with; null while it cannot run. */
   access: BotPermission | null;

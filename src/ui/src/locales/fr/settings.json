@@ -1187,6 +1187,8 @@
   "bots_shadowed_by_app": "Non utilisé : un de vos bots a le même identifiant.",
   "bots_shadowed_by_builtin": "Non utilisé : un bot intégré a le même identifiant.",
   "bots_shadowed_by_repository": "Non utilisé : un bot du dépôt a le même identifiant.",
+  "bots_unavailable_repository_unreadable": "Indisponible dans ce dépôt : ses bots sont illisibles, et il peut avoir son propre bot avec cet identifiant.",
+  "bots_unavailable_approval_left": "Indisponible dans ce dépôt : vous avez approuvé son propre bot avec cet identifiant, et il est introuvable. Retirez l'approbation pour utiliser le bot intégré.",
   "bots_editor_new": "Nouveau bot",
   "bots_editor_edit": "Modifier {{handle}}",
   "bots_name": "Nom",

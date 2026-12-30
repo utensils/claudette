@@ -233,8 +233,8 @@ impl std::fmt::Display for DefinitionError {
                     TextProblem::TooLong => write!(f, "is longer than {max} characters"),
                     TextProblem::NotPlain => write!(
                         f,
-                        "must be one line of plain text, without control characters or \
-                         characters that change the text's direction"
+                        "must be one line of plain text, without control or invisible \
+                         characters or ones that change the text's direction"
                     ),
                 }
             }

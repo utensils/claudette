@@ -58,8 +58,48 @@ fn text_is_one_plain_line() {
         }
     }
     // Joined emoji and right-to-left text are plain.
-    for text in ["\u{1F469}\u{200D}\u{1F4BB} Fix", "\u{5D0}\u{200F}!"] {
-        assert_eq!(errors(with(None, "title", json!(text))), []);
+    for text in [
+        "\u{1F469}\u{200D}\u{1F4BB} Fix",
+        "\u{26A0}\u{FE0F} Check",
+        "\u{5D0}\u{200F}!",
+        "PR\u{200E} 1",
+        "\u{628}\u{61C}1",
+        "\u{645}\u{6CC}\u{200C}\u{62E}",
+    ] {
+        assert_eq!(errors(with(None, "title", json!(text))), [], "{text:?}");
+    }
+}
+
+/// Otherwise an approval step could be shown with no name, or hide text.
+#[test]
+fn text_has_no_invisible_characters() {
+    for c in [
+        '\u{200B}',
+        '\u{FEFF}',
+        '\u{2060}',
+        '\u{00AD}',
+        '\u{3164}',
+        '\u{2800}',
+        '\u{206E}',
+        '\u{E0041}',
+        '\u{034F}',
+        '\u{FE00}',
+        '\u{1D159}',
+        '\u{13430}',
+    ] {
+        for text in [format!("{c}"), format!("Approve{c}this")] {
+            let error = bad(Some("approve"), "title", P::NotPlain, 80);
+            let def = with(Some("approve"), "title", json!(text));
+            assert_eq!(errors(def), [error], "{c:?}");
+        }
+    }
+    // Allowed beside something visible, but not alone.
+    for c in [
+        '\u{200E}', '\u{200F}', '\u{61C}', '\u{200C}', '\u{200D}', '\u{FE0F}', '\u{A0}', '\u{3000}',
+    ] {
+        let error = bad(Some("approve"), "title", P::Blank, 80);
+        let def = with(Some("approve"), "title", json!(format!("{c} {c}")));
+        assert_eq!(errors(def), [error], "{c:?}");
     }
 }
 

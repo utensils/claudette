@@ -784,6 +784,8 @@
   "bots_shadowed_by_app": "未使用: 自分のボットが同じハンドルを使っています。",
   "bots_shadowed_by_builtin": "未使用: 組み込みボットが同じハンドルを使っています。",
   "bots_shadowed_by_repository": "未使用: リポジトリのボットが同じハンドルを使っています。",
+  "bots_unavailable_repository_unreadable": "このリポジトリでは利用できません: リポジトリのボットを読み取れず、同じハンドルの独自のボットがある可能性があります。",
+  "bots_unavailable_approval_left": "このリポジトリでは利用できません: 同じハンドルのリポジトリのボットを承認していますが、現在見つかりません。組み込みのボットを使うには承認を取り消してください。",
   "bots_editor_new": "新しいボット",
   "bots_editor_edit": "{{handle}} を編集",
   "bots_name": "名前",

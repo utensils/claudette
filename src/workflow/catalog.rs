@@ -1124,6 +1124,12 @@ mod tests {
                     let bot = bots.find(handle).expect(&at);
                     let access = bot.access.expect(&at);
                     assert_eq!(access.edits_files(), step.writes(), "{at}");
+                    let format = bot.entry.usable().expect(&at).answer_format;
+                    assert_eq!(
+                        serde_json::to_value(format).unwrap(),
+                        serde_json::to_value(agents.report()).unwrap(),
+                        "{at}"
+                    );
                 }
             }
         }

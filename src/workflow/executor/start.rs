@@ -92,6 +92,7 @@ impl StartError {
                 BotRefusal::WorkspaceNotTrusted { .. } => "bot_workspace_not_trusted",
                 BotRefusal::NeedsApproval { .. } => "bot_needs_approval",
                 BotRefusal::ApprovalOutdated { .. } => "bot_approval_outdated",
+                BotRefusal::ApprovedBotGone { .. } => "bot_approved_gone",
                 BotRefusal::Unreadable { .. } => "bots_unreadable",
             },
             Self::ReviewWorkspace { .. } => "bot_review_workspace",

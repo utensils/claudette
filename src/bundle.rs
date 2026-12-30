@@ -49,6 +49,9 @@ use crate::workflow::format::Definition as WorkflowDefinition;
 pub const BUNDLE_SCHEMA: &str = "claudette.bundle";
 pub const BUNDLE_VERSION: u32 = 1;
 pub const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
+/// Most items of one kind. Without it, the report on a small file of unreadable
+/// items would be many times its size.
+pub const MAX_BUNDLE_ITEMS: usize = 500;
 
 /// A portable task definition inside a [`FactoryBlueprint`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,6 +439,14 @@ fn read_envelope(obj: &Map<String, Value>) -> Result<ParsedBundle, BundleError> 
         recipe_templates: Vec<Value>,
         #[serde(default)]
         factories: Vec<Value>,
+    }
+    for key in ["bots", "workflows", "recipe_templates", "factories"] {
+        let count = obj.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+        if count > MAX_BUNDLE_ITEMS {
+            return Err(BundleError::Invalid(format!(
+                "the bundle has {count} items in `{key}`; the most is {MAX_BUNDLE_ITEMS}"
+            )));
+        }
     }
     let envelope = Envelope::deserialize(obj).map_err(parse_error)?;
     let mut unreadable = Vec::new();
@@ -1419,6 +1430,18 @@ mod tests {
         assert_eq!(result.warnings.len(), 6);
         assert!(result.warnings[0].contains("\"bad-bot\""));
         assert!(result.warnings[3].contains("workflow number 4"));
+    }
+
+    #[test]
+    fn a_bundle_has_a_most_of_items_of_each_kind() {
+        let db = Database::open_in_memory().unwrap();
+        for key in ["bots", "workflows", "recipe_templates", "factories"] {
+            let of = |count| serde_json::json!({ key: vec![0; count] }).to_string();
+            let preview = preview_import(&db, &of(MAX_BUNDLE_ITEMS)).unwrap();
+            assert_eq!(preview.unreadable.len(), MAX_BUNDLE_ITEMS);
+            let refused = preview_import(&db, &of(MAX_BUNDLE_ITEMS + 1)).unwrap_err();
+            assert!(refused.to_string().contains(key), "{refused}");
+        }
     }
 
     #[test]

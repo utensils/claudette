@@ -784,6 +784,8 @@
   "bots_shadowed_by_app": "未使用：你的某个机器人使用了相同的标识名。",
   "bots_shadowed_by_builtin": "未使用：某个内置机器人使用了相同的标识名。",
   "bots_shadowed_by_repository": "未使用：某个仓库机器人使用了相同的标识名。",
+  "bots_unavailable_repository_unreadable": "在此仓库中不可用：无法读取其机器人，它可能有使用此标识名的自有机器人。",
+  "bots_unavailable_approval_left": "在此仓库中不可用：您批准过该仓库使用此标识名的机器人，但现在找不到它。撤销批准即可使用内置机器人。",
   "bots_editor_new": "新建机器人",
   "bots_editor_edit": "编辑 {{handle}}",
   "bots_name": "名称",
