@@ -727,8 +727,8 @@ pub struct AppState {
     /// What only the window knows and would lose.
     pub window_work: crate::window_work::WindowWork,
     pub quit_question: crate::quit_guard::Asking,
-    /// An update is in place, and only the restart into it is left.
-    pub update_installed: AtomicBool,
+    /// The update that is in place, with only the restart into it left.
+    pub installed_update: Mutex<Option<crate::commands::updater::UpdateInfo>>,
 }
 
 impl AppState {
@@ -798,7 +798,7 @@ impl AppState {
             selected_chat_session_id: Mutex::new(None),
             window_work: Default::default(),
             quit_question: Default::default(),
-            update_installed: AtomicBool::new(false),
+            installed_update: Mutex::new(None),
         }
     }
 

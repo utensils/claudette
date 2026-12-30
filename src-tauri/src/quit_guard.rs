@@ -338,20 +338,11 @@ mod tests {
         assert!(!code(include_str!("boot_probation.rs")).contains("quit_guard"));
 
         let updater = code(include_str!("commands/updater.rs"));
-        let mut rest = &updater[updater.find("async fn install_pending_update(").unwrap()..];
-        for step in [
-            "consent.holds(",
-            ".take()",
-            "back_up_and_download(",
-            "consent.holds(",
-            ".install(",
-            "consent.holds(",
-            "app.restart()",
-        ] {
-            let at = rest.find(step).unwrap_or_else(|| panic!("{step}"));
-            rest = &rest[at + step.len()..];
-        }
+        // The order of an install is tested there.
+        let command = &updater[updater.find("async fn install_pending_update(").unwrap()..];
+        assert!(command.contains("Next::Restart => app.restart()"));
+        assert!(updater.contains("self.consent.holds(self.app).await"));
         assert_eq!(updater.matches(".restart()").count(), 1);
-        assert_eq!(updater.matches(".install(").count(), 1);
+        assert_eq!(updater.matches("update.install(").count(), 1);
     }
 }

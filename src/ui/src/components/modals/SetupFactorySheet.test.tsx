@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => ({
+  initReactI18next: { type: "3rdParty", init: () => {} },
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts ? `${key}${JSON.stringify(opts)}` : key,
@@ -31,6 +32,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { ProposedTask, Recipe, RecipeIssue } from "../../types/factory";
 import type { Repository } from "../../types/repository";
 import { makeFactory, makeWorkspace } from "../factory/testFixtures";
+import { hasUnsavedWork } from "../../utils/unsavedWork";
 import { SetupFactorySheet } from "./SetupFactorySheet";
 import { buttonByText, byLabel, pressNext, settleSheet, toGuardrails } from "./setupSheetTestKit";
 
@@ -413,6 +415,17 @@ describe("SetupFactorySheet", () => {
       { title: "Saved payments", spec: "", acceptance: [], risk: "risky", depends_on: [0], hot_files: [] },
       { title: "Retries", spec: "", acceptance: [], risk: null, depends_on: [0, 1], hot_files: [] },
     ];
+
+    it("counts what was typed as unsaved, and not what a proposal brought", async () => {
+      ready();
+      await mount({ repoId: "repo-1", goal: "Revamp checkout", name: "Checkout", tasks: PROPOSED, recipe: RECIPE });
+      const unsaved = () => hasUnsavedWork(useAppStore.getState());
+      expect(unsaved()).toBe(false);
+      await type(byId<HTMLInputElement>("factory-name"), "Till");
+      expect(unsaved()).toBe(true);
+      await type(byId<HTMLInputElement>("factory-name"), "Checkout");
+      expect(unsaved()).toBe(false);
+    });
 
     it("proposal: tasks, goal and name prefilled; opening it starts nothing; dependencies become positions", async () => {
       ready();

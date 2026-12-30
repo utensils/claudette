@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => ({
+  initReactI18next: { type: "3rdParty", init: () => {} },
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) =>
       opts && "count" in opts ? `${key}:${String(opts.count)}` : key,
@@ -33,6 +34,7 @@ vi.mock("../../services/tauri", async (importOriginal) => {
 
 import { useAppStore } from "../../stores/useAppStore";
 import type { FactoryStatusSnapshot } from "../../types/factory";
+import { hasUnsavedWork } from "../../utils/unsavedWork";
 import { FactoryBoard } from "./FactoryBoard";
 import { resetOverviewCache } from "./overview/useFactoryOverview";
 import {
@@ -75,6 +77,15 @@ async function click(el: Element) {
     (el as HTMLElement).click();
   });
 }
+
+async function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const unsaved = () => hasUnsavedWork(useAppStore.getState());
 
 async function fire(el: Element, type: string) {
   await act(async () => {
@@ -510,6 +521,36 @@ describe("FactoryBoard", () => {
     await flush();
 
     expect(mocks.updateFactoryTask).toHaveBeenCalledWith("a", { spec: "new spec" });
+  });
+
+  it("counts a changed task as unsaved until it is put back or the form is left", async () => {
+    useAppStore.setState({ tasksByFactory: { f1: [makeTask("a", "f1", { spec: "old" })] } });
+    await render(makeSnapshot({ backlog: [makeSummary("a")] }));
+    await click(card("a").querySelector("button")!);
+    await click(button(container.querySelector('[role="dialog"]')!, "drawer.edit"));
+    const form = container.querySelector<HTMLFormElement>('form[aria-label="drawer.edit_aria"]')!;
+    const specBox = form.querySelectorAll("textarea")[0];
+    expect(unsaved()).toBe(false);
+
+    await type(specBox, "new spec");
+    expect(unsaved()).toBe(true);
+    await type(specBox, "old");
+    expect(unsaved()).toBe(false);
+
+    await type(specBox, "new spec");
+    await click(button(form, "common.cancel"));
+    expect(unsaved()).toBe(false);
+  });
+
+  it("counts a new task as unsaved once something is typed", async () => {
+    await render();
+    await click(button(column("backlog"), "board.new_task"));
+    const form = container.querySelector<HTMLFormElement>('form[aria-label="new_task.aria"]')!;
+    expect(unsaved()).toBe(false);
+    await type(form.querySelector("textarea")!, "What to do");
+    expect(unsaved()).toBe(true);
+    await click(button(form, "common.cancel"));
+    expect(unsaved()).toBe(false);
   });
 
   it("shows the load error with a retry instead of a blank board", async () => {

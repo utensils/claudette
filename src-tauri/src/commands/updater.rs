@@ -1,4 +1,3 @@
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -22,12 +21,23 @@ const USER_AGENT: &str = concat!("claudette-updater/", env!("CARGO_PKG_VERSION")
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Subset of [`tauri_plugin_updater::Update`] that we expose across the IPC boundary.
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UpdateInfo {
     pub version: String,
     pub current_version: String,
     pub body: Option<String>,
     pub date: Option<String>,
+}
+
+impl UpdateInfo {
+    fn of(update: &Update) -> Self {
+        Self {
+            version: update.version.clone(),
+            current_version: update.current_version.clone(),
+            body: update.body.clone(),
+            date: update.date.map(|d| d.to_string()),
+        }
+    }
 }
 
 fn endpoint_for(channel: &str) -> &'static str {
@@ -231,23 +241,17 @@ pub async fn check_for_updates_with_channel(
         },
     };
 
-    let mut slot = state.pending_update.lock().await;
-    match update {
-        Some(u) => {
-            let info = UpdateInfo {
-                version: u.version.clone(),
-                current_version: u.current_version.clone(),
-                body: u.body.clone(),
-                date: u.date.map(|d| d.to_string()),
-            };
-            *slot = Some(u);
-            Ok(Some(info))
-        }
-        None => {
-            *slot = None;
-            Ok(None)
-        }
-    }
+    let found = update.as_ref().map(UpdateInfo::of);
+    *state.pending_update.lock().await = update;
+    let installed = state.installed_update.lock().unwrap().clone();
+    Ok(offered(installed, found))
+}
+
+/// The update to name in the window. Once one is installed, the restart leads
+/// to that one, and what was released since is found from there: the way back
+/// that was kept is the one from the installed update.
+fn offered(installed: Option<UpdateInfo>, found: Option<UpdateInfo>) -> Option<UpdateInfo> {
+    installed.or(found)
 }
 
 /// How an install ended that did not restart the app.
@@ -272,39 +276,100 @@ pub async fn install_pending_update(
     state: State<'_, AppState>,
     automatic: Option<bool>,
 ) -> Result<InstallOutcome, String> {
-    let mut consent = Consent::new(automatic.unwrap_or(false));
-    if !consent.holds(&app).await {
-        return Ok(InstallOutcome::Held);
+    let mut install = Install {
+        consent: Consent::new(automatic.unwrap_or(false)),
+        app: &app,
+        state: &state,
+    };
+    match advance(&mut install).await? {
+        Next::Held => Ok(InstallOutcome::Held),
+        // `AppHandle::restart` returns `!` (it ends the process), so it
+        // satisfies the return type without an explicit value.
+        Next::Restart => app.restart(),
     }
-    // Installed before, and then held.
-    if !state.update_installed.load(Ordering::SeqCst) {
-        let update = state
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Held,
+    Restart,
+}
+
+/// What an install does, apart from the order it is done in.
+trait InstallSteps {
+    type Download;
+    /// Whether nothing is lost, or somebody agreed to lose it.
+    async fn may_go_on(&mut self) -> bool;
+    /// Installed before, and then held.
+    fn is_installed(&self) -> bool;
+    async fn download(&mut self) -> Result<Self::Download, String>;
+    async fn put_back(&mut self, download: Self::Download);
+    /// On Windows the installer ends this process.
+    fn install(&mut self, download: Self::Download) -> Result<(), String>;
+}
+
+/// Changes can be made at any time, so ask before each step that ends the app.
+async fn advance(steps: &mut impl InstallSteps) -> Result<Next, String> {
+    if !steps.may_go_on().await {
+        return Ok(Next::Held);
+    }
+    if !steps.is_installed() {
+        let download = steps.download().await?;
+        if !steps.may_go_on().await {
+            steps.put_back(download).await;
+            return Ok(Next::Held);
+        }
+        steps.install(download)?;
+        if !steps.may_go_on().await {
+            return Ok(Next::Held);
+        }
+    }
+    Ok(Next::Restart)
+}
+
+struct Install<'a> {
+    consent: Consent,
+    app: &'a AppHandle,
+    state: &'a AppState,
+}
+
+impl InstallSteps for Install<'_> {
+    type Download = (Update, Vec<u8>);
+
+    async fn may_go_on(&mut self) -> bool {
+        self.consent.holds(self.app).await
+    }
+
+    fn is_installed(&self) -> bool {
+        self.state.installed_update.lock().unwrap().is_some()
+    }
+
+    async fn download(&mut self) -> Result<Self::Download, String> {
+        let update = self
+            .state
             .pending_update
             .lock()
             .await
             .take()
             .ok_or_else(|| "No pending update".to_string())?;
-
-        let bytes = back_up_and_download(&app, &update).await?;
-        // On Windows the installer ends this process.
-        if !consent.holds(&app).await {
-            // Nothing was replaced, so the next launch has nothing to prove.
-            let sentinel = boot_probation::sentinel_path(&claudette::path::data_dir());
-            let _ = std::fs::remove_file(sentinel);
-            // A check may have found a newer one meanwhile.
-            state.pending_update.lock().await.get_or_insert(update);
-            return Ok(InstallOutcome::Held);
-        }
-        update.install(bytes).map_err(|e| e.to_string())?;
-        state.update_installed.store(true, Ordering::SeqCst);
-        if !consent.holds(&app).await {
-            return Ok(InstallOutcome::Held);
-        }
+        let bytes = back_up_and_download(self.app, &update).await?;
+        Ok((update, bytes))
     }
 
-    // `AppHandle::restart` returns `!` (it ends the process), so it satisfies
-    // the return type without an explicit value.
-    app.restart();
+    async fn put_back(&mut self, (update, _): Self::Download) {
+        // Nothing was replaced, so the next launch has nothing to prove.
+        let sentinel = boot_probation::sentinel_path(&claudette::path::data_dir());
+        let _ = std::fs::remove_file(sentinel);
+        // A check may have found a newer one meanwhile.
+        let mut pending = self.state.pending_update.lock().await;
+        pending.get_or_insert(update);
+    }
+
+    fn install(&mut self, (update, bytes): Self::Download) -> Result<(), String> {
+        update.install(bytes).map_err(|e| e.to_string())?;
+        *self.state.installed_update.lock().unwrap() = Some(UpdateInfo::of(&update));
+        Ok(())
+    }
 }
 
 /// Prepare the way back for the boot probation, and fetch the update.
@@ -367,6 +432,75 @@ async fn back_up_and_download(app: &AppHandle, update: &Update) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An install that stops being allowed at the given question.
+    struct Fake {
+        refused_at: usize,
+        installed: bool,
+        log: Vec<&'static str>,
+    }
+
+    impl InstallSteps for Fake {
+        type Download = ();
+        async fn may_go_on(&mut self) -> bool {
+            self.log.push("ask");
+            self.log.iter().filter(|s| **s == "ask").count() != self.refused_at
+        }
+        fn is_installed(&self) -> bool {
+            self.installed
+        }
+        async fn download(&mut self) -> Result<(), String> {
+            self.log.push("download");
+            Ok(())
+        }
+        async fn put_back(&mut self, _: ()) {
+            self.log.push("put back");
+        }
+        fn install(&mut self, _: ()) -> Result<(), String> {
+            self.log.push("install");
+            self.installed = true;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_install_ends_where_it_is_not_allowed_to_go_on() {
+        let run = async |refused_at, installed| {
+            let mut fake = Fake {
+                refused_at,
+                installed,
+                log: vec![],
+            };
+            let next = advance(&mut fake).await.unwrap();
+            (next, fake.log.join(", "))
+        };
+        let held = |log: &str| (Next::Held, log.to_string());
+        let restart = |log: &str| (Next::Restart, log.to_string());
+        let all = "ask, download, ask, install, ask";
+        assert_eq!(run(1, false).await, held("ask"));
+        assert_eq!(run(2, false).await, held("ask, download, ask, put back"));
+        assert_eq!(run(3, false).await, held(all));
+        assert_eq!(run(0, false).await, restart(all));
+        // Only the restart was left.
+        assert_eq!(run(1, true).await, held("ask"));
+        assert_eq!(run(0, true).await, restart("ask"));
+    }
+
+    #[test]
+    fn an_installed_update_is_offered_before_a_newer_one() {
+        let update = |version: &str| {
+            Some(UpdateInfo {
+                version: version.into(),
+                current_version: "1".into(),
+                body: None,
+                date: None,
+            })
+        };
+        assert_eq!(offered(None, update("3")), update("3"));
+        assert_eq!(offered(update("2"), update("3")), update("2"));
+        assert_eq!(offered(update("2"), None), update("2"));
+        assert_eq!(offered(None, None), None);
+    }
 
     #[test]
     fn release_not_found_is_treated_as_no_update() {

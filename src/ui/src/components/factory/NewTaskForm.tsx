@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { createFactoryTask } from "../../services/tauri";
+import { useUnsavedEditor } from "../../hooks/useUnsavedEditor";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import { TASK_RISKS, type TaskRisk } from "../../types/factory";
 import { parseLines } from "./factoryModel";
@@ -16,6 +17,8 @@ export function NewTaskForm({ factoryId, onClose }: { factoryId: string; onClose
   const [risk, setRisk] = useState<TaskRisk>("routine");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useUnsavedEditor([title, spec, acceptance].some((text) => text.trim() !== ""));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
