@@ -65,9 +65,6 @@ const FactoriesSettings = lazy(() =>
 const BotsSettings = lazy(() =>
   import("./sections/BotsSettings").then((m) => ({ default: m.BotsSettings })),
 );
-const WorkflowsSettings = lazy(() =>
-  import("./sections/WorkflowsSettings").then((m) => ({ default: m.WorkflowsSettings })),
-);
 const RepoSettings = lazy(() =>
   import("./sections/RepoSettings").then((m) => ({ default: m.RepoSettings })),
 );
@@ -142,7 +139,6 @@ function SectionContent({
   if (section === "git") return <GitSettings />;
   if (section === "factories") return <FactoriesSettings />;
   if (section === "bots") return <BotsSettings />;
-  if (section === "workflows") return <WorkflowsSettings />;
   if (section === "keyboard") return <KeyboardSettings />;
   if (section === "cli") return <CliSettings />;
   if (section === "relay") return <RelaySettings />;

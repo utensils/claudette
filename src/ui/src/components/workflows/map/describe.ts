@@ -2,12 +2,13 @@
 import type { TFunction } from "i18next";
 import { readableName } from "../../../utils/readableName";
 import type { IconName } from "../../ui/glyphs.generated";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { ASK_OWNER, type ModelStep, type WorkflowModel } from "./model";
 import type { Link, MapNode, Topology } from "./topology";
 import { ASK_KEY, stepKey } from "./topology";
 
 /** An id that is all separators keeps its own spelling rather than none. */
-export const nameOf = (id: string) => readableName(id) || id;
+export const nameOf = (id: string) => revealHidden(readableName(id) || id);
 
 /** A file may be large and broken, so what is shown of it is bounded. A map
  *  is never cut short: these are above the sizes it is drawn for. */
@@ -121,7 +122,7 @@ function unhandled(t: TFunction<"workflowMap">, model: WorkflowModel, step: Mode
   const target = model.steps.get(model.failTarget);
   return target
     ? t("unhandled_goes", { results, target: stepTitle(target) })
-    : t("missing_target", { result: results, target: model.failTarget });
+    : t("missing_target", { result: results, target: revealHidden(model.failTarget) });
 }
 
 export function describeStep(t: TFunction<"workflowMap">, model: WorkflowModel, node: MapNode): StepText {
@@ -165,7 +166,7 @@ export function describeStep(t: TFunction<"workflowMap">, model: WorkflowModel, 
       const asks = to === ASK_OWNER;
       return {
         result: resultName(t, outcome),
-        target: asks ? t("ask_owner") : target ? stepTitle(target) : to,
+        target: asks ? t("ask_owner") : target ? stepTitle(target) : revealHidden(to),
         missing: !asks && !target,
       };
     }),

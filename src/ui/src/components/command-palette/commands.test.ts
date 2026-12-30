@@ -26,6 +26,7 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
     toggleFuzzyFinder: vi.fn(),
     openModal: vi.fn(),
     openSettings: vi.fn(),
+    openWorkflows: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
     resetZoom: vi.fn(),

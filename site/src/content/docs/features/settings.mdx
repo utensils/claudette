@@ -110,24 +110,9 @@ The form has these fields. A problem that stops a save is shown under its field.
 | Answer format | **Text**, **Findings** (a list of problems), **Plan** (steps, without making the change) or **Work report** (what changed and which checks ran). | Text |
 | Time limit (minutes) | How long the bot may run. | 20 |
 
-### Workflows
-
-View, edit, duplicate, and share multi-step workflow definitions (`agents`, `gate`, `command`, `scm`, and `end` steps) and inspect a repository's [Lua workflow policy](/claudette/features/lua-workflows/). You can also ask [Claudette Chat](/claudette/features/claudette-chat/) to design or save a workflow and then inspect or edit it here. [Workflow files](/claudette/features/workflow-files/) describes the format.
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| New workflow | Opens the workflow editor on a starter workflow. Switch between **Steps** (structured step and transition editor) and **JSON** (raw version-1 JSON) with live validation. | — |
-| View | Opens a read-only step-flow overview and copyable JSON for any app, built-in, or repository workflow. | — |
-| Edit / Delete | Edit or delete your own app workflows. Built-in and repository workflows are read-only; duplicate one to customize it. | — |
-| Repository | Selects which local repository's `.claudette/workflows/*.json` files and `.claudette/workflow.lua` policy to display. | The open workspace's repository |
-| Design in Claudette Chat | Opens the Claudette Chat drawer beside Settings so you can author, validate, or refine workflows conversationally. | — |
-| Export / Import | Save or copy a portable JSON bundle containing any mix of bots, workflows, factory recipe templates, and factory blueprints, or import a bundle. A row that another one overrides can be exported too. See [Importing a bundle](#importing-a-bundle). | — |
-
-If a workflow was saved or deleted somewhere else while you were editing it, for example by Claudette Chat, saving is refused and your changes stay in the editor. You can load the latest version instead, or overwrite it with yours. A workflow that was saved somewhere else since the list was loaded isn't deleted either: the list shows the latest version, and you can delete that one.
-
 ### Importing a bundle
 
-The import dialog in Bots, Workflows and Factories takes any bundle. Check the preview first: it shows each bot's instructions and access, the commands a workflow runs and which of them run without approval, and the full contents of every item. Each argument of a command is in quotes. Characters that don't show, or that change the order text is shown in, appear as codes such as ⟨U+202E⟩. Only the text you previewed is imported, and it is saved all together or not at all. An item that can't be read or isn't valid is named in the preview and skipped, and the rest is still imported. A bundle has at most 500 items of each kind.
+The import dialog in Settings > Bots, Settings > Factories and on the [Workflows page](/claudette/features/workflows-page/) takes any bundle. Check the preview first: it shows each bot's instructions and access, the commands a workflow runs and which of them run without approval, and the full contents of every item. Each argument of a command is in quotes. Characters that don't show, or that change the order text is shown in, appear as codes such as ⟨U+202E⟩. Only the text you previewed is imported, and it is saved all together or not at all. An item that can't be read or isn't valid is named in the preview and skipped, and the rest is still imported. A bundle has at most 500 items of each kind.
 
 - **Same name:** an item is marked when you already have one with its name, and also when a built-in one or one in any of your repositories has it. **Rename** imports it under a new name, **Skip** leaves it out, and **Overwrite** replaces yours. With **Overwrite**, an imported bot or workflow is used instead of the built-in or repository one with its name; those are not changed. The second of two items with one name in the same bundle is marked too, and never replaces the first. The dialog names each repository it couldn't read, because names used there may not be marked.
 - **Renamed bots:** workflows are imported as they are. If a bot gets a new name, the bundle's workflows still use the bot that already has the old one, and the preview says so.

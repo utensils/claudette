@@ -1,0 +1,484 @@
+.view {
+  height: 100%;
+  min-height: 0;
+}
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+  /* The page's width decides where the panel goes, so a scrollbar coming
+     and going must not change it. */
+  scrollbar-gutter: stable;
+}
+
+.headerTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.viewHidden {
+  display: none;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+  padding: var(--space-5) var(--space-6) var(--space-8);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.frame > p {
+  margin: 0;
+}
+
+.page p,
+.page h1,
+.page h2,
+.page h3,
+.page dl,
+.page dd {
+  margin: 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+
+.headerText {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* Focus moves here when a workflow opens; it is no control, so no ring. */
+.title:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.title {
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-lh);
+  font-weight: var(--type-title-lg-weight);
+  overflow-wrap: anywhere;
+}
+
+.lead {
+  max-width: 70ch;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Out of the layout while empty, but still there to be announced into. */
+.status:empty {
+  position: absolute;
+}
+
+.status:not(:empty) {
+  padding: var(--space-3) var(--space-6) 0;
+}
+
+.status,
+.hint,
+.meta,
+.label,
+.path {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.path {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--accent-error);
+  overflow-wrap: anywhere;
+}
+
+.errorRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.groupHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.groupTitle {
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
+.select {
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--app-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-caption-size);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row:hover {
+  background: var(--hover-bg);
+}
+
+.rowMain {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rowTitle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--type-body-strong-weight);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* The whole row opens the workflow; the button stays the one control. */
+.rowTitle::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.rowTitle:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rowTitle:focus-visible,
+.back:focus-visible,
+.code:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.rowAbout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rowDescription {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.warning svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-warning);
+}
+
+.reason {
+  overflow-wrap: anywhere;
+}
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.tile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.tilePerson {
+  background: color-mix(in srgb, var(--badge-ask) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--badge-ask);
+}
+
+.tileSystem {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--divider);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  cursor: pointer;
+}
+
+.back:hover {
+  color: var(--text-primary);
+}
+
+.detailFrame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The step panel where there is no room beside the map: a part of its own
+   below the map's scroll area, scrolling by itself. */
+.dock {
+  flex: 0 1 auto;
+  max-height: 40%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--divider);
+}
+
+.dock .panel {
+  max-width: 640px;
+}
+
+.notice {
+  padding: var(--space-3) var(--space-6) 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.stepProblem {
+  display: flex;
+  flex: none;
+  color: var(--accent-warning);
+}
+
+.problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.split {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-5);
+}
+
+.map {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel {
+  display: flex;
+  flex: 0 0 280px;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.panelTitle {
+  font-size: var(--type-body-strong-size);
+  font-weight: var(--type-body-strong-weight);
+  overflow-wrap: anywhere;
+}
+
+.panelSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--divider);
+  overflow-wrap: anywhere;
+}
+
+.bots {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.botActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.command {
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+}
+
+.next {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nextRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.nextRow dt {
+  color: var(--text-muted);
+}
+
+.nextRow dd {
+  text-align: right;
+  font-weight: var(--type-body-strong-weight);
+}
+
+.json,
+.policy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.policyHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.policyTitle {
+  font-size: var(--type-body-strong-size);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.code {
+  max-height: 420px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-3);
+  border-radius: 6px;
+  background: var(--app-bg);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  user-select: text;
+}

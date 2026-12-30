@@ -1318,7 +1318,7 @@ fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
     match claudette::workflow::catalog::save(&db, &def.id, expected, &def) {
         Ok(revision) => BridgeResponse::data(
             format!(
-                "Saved workflow {:?} ({step_count} steps). View or edit it in Settings → Workflows.",
+                "Saved workflow {:?} ({step_count} steps). View or edit it on the Workflows page (in the sidebar).",
                 def.id
             ),
             json!({

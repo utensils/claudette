@@ -1,0 +1,196 @@
+{
+  "title": "Fluxos de trabalho",
+  "intro": "Tarefas repetíveis para seus bots. As etapas com o ícone de pessoa esperam por você.",
+  "design_in_chat": "Criar no Claudette Chat",
+  "reload": "Recarregar",
+  "import": "Importar",
+  "export": "Exportar",
+  "new": "Novo fluxo de trabalho",
+  "duplicate": "Duplicar",
+  "edit": "Editar",
+  "delete": "Excluir",
+  "delete_confirm": "Confirmar exclusão",
+  "saved": "Fluxo de trabalho {{id}} salvo",
+  "deleted": "{{name}} excluído",
+  "delete_changed": "{{name}} não foi excluído: ele foi salvo em outro lugar, por exemplo pelo Claudette Chat, depois que você o abriu. Esta é a versão mais recente.",
+  "imported": "Itens importados atualizados.",
+  "copied": "Copiado",
+  "untitled": "Fluxo de trabalho sem título",
+  "cannot_use": "Este fluxo de trabalho não pode ser usado como está.",
+  "repository": "Repositório",
+  "no_repository": "Adicione um repositório para ver os fluxos de trabalho dele.",
+  "repository_problem": "Não foi possível ler os fluxos de trabalho deste repositório: {{message}}",
+  "view_json": "Ver JSON",
+  "hide_json": "Ocultar JSON",
+  "json_title": "JSON do fluxo de trabalho",
+  "copy_json": "Copiar JSON",
+  "group": {
+    "app": "Seus",
+    "repository": "Deste repositório",
+    "builtin": "Integrados"
+  },
+  "empty": {
+    "app": "Você ainda não tem fluxos de trabalho. Crie um, duplique um integrado ou peça ao Claudette Chat para criar um.",
+    "repository": "Este repositório não tem arquivos em .claudette/workflows/.",
+    "builtin": "Nenhum fluxo de trabalho integrado."
+  },
+  "source": {
+    "app": "Seu fluxo de trabalho",
+    "repository": "Deste repositório. Altere-o no repositório.",
+    "builtin": "Integrado. Duplique para alterar."
+  },
+  "overridden": {
+    "app": "Substituído por um seu com o mesmo nome.",
+    "builtin": "Substituído pelo integrado com o mesmo nome.",
+    "repository": "Substituído por um do repositório com o mesmo nome."
+  },
+  "summary": {
+    "steps_one": "{{count}} etapa",
+    "steps_other": "{{count}} etapas",
+    "asks_one": "Pergunta a você pelo menos uma vez",
+    "asks_other": "Pergunta a você pelo menos {{count}} vezes",
+    "read_only": "Nunca edita arquivos",
+    "asks_trouble": "Só pergunta a você se algo der errado",
+    "asks_maybe": "Pode perguntar a você, dependendo dos resultados",
+    "asks_never": "Roda sem perguntar a você"
+  },
+  "bot": {
+    "missing": "Precisa de um bot chamado @{{handle}}",
+    "approval": "@{{handle}} aguarda sua aprovação",
+    "unusable": "@{{handle}} não pode ser executado aqui",
+    "create": "Criar @{{handle}}",
+    "open_settings": "Abrir configurações de bots",
+    "pick": "Usar outro bot…",
+    "pick_label": "Outro bot no lugar de @{{handle}}",
+    "unknown": "Não foi possível verificar se este bot existe.",
+    "needs_trust": "Um bot do repositório: ele também precisa de um workspace confiável.",
+    "can_edit": "Este bot pode editar arquivos, embora a etapa deva apenas ler. Não conte com a etapa para impedi-lo.",
+    "cannot_edit": "Este bot só pode ler, então não pode fazer as alterações que esta etapa pede."
+  },
+  "access": {
+    "readonly": "Acesso do bot: somente leitura",
+    "review": "Acesso do bot: revisão somente leitura",
+    "standard": "Acesso do bot: pode editar arquivos",
+    "full": "Acesso do bot: total, incluindo executar comandos"
+  },
+  "panel": {
+    "who": "Quem faz",
+    "touches": "O que pode alterar",
+    "next": "O que acontece depois",
+    "chosen": "Escolhidos a cada vez pelo plugin {{name}}",
+    "who_gate": "Você",
+    "who_command": "O Claudette executa um comando",
+    "who_scm": "O Claudette, pelo seu controle de versão",
+    "who_end": "Ninguém. A execução termina aqui.",
+    "who_unknown": "Desconhecido: não é possível ler esta etapa",
+    "writes": "Esta etapa edita arquivos. Ela trabalha sozinha no workspace.",
+    "reads": "Esta etapa deve apenas ler, sem alterar arquivos.",
+    "gate_touches": "Nada. Aguarda sua resposta.",
+    "command_touches": "Roda neste computador, no workspace, e pode alterar tudo o que sua conta pode alterar.",
+    "scm_pull_request": "Abre um pull request.",
+    "scm_other": "Ação de controle de versão: {{action}}",
+    "after_approval": "Somente depois que você aprovar.",
+    "without_approval": "Sem perguntar antes.",
+    "ends_done": "O trabalho está concluído.",
+    "ends_stopped": "A execução termina aqui com o trabalho inacabado.",
+    "asks_you": "Pergunta a você",
+    "missing_step": "{{step}} (etapa inexistente)",
+    "no_answer": "Sem resposta",
+    "retry_then_one": "Tenta mais uma vez, depois: {{then}}",
+    "retry_then_other": "Tenta mais {{count}} vezes, depois: {{then}}",
+    "any_other": "Qualquer outro resultado",
+    "no_choice": "Nenhum bot pode ser escolhido"
+  },
+  "policy": {
+    "title": "Política Lua de factory",
+    "hint": "Código que conduz as factories deste repositório. Não é um dos fluxos de trabalho acima.",
+    "view": "Ver código",
+    "hide": "Ocultar código",
+    "copy": "Copiar",
+    "invalid": "A política não pode ser usada: {{message}}"
+  },
+  "issue": {
+    "other": "Ele não é válido.",
+    "detail": "{{reason}} Detalhe técnico: {{detail}}",
+    "in_step": "Etapa {{step}}: {{reason}}",
+    "malformed": "O arquivo tem algo que esta versão do Claudette não consegue ler.",
+    "unknown_version": "É a versão {{found}}; este app lê a versão {{expected}}.",
+    "unknown_step_type": "O Claudette não conhece o tipo ({{found}}).",
+    "missing_start": "A primeira etapa ({{start}}) não existe.",
+    "unknown_target": "O resultado {{outcome}} leva a {{target}}, que não existe.",
+    "unknown_outcome": "Esse tipo de etapa nunca tem o resultado {{outcome}}.",
+    "unlimited_loop": "Estas etapas podem se repetir para sempre: {{steps}}.",
+    "no_way_to_end": "Nenhum resultado leva a um fim.",
+    "write_step_with_several_agents": "Uma etapa que edita arquivos só pode ter um bot, não {{agents}}.",
+    "no_agents": "Não indica nenhum bot.",
+    "duplicate_agent": "Indica o bot {{agent}} mais de uma vez.",
+    "use_and_choose": "Ele nomeia bots e também deixa um plugin escolhê-los; mantenha apenas um.",
+    "bad_choose": "O plugin que escolhe os bots está escrito de um jeito que o Claudette não entende: {{choose}}.",
+    "combine_without_findings": "Combina achados, mas não relata achados.",
+    "unknown_session": "Continua a conversa de {{session}}, que não é uma etapa de bot.",
+    "exhausted_without_limit": "Diz para onde ir quando as rodadas acabam, mas não define limite.",
+    "limit_out_of_range": "{{field}} deve estar entre {{min}} e {{max}}, não {{value}}.",
+    "bad_text_blank": "{{field}} está vazio; omita-o.",
+    "bad_text_too_long": "{{field}} tem mais de {{max}} caracteres.",
+    "bad_text_not_plain": "{{field}} deve ser uma única linha de texto simples.",
+    "nothing_to_run": "Não há nada para executar.",
+    "no_approve_outcome": "A etapa de aprovação não tem como aprovar.",
+    "needs_approval_before_gate": "Precisa de aprovação, mas pode ser alcançada sem ela.",
+    "requirement_needs_approval": "O gate exige {{requires}}, que também precisa de aprovação.",
+    "unknown_requirement": "O gate exige {{requires}}, que não é um comando nem uma revisão.",
+    "requirement_not_before": "O gate exige {{requires}}, que não pode ser executada antes.",
+    "requirement_always_stale": "O gate precisa de {{requires}}, mas arquivos sempre mudam depois.",
+    "approval_always_stale": "Precisa da aprovação de {{gate}}, mas arquivos sempre mudam no intervalo.",
+    "never_finishes": "Nunca termina: todo caminho até o fim exige uma aprovação que uma mudança posterior desfaz.",
+    "empty_requires": "A lista daquilo em que a aprovação se baseia está vazia; nomeie as etapas ou omita-a.",
+    "reserved_name": "Este nome é reservado; renomeie a etapa.",
+    "in_defaults": "Configurações de falha: {{reason}}",
+    "field": {
+      "title": "O título",
+      "description": "A descrição",
+      "max_rounds": "O limite de rodadas",
+      "timeout_minutes": "O limite de tempo em minutos"
+    }
+  },
+  "builtin": {
+    "plan-to-pr": {
+      "title": "Do plano ao PR",
+      "description": "Planeja uma mudança para você aprovar, faz, verifica e revisa, e abre um pull request quando você aprova o resultado.",
+      "steps": {
+        "plan": "Planejar a mudança",
+        "approve_plan": "Aprovar o plano",
+        "implement": "Fazer a mudança",
+        "checks": "Executar as verificações",
+        "review": "Revisar a mudança",
+        "incorporate": "Corrigir os problemas",
+        "ask_rounds": "Decidir como continuar",
+        "approve": "Aprovar a mudança",
+        "open_pr": "Abrir um pull request",
+        "done": "Concluído",
+        "stopped": "Interrompido"
+      }
+    },
+    "review-and-fix": {
+      "title": "Revisar e corrigir",
+      "description": "Revisa uma mudança e corrige os problemas encontrados, até a revisão ficar limpa ou você decidir.",
+      "steps": {
+        "review": "Revisar a mudança",
+        "fix": "Corrigir os achados",
+        "ask_rounds": "Decidir como continuar",
+        "approve": "Aprovar a mudança",
+        "done": "Concluído",
+        "stopped": "Interrompido"
+      }
+    },
+    "quick-review": {
+      "title": "Revisão rápida",
+      "description": "Revisa uma mudança uma vez e relata o que encontrou. Não altera nada.",
+      "steps": {
+        "review": "Revisar a mudança",
+        "done": "Concluído"
+      }
+    }
+  },
+  "gone": "Esse fluxo de trabalho não está mais aqui. Ele pode ter sido renomeado ou excluído.",
+  "bots_problem": "Não foi possível ler todos os bots, então alguns avisos podem faltar: {{message}}"
+}

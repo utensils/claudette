@@ -1,0 +1,196 @@
+{
+  "title": "ワークフロー",
+  "intro": "ボットに繰り返し任せる作業です。人のアイコンが付いたステップはあなたを待ちます。",
+  "design_in_chat": "Claudette Chat で設計",
+  "reload": "再読み込み",
+  "import": "インポート",
+  "export": "エクスポート",
+  "new": "新しいワークフロー",
+  "duplicate": "複製",
+  "edit": "編集",
+  "delete": "削除",
+  "delete_confirm": "削除を確定",
+  "saved": "ワークフロー {{id}} を保存しました",
+  "deleted": "{{name}} を削除しました",
+  "delete_changed": "{{name}} は削除されませんでした。開いた後に、Claudette Chat などの別の場所で保存されています。表示しているのは最新版です。",
+  "imported": "インポートした項目を反映しました。",
+  "copied": "コピーしました",
+  "untitled": "無題のワークフロー",
+  "cannot_use": "このワークフローはこのままでは使えません。",
+  "repository": "リポジトリ",
+  "no_repository": "リポジトリを追加すると、その中のワークフローが表示されます。",
+  "repository_problem": "このリポジトリのワークフローを読み込めませんでした: {{message}}",
+  "view_json": "JSON を表示",
+  "hide_json": "JSON を隠す",
+  "json_title": "ワークフローの JSON",
+  "copy_json": "JSON をコピー",
+  "group": {
+    "app": "あなたのもの",
+    "repository": "このリポジトリから",
+    "builtin": "組み込み"
+  },
+  "empty": {
+    "app": "自分のワークフローはまだありません。新規作成するか、組み込みのものを複製するか、Claudette Chat に設計を依頼してください。",
+    "repository": "このリポジトリの .claudette/workflows/ にはファイルがありません。",
+    "builtin": "組み込みワークフローはありません。"
+  },
+  "source": {
+    "app": "あなたのワークフロー",
+    "repository": "このリポジトリのものです。変更はリポジトリで行ってください。",
+    "builtin": "組み込みです。変更するには複製してください。"
+  },
+  "overridden": {
+    "app": "同じ名前のあなたのワークフローに上書きされています。",
+    "builtin": "同じ名前の組み込みワークフローに上書きされています。",
+    "repository": "同じ名前のリポジトリのワークフローに上書きされています。"
+  },
+  "summary": {
+    "steps_one": "{{count}} ステップ",
+    "steps_other": "{{count}} ステップ",
+    "asks_one": "確認は少なくとも 1 回",
+    "asks_other": "確認は少なくとも {{count}} 回",
+    "read_only": "ファイルは編集しません",
+    "asks_trouble": "問題が起きたときだけ確認します",
+    "asks_maybe": "結果によっては確認することがあります",
+    "asks_never": "確認なしで実行します"
+  },
+  "bot": {
+    "missing": "@{{handle}} という名前のボットが必要です",
+    "approval": "@{{handle}} はあなたの承認待ちです",
+    "unusable": "@{{handle}} はここでは実行できません",
+    "create": "@{{handle}} を作成",
+    "open_settings": "ボット設定を開く",
+    "pick": "別のボットを使う…",
+    "pick_label": "@{{handle}} の代わりのボット",
+    "unknown": "このボットが存在するか確認できませんでした。",
+    "needs_trust": "リポジトリのボットです。信頼されたワークスペースも必要です。",
+    "can_edit": "このステップは読み取りのみを想定していますが、このボットはファイルを編集できます。ステップが止めてくれるとは考えないでください。",
+    "cannot_edit": "このボットは読み取りしかできないため、このステップが求める変更を行えません。"
+  },
+  "access": {
+    "readonly": "ボットの権限: 読み取り専用",
+    "review": "ボットの権限: 読み取り専用レビュー",
+    "standard": "ボットの権限: ファイルを編集できます",
+    "full": "ボットの権限: フルアクセス（コマンド実行を含む）"
+  },
+  "panel": {
+    "who": "担当",
+    "touches": "触れられる範囲",
+    "next": "次に起こること",
+    "chosen": "毎回 {{name}} プラグインが選びます",
+    "who_gate": "あなた",
+    "who_command": "Claudette がコマンドを実行します",
+    "who_scm": "Claudette がソース管理を通じて行います",
+    "who_end": "誰もいません。実行はここで終わります。",
+    "who_unknown": "不明: このステップは読み取れません",
+    "writes": "このステップはファイルを編集します。ワークスペースで単独で作業します。",
+    "reads": "このステップは読み取りのみを想定しており、ファイルは変更しません。",
+    "gate_touches": "何も触れません。あなたの回答を待ちます。",
+    "command_touches": "このコンピューターのワークスペースで実行され、あなたのアカウントで変更できるものはすべて変更できます。",
+    "scm_pull_request": "プルリクエストを作成します。",
+    "scm_other": "ソース管理の操作: {{action}}",
+    "after_approval": "あなたの承認後にのみ実行します。",
+    "without_approval": "事前の確認なしで実行します。",
+    "ends_done": "作業は完了です。",
+    "ends_stopped": "作業が未完了のまま実行が終わります。",
+    "asks_you": "あなたに確認",
+    "missing_step": "{{step}}（存在しないステップ）",
+    "no_answer": "応答なし",
+    "retry_then_one": "1 回再試行し、その後: {{then}}",
+    "retry_then_other": "{{count}} 回再試行し、その後: {{then}}",
+    "any_other": "その他の結果",
+    "no_choice": "ボットを選べない場合"
+  },
+  "policy": {
+    "title": "Lua ファクトリーポリシー",
+    "hint": "このリポジトリのファクトリーを制御するコードです。上のワークフローとは別のものです。",
+    "view": "ソースを表示",
+    "hide": "ソースを隠す",
+    "copy": "コピー",
+    "invalid": "ポリシーを使用できません: {{message}}"
+  },
+  "issue": {
+    "other": "有効ではありません。",
+    "detail": "{{reason}} 技術的な詳細: {{detail}}",
+    "in_step": "ステップ {{step}}: {{reason}}",
+    "malformed": "このファイルには、このバージョンの Claudette が読めない内容があります。",
+    "unknown_version": "バージョン {{found}} です。このアプリが読めるのはバージョン {{expected}} です。",
+    "unknown_step_type": "種類（{{found}}）を Claudette は認識できません。",
+    "missing_start": "最初のステップ（{{start}}）が存在しません。",
+    "unknown_target": "結果 {{outcome}} の行き先 {{target}} が存在しません。",
+    "unknown_outcome": "この種類のステップで結果 {{outcome}} が出ることはありません。",
+    "unlimited_loop": "次のステップは際限なく繰り返される可能性があります: {{steps}}。",
+    "no_way_to_end": "どの結果からも終了にたどり着けません。",
+    "write_step_with_several_agents": "ファイルを編集するステップのボットは 1 つだけです（指定: {{agents}}）。",
+    "no_agents": "ボットが指定されていません。",
+    "duplicate_agent": "ボット {{agent}} が重複して指定されています。",
+    "use_and_choose": "ボットの指定とプラグインによる選択の両方があります。どちらか一方にしてください。",
+    "bad_choose": "ボットを選ぶプラグインの指定が、Claudette に理解できない形式です: {{choose}}。",
+    "combine_without_findings": "指摘をまとめる設定ですが、指摘を報告しません。",
+    "unknown_session": "ボットのステップではない {{session}} の会話を引き継いでいます。",
+    "exhausted_without_limit": "回数切れの行き先はありますが、上限が設定されていません。",
+    "limit_out_of_range": "{{field}} は {{min}} から {{max}} の範囲にしてください（現在: {{value}}）。",
+    "bad_text_blank": "{{field}} が空です。項目ごと省いてください。",
+    "bad_text_too_long": "{{field}} が {{max}} 文字を超えています。",
+    "bad_text_not_plain": "{{field}} は 1 行のプレーンテキストにしてください。",
+    "nothing_to_run": "実行する内容がありません。",
+    "no_approve_outcome": "承認ステップに承認する手段がありません。",
+    "needs_approval_before_gate": "承認が必要ですが、承認を経ずに到達できます。",
+    "requirement_needs_approval": "ゲートが必要とする {{requires}} 自体に承認が必要です。",
+    "unknown_requirement": "ゲートが必要とする {{requires}} は、コマンドでもレビューでもありません。",
+    "requirement_not_before": "ゲートが必要とする {{requires}} は、ゲートより前に実行できません。",
+    "requirement_always_stale": "ゲートは {{requires}} の結果を必要としますが、その後に必ずファイルが変更されます。",
+    "approval_always_stale": "{{gate}} の承認が必要ですが、その間に必ずファイルが変更されます。",
+    "never_finishes": "終了できません。どの経路も承認が必要ですが、後の変更で無効になります。",
+    "empty_requires": "承認の根拠の一覧が空です。ステップを指定するか、一覧を省いてください。",
+    "reserved_name": "この名前は予約されています。ステップ名を変更してください。",
+    "in_defaults": "失敗時の設定: {{reason}}",
+    "field": {
+      "title": "タイトル",
+      "description": "説明",
+      "max_rounds": "ラウンドの上限",
+      "timeout_minutes": "制限時間（分）"
+    }
+  },
+  "builtin": {
+    "plan-to-pr": {
+      "title": "計画から PR まで",
+      "description": "変更を計画してあなたの承認を受け、実装してチェックとレビューを行い、結果の承認後にプルリクエストを作成します。",
+      "steps": {
+        "plan": "変更を計画",
+        "approve_plan": "計画を承認",
+        "implement": "変更を実装",
+        "checks": "チェックを実行",
+        "review": "変更をレビュー",
+        "incorporate": "問題を修正",
+        "ask_rounds": "進め方を決める",
+        "approve": "変更を承認",
+        "open_pr": "プルリクエストを作成",
+        "done": "完了",
+        "stopped": "停止"
+      }
+    },
+    "review-and-fix": {
+      "title": "レビューして修正",
+      "description": "変更をレビューして見つかった問題を修正します。レビューが通るか、あなたが判断するまで繰り返します。",
+      "steps": {
+        "review": "変更をレビュー",
+        "fix": "指摘を修正",
+        "ask_rounds": "進め方を決める",
+        "approve": "変更を承認",
+        "done": "完了",
+        "stopped": "停止"
+      }
+    },
+    "quick-review": {
+      "title": "クイックレビュー",
+      "description": "変更を一度だけレビューして結果を報告します。何も変更しません。",
+      "steps": {
+        "review": "変更をレビュー",
+        "done": "完了"
+      }
+    }
+  },
+  "gone": "そのワークフローはもうここにありません。名前が変更されたか削除された可能性があります。",
+  "bots_problem": "一部のボットを読み込めなかったため、警告が表示されない場合があります: {{message}}"
+}

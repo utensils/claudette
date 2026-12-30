@@ -88,12 +88,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: ["bot", "reviewer", "handle", "approve", "instructions", "repository bots"],
   },
   {
-    id: "workflows",
-    group: "agents",
-    labelKey: "nav_workflows",
-    keywords: ["workflow", "steps", "gate", "lua", "pipeline", "export", "import", "bundle"],
-  },
-  {
     id: "claude-flags",
     group: "agents",
     labelKey: "nav_claude_cli_flags",
