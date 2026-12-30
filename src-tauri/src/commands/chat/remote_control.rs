@@ -1079,6 +1079,7 @@ async fn ensure_remote_control_monitor(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 if let Ok(db) = Database::open(&db_path) {
                     let _ = db.insert_chat_message(&msg);
@@ -1170,6 +1171,7 @@ async fn ensure_remote_control_monitor(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 let _ = db.insert_chat_message(&msg);
             }
@@ -1544,6 +1546,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

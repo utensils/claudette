@@ -702,6 +702,27 @@ impl Database {
             .optional()
     }
 
+    /// Whether a chat is a bot's, or may be one a bot is starting in: it was
+    /// opened in the run's workspace since the run began, while an agent of
+    /// the run has no chat on record yet. Reads raw columns, so a row this
+    /// build cannot parse still counts. The two tables write their times in
+    /// different formats, hence `datetime()`.
+    pub(crate) fn is_workflow_bot_chat(&self, chat_session_id: &str) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workflow_run_agents WHERE chat_session_id = ?1)
+                 OR EXISTS(SELECT 1 FROM chat_sessions c
+                             JOIN workflow_runs r ON r.workspace_id = c.workspace_id
+                             JOIN workflow_run_agents a ON a.run_id = r.id
+                            WHERE c.id = ?1
+                              AND c.id IS NOT r.origin_session_id
+                              AND datetime(c.created_at) >= datetime(r.created_at)
+                              AND r.ended_at IS NULL
+                              AND a.chat_session_id IS NULL AND a.finished_at IS NULL)",
+            [chat_session_id],
+            |row| row.get(0),
+        )
+    }
+
     /// Note, once per agent, that it was told `what`. True for the caller that
     /// may tell it; false when it was told before or is over.
     pub(crate) fn claim_workflow_agent_note(

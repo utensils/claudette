@@ -1956,4 +1956,21 @@ mod tests {
         let normal = drive_serve(&call, &h.socket_addr, &h.token, true).await;
         assert_eq!(normal[0]["error"]["code"], error_codes::METHOD_NOT_FOUND);
     }
+
+    /// No agent tool publishes a page or private link, or touches the relay
+    /// (D79): with every optional group on, and in Claudette Chat, no tool
+    /// name mentions either.
+    #[test]
+    fn no_tool_publishes_pages_or_reaches_the_relay() {
+        let result = tools_list_result(true, true);
+        let mut tools = result["tools"].as_array().unwrap().clone();
+        tools.extend(crate::app_chat::tools::tool_definitions());
+        for tool in &tools {
+            let name = tool["name"].as_str().unwrap().to_ascii_lowercase();
+            assert!(
+                !name.contains("relay") && !name.contains("page") && !name.contains("link"),
+                "{name}"
+            );
+        }
+    }
 }

@@ -1,0 +1,136 @@
+/* Relay settings (Settings > System > Relay). Tokens only. */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.urlInput {
+  min-width: 280px;
+}
+
+.fingerprint {
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  user-select: all;
+}
+
+.fingerprintLarge {
+  font-family: var(--font-mono);
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-lh);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+  user-select: all;
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+}
+
+.features {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
+.feature {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-4);
+  border: 1px solid var(--accent-error-border);
+  background: var(--accent-error-bg);
+  border-radius: var(--radius-md);
+  color: var(--accent-error-fg);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.warning {
+  border-color: var(--accent-warning-border);
+  background: var(--accent-warning-bg);
+  color: var(--accent-warning-fg);
+}
+
+.bannerTitle {
+  font-weight: var(--type-body-strong-weight);
+}
+
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--status-stopped);
+}
+
+.dotOnline {
+  background: var(--status-running);
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-lh);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+  user-select: all;
+}
+
+.ticket {
+  display: flex;
+  gap: var(--space-5);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.qrFrame {
+  display: flex;
+  padding: var(--space-2);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--chat-input-bg);
+}
+
+.qrCanvas {
+  /* `qrcode.toCanvas` draws its own dark modules on a light quiet zone,
+     so the canvas supplies its contrast (as in ShareModal). */
+  width: 160px;
+  height: 160px;
+  display: block;
+}
