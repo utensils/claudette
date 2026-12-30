@@ -326,4 +326,38 @@ impl Database {
             Ok(DraftStart::Started)
         })
     }
+
+    /// Whether the first brief of a factory that was just started may go to
+    /// its lead now. A factory that is no longer active (the person who
+    /// started it was removed) is a draft again instead, so that whoever
+    /// resumes it sends the brief.
+    pub(crate) fn first_brief_may_be_sent(
+        &self,
+        factory_id: &str,
+        source_chat_session_id: Option<&str>,
+    ) -> rusqlite::Result<bool> {
+        retry_on_busy(|| {
+            let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+            let status: Option<String> = tx
+                .query_row(
+                    "SELECT status FROM factories WHERE id = ?1",
+                    [factory_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if status.as_deref() == Some("active") {
+                return Ok(true);
+            }
+            if status.as_deref() == Some("paused") {
+                tx.execute(
+                    "INSERT INTO factory_drafts (factory_id, source_chat_session_id, created_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT (factory_id) DO UPDATE SET started_at = NULL",
+                    params![factory_id, source_chat_session_id, now()],
+                )?;
+                tx.commit()?;
+            }
+            Ok(false)
+        })
+    }
 }

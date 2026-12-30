@@ -296,6 +296,7 @@ fn write(host: &Host, ended: &Ended) -> OrchResult<()> {
         }
         Outcome::Failed(error) => {
             let error = error.clone();
+            claudette::remote_work::run_failed(&db, run_id);
             let settled = runs::settle_run(&db, run_id, RunOutcome::Failed { error })?;
             if settled.newly_settled {
                 wake::enqueue_with(host, &settled.run.factory_id);

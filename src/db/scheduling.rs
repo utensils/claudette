@@ -10,6 +10,7 @@ use crate::scheduling::{
 const MAX_RUNS_PER_TASK: i64 = 50;
 
 use super::Database;
+use super::factory::starter_ops::LOST_ACCESS_SQL;
 
 struct ResolvedScheduleTarget {
     chat_session_id: Option<String>,
@@ -634,7 +635,7 @@ impl Database {
     /// Undo [`Self::mark_agent_scheduled_task_fired`] at `fired_at` for a
     /// prompt that was not sent, and fire the task at `again_at` instead.
     /// Does nothing (0) when somebody changed the task meanwhile, above all
-    /// when the user turned it off.
+    /// when the user turned it off, or a removal the person who set it up.
     pub fn put_off_agent_scheduled_task(
         &self,
         task: &ScheduledTask,
@@ -643,12 +644,17 @@ impl Database {
     ) -> Result<usize, rusqlite::Error> {
         let fires_again = task.kind == ScheduledTaskKind::Cron && task.recurring;
         self.conn.execute(
-            "UPDATE agent_scheduled_tasks
+            &format!(
+                "UPDATE agent_scheduled_tasks
              SET enabled = 1, next_fire_at = ?3, last_fired_at = ?4
              WHERE id = ?1
                AND last_fired_at = ?2 AND updated_at = ?2
                AND enabled = ?5
-               AND disabled_reason IS NULL",
+               AND disabled_reason IS NULL
+               AND NOT EXISTS (SELECT 1 FROM remote_work s
+                                WHERE s.work = 'routine' AND s.work_id = ?1
+                                  AND {LOST_ACCESS_SQL})"
+            ),
             params![
                 task.id,
                 fired_at.to_rfc3339(),

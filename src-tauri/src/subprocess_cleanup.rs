@@ -100,6 +100,30 @@ pub fn kill_processes_with_descendants(roots: &[i32], grace_ms: u64) {
     }
 }
 
+/// Whether the process runs. One that ended and that nobody waited for yet
+/// does not. When that cannot be told, it does.
+#[cfg(unix)]
+pub fn is_running(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if unsafe { libc::kill(pid as i32, 0) } != 0 {
+        return std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+    }
+    let listed = claudette::process::std_command("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output();
+    listed.map_or(true, |o| {
+        let state = String::from_utf8_lossy(&o.stdout);
+        !state.trim_start().starts_with('Z')
+    })
+}
+
+#[cfg(windows)]
+pub fn is_running(pid: u32) -> bool {
+    pid_is_alive(pid)
+}
+
 /// Windows analog. `taskkill /T <pid>` sends `WM_CLOSE` (and a
 /// CTRL_CLOSE_EVENT to console subsystem children) to the per-PID
 /// descendant tree, giving cooperative children a chance to flush; after
@@ -147,7 +171,9 @@ pub fn kill_processes_with_descendants(roots: &[i32], grace_ms: u64) {
 /// Liveness probe for the Windows poll loop above.
 #[cfg(windows)]
 fn pid_is_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, INVALID_HANDLE_VALUE, STILL_ACTIVE,
+    };
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -158,7 +184,9 @@ fn pid_is_alive(pid: u32) -> bool {
     // handle or NULL on failure. We always close a non-null handle.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return false;
+        // One that may not be looked at is there.
+        let error = std::io::Error::last_os_error().raw_os_error();
+        return error == Some(ERROR_ACCESS_DENIED as i32);
     }
     let mut code: u32 = 0;
     // SAFETY: handle is a valid process handle; code is a writable u32.

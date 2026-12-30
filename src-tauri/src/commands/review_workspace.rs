@@ -216,7 +216,7 @@ async fn create_inner(
             .prompt(&template.text, request.note.as_deref())
             .ok_or("The pull request was not looked up")?;
         REVIEWS.begin(session, &out.workspace.id, head);
-        sent_for_caller(&state.db_path, session, |message_id| {
+        let send = sent_for_caller(&state.db_path, session, |message_id| {
             super::scheduling::dispatch_prompt_with(
                 app.clone(),
                 session.to_string(),
@@ -230,8 +230,10 @@ async fn create_inner(
                     ..Default::default()
                 },
             )
-        })
-        .await?;
+        });
+        // Whoever asked for the review started its agent.
+        let by = super::factory::started_by::started_by()?;
+        super::remote_work::send_for(&state.db_path, session, by.into(), send).await?;
     }
     if let Some(launch) = launch {
         launch.launched();

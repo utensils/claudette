@@ -8,7 +8,7 @@ use claudette::remote_access::{CallerContext, Role};
 
 use super::*;
 use crate::commands::factory::orchestrator::as_remote_caller;
-use crate::commands::factory::start::resume_or_start_factory_with;
+use crate::commands::factory::start::{deliver_first_brief, resume_or_start_factory_with};
 
 const ORIGIN: &str = "https://relay.example.com";
 
@@ -99,4 +99,60 @@ async fn whoever_first_starts_a_draft_is_its_starter() {
         db.factory_starter(&draft.id).unwrap(),
         Some(kim_as_starter())
     );
+}
+
+/// Removed after the factory was written and before its brief went out: the
+/// lead hears nothing until somebody with access resumes the factory, which
+/// then sends the brief.
+#[tokio::test]
+async fn a_person_removed_before_the_first_brief_has_none_sent() {
+    let fx = fixture().await;
+    let host = fx.host();
+    let db = fx.db();
+    admit_kim(&db);
+    // A draft, so that the brief is not sent by creating it.
+    let input = CreateFactoryInput {
+        start: Some(false),
+        ..fx.input("Late")
+    };
+    let f = create_factory_with(&host, input).await.unwrap();
+    let kims = kim_as_starter();
+    claudette::factory::lead::start_draft(&db, &f.id, &kims).unwrap();
+    db.relay_grant_delete(ORIGIN, "kim").unwrap();
+    let lead = f.lead_session_id.clone().unwrap();
+    let agent = RecipeAgent::default();
+    deliver_first_brief(&host, &f.id, &lead, "brief".into(), &agent, None)
+        .await
+        .unwrap();
+    assert!(host.sent.lock().unwrap().is_empty());
+    assert!(host.stopped.lock().unwrap().is_empty());
+
+    let resumed = resume_or_start_factory_with(&host, &f.id, false).await;
+    assert_eq!(resumed.unwrap().status, FactoryStatus::Active);
+    assert_eq!(host.sent.lock().unwrap().len(), 1);
+}
+
+/// Removed while the brief is on its way: the lead it started is stopped.
+#[tokio::test]
+async fn a_person_removed_during_the_first_brief_has_the_lead_stopped() {
+    let fx = fixture().await;
+    let host = fx.host();
+    admit_kim(&fx.db());
+    *host.removed_by_send.lock().unwrap() = Some((ORIGIN, "kim"));
+    let create = create_factory_with(&host, fx.input("Late"));
+    let f = as_remote_caller(&kim(), create).await.unwrap();
+    assert_eq!(f.status, FactoryStatus::Paused);
+    let lead = f.lead_session_id.clone().unwrap();
+    assert_eq!(*host.stopped.lock().unwrap(), [lead]);
+}
+
+/// Both ways to a first brief go through the check.
+#[test]
+fn every_first_brief_is_checked() {
+    let start = include_str!("../../start.rs");
+    let manage = include_str!("../../manage.rs");
+    assert_eq!(start.matches(".send_prompt(").count(), 1);
+    assert_eq!(start.matches("deliver_first_brief(").count(), 1);
+    assert_eq!(manage.matches(".send_prompt(").count(), 0);
+    assert_eq!(manage.matches("deliver_first_brief(").count(), 1);
 }

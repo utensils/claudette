@@ -1010,6 +1010,12 @@ pub async fn steer_queued_chat_message(
     app_sent: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
+    let take_over = crate::commands::remote_work::owner_prompt(
+        &state.db_path,
+        &session_id,
+        app_sent == Some(true),
+    )
+    .await?;
     let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
@@ -1085,7 +1091,9 @@ pub async fn steer_queued_chat_message(
     let prompt =
         claudette::attribution::with_agent_context(&db, &prepared_user_send.user_msg.id, prompt);
 
-    if let Err(e) = persist_user_send(&db, &prepared_user_send) {
+    let saved = crate::commands::remote_work::saving(&db, &chat_session_id, take_over.as_ref())
+        .and_then(|()| persist_user_send(&db, &prepared_user_send));
+    if let Err(e) = saved {
         cleanup_failed_steer_persistence(
             &db,
             &pre_steer_checkpoint_id,
@@ -1105,6 +1113,9 @@ pub async fn steer_queued_chat_message(
             "stdin write failure",
         );
         return Err(e);
+    }
+    if let Some(take_over) = take_over {
+        take_over.finish(true);
     }
     Ok(Some(pre_steer_checkpoint))
 }
@@ -1157,6 +1168,12 @@ pub async fn send_chat_message(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let quiet_completion = quiet_completion.unwrap_or(false);
+    let take_over = crate::commands::remote_work::owner_prompt(
+        &state.db_path,
+        &session_id,
+        app_sent == Some(true) || scheduled_task_id.is_some(),
+    )
+    .await?;
     let startup = state.session_startup.acquire(&session_id).await;
     // Before anything is saved: a refused message leaves no trace. Held until
     // `active_pid` says that the turn runs.
@@ -1272,7 +1289,11 @@ pub async fn send_chat_message(
         &factory_session,
         prepared_user_send.user_msg.scheduled_task_id.is_some() || prepared_user_send.app_sent,
     );
+    crate::commands::remote_work::saving(&db, &chat_session_id, take_over.as_ref())?;
     persist_user_send(&db, &prepared_user_send)?;
+    if let Some(take_over) = take_over {
+        take_over.finish(true);
+    }
     let user_msg = prepared_user_send.user_msg.clone();
     let image_attachments = prepared_user_send.cli_atts;
 

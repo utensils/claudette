@@ -142,6 +142,7 @@ mod relay_identity;
 pub use relay_identity::{RELAY_IDENTITY_LEGACY, RELAY_IDENTITY_ORIGIN};
 
 mod relay_grants;
+pub(crate) mod remote_work;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
 
 // Relay path counters (#1130).

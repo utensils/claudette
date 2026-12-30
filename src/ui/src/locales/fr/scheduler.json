@@ -73,6 +73,7 @@
   "status_done": "Terminée",
   "status_disabled_workspace": "Désactivée · espace de travail disparu",
   "status_disabled_error": "Désactivée · erreur d'envoi",
+  "status_disabled_starter_removed": "Désactivée · son auteur a perdu l'accès",
   "status_disabled": "Désactivée",
   "backend_badge_title": "Backend et modèle sur lesquels s'exécute le tour déclenché",
   "open_session": "Ouvrir la session",

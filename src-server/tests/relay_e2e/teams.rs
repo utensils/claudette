@@ -846,6 +846,15 @@ async fn role_and_scope_changes_reach_a_live_session() {
     assert!(row.own_account);
     assert_eq!(row.account_id, Some(s.sean.to_string()));
     drop(own);
+    // That made the chat Sean's (#1487). Kim prompts another one.
+    let kims_chat = host_db.create_chat_session(&s.wa).unwrap().id;
+    let v = rpc(
+        &kim,
+        "send_chat_message",
+        json!({"chat_session_id": kims_chat, "content": "from Kim"}),
+    )
+    .await;
+    assert!(v.get("error").is_none(), "{v}");
 
     // A Collaborator may rename a chat.
     let rename = |name: &str| json!({"chat_session_id": s.chat_a, "name": name});
@@ -903,7 +912,8 @@ async fn role_and_scope_changes_reach_a_live_session() {
 
     // Narrowed, live, to alpha. The chat Kim prompted while she had the
     // whole machine is released: the host stops its agent on her behalf,
-    // since an agent may reach anywhere on the disk (D67).
+    // since an agent may reach anywhere on the disk (D67). Not in the chat
+    // that Sean prompted after her.
     s.grant(Role::Viewer, s.only_alpha());
     let init = rpc(&kim, "load_initial_data", json!({})).await;
     assert_eq!(workspace_ids(&init), std::slice::from_ref(&s.wa), "{init}");
@@ -932,8 +942,8 @@ async fn role_and_scope_changes_reach_a_live_session() {
     }
     assert_eq!(
         s.account.host.stopped_chats(),
-        std::slice::from_ref(&s.chat_a),
-        "the stop targets the chat Kim prompted"
+        std::slice::from_ref(&kims_chat),
+        "the stop targets the chat that is still Kim's"
     );
     assert!(!*kim.closed().borrow(), "the session survived the changes");
     assert_eq!(s.kim_sessions()[0].session_id, session_id);
