@@ -25,7 +25,7 @@ import { AddStep } from "./AddStep";
 import { labelOf } from "./fields";
 import { historyOf, record, redo, undo } from "./history";
 import { JsonView } from "./JsonView";
-import { readJson, sameJson, type JsonProblem } from "./json";
+import { lineOfStep, readJson, sameJson, type JsonProblem } from "./json";
 import {
   deleteStep,
   insertAtStart,
@@ -102,6 +102,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
   const root = useRef<HTMLDivElement>(null);
   /** What to focus once the next change is on screen. */
   const focusNext = useRef<string | null>(null);
+  const rescueFocus = useRef(false);
   const { split, beside, mapStyle, setMapWidth } = useBesideMap(PANEL_WIDTH);
   const { issues, current } = useValidation(definition);
 
@@ -117,10 +118,22 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
     setSaveError(null);
     setHistory((h) => record(h, next, key, Date.now()));
   };
-  const undoLast = () => !locked && setHistory(undo);
-  const redoLast = () => !locked && setHistory(redo);
+  /** A step that goes can take the focused control with it. */
+  const stepBack = (change: typeof undo) => {
+    if (locked) return;
+    rescueFocus.current = true;
+    setHistory(change);
+  };
+  const undoLast = () => stepBack(undo);
+  const redoLast = () => stepBack(redo);
   useUndoKeys(root, undoLast, redoLast);
 
+  useEffect(() => {
+    if (!rescueFocus.current) return;
+    rescueFocus.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    root.current?.querySelector<HTMLElement>('[data-field="panel.heading"]')?.focus();
+  }, [history]);
   useEffect(() => {
     if (!focusNext.current) return;
     const target = root.current?.querySelector<HTMLElement>(focusNext.current);
@@ -232,10 +245,19 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
 
   const nameFor = (id: string) => labelOf(definition, id);
   const problems = issues.map((issue) => ({
+    /** The file could not be read, and nothing says where. */
+    whole: issue.code === "malformed" && !issue.step,
     steps: stepsOfIssue(definition, issue),
     text: issueText(t, tMap, issue, nameFor),
   }));
   const count = problems.length + (problem ? 1 : 0);
+  /** In the JSON view, a problem also says where its step is written. */
+  const placed = ({ whole, steps, text }: (typeof problems)[number]) => {
+    if (mode !== "json") return text;
+    if (whole) return t("editor.whole_file", { problem: text });
+    const line = steps[0] ? lineOfStep(jsonText, steps[0]) : null;
+    return line ? t("editor.on_line", { line, problem: text }) : text;
+  };
 
   const decorate = (stepId: string): StepDecoration | undefined => {
     const mine = problems.filter((p) => p.steps.includes(stepId)).map((p) => p.text);
@@ -317,7 +339,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
                 {t("title")}
               </button>
               <h1 className={page.title}>{title || t("untitled")}</h1>
-              <p className={page.lead}>{t("editor.lead")}</p>
+              {mode === "map" && <p className={page.lead}>{t("editor.lead")}</p>}
             </div>
             <div className={page.actions}>
               <Button size="sm" data-field="workflow.cancel" onClick={cancel}>
@@ -418,7 +440,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
                 <li key={i}>
                   <button type="button" className={styles.problem} data-field="problem" onClick={() => show(p.steps[0] ?? null)}>
                     <Icon name="warning" size={14} />
-                    <span>{p.text}</span>
+                    <span>{placed(p)}</span>
                   </button>
                 </li>
               ))}
@@ -472,7 +494,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
       {leaving && (
         <Modal title={t("editor.leave_title")} onClose={() => setLeaving(false)}>
           <p>{t("editor.leave_body")}</p>
-          <div className={styles.toolbar}>
+          <div className={styles.answers}>
             <Button size="sm" autoFocus data-field="leave.keep" onClick={() => setLeaving(false)}>
               {t("editor.leave_keep")}
             </Button>

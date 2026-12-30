@@ -17,20 +17,21 @@ export interface Verdict {
  */
 async function unreadable(definition: WorkflowDefinition, failure: unknown): Promise<WorkflowDefinitionError[]> {
   const message = failure instanceof Error ? failure.message : String(failure);
+  const fails = (steps: WorkflowDefinition["steps"]) =>
+    validateWorkflowDefinition({ ...definition, steps }).then(
+      () => false,
+      (error: unknown) => String(error) === String(failure),
+    );
+  // Failing with no step at all says the trouble is not in one.
+  const whole = [{ code: "malformed", message }];
+  if (await fails({})) return whole;
   const probes = await Promise.all(
-    Object.entries(definition.steps).map(([id, step]) =>
-      validateWorkflowDefinition({ ...definition, steps: Object.fromEntries([[id, step]]) }).then(
-        () => null,
-        (error: unknown) => (String(error) === String(failure) ? id : null),
-      ),
+    Object.entries(definition.steps).map(async ([id, step]) =>
+      (await fails(Object.fromEntries([[id, step]]))) ? id : null,
     ),
   );
   const steps = probes.filter((id) => id !== null);
-  // All of them failing alike says the trouble is not in any one step.
-  const named = steps.length > 0 && (steps.length === 1 || steps.length < probes.length);
-  return named
-    ? steps.map((step) => ({ code: "malformed", step, message }))
-    : [{ code: "malformed", message }];
+  return steps.length > 0 ? steps.map((step) => ({ code: "malformed", step, message })) : whole;
 }
 
 export function useValidation(definition: WorkflowDefinition) {

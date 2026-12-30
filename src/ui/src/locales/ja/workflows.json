@@ -248,7 +248,6 @@
     "new_conversation": "新しい会話",
     "continue_from": "{{step}} の続き",
     "rounds": "繰り返しの上限",
-    "rounds_hint": "このステップの上限はありません。",
     "no_limit": "上限なし",
     "command": "コマンド",
     "program": "プログラム",
@@ -299,6 +298,8 @@
       "worker": "変更の作業結果",
       "plan": "計画",
       "text": "回答"
-    }
+    },
+    "on_line": "{{line}}行目: {{problem}}",
+    "whole_file": "ファイル全体の問題です。{{problem}}"
   }
 }

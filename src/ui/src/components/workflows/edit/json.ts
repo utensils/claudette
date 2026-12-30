@@ -30,11 +30,28 @@ function fitsStep(step: unknown): boolean {
   );
 }
 
-/** The line `needle` is first found on, from where the steps begin. */
+/** The line a step is written on: its key among the keys of `steps`, not the
+ *  same word elsewhere, such as a result of an earlier step. */
 export function lineOfStep(text: string, step: string): number | null {
-  const steps = text.indexOf('"steps"');
-  const at = text.indexOf(`${JSON.stringify(step)}:`, Math.max(0, steps));
-  return at < 0 ? null : text.slice(0, at).split("\n").length;
+  // Strings, then brackets; what is between them does not matter here.
+  const tokens = /"(?:[^"\\]|\\.)*"|[{}[\]]/g;
+  const isKey = /\s*:/y;
+  let depth = 0;
+  let inSteps = false;
+  for (let match = tokens.exec(text); match; match = tokens.exec(text)) {
+    const token = match[0];
+    if (token === "{" || token === "[") depth += 1;
+    else if (token === "}" || token === "]") depth -= 1;
+    else {
+      isKey.lastIndex = tokens.lastIndex;
+      if (!isKey.test(text)) continue;
+      if (depth === 1) inSteps = JSON.parse(token) === "steps";
+      else if (depth === 2 && inSteps && JSON.parse(token) === step) {
+        return text.slice(0, match.index).split("\n").length;
+      }
+    }
+  }
+  return null;
 }
 
 /** The line a parser's message points at, when it does. */

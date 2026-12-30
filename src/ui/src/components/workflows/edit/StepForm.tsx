@@ -169,7 +169,7 @@ export function StepForm({ definition, stepId, bots, apply, onDelete, onAddOnWay
               </select>
             )}
           </Field>
-          <Field label={t("editor.rounds")} hint={step.max_rounds ? undefined : t("editor.rounds_hint")}>
+          <Field label={t("editor.rounds")}>
             {(id) => (
               <select
                 id={id}

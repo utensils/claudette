@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../../services/tauri", () => mocks);
 
 import { everyField, withUnknownFields } from "./fixtures";
+import { lineOfStep } from "./json";
 import { listedOf, renderEditor, type Editor } from "./testKit";
 import { editingOf } from "./WorkflowEditor";
 
@@ -140,6 +141,61 @@ describe("editing a workflow", () => {
     const problem = editor.field("problem").textContent!;
     expect(problem).toContain("Step Build");
     expect(problem).toContain("missing field `stage`");
+    expect(problem).not.toMatch(/^Line/);
+
+    // Where the JSON is in view, the problem also says where the step is.
+    await act(async () => {
+      editor.host.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+        if (b.textContent === "JSON") b.click();
+      });
+    });
+    const text = editor.field<HTMLTextAreaElement>("workflow.json").value;
+    const line = text.split("\n").findIndex((l) => l.startsWith('    "build":')) + 1;
+    expect(editor.field("problem").textContent).toContain(`Line ${line}: Step Build`);
+  });
+
+  it("says so when what the core cannot read is in no step, even with only one", async () => {
+    mocks.validateWorkflowDefinition.mockImplementation(async () => {
+      throw "invalid args: unknown field `extra`";
+    });
+    await open();
+    await editor.settle();
+    await editor.settle();
+    await act(async () => {
+      editor.host.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+        if (b.textContent === "JSON") b.click();
+      });
+    });
+    const problem = editor.field("problem").textContent!;
+    expect(problem).toContain("about the whole file");
+    expect(problem).not.toContain("Step ");
+  });
+
+  it("finds the line of a step whose id is also written inside an earlier one", () => {
+    const text = JSON.stringify(
+      { start: "a", steps: { a: { on: { stop: "stop" }, run: ["on:"] }, stop: {}, on: {} } },
+      null,
+      2,
+    );
+    const at = (key: string) => text.split("\n").findIndex((l) => l.startsWith(`    "${key}":`)) + 1;
+    expect(lineOfStep(text, "stop")).toBe(at("stop"));
+    expect(lineOfStep(text, "on")).toBe(at("on"));
+    expect(lineOfStep(text, "run")).toBeNull();
+  });
+
+  it("keeps the focus in the panel when undo takes the focused control away", async () => {
+    await open();
+    await editor.click("workflow.settings");
+    await editor.click("step.add.first");
+    await act(async () => {
+      editor.host.ownerDocument.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click();
+    });
+    const control = editor.field("step.delete");
+    control.focus();
+    await act(async () => {
+      control.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true }));
+    });
+    expect(document.activeElement).toBe(editor.field("panel.heading"));
   });
 
   it("undoes and redoes every kind of change, but leaves a field its own undo", async () => {

@@ -7,6 +7,13 @@
   gap: var(--space-3);
 }
 
+.answers {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
 .count {
   display: flex;
   align-items: center;
@@ -195,6 +202,10 @@ textarea.input {
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   color: var(--text-muted);
+}
+
+.ask > span {
+  flex: 1 1 280px;
 }
 
 .addAnchor {

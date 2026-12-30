@@ -248,7 +248,6 @@
     "new_conversation": "Uma nova",
     "continue_from": "Continuar de {{step}}",
     "rounds": "Repetir no máximo",
-    "rounds_hint": "Sem limite próprio.",
     "no_limit": "Sem limite",
     "command": "Comando",
     "program": "Programa",
@@ -299,6 +298,8 @@
       "worker": "Trabalho na mudança",
       "plan": "Um plano",
       "text": "Uma resposta"
-    }
+    },
+    "on_line": "Linha {{line}}: {{problem}}",
+    "whole_file": "Isto diz respeito ao arquivo inteiro. {{problem}}"
   }
 }

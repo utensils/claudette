@@ -105,8 +105,10 @@ export function WorkflowsPage() {
   };
   // Back from another view, such as after making a bot.
   const shown = useAppStore((s) => s.workflowsOpen);
+  const wasShown = useRef(shown);
   useEffect(() => {
-    if (shown && isEditing) void reload();
+    if (shown && !wasShown.current && isEditing) void reload();
+    wasShown.current = shown;
   }, [shown, isEditing, reload]);
   const exportRows = (chosen: ListedWorkflow[]) =>
     setExportInitial(exportSelection(list?.workflows ?? [], chosen, repositoryId));
