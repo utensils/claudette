@@ -8,6 +8,8 @@ export interface PaneMenuButtonProps {
   /** Trigger contents (an icon or a chip). */
   trigger: ReactNode;
   triggerClassName: string;
+  /** Which edge of the trigger the menu lines up with. Default `end`. */
+  align?: "start" | "end";
   /** Called when the menu opens, e.g. to load its items. */
   onOpen?: () => void;
   /** The items; `close` dismisses the menu and returns focus to the trigger. */
@@ -20,6 +22,7 @@ export function PaneMenuButton({
   label,
   trigger,
   triggerClassName,
+  align = "end",
   onOpen,
   children,
 }: PaneMenuButtonProps) {
@@ -62,7 +65,7 @@ export function PaneMenuButton({
         <MenuSurface
           id={menuId}
           aria-label={label}
-          className={styles.menu}
+          className={align === "start" ? `${styles.menu} ${styles.menuStart}` : styles.menu}
           focusOnOpen
           onClose={close}
         >

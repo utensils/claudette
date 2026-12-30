@@ -50,6 +50,7 @@ function LibraryBrowser() {
   const refresh = useAppStore((s) => s.refreshDocuments);
   const refreshFacets = useAppStore((s) => s.refreshDocumentsFacets);
   const openDocumentInLibrary = useAppStore((s) => s.openDocumentInLibrary);
+  const closeDocumentReviewPanel = useAppStore((s) => s.closeDocumentReviewPanel);
   const addToast = useAppStore((s) => s.addToast);
   const tab = useAppStore((s) => s.documentsLibraryTab);
   const setTab = useAppStore((s) => s.setDocumentsLibraryTab);
@@ -128,9 +129,11 @@ function LibraryBrowser() {
   const fail = (err: unknown) =>
     addToast(t("library.action_failed", { message: err instanceof Error ? err.message : String(err) }));
 
-  // A card always opens the review view, on the current version.
+  // A card always opens the review view, on the current version and with
+  // the side panel closed.
   const open = (documentId: string) => {
     rememberLibraryScroll(documentId, bodyRef.current?.scrollTop ?? 0);
+    closeDocumentReviewPanel();
     openDocumentInLibrary(documentId);
   };
   const togglePinned = (id: string, pinned: boolean) =>

@@ -216,7 +216,21 @@
     "archive": "Archiver",
     "unarchive": "Désarchiver",
     "archived_badge": "Archivé",
-    "action_failed": "Impossible d'effectuer cette action : {{message}}"
+    "action_failed": "Impossible d'effectuer cette action : {{message}}",
+    "accept_short": "Accepter",
+    "details": "Détails",
+    "panel_label": "Historique et détails",
+    "panel_toggle": "Historique et détails",
+    "panel_close": "Fermer le panneau",
+    "history_hint": "Cliquez pour en lire une, Maj-clic sur une autre pour comparer.",
+    "older_version": "Affichage de v{{n}}. La version actuelle est v{{current}}.",
+    "show_current": "Afficher v{{n}}",
+    "stop_comparing": "Arrêter la comparaison",
+    "restore_note": "Rien n'est écrasé. v{{n}} reste dans l'historique.",
+    "meta_author": "Rédigé par",
+    "meta_for": "Pour",
+    "meta_reviewers": "Relu par",
+    "meta_links": "Liens"
   },
   "ask": {
     "ask_about_this": "Poser une question à ce sujet",

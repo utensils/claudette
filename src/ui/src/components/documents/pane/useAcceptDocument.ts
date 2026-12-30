@@ -6,7 +6,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 
 /**
  * The viewer's Mark accepted. It sends the version on screen; the core
- * refuses when a newer one exists, and then the user is told and the pane
+ * refuses when a newer one exists, and then the user is told and the view
  * moves to the newer version instead of accepting anything. Both documents
  * of a supersede refresh through the `document-changed` events the accept
  * emits (viewer, library, any open pane); `onDone` also reloads this one now.
@@ -16,6 +16,9 @@ export function useAcceptDocument(
   shown: number | null,
   /** Reload the record; the guard is held until it has landed. */
   onDone: () => Promise<void>,
+  /** Move the view to the newer version. Must do nothing when it no longer
+   *  shows this document. The pane's by default. */
+  showVersion: (documentId: string, version: number) => void = setDocumentPaneVersion,
 ): { accept: () => void; accepting: boolean } {
   const { t } = useTranslation("documents");
   const addToast = useAppStore((s) => s.addToast);
@@ -36,9 +39,9 @@ export function useAcceptDocument(
         const fresh = await getDocument(documentId).catch(() => null);
         if (fresh !== null && fresh.current_version > shown) {
           addToast(t("lifecycle.accept_newer"));
-          // No-op unless this document is still the one open in the pane: the
+          // No-op unless this document is still the one on screen: the
           // user may have closed it or moved on while the accept ran.
-          setDocumentPaneVersion(documentId, fresh.current_version);
+          showVersion(documentId, fresh.current_version);
         } else {
           addToast(t("lifecycle.accept_failed"));
         }
@@ -48,7 +51,7 @@ export function useAcceptDocument(
         setAccepting(false);
       }
     })();
-  }, [documentId, shown, onDone, addToast, t]);
+  }, [documentId, shown, onDone, showVersion, addToast, t]);
 
   return { accept, accepting };
 }

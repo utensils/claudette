@@ -598,6 +598,7 @@ describe("DocumentPane header actions", () => {
       compareTo: null,
     });
     expect(useAppStore.getState().documentsOpen).toBe(true);
+    expect(useAppStore.getState().documentReviewPanel).toEqual({ open: true, tab: "history" });
   });
 });
 

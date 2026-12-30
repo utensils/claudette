@@ -24,10 +24,14 @@ export function TagEditor({ documentId, tags, onUpdated }: TagEditorProps) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const save = async (next: string[]) => {
     if (busy.current) return false;
     busy.current = true;
+    // The control that was used is about to be disabled or removed, which
+    // would drop focus out of the panel.
+    inputRef.current?.focus();
     setPending(true);
     setError(null);
     try {
@@ -83,10 +87,12 @@ export function TagEditor({ documentId, tags, onUpdated }: TagEditorProps) {
           {t("review.tag_add_label")}
         </label>
         <input
+          ref={inputRef}
           id={inputId}
           className={styles.tagInput}
           value={draft}
-          disabled={pending}
+          // Not `disabled`: that would drop focus.
+          readOnly={pending}
           placeholder={t("review.tag_add_placeholder")}
           onChange={(e) => {
             setDraft(e.target.value);

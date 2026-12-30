@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { save } from "@tauri-apps/plugin-dialog";
-import { Button, Icon, LoadingLabel } from "../../ui";
+import { Button, LoadingLabel } from "../../ui";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { OpenDocument } from "../../../stores/slices/documentsSlice";
 import {
@@ -11,22 +11,37 @@ import {
   restoreDocumentVersion,
   setDocumentArchived,
 } from "../../../services/tauri/documents";
+import { focusChatPrompt } from "../../../utils/focusTargets";
 import { requestLibraryReturn } from "../library/libraryReturn";
+import { useAcceptDocument } from "../pane/useAcceptDocument";
+import { DetailsTab } from "./DetailsTab";
 import { HistoryRail } from "./HistoryRail";
-import { ProvenancePanel } from "./ProvenancePanel";
 import { RestoreDialog } from "./RestoreDialog";
 import { ReviewCenter } from "./ReviewCenter";
+import { ReviewHeader } from "./ReviewHeader";
+import { ReviewPanel } from "./ReviewPanel";
 import { useChatTarget } from "./useChatTarget";
 import { useReviewData } from "./useReviewData";
+import { useViewWidth } from "./useViewWidth";
+import { panelOverlays } from "./reviewLayout";
 import { resolveSelection, restoreTarget, toggleCompare, type CompareMode } from "./reviewModel";
 import styles from "./Review.module.css";
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** The review view of one document: history rail, the version or a
- *  comparison, and provenance with the actions. What is shown comes from the
+/** After a refused accept: show the newer version, if the review view still
+ *  has this document open. */
+function showVersionInLibrary(documentId: string, version: number) {
+  const state = useAppStore.getState();
+  if (state.openDocument?.documentId !== documentId) return;
+  state.openDocumentInLibrary(documentId, version, null);
+}
+
+/** The review view of one document: a header row, the version or a
+ *  comparison at full width, and a side panel (History, Details) that is
+ *  closed until asked for. What is shown comes from the
  *  `openDocument` state, so a card's Versions or Compare lands on the same
- *  path as a click in the rail. */
+ *  path as a click in the history. */
 export function DocumentReview({ open }: { open: OpenDocument }) {
   // A new document is a new view: nothing carries over from the last one.
   return <ReviewView key={open.documentId} open={open} />;
@@ -43,7 +58,15 @@ function ReviewView({ open }: { open: OpenDocument }) {
   const [restoring, setRestoring] = useState(false);
   const restoringRef = useRef(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const addToast = useAppStore((s) => s.addToast);
+  const panel = useAppStore((s) => s.documentReviewPanel);
+  const openPanel = useAppStore((s) => s.openDocumentReviewPanel);
+  const closeReviewPanel = useAppStore((s) => s.closeDocumentReviewPanel);
+  const panelId = useId();
+  const pageRef = useRef<HTMLDivElement>(null);
+  const panelButtonRef = useRef<HTMLButtonElement>(null);
+  const { ref: bodyRef, width } = useViewWidth();
+  const overlay = panelOverlays(width);
 
   // Everything shown comes from the last load. A write (tags, archive,
   // restore) changes it only by way of the `document-changed` event.
@@ -54,6 +77,39 @@ function ReviewView({ open }: { open: OpenDocument }) {
     current !== null && versions !== null ? resolveSelection(open, current, versions) : null;
   const shownVersion = selection && versions ? versions.find((v) => v.number === selection.to) : undefined;
   const chat = useChatTarget(shownVersion);
+  // A remote workspace's agent cannot read this machine's documents.
+  const askSession = useAppStore((s) =>
+    chat.kind === "ok" &&
+    s.workspaces.some((w) => w.id === chat.workspaceId && !w.remote_connection_id)
+      ? chat.session.id
+      : null,
+  );
+  const { accept, accepting } = useAcceptDocument(
+    documentId,
+    selection?.to ?? null,
+    reload,
+    showVersionInLibrary,
+  );
+
+  // The restore dialog takes focus and does not give it back: return it to the
+  // panel it was opened from, so Escape still means the panel.
+  const restoreShown = useRef(false);
+  useEffect(() => {
+    if (restoreShown.current && restoreOpen === null) document.getElementById(panelId)?.focus();
+    restoreShown.current = restoreOpen !== null;
+  }, [restoreOpen, panelId]);
+
+  // Entering with the panel closed puts focus on the view, so the keyboard
+  // continues from here. An open panel takes focus itself.
+  const ready = selection !== null;
+  useEffect(() => {
+    if (ready && !useAppStore.getState().documentReviewPanel.open) pageRef.current?.focus();
+  }, [ready]);
+
+  const closePanel = useCallback(() => {
+    closeReviewPanel();
+    panelButtonRef.current?.focus();
+  }, [closeReviewPanel]);
 
   const show = useCallback(
     (n: number) => openDocumentInLibrary(documentId, n, null),
@@ -96,7 +152,7 @@ function ReviewView({ open }: { open: OpenDocument }) {
     try {
       await restoreDocumentVersion(documentId, from, base);
       setRestoreOpen(null);
-      // Follow the current version; the rail itself changes when the
+      // Follow the current version; the history itself changes when the
       // `document-changed` event arrives.
       openDocumentInLibrary(documentId, null, null);
     } catch (err) {
@@ -110,11 +166,10 @@ function ReviewView({ open }: { open: OpenDocument }) {
   };
 
   const guard = async (action: () => Promise<unknown>) => {
-    setActionError(null);
     try {
       await action();
     } catch (err) {
-      setActionError(t("review.action_failed", { message: messageOf(err) }));
+      addToast(t("review.action_failed", { message: messageOf(err) }));
     }
   };
 
@@ -126,7 +181,7 @@ function ReviewView({ open }: { open: OpenDocument }) {
       await exportDocumentHtml(documentId, selection.to, path);
     });
 
-  const onOpenChat = () => {
+  const goToChat = () => {
     if (chat.kind !== "ok") return;
     // The same steps as opening a session from the scheduler, then a chat
     // tab click: the store may not have loaded this workspace's sessions,
@@ -142,54 +197,88 @@ function ReviewView({ open }: { open: OpenDocument }) {
     state.closeDocuments();
   };
 
+  /** Show one version from the slim bar. The bar goes away with the button
+   *  that had focus, so focus goes to the view. */
+  const leaveBar = (version: number | null) => {
+    openDocumentInLibrary(documentId, version, null);
+    pageRef.current?.focus();
+  };
+
+  /** To the chat the version was made in, with the document beside it. */
+  const onAsked = () => {
+    goToChat();
+    // After selecting the workspace: the pane belongs to the selected one.
+    useAppStore.getState().openDocumentPane(documentId, selection.to === current ? null : selection.to);
+    // The pane takes focus as it opens; the quote is waiting in the composer.
+    requestAnimationFrame(() => focusChatPrompt());
+  };
+
   return (
-    <div className={styles.page} data-testid="document-review">
-      <header className={styles.header}>
-        <Button variant="ghost" size="sm" icon={<Icon name="arrow-left" size={14} />} onClick={() => {
-            requestLibraryReturn(documentId);
-            closeDocumentInLibrary();
-          }}>
-          {t("review.back")}
-        </Button>
-        <h2 className={styles.title}>{record.title || t("review.untitled")}</h2>
-        {record.archived && <span className={styles.badge}>{t("review.archived_badge")}</span>}
-      </header>
+    <div ref={pageRef} className={styles.page} tabIndex={-1} data-testid="document-review">
+      <ReviewHeader
+        record={record}
+        versions={versions ?? []}
+        shown={selection.to}
+        narrow={overlay}
+        panelOpen={panel.open}
+        panelId={panelId}
+        panelButtonRef={panelButtonRef}
+        onTogglePanel={() => (panel.open ? closePanel() : openPanel())}
+        onBack={() => {
+          requestLibraryReturn(documentId);
+          closeDocumentInLibrary();
+        }}
+        onSelectVersion={show}
+        onAccept={accept}
+        accepting={accepting}
+        onExport={() => void onExport()}
+        onOpenInBrowser={() => void guard(() => openDocumentInBrowser(documentId, selection.to))}
+        onToggleArchived={() => void guard(() => setDocumentArchived(documentId, !record.archived))}
+      />
       {restoreError !== null && (
         <div className={styles.banner} role="alert" data-testid="review-restore-error">
           <p>{restoreError}</p>
           <p>{t("review.restore_refreshed")}</p>
         </div>
       )}
-      <div className={styles.columns}>
-        <HistoryRail
-          versions={versions ?? []}
-          current={current}
-          selection={selection}
-          onShow={show}
-          onToggleCompare={toggle}
-        />
+      <div ref={bodyRef} className={styles.body} data-panel={!panel.open ? "closed" : overlay ? "overlay" : "side"}>
+        {/* Always the first child: moving it would reload the document. */}
         <ReviewCenter
           documentId={documentId}
           title={record.title || t("review.untitled")}
           selection={selection}
+          current={current}
           mode={mode}
           onModeChange={setMode}
+          onShowCurrent={() => leaveBar(null)}
+          onStopComparing={() => leaveBar(selection.to)}
+          ask={{ sessionId: askSession, onAsked }}
         />
-        <ProvenancePanel
-          record={record}
-          version={shownVersion}
-          chat={chat}
-          onOpenChat={onOpenChat}
-          onTagsUpdated={reload}
-          restoreFrom={target}
-          restoreAs={current + 1}
-          restoring={restoring}
-          onRestore={startRestore}
-          onExport={() => void onExport()}
-          onOpenInBrowser={() => void guard(() => openDocumentInBrowser(documentId, selection.to))}
-          onToggleArchived={() => void guard(() => setDocumentArchived(documentId, !record.archived))}
-          actionError={actionError}
-        />
+        {panel.open && (
+          <ReviewPanel id={panelId} tab={panel.tab} onTabChange={openPanel} onClose={closePanel}>
+            {panel.tab === "history" ? (
+              <HistoryRail
+                versions={versions ?? []}
+                current={current}
+                selection={selection}
+                onShow={show}
+                onToggleCompare={toggle}
+                restoreFrom={target}
+                restoring={restoring}
+                onRestore={startRestore}
+              />
+            ) : (
+              <DetailsTab
+                record={record}
+                version={shownVersion}
+                chat={chat}
+                onOpenChat={goToChat}
+                onTagsUpdated={reload}
+                onOpenDocument={(id) => openDocumentInLibrary(id)}
+              />
+            )}
+          </ReviewPanel>
+        )}
       </div>
       {restoreOpen !== null && (
         <RestoreDialog

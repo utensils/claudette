@@ -12,21 +12,26 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
-import { SharingButtons } from "./SharingButtons";
+import { useDocumentSharing } from "./useDocumentSharing";
 
 const DOC = "0b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f";
+
+/** The items as a header's More actions menu shows them. */
+function SharingItems({ documentId, version }: { documentId: string; version: number }) {
+  return <>{useDocumentSharing(documentId, version).menuItems(() => {})}</>;
+}
 
 async function labels(features: Parameters<typeof makeDiscovery>[0], phase = "enrolled" as const) {
   useAppStore.setState({
     relayStatus: makeTeamsStatus(undefined, { phase, relay: makeDiscovery(features) }),
   });
-  const { container } = await renderUi(<SharingButtons documentId={DOC} version={2} />);
+  const { container } = await renderUi(<SharingItems documentId={DOC} version={2} />);
   const text = [...container.querySelectorAll("button")].map((b) => b.textContent);
   await cleanupUi();
   return text;
 }
 
-describe("SharingButtons", () => {
+describe("useDocumentSharing", () => {
   afterEach(cleanupUi);
 
   it("shows each entry point only when the relay offers it", async () => {
@@ -40,7 +45,7 @@ describe("SharingButtons", () => {
     useAppStore.setState({
       relayStatus: makeTeamsStatus(undefined, { phase: "signed_out", relay: makeDiscovery() }),
     });
-    const { container } = await renderUi(<SharingButtons documentId={DOC} version={2} />);
+    const { container } = await renderUi(<SharingItems documentId={DOC} version={2} />);
     expect(container.querySelectorAll("button")).toHaveLength(0);
   });
 });

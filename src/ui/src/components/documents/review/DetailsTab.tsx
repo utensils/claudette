@@ -1,50 +1,37 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button, Icon } from "../../ui";
 import { harnessLabel } from "../library/libraryModel";
-import { SharingButtons } from "../sharing/SharingButtons";
+import { DocumentRef, MetaLink, type OpenDocumentLink } from "../pane/MetaLinks";
+import { clipText, isAcceptanceProposed } from "../status/statusModel";
+import { metaRowModel } from "../pane/metaRowModel";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
 import { TagEditor } from "./TagEditor";
 import { formatBytes, type ChatTarget, type ChatTargetReason } from "./reviewModel";
 import styles from "./Review.module.css";
 
-export interface ProvenancePanelProps {
+export interface DetailsTabProps {
   record: DocumentRecord;
   /** The version on screen (the newer side of a comparison). */
   version: DocumentVersion | undefined;
   chat: ChatTarget;
   onOpenChat: () => void;
   onTagsUpdated: () => Promise<void>;
-  /** The version Restore would copy, or `null` for the current version. */
-  restoreFrom: number | null;
-  /** The number the restored copy would get. */
-  restoreAs: number;
-  restoring: boolean;
-  onRestore: () => void;
-  onExport: () => void;
-  onOpenInBrowser: () => void;
-  onToggleArchived: () => void;
-  actionError: string | null;
+  onOpenDocument: OpenDocumentLink;
 }
 
-/** The right column: where the version was made, its tags, what it loads,
- *  its size, and the actions. Names are the snapshots stored with the
+/** The Details tab: where the version was made, the document's tags and
+ *  metadata, what the version loads and its size. Names are the snapshots stored with the
  *  version (D9), so they read right after a workspace is deleted. */
-export function ProvenancePanel({
+export function DetailsTab({
   record,
   version,
   chat,
   onOpenChat,
   onTagsUpdated,
-  restoreFrom,
-  restoreAs,
-  restoring,
-  onRestore,
-  onExport,
-  onOpenInBrowser,
-  onToggleArchived,
-  actionError,
-}: ProvenancePanelProps) {
+  onOpenDocument,
+}: DetailsTabProps) {
   const { t } = useTranslation("documents");
   const author = version?.author;
   const restored = version?.source === "restore";
@@ -54,7 +41,7 @@ export function ProvenancePanel({
     : t("review.session_plain");
 
   return (
-    <aside className={styles.panel} aria-label={t("review.made_in")}>
+    <div className={styles.details}>
       <h3 className={styles.panelLabel}>{t("review.made_in")}</h3>
       {restored && version?.restored_from != null ? (
         <p className={styles.provLine}>{t("review.restored_by_you", { n: version.restored_from })}</p>
@@ -80,7 +67,7 @@ export function ProvenancePanel({
           )}
         </ul>
       )}
-      <div>
+      <div className={styles.chatAction}>
         <Button
           size="sm"
           disabled={chat.kind !== "ok"}
@@ -98,6 +85,8 @@ export function ProvenancePanel({
 
       <h3 className={styles.panelLabel}>{t("review.tags")}</h3>
       <TagEditor documentId={record.id} tags={record.tags} onUpdated={onTagsUpdated} />
+
+      <DocumentMetadata record={record} onOpenDocument={onOpenDocument} />
 
       <h3 className={styles.panelLabel}>{t("review.loads")}</h3>
       {version && version.hosts.length > 0 ? (
@@ -121,38 +110,85 @@ export function ProvenancePanel({
           })}
         </span>
       )}
+    </div>
+  );
+}
 
-      <div className={styles.actions}>
-        <Button
-          size="sm"
-          disabled={restoreFrom === null || restoring}
-          title={restoreFrom === null && version ? t("review.restore_is_current", { n: version.number }) : undefined}
-          onClick={onRestore}
-        >
-          {restoreFrom === null
-            ? t("review.restore", { from: version?.number ?? "", to: restoreAs })
-            : t("review.restore", { from: restoreFrom, to: restoreAs })}
-        </Button>
-        {restoreFrom === null && version && (
-          <p className={styles.note}>{t("review.restore_is_current", { n: version.number })}</p>
-        )}
-        <Button size="sm" onClick={onExport}>
-          {t("review.export")}
-        </Button>
-        <Button size="sm" onClick={onOpenInBrowser}>
-          {t("review.open_in_browser")}
-        </Button>
-        <Button size="sm" onClick={onToggleArchived}>
-          {record.archived ? t("review.unarchive") : t("review.archive")}
-        </Button>
-        {version && <SharingButtons documentId={record.id} version={version.number} />}
-        {actionError !== null && (
-          <p className={styles.error} role="alert">
-            {actionError}
-          </p>
-        )}
-      </div>
-    </aside>
+/** What `doc_update_meta` set, one labelled line each. Untrusted, like the
+ *  pane's metadata row: clipped text, never markup. */
+function DocumentMetadata({
+  record,
+  onOpenDocument,
+}: {
+  record: DocumentRecord;
+  onOpenDocument: OpenDocumentLink;
+}) {
+  const { t } = useTranslation("documents");
+  const m = metaRowModel(record);
+  // There is room here for every reviewer.
+  const reviewers = record.reviewers.map((r) => clipText(r)).filter((r) => r !== "");
+  const rows: { key: string; label: string; value: ReactNode }[] = [];
+  if (m.author) rows.push({ key: "author", label: t("review.meta_author"), value: m.author });
+  if (m.audience) rows.push({ key: "for", label: t("review.meta_for"), value: m.audience });
+  if (reviewers.length > 0) {
+    rows.push({ key: "reviewers", label: t("review.meta_reviewers"), value: reviewers.join(", ") });
+  }
+  if (isAcceptanceProposed(record)) {
+    rows.push({
+      key: "proposed",
+      label: t("lifecycle.filter_status"),
+      value: t("lifecycle.acceptance_requested"),
+    });
+  }
+  if (record.status === "accepted" && record.accepted_version !== null) {
+    rows.push({
+      key: "accepted",
+      label: t("lifecycle.filter_status"),
+      value: t("lifecycle.accepted_at_version", { version: record.accepted_version }),
+    });
+  }
+  if (record.supersedes) {
+    rows.push({
+      key: "supersedes",
+      label: t("lifecycle.replaces"),
+      value: <DocumentRef id={record.supersedes} onOpen={onOpenDocument} />,
+    });
+  }
+  if (record.superseded_by) {
+    rows.push({
+      key: "superseded-by",
+      label: t("lifecycle.replaced_by"),
+      value: <DocumentRef id={record.superseded_by} onOpen={onOpenDocument} />,
+    });
+  }
+  if (m.links.length > 0) {
+    rows.push({
+      key: "links",
+      label: t("review.meta_links"),
+      value: (
+        <ul className={styles.linkList}>
+          {m.links.map((link, i) => (
+            <li key={`${link.kind}:${link.target}:${i}`}>
+              <MetaLink
+                link={link}
+                workspaceId={record.provenance.workspace_id}
+                onOpenDocument={onOpenDocument}
+              />
+            </li>
+          ))}
+        </ul>
+      ),
+    });
+  }
+  return (
+    <>
+      {rows.map((row) => (
+        <div key={row.key} className={styles.metaRow} data-meta={row.key}>
+          <h3 className={styles.panelLabel}>{row.label}</h3>
+          <div className={styles.metaValue}>{row.value}</div>
+        </div>
+      ))}
+    </>
   );
 }
 

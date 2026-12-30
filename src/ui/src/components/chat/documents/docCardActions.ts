@@ -34,8 +34,8 @@ export function openDocumentBesideChat(documentId: string, version: number | nul
     .openDocumentPane(documentId, isVersionNumber(version) ? version : null);
 }
 
-/** Open the document's history in the library's review view, optionally
- *  comparing `compareTo` against `version`. */
+/** Open the document in the library's review view with its history panel
+ *  showing, optionally comparing `compareTo` against `version`. */
 export function openDocumentHistory(
   documentId: string,
   version: number | null,
@@ -49,6 +49,7 @@ export function openDocumentHistory(
     isVersionNumber(version) ? version : null,
     isVersionNumber(compareTo) ? compareTo : null,
   );
+  state.openDocumentReviewPanel("history");
 }
 
 export type AllowHostCheck = { ok: true; host: string } | { ok: false };

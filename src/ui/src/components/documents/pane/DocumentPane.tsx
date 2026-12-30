@@ -137,6 +137,7 @@ function DocumentPaneView({
   const closeDocumentPane = useAppStore((s) => s.closeDocumentPane);
   const openDocumentInLibrary = useAppStore((s) => s.openDocumentInLibrary);
   const openDocuments = useAppStore((s) => s.openDocuments);
+  const openDocumentReviewPanel = useAppStore((s) => s.openDocumentReviewPanel);
   const addToast = useAppStore((s) => s.addToast);
   const desiredWidth = useAppStore((s) => s.documentPaneWidth);
   const setDocumentPaneWidth = useAppStore((s) => s.setDocumentPaneWidth);
@@ -345,6 +346,7 @@ function DocumentPaneView({
           onShowLatest={() => openDocumentPane(documentId, null, compareTo)}
           onHistory={() => {
             openDocumentInLibrary(documentId, shown);
+            openDocumentReviewPanel("history");
             openDocuments();
           }}
           onToggleSource={() => setSourceOpen((open) => !open)}
