@@ -36,7 +36,7 @@ pub use backend::PluginRegistryBackend;
 pub use cache::EnvCache;
 pub use devshell::{nix_develop_command_wrap, nix_develop_wrap};
 use types::EnvMap;
-pub use watcher::EnvWatcher;
+pub use watcher::{EnvWatcher, evict_if_changed};
 
 /// Convenience helper that wires the standard [`PluginRegistryBackend`]
 /// into [`resolve_for_workspace`] with minimal boilerplate at the call

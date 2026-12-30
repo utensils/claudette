@@ -51,6 +51,8 @@ use std::time::Duration;
 use notify::event::{EventKind, ModifyKind, RemoveKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
+use super::EnvCache;
+
 /// Identifier of a single cache entry: `(worktree_path, plugin_name)`.
 /// Mirrors `EnvCache`'s internal key but owned by the watcher side.
 type Key = (PathBuf, String);
@@ -63,6 +65,23 @@ type Key = (PathBuf, String);
 /// background task; must be `'static` because the watcher holds it
 /// for its entire lifetime.
 pub type OnChange = Arc<dyn Fn(&Path, &str) + Send + Sync + 'static>;
+
+/// Handle one change event for a cached `(worktree, plugin)` export: evict the
+/// entry if its watched content really changed, and call `on_evicted` only then.
+///
+/// Nothing may drop the entry before `invalidate_if_stale` looks at it. A
+/// missing entry reads as "nothing changed", so `on_evicted` would never run
+/// and every `touch` would throw away a good export (#888).
+pub fn evict_if_changed(
+    cache: &EnvCache,
+    worktree: &Path,
+    plugin: &str,
+    on_evicted: impl FnOnce(),
+) {
+    if cache.invalidate_if_stale(worktree, plugin) {
+        on_evicted();
+    }
+}
 
 /// Filesystem watcher for env-provider cache invalidation.
 ///
@@ -124,14 +143,13 @@ impl EnvWatcher {
     ///
     /// ```ignore
     /// EnvWatcher::new(Arc::new(move |worktree, plugin| {
-    ///     if !cache.invalidate_if_stale(worktree, plugin) {
-    ///         return;
-    ///     }
-    ///     let _ = app_handle.emit("env-cache-invalidated",
-    ///         EnvCacheInvalidatedPayload {
-    ///             worktree_path: worktree.to_string_lossy().into(),
-    ///             plugin_name: plugin.to_string(),
-    ///         });
+    ///     evict_if_changed(&cache, worktree, plugin, || {
+    ///         let _ = app_handle.emit("env-cache-invalidated",
+    ///             EnvCacheInvalidatedPayload {
+    ///                 worktree_path: worktree.to_string_lossy().into(),
+    ///                 plugin_name: plugin.to_string(),
+    ///             });
+    ///     });
     /// }))
     /// ```
     pub fn new(on_change: OnChange) -> notify::Result<Self> {
@@ -696,5 +714,46 @@ mod tests {
             }),
             "retry-installed watch did not fire"
         );
+    }
+
+    fn cached_export(worktree: &Path, watched: &Path) -> EnvCache {
+        let cache = EnvCache::new();
+        let export = crate::env_provider::types::ProviderExport {
+            env: Default::default(),
+            watched: vec![watched.to_path_buf()],
+        };
+        assert!(cache.put(worktree, "env-direnv", &export).is_some());
+        cache
+    }
+
+    #[test]
+    fn evict_if_changed_notifies_on_a_real_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".envrc");
+        std::fs::write(&file, "export A=1").unwrap();
+        let cache = cached_export(tmp.path(), &file);
+
+        // Deleting the file changes its fingerprint without waiting for the
+        // filesystem's mtime to tick.
+        std::fs::remove_file(&file).unwrap();
+        let mut notified = false;
+        evict_if_changed(&cache, tmp.path(), "env-direnv", || notified = true);
+
+        assert!(notified, "the UI must hear about a real change");
+        assert_eq!(cache.len(), 0);
+    }
+
+    #[test]
+    fn evict_if_changed_keeps_the_entry_when_nothing_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".envrc");
+        std::fs::write(&file, "export A=1").unwrap();
+        let cache = cached_export(tmp.path(), &file);
+
+        evict_if_changed(&cache, tmp.path(), "env-direnv", || {
+            panic!("nothing changed, nothing to announce")
+        });
+
+        assert!(cache.get_fresh(tmp.path(), "env-direnv").is_some());
     }
 }
