@@ -512,5 +512,9 @@
   "pr_ws_prompt_repo": "Runs the repository's prompt (.claudette.json)",
   "pr_ws_prompt_default": "Runs the built-in prompt",
   "pr_ws_start": "Start review",
-  "pr_ws_settings_error": "Couldn't load the project's review settings: {{error}}"
+  "pr_ws_settings_error": "Couldn't load the project's review settings: {{error}}",
+  "palette_cmd_open_claudette_chat": "Open Claudette Chat",
+  "palette_cmd_open_claudette_chat_desc": "Open the ephemeral assistant in full view",
+  "palette_cmd_toggle_claudette_chat_drawer": "Toggle Claudette Chat drawer",
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "Show or hide the companion drawer beside your workspace"
 }

@@ -159,6 +159,18 @@ export interface UiSlice {
   documentsOpen: boolean;
   openDocuments: () => void;
   closeDocuments: () => void;
+
+  // Claudette Chat (ephemeral app-level assistant). Can open as a top-level
+  // center view or as a right-hand companion drawer over the active workspace.
+  // UI-only, never persisted.
+  claudetteChatOpen: boolean;
+  openClaudetteChat: () => void;
+  closeClaudetteChat: () => void;
+  toggleClaudetteChat: () => void;
+  claudetteChatDrawerOpen: boolean;
+  openClaudetteChatDrawer: () => void;
+  closeClaudetteChatDrawer: () => void;
+  toggleClaudetteChatDrawer: () => void;
   /** The document shown beside the chat. `version: null` is the current
    *  version; `compareTo` is a version to compare it against. */
   documentPane: DocumentPaneState | null;
@@ -429,6 +441,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         settingsOpen: true,
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
         pluginSettingsIntent: resetMarketplaceIntent
@@ -453,6 +466,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       schedulerOpen: true,
       settingsOpen: false,
       documentsOpen: false,
+      claudetteChatOpen: false,
       ...(prefill !== undefined
         ? { activeModal: "createScheduledTask", modalData: { ...prefill } }
         : {}),
@@ -463,8 +477,55 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   // Documents library
   documentsOpen: false,
   openDocuments: () =>
-    set({ documentsOpen: true, settingsOpen: false, schedulerOpen: false }),
+    set({
+      documentsOpen: true,
+      settingsOpen: false,
+      schedulerOpen: false,
+      claudetteChatOpen: false,
+    }),
   closeDocuments: () => set({ documentsOpen: false }),
+
+  // Claudette Chat (top-level view + companion drawer)
+  claudetteChatOpen: false,
+  openClaudetteChat: () =>
+    set({
+      claudetteChatOpen: true,
+      claudetteChatDrawerOpen: false,
+      settingsOpen: false,
+      schedulerOpen: false,
+      documentsOpen: false,
+      factoryPortfolioRepoId: null,
+    }),
+  closeClaudetteChat: () => set({ claudetteChatOpen: false }),
+  toggleClaudetteChat: () =>
+    set((s) =>
+      s.claudetteChatOpen
+        ? { claudetteChatOpen: false }
+        : {
+            claudetteChatOpen: true,
+            claudetteChatDrawerOpen: false,
+            settingsOpen: false,
+            schedulerOpen: false,
+            documentsOpen: false,
+            factoryPortfolioRepoId: null,
+          },
+    ),
+  claudetteChatDrawerOpen: false,
+  openClaudetteChatDrawer: () =>
+    set({
+      claudetteChatDrawerOpen: true,
+      claudetteChatOpen: false,
+    }),
+  closeClaudetteChatDrawer: () => set({ claudetteChatDrawerOpen: false }),
+  toggleClaudetteChatDrawer: () =>
+    set((s) =>
+      s.claudetteChatDrawerOpen
+        ? { claudetteChatDrawerOpen: false }
+        : {
+            claudetteChatDrawerOpen: true,
+            claudetteChatOpen: false,
+          },
+    ),
   documentPane: null,
   openDocumentPane: (documentId, version = null, compareTo = null) =>
     set((s) => ({
@@ -479,7 +540,13 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   openFactoryPortfolio: (repositoryId) => {
     // Leaves the open workspace the way the Dashboard does, then marks the page.
     get().selectWorkspace(null);
-    set({ factoryPortfolioRepoId: repositoryId, selectedRepositoryId: null, schedulerOpen: false });
+    set({
+      factoryPortfolioRepoId: repositoryId,
+      selectedRepositoryId: null,
+      schedulerOpen: false,
+      documentsOpen: false,
+      claudetteChatOpen: false,
+    });
   },
   closeSettings: () =>
     set({
@@ -540,6 +607,9 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       };
       return {
         settingsOpen: true,
+        schedulerOpen: false,
+        documentsOpen: false,
+        claudetteChatOpen: false,
         settingsSection: "claude-code-plugins",
         settingsFocus: null,
         pluginSettingsTab: mergedIntent.tab,

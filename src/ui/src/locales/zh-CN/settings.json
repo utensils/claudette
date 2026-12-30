@@ -745,5 +745,6 @@
   "repo_claude_accounts_save_failed": "无法保存此仓库的 Claude 账号。",
   "claude_accounts_create_failed": "无法添加账号。",
   "claude_accounts_remove_failed": "无法移除账号。",
-  "env_panel_state_code_blocked": "已关闭:分叉代码"
+  "env_panel_state_code_blocked": "已关闭:分叉代码",
+  "keyboard_action_toggle_claudette_chat": "切换 Claudette Chat"
 }

@@ -185,5 +185,9 @@
   "pr_ws_prompt_repo": "Nutzt den Prompt des Repositorys (.claudette.json)",
   "pr_ws_prompt_default": "Nutzt den mitgelieferten Prompt",
   "pr_ws_start": "Prüfung starten",
-  "pr_ws_settings_error": "Die Prüfeinstellungen des Projekts konnten nicht geladen werden: {{error}}"
+  "pr_ws_settings_error": "Die Prüfeinstellungen des Projekts konnten nicht geladen werden: {{error}}",
+  "palette_cmd_open_claudette_chat": "Claudette Chat öffnen",
+  "palette_cmd_open_claudette_chat_desc": "Den flüchtigen Assistenten in Vollansicht öffnen",
+  "palette_cmd_toggle_claudette_chat_drawer": "Claudette-Chat-Seitenleiste umschalten",
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "Begleit-Seitenleiste neben dem Workspace ein- oder ausblenden"
 }

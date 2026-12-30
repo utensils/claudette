@@ -13,16 +13,60 @@ import { documentsCountText, scheduledStatus } from "./sidebarNavModel";
 import { SidebarNavRow } from "./SidebarNavRow";
 import styles from "./Sidebar.module.css";
 
-/** The labelled page rows at the top of the sidebar: Dashboard, Documents
- *  and Scheduled. They stay put while the workspace list scrolls. */
+/** The labelled page rows at the top of the sidebar: Dashboard, Claudette Chat,
+ *  Documents, and Scheduled. They stay put while the workspace list scrolls. */
 export function SidebarNav() {
   const { t } = useTranslation("sidebar");
   return (
     <nav className={styles.nav} aria-label={t("nav_aria")}>
       <DashboardNavRow />
+      <ClaudetteChatNavRow />
       <DocumentsNavRow />
       <ScheduledNavRow />
     </nav>
+  );
+}
+
+export function ClaudetteChatNavRow() {
+  const { t } = useTranslation("sidebar");
+  const { t: tCommon } = useTranslation("common");
+  const claudetteChatOpen = useAppStore((s) => s.claudetteChatOpen);
+  const toggleClaudetteChat = useAppStore((s) => s.toggleClaudetteChat);
+  const status = useAppStore((s) => s.appChat.status);
+
+  let shown: ReactNode = null;
+  let words: string | undefined;
+  let tone: "count" | "needs-you" | "running" = "count";
+  if (status === "needs_attention") {
+    words = t("nav_claudette_chat_needs_you");
+    shown = (
+      <>
+        <AgentStatus state="needs-you" decorative />
+        {words}
+      </>
+    );
+    tone = "needs-you";
+  } else if (status === "running") {
+    words = tCommon("agent_status_running");
+    shown = (
+      <>
+        <AgentStatus state="running" decorative />
+        {words}
+      </>
+    );
+    tone = "running";
+  }
+
+  return (
+    <SidebarNavRow
+      icon="chat"
+      label={t("nav_claudette_chat")}
+      current={claudetteChatOpen}
+      onClick={toggleClaudetteChat}
+      status={shown}
+      statusLabel={words}
+      statusTone={tone}
+    />
   );
 }
 

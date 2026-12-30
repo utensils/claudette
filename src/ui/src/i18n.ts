@@ -49,6 +49,13 @@ import dashboardJa from "./locales/ja/dashboard.json";
 import dashboardZhCn from "./locales/zh-CN/dashboard.json";
 import dashboardDe from "./locales/de/dashboard.json";
 import dashboardFr from "./locales/fr/dashboard.json";
+import appChatEn from "./locales/en/appChat.json";
+import appChatEs from "./locales/es/appChat.json";
+import appChatPtBr from "./locales/pt-BR/appChat.json";
+import appChatJa from "./locales/ja/appChat.json";
+import appChatZhCn from "./locales/zh-CN/appChat.json";
+import appChatDe from "./locales/de/appChat.json";
+import appChatFr from "./locales/fr/appChat.json";
 import documentsEn from "./locales/en/documents.json";
 import documentsFr from "./locales/fr/documents.json";
 import factoryEn from "./locales/en/factory.json";
@@ -127,6 +134,7 @@ void i18n.use(initReactI18next).init({
     "sidebar",
     "scheduler",
     "dashboard",
+    "appChat",
     "documents",
     "factory",
     "factoryRecipe",
@@ -147,6 +155,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEn,
       scheduler: schedulerEn,
       dashboard: dashboardEn,
+      appChat: appChatEn,
       documents: documentsEn,
       factory: factoryEn,
       factoryRecipe: factoryRecipeEn,
@@ -165,6 +174,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEs,
       scheduler: schedulerEs,
       dashboard: dashboardEs,
+      appChat: appChatEs,
       factory: factoryEs,
       factoryRecipe: factoryRecipeEs,
       factoryOverview: factoryOverviewEs,
@@ -182,6 +192,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarPtBr,
       scheduler: schedulerPtBr,
       dashboard: dashboardPtBr,
+      appChat: appChatPtBr,
       factory: factoryPtBr,
       factoryRecipe: factoryRecipePtBr,
       factoryOverview: factoryOverviewPtBr,
@@ -199,6 +210,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarJa,
       scheduler: schedulerJa,
       dashboard: dashboardJa,
+      appChat: appChatJa,
       factory: factoryJa,
       factoryRecipe: factoryRecipeJa,
       factoryOverview: factoryOverviewJa,
@@ -216,6 +228,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarZhCn,
       scheduler: schedulerZhCn,
       dashboard: dashboardZhCn,
+      appChat: appChatZhCn,
       factory: factoryZhCn,
       factoryRecipe: factoryRecipeZhCn,
       factoryOverview: factoryOverviewZhCn,
@@ -233,6 +246,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarDe,
       scheduler: schedulerDe,
       dashboard: dashboardDe,
+      appChat: appChatDe,
       factory: factoryDe,
       factoryRecipe: factoryRecipeDe,
       factoryOverview: factoryOverviewDe,
@@ -250,6 +264,7 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarFr,
       scheduler: schedulerFr,
       dashboard: dashboardFr,
+      appChat: appChatFr,
       documents: documentsFr,
       factory: factoryFr,
       factoryRecipe: factoryRecipeFr,

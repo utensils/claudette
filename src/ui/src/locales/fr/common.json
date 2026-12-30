@@ -512,5 +512,9 @@
   "pr_ws_prompt_repo": "Utilise le prompt du dépôt (.claudette.json)",
   "pr_ws_prompt_default": "Utilise le prompt intégré",
   "pr_ws_start": "Lancer la relecture",
-  "pr_ws_settings_error": "Impossible de charger les réglages de relecture du projet : {{error}}"
+  "pr_ws_settings_error": "Impossible de charger les réglages de relecture du projet : {{error}}",
+  "palette_cmd_open_claudette_chat": "Ouvrir Claudette Chat",
+  "palette_cmd_open_claudette_chat_desc": "Ouvrir l’assistant éphémère en pleine page",
+  "palette_cmd_toggle_claudette_chat_drawer": "Afficher ou masquer le tiroir Claudette Chat",
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "Afficher ou masquer le tiroir latéral à côté de votre workspace"
 }

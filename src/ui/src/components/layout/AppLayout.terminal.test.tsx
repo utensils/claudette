@@ -17,6 +17,8 @@ const store = vi.hoisted(() => ({
   activeTerminalTabId: {} as Record<string, number | null>,
   schedulerOpen: false,
   documentsOpen: false,
+  claudetteChatOpen: false,
+  claudetteChatDrawerOpen: false,
   documentPane: null as { documentId: string; version: number | null; compareTo: number | null } | null,
   settingsOpen: false,
   fuzzyFinderOpen: false,
@@ -82,7 +84,14 @@ vi.mock("../../hooks/useWorkspaceEnvironmentPreparation", () => ({
 vi.mock("../documents/library/DocumentsLibrary", () => ({
   DocumentsLibrary: () => <div data-testid="documents-library" />,
 }));
+vi.mock("../app-chat/ClaudetteChatView", () => ({
+  ClaudetteChatView: () => <div data-testid="claudette-chat-view" />,
+}));
+vi.mock("../app-chat/ClaudetteChatDrawer", () => ({
+  ClaudetteChatDrawer: () => <div data-testid="claudette-chat-drawer" />,
+}));
 vi.mock("../../hooks/useDocumentsSync", () => ({ useDocumentsSync: vi.fn() }));
+vi.mock("../../hooks/useAppChatStream", () => ({ useAppChatStream: vi.fn() }));
 vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
   useQueuedMessageAutoDispatch: vi.fn(),
 }));
@@ -116,6 +125,8 @@ describe("AppLayout terminal owner", () => {
     store.terminalViewByWorkspace = {};
     store.activeTerminalTabId = {};
     store.documentsOpen = false;
+    store.claudetteChatOpen = false;
+    store.claudetteChatDrawerOpen = false;
     store.documentPane = null;
     store.diffSelectedFile = null;
   });
@@ -203,5 +214,20 @@ describe("AppLayout terminal owner", () => {
       (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(diff!, pane!)).toBe(true);
     expect(follows(pane!, sidebar!)).toBe(true);
+  });
+
+  it("shows Claudette Chat view in center and companion drawer over workspace", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.claudetteChatOpen = true;
+    let container = await renderAppLayout();
+    expect(container.querySelector('[data-testid="claudette-chat-view"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="terminal-view"]')?.getAttribute("aria-hidden"),
+    ).toBe("true");
+
+    store.claudetteChatOpen = false;
+    store.claudetteChatDrawerOpen = true;
+    container = await renderAppLayout();
+    expect(container.querySelector('[data-testid="claudette-chat-drawer"]')).not.toBeNull();
   });
 });

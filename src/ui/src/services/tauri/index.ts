@@ -1,6 +1,7 @@
 // Domain barrel for Tauri IPC service modules. `../tauri.ts` is the
 // compatibility entrypoint for existing imports, and it re-exports this barrel.
 export * from "./apps";
+export * from "./appChat";
 export * from "./localServer";
 export * from "./remote";
 export * from "./scm";

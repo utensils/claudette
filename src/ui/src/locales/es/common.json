@@ -183,5 +183,9 @@
   "pr_ws_prompt_repo": "Usa el prompt del repositorio (.claudette.json)",
   "pr_ws_prompt_default": "Usa el prompt integrado",
   "pr_ws_start": "Iniciar revisión",
-  "pr_ws_settings_error": "No se pudieron cargar los ajustes de revisión del proyecto: {{error}}"
+  "pr_ws_settings_error": "No se pudieron cargar los ajustes de revisión del proyecto: {{error}}",
+  "palette_cmd_open_claudette_chat": "Abrir Claudette Chat",
+  "palette_cmd_open_claudette_chat_desc": "Abrir el asistente efímero en vista completa",
+  "palette_cmd_toggle_claudette_chat_drawer": "Alternar panel de Claudette Chat",
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "Mostrar u ocultar el panel lateral junto a tu workspace"
 }

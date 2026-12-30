@@ -451,3 +451,26 @@ describe("show Claudette terminal command", () => {
     ).toBe(false);
   });
 });
+
+describe("Claudette Chat palette commands", () => {
+  it("offers Open Claudette Chat and Toggle Claudette Chat drawer commands", () => {
+    const openChat = vi.fn();
+    const toggleDrawer = vi.fn();
+    const ctx = makeContext({
+      openClaudetteChat: openChat,
+      toggleClaudetteChatDrawer: toggleDrawer,
+    });
+    const cmds = buildCommands(ctx);
+
+    const openCmd = cmds.find((c) => c.id === "open-claudette-chat")!;
+    expect(openCmd).toBeDefined();
+    expect(openCmd.shortcut).toBe("⌘J");
+    openCmd.execute();
+    expect(openChat).toHaveBeenCalledTimes(1);
+
+    const drawerCmd = cmds.find((c) => c.id === "toggle-claudette-chat-drawer")!;
+    expect(drawerCmd).toBeDefined();
+    drawerCmd.execute();
+    expect(toggleDrawer).toHaveBeenCalledTimes(1);
+  });
+});

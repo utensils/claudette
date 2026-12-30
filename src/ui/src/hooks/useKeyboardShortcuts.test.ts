@@ -441,3 +441,57 @@ describe("useKeyboardShortcuts jump-to-project / workspace", () => {
     expect(selectWorkspaceSpy).toHaveBeenCalledWith("ws-run");
   });
 });
+
+describe("useKeyboardShortcuts Claudette Chat hotkey and drawer Escape", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    useAppStore.setState({
+      activeModal: null,
+      commandPaletteOpen: false,
+      fuzzyFinderOpen: false,
+      settingsOpen: false,
+      settingsOverlayCount: 0,
+      claudetteChatOpen: false,
+      claudetteChatDrawerOpen: false,
+    });
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root!.unmount();
+      });
+    }
+    root = null;
+    container = null;
+    document.body.innerHTML = "";
+    useAppStore.setState({
+      claudetteChatOpen: false,
+      claudetteChatDrawerOpen: false,
+    });
+  });
+
+  it("toggles top-level Claudette Chat with Ctrl+J", async () => {
+    await renderHarness();
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(useAppStore.getState().claudetteChatOpen).toBe(true);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }),
+      );
+    });
+    expect(useAppStore.getState().claudetteChatOpen).toBe(false);
+  });
+
+  it("dismisses Claudette Chat drawer on Escape", async () => {
+    useAppStore.setState({ claudetteChatDrawerOpen: true });
+    await renderHarness();
+    await pressEscape();
+    expect(useAppStore.getState().claudetteChatDrawerOpen).toBe(false);
+  });
+});

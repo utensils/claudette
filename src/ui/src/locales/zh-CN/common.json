@@ -181,5 +181,9 @@
   "pr_ws_prompt_repo": "使用仓库的提示词（.claudette.json）",
   "pr_ws_prompt_default": "使用内置提示词",
   "pr_ws_start": "开始审查",
-  "pr_ws_settings_error": "无法加载项目的审查设置：{{error}}"
+  "pr_ws_settings_error": "无法加载项目的审查设置：{{error}}",
+  "palette_cmd_open_claudette_chat": "打开 Claudette Chat",
+  "palette_cmd_open_claudette_chat_desc": "在全屏视图中打开临时助手",
+  "palette_cmd_toggle_claudette_chat_drawer": "切换 Claudette Chat 抽屉",
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "在工作区旁显示或隐藏侧边抽屉"
 }

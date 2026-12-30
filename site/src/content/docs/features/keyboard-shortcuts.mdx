@@ -15,6 +15,7 @@ Claudette supports keyboard shortcuts for fast navigation and common actions. Ho
 | `⌘/Ctrl + D` | Toggle diff panel (right sidebar). Terminal panes use terminal-only `D` bindings instead; see [Terminal Panes](#terminal-panes). |
 | `` ⌘/Ctrl + ` `` | Switch the main pane between the chat and the workspace's terminal tabs (opens a terminal if there is none) |
 | `⌘/Ctrl + ,` | Open/close settings |
+| `⌘/Ctrl + J` | Toggle [Claudette Chat](/claudette/features/claudette-chat/) |
 | `⌘⇧W` (macOS) | Close the window (hides to tray on macOS). `⌘W` is reserved for the terminal — see [Terminal Panes](#terminal-panes). |
 
 ### Tabs & Navigation
@@ -115,11 +116,13 @@ terminal is focused; Linux/Windows keep bare `Ctrl+D` for shell EOF and use
 When multiple overlays are open, `Escape` dismisses them in this order:
 
 1. Command Palette (whether opened via `⌘/Ctrl + Shift + P` for command mode or `⌘/Ctrl + P` for Quick Open file mode)
-2. Settings
-3. Modal dialogs
-4. Fuzzy Finder
-5. Diff panel
-6. Stop running agent
+2. Modal dialogs
+3. Fuzzy Finder
+4. Settings
+5. Claudette Chat companion drawer
+6. Chat search
+7. Diff panel
+8. Stop running agent
 
 Inside Settings, `Escape` peels off one layer at a time: open dropdowns (font picker, default-terminal picker, native `<select>`), rebind capture, and inline editors (pinned prompts) are dismissed first. Only when no inner overlay is active does `Escape` exit Settings and return to the app — `⌘/Ctrl + ,` and the "Back to app" control remain available as direct exits.
 

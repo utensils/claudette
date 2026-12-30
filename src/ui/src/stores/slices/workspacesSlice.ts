@@ -639,6 +639,7 @@ export const createWorkspacesSlice: StateCreator<
         id === s.selectedWorkspaceId &&
         !s.schedulerOpen &&
         !s.documentsOpen &&
+        !s.claudetteChatOpen &&
         !s.factoryPortfolioRepoId
       )
         return s;
@@ -685,6 +686,7 @@ export const createWorkspacesSlice: StateCreator<
         // same way it leaves the Dashboard.
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
         factoryPortfolioRepoId: null,
         // Selecting a workspace always wins over a project-scoped view.
         // We only clear when a workspace is being selected so explicit
@@ -740,6 +742,7 @@ export const createWorkspacesSlice: StateCreator<
         (id === null || !s.selectedWorkspaceId) &&
         !s.schedulerOpen &&
         !s.documentsOpen &&
+        !s.claudetteChatOpen &&
         !s.factoryPortfolioRepoId
       ) {
         // No-op when we're already in this exact state — avoids a needless
@@ -753,6 +756,7 @@ export const createWorkspacesSlice: StateCreator<
         selectedRepositoryId: id,
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
         factoryPortfolioRepoId: null,
         // Picking a project clears any open workspace so the project-scoped
         // view actually surfaces. Clearing the selection (id === null) leaves
@@ -769,6 +773,7 @@ export const createWorkspacesSlice: StateCreator<
         selectedRepositoryId: null,
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
         factoryPortfolioRepoId: null,
       };
     }),

@@ -213,6 +213,27 @@ describe("global.show-keyboard-shortcuts default binding", () => {
   });
 });
 
+describe("global.toggle-claudette-chat default binding", () => {
+  it("resolves Cmd+J on macOS and Ctrl+J on Linux/Windows", () => {
+    expect(
+      resolveHotkeyAction(
+        macKey({ key: "j", metaKey: true }),
+        "global",
+        {},
+        "mac",
+      ),
+    ).toBe("global.toggle-claudette-chat");
+    expect(
+      resolveHotkeyAction(
+        macKey({ key: "j", ctrlKey: true }),
+        "global",
+        {},
+        "linux",
+      ),
+    ).toBe("global.toggle-claudette-chat");
+  });
+});
+
 describe("global.new-tab default binding", () => {
   // Locks Cmd/Ctrl+T as the context-aware "new tab" shortcut. Pre-#???
   // this binding lived as a raw `window.addEventListener("keydown")` in

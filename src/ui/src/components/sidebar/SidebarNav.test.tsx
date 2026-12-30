@@ -5,6 +5,7 @@ import "../../i18n";
 import i18n from "../../i18n";
 import type { ScheduledTask } from "../../services/tauri";
 import type { ChatSession } from "../../types/chat";
+import { INITIAL_APP_CHAT_STATE } from "../../stores/slices/appChatSlice";
 import { useAppStore } from "../../stores/useAppStore";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
 import { SidebarNav } from "./SidebarNav";
@@ -49,7 +50,9 @@ const onDashboard = {
   selectedRepositoryId: null,
   schedulerOpen: false,
   documentsOpen: false,
+  claudetteChatOpen: false,
   factoryPortfolioRepoId: null,
+  appChat: { ...INITIAL_APP_CHAT_STATE },
 };
 
 let container: HTMLElement;
@@ -85,12 +88,13 @@ describe("SidebarNav", () => {
     await cleanupUi();
   });
 
-  it("renders the three rows in order inside a labelled nav", async () => {
+  it("renders the four rows in order inside a labelled nav", async () => {
     await mount();
     const nav = container.querySelector("nav")!;
     expect(nav.getAttribute("aria-label")).toBe("Pages");
     expect(Array.from(nav.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
       "Dashboard",
+      "Claudette Chat",
       "Documents",
       "Scheduled",
     ]);
@@ -102,6 +106,7 @@ describe("SidebarNav", () => {
       ["a project page", { selectedRepositoryId: "r1" }, []],
       ["a workspace", { selectedWorkspaceId: "w1" }, []],
       ["a factory page", { factoryPortfolioRepoId: "r1" }, []],
+      ["Claudette Chat", { claudetteChatOpen: true }, ["Claudette Chat"]],
       ["Documents", { documentsOpen: true }, ["Documents"]],
       ["Scheduled", { schedulerOpen: true }, ["Scheduled"]],
       ["Documents over a workspace", { selectedWorkspaceId: "w1", documentsOpen: true }, ["Documents"]],
@@ -145,6 +150,36 @@ describe("SidebarNav", () => {
       await actUi(() => row("Documents")!.click());
       expect(useAppStore.getState().openDocument).toBeNull();
       expect(useAppStore.getState().documentsOpen).toBe(true);
+    });
+
+    it("Claudette Chat opens its page, then closes it", async () => {
+      await mount();
+      await actUi(() => row("Claudette Chat")!.click());
+      expect(useAppStore.getState().claudetteChatOpen).toBe(true);
+      await actUi(() => row("Claudette Chat")!.click());
+      expect(useAppStore.getState().claudetteChatOpen).toBe(false);
+    });
+  });
+
+  describe("Claudette Chat status", () => {
+    it("shows Running while Claudette Chat is active", async () => {
+      useAppStore.setState({
+        appChat: { ...INITIAL_APP_CHAT_STATE, status: "running" },
+      });
+      await mount();
+      const chatRow = row("Claudette Chat")!;
+      expect(chatRow.textContent).toBe("Claudette ChatRunning");
+      expect(chatRow.getAttribute("aria-label")).toBe("Claudette Chat, Running");
+    });
+
+    it("shows Needs you when Claudette Chat awaits input", async () => {
+      useAppStore.setState({
+        appChat: { ...INITIAL_APP_CHAT_STATE, status: "needs_attention" },
+      });
+      await mount();
+      const chatRow = row("Claudette Chat")!;
+      expect(chatRow.textContent).toBe("Claudette ChatNeeds you");
+      expect(chatRow.getAttribute("aria-label")).toBe("Claudette Chat, Needs you");
     });
   });
 
