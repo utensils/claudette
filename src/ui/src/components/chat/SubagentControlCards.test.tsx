@@ -42,6 +42,19 @@ describe("child approval cards", () => {
     await act(async () => root.unmount());
   });
 
+  it("answers a permission asked as a question with the option's id", async () => {
+    const options = [{ label: "Go", optionId: "always", kind: "allow_always" }];
+    const control = { ...makeControl("alpha"), input: { acpMethod: "session/request_permission", questions: [{ question: "Go on?", options }] } };
+    useAppStore.getState().updateSubagentControl("peer", "chat", "alpha", control);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(<SubagentControlCards sessionId="chat" connectionId="peer" setError={vi.fn()} />));
+    const button = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Go"))!;
+    await act(async () => { button.click(); });
+    expect(submitAgentAnswer).toHaveBeenCalledWith("chat", "alpha", { "Go on?": "Go" }, "peer", "always");
+    await act(async () => root.unmount());
+  });
+
   it("merges live arrivals and resolutions over an in-flight snapshot", async () => {
     let resolve!: (rows: SubagentControl[]) => void;
     vi.mocked(getPendingSubagentControls).mockReturnValue(new Promise((done) => { resolve = done; }));

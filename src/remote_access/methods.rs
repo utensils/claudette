@@ -107,7 +107,7 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
     // Only read before allowing it.
     ("workspace_code_head", Role::Owner),
     // Starts an agent turn with the caller's own prompt, model and note, past
-    // the checks of a chat's sends (`factory_sessions` among them).
+    // the checks of a chat's sends (`closed_chats` among them).
     ("create_review_workspace", Role::Owner),
     ("schedule_wakeup", Role::Owner),
     ("routine.create", Role::Owner),

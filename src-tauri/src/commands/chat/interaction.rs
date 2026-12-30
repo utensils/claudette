@@ -3,12 +3,14 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
 use claudette::agent::{
-    AgentSession, acp_approval_response_allows, acp_user_input_response_allows,
+    AgentSession, acp_approval_response_allows,
     build_antigravity_approval_response_payload_with_option,
     build_antigravity_user_input_response_payload, build_codex_approval_response_payload,
     build_codex_user_input_response_payload, check_acp_approval, is_antigravity_acp_control_input,
     is_codex_approval_tool_name,
 };
+
+use claudette::remote_access::{Role, check_answer};
 
 use crate::state::{AgentSessionState, AppState, PendingPermission};
 
@@ -86,7 +88,10 @@ pub async fn clear_attention(
 
 /// Resolve a pending AskUserQuestion `can_use_tool` request with the user's
 /// (or factory lead's) answers. Callable from internal callers with `&AppHandle`
-/// and `&AppState` without a `tauri::State` wrapper.
+/// and `&AppState` without a `tauri::State` wrapper. `option_id` is the ACP
+/// option the user pressed, when the client sends it. `remote` is the role of the
+/// device that answers, `None` for anyone at this machine
+/// (`claudette::remote_access::check_answer`).
 pub(crate) async fn submit_agent_answer_inner(
     app: &AppHandle,
     state: &AppState,
@@ -94,6 +99,8 @@ pub(crate) async fn submit_agent_answer_inner(
     tool_use_id: &str,
     answers: std::collections::HashMap<String, String>,
     annotations: Option<serde_json::Value>,
+    option_id: Option<String>,
+    remote: Option<Role>,
     notify_factory: bool,
 ) -> Result<(), String> {
     submit_agent_answer_core(
@@ -103,6 +110,8 @@ pub(crate) async fn submit_agent_answer_inner(
         tool_use_id,
         answers,
         annotations,
+        option_id,
+        remote,
         notify_factory,
     )
     .await
@@ -115,6 +124,8 @@ async fn submit_agent_answer_core(
     tool_use_id: &str,
     answers: std::collections::HashMap<String, String>,
     annotations: Option<serde_json::Value>,
+    option_id: Option<String>,
+    remote: Option<Role>,
     notify_factory: bool,
 ) -> Result<(), String> {
     // MCP-origin branch: when the question came from the `ask_user` MCP tool
@@ -148,10 +159,8 @@ async fn submit_agent_answer_core(
     let (pending, ps, cleared) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(session_id).ok_or("Session not found")?;
-        if session
-            .pending_permissions
-            .get(tool_use_id)
-            .is_some_and(|p| acp_user_input_response_allows(&p.original_input, &answers))
+        if let Some(p) = session.pending_permissions.get(tool_use_id)
+            && check_answer(remote, &p.original_input, &answers, option_id.as_deref())?.grants()
         {
             ceiling?;
         }
@@ -206,7 +215,11 @@ async fn submit_agent_answer_core(
     }
 
     let response = if is_antigravity_acp_control_input(&pending.original_input) {
-        build_antigravity_user_input_response_payload(&pending.original_input, &answers)?
+        build_antigravity_user_input_response_payload(
+            &pending.original_input,
+            &answers,
+            option_id.as_deref(),
+        )?
     } else if pending
         .original_input
         .get("codexMethod")
@@ -236,7 +249,7 @@ async fn submit_agent_answer_core(
 #[tauri::command]
 #[tracing::instrument(
     target = "claudette::chat",
-    skip(answers, annotations, app, state),
+    skip(answers, annotations, option_id, app, state),
     fields(chat_session_id = %session_id, tool_use_id = %tool_use_id),
 )]
 pub async fn submit_agent_answer(
@@ -244,6 +257,7 @@ pub async fn submit_agent_answer(
     tool_use_id: String,
     answers: std::collections::HashMap<String, String>,
     annotations: Option<serde_json::Value>,
+    option_id: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
@@ -254,6 +268,8 @@ pub async fn submit_agent_answer(
         &tool_use_id,
         answers,
         annotations,
+        option_id,
+        None,
         true,
     )
     .await
@@ -1575,9 +1591,10 @@ pub(crate) mod tests {
         ] {
             let answers =
                 std::collections::HashMap::from([("Proceed?".to_string(), answer.to_string())]);
-            let err = submit_agent_answer_core(None, &state, sid, id, answers, None, true)
-                .await
-                .unwrap_err();
+            let err =
+                submit_agent_answer_core(None, &state, sid, id, answers, None, None, None, true)
+                    .await
+                    .unwrap_err();
             assert!(
                 err.contains(expected),
                 "{sid} {id} answer={answer}: expected {expected}, got: {err}"
@@ -1587,6 +1604,75 @@ pub(crate) mod tests {
         for sid in [rev_session, plain_session] {
             assert_eq!(agents[sid].pending_permissions.len(), 2, "{sid}");
         }
+    }
+
+    /// A remote answer that may last needs an Approver, and one that fits two
+    /// options is refused for everyone. Both keep the prompt. An answer past
+    /// every check stops at "Agent session is not active".
+    #[tokio::test]
+    async fn a_refused_answer_keeps_the_prompt() {
+        let (_dir, state) = review_session_state();
+        let mut session = test_session("plain-s");
+        session.pending_permissions.insert(
+            "q".into(),
+            PendingPermission {
+                child_owned: false,
+                request_id: "r".into(),
+                tool_name: "AskUserQuestion".into(),
+                original_input: serde_json::json!({
+                    "acpMethod": "session/request_permission",
+                    "acpOptions": [
+                        { "optionId": "once", "name": "Allow", "kind": "allow_once" },
+                        { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                        { "optionId": "also", "name": "Always", "kind": "allow_once" },
+                    ],
+                }),
+            },
+        );
+        let sid = "plain-s".to_string();
+        state.agents.write().await.insert(sid.clone(), session);
+        let not_active = "Agent session is not active";
+        for (role, answer, option, expected) in [
+            (Some(Role::Collaborator), "always", None, "Approver role"),
+            (
+                Some(Role::Collaborator),
+                "Allow",
+                Some("always"),
+                "Approver role",
+            ),
+            (Some(Role::Collaborator), "Allow", None, not_active),
+            (Some(Role::Approver), "always", None, not_active),
+            (None, "Always", None, "answer_ambiguous"),
+            (None, "Always", Some("always"), not_active),
+        ] {
+            let answers = std::collections::HashMap::from([("q".into(), answer.to_string())]);
+            let option = option.map(String::from);
+            let err = submit_agent_answer_core(
+                None, &state, &sid, "q", answers, None, option, role, true,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains(expected), "{role:?} {answer}: {err}");
+        }
+        assert_eq!(state.agents.read().await[&sid].pending_permissions.len(), 1);
+
+        // With an agent to answer, the option chosen by id is what it gets.
+        let (ps, stdin, _in_tx) = claudette::agent::PersistentSession::new_in_memory_for_test(9002);
+        let ps = Arc::new(AgentSession::from_claude_code(ps));
+        let mut agents = state.agents.write().await;
+        agents.get_mut(&sid).unwrap().persistent_session = Some(ps);
+        drop(agents);
+        let answers = std::collections::HashMap::from([("q".into(), "Always".to_string())]);
+        let id = Some("also".to_string());
+        submit_agent_answer_core(None, &state, &sid, "q", answers, None, id, None, true)
+            .await
+            .unwrap();
+        let mut line = String::new();
+        let mut stdin = tokio::io::BufReader::new(stdin);
+        tokio::io::AsyncBufReadExt::read_line(&mut stdin, &mut line)
+            .await
+            .unwrap();
+        assert!(line.contains(r#""optionId":"also""#), "{line}");
     }
 
     /// `victim` has a pending MCP plan review (`tu-plan`). `bystander` is
@@ -1759,6 +1845,8 @@ pub(crate) mod tests {
             "sess-child",
             "subagent-approval-1-req-9",
             answers,
+            None,
+            None,
             None,
             true,
         )

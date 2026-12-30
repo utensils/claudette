@@ -164,3 +164,26 @@ describe("AgentQuestionCard", () => {
     });
   });
 });
+
+describe("AgentQuestionCard, a permission asked as a question", () => {
+  const question: AgentQuestion = {
+    sessionId: "s1",
+    toolUseId: "tool1",
+    questions: [
+      {
+        question: "Go on?",
+        options: [
+          { label: "Allow", optionId: "once", kind: "allow_once" },
+          { label: "Allow", optionId: "always", kind: "allow_always" },
+        ],
+      },
+    ],
+  };
+
+  it("says which option lasts, and answers with the id of the one pressed", async () => {
+    const onRespond = vi.fn();
+    const container = await render(<AgentQuestionCard question={question} onRespond={onRespond} />);
+    await click(buttonNamed(container, "agent_approval_always: Allow"));
+    expect(onRespond).toHaveBeenCalledWith({ "Go on?": "Allow" }, "always");
+  });
+});

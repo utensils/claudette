@@ -1,3 +1,4 @@
+import type { QuestionOption } from "../../utils/questionOption";
 import { invoke } from "@tauri-apps/api/core";
 import type { Recipe, RecipeAgent } from "../../types/factory";
 
@@ -55,10 +56,7 @@ export interface AppChatFactoryProposal {
   created_at: string;
 }
 
-export interface AppChatQuestionOption {
-  label: string;
-  description?: string;
-}
+export type AppChatQuestionOption = QuestionOption;
 
 export interface AppChatQuestionItem {
   question: string;
@@ -269,8 +267,9 @@ export function appChatReset(): Promise<void> {
 export function appChatSubmitAnswer(
   toolUseId: string,
   answers: Record<string, string>,
+  optionId?: string,
 ): Promise<void> {
-  return invoke<void>("app_chat_submit_answer", { toolUseId, answers });
+  return invoke<void>("app_chat_submit_answer", { toolUseId, answers, ...(optionId ? { optionId } : {}) });
 }
 
 export function appChatAcceptFactoryProposal(

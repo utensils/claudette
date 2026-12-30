@@ -333,7 +333,7 @@ For implement and fix runs the lead answers approval requests itself, so you are
 - Reading credentials: `~/.ssh`, `~/.aws`, `~/.config/gh`, `gh auth token`, or `env` or `printenv` with no filter.
 - A command Claudette cannot read with confidence (a pipe into a shell, `eval`, command substitution) that also touches any of the above.
 - A file write or edit outside the worktree. A Codex file-change approval is always on the list, because the request does not name the files.
-- An "always allow" grant, or a request for more permissions than the session has.
+- An "always allow" grant, also when the worker asks for the permission as a question, or a request for more permissions than the session has.
 
 When the lead tries to approve one of these, nothing is sent to the worker and the request stays pending. It shows under **Needs you** at once, with one notification, and the lead is told to deny it or leave it to you. The lead can still deny it.
 

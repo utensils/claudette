@@ -4,21 +4,26 @@
 //! for it. It stays in its session's queue until it is sent, so the messages
 //! keep their order, a stop clears those that wait like any others, and a turn
 //! that begins meanwhile sends them when it ends. One that is given up on is
-//! named in the chat.
+//! named in the chat, and its id can be used again.
+//!
+//! Whether the sender may prompt the chat is checked again when a message is
+//! sent, since a factory or a bot can have taken the chat over meanwhile.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use claudette::remote_access::closed_chats::{QueuedPrompt, check_queued_prompt};
 use claudette::workflow::workspace_turn::{TurnRefused, check_recorded};
 
 use crate::ws::{AgentSessionState, QueuedMessage, ServerState};
 
 const PAUSE: Duration = Duration::from_secs(2);
 /// How often in a row the check may fail before the messages are given up on:
-/// a minute. Until then a database that cannot be read counts as a bot.
+/// a minute. Until then a database that cannot be read counts as a bot, and
+/// nothing is sent.
 const FAILED_CHECKS: u32 = 30;
 
 /// Who may work in the workspace, as far as this process can tell.
@@ -81,11 +86,20 @@ pub(crate) fn waits(session: &AgentSessionState) -> bool {
 /// one leaves its queue until it is stored or has failed. In between it is in
 /// neither place. Apart from the sessions, as one may go in the meantime.
 #[derive(Default)]
-pub(crate) struct Sending(Mutex<HashSet<(String, String)>>);
+pub(crate) struct Sending {
+    ids: Mutex<HashSet<(String, String)>>,
+    /// The tickets whose session was dropped by somebody who also dealt with
+    /// its queue ([`drop_session`]), until their holder finds out.
+    told: Mutex<HashSet<u64>>,
+}
 
 impl Sending {
     fn ids(&self) -> MutexGuard<'_, HashSet<(String, String)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.ids.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn told(&self) -> MutexGuard<'_, HashSet<u64>> {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -125,6 +139,42 @@ pub(crate) async fn is_accepted(state: &ServerState, chat: &str, message_id: &st
             .contains(&(chat.to_string(), message_id.to_string()))
 }
 
+/// Take everything out of the session's queue, to be given up on: nothing
+/// sends these any more, so their senders may send them again. Under the lock
+/// of the sessions, so that no repeat is queued in between.
+pub(crate) fn take_all(state: &ServerState, session: &mut AgentSessionState) -> Vec<QueuedMessage> {
+    let taken: Vec<_> = session.pending_message_queue.drain(..).collect();
+    release(state, &taken);
+    taken
+}
+
+/// Drop a session and what it had queued. With `why`, the messages are named in
+/// the chat; without, the chat goes too.
+pub(crate) fn drop_session(
+    state: &ServerState,
+    agents: &mut HashMap<String, AgentSessionState>,
+    chat_session_id: &str,
+    why: Option<&str>,
+) -> Option<AgentSessionState> {
+    let mut session = agents.remove(chat_session_id)?;
+    let queued = take_all(state, &mut session);
+    if let Some(ticket) = session.queue_ticket {
+        state.sending.told().insert(ticket);
+    }
+    if let Some(why) = why {
+        tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
+    }
+    Some(session)
+}
+
+fn release(state: &ServerState, messages: &[QueuedMessage]) {
+    let ids: Vec<_> = messages
+        .iter()
+        .filter_map(|m| m.message_id.as_deref())
+        .collect();
+    claudette::attribution::release_given_up(&state.db_path, &ids);
+}
+
 /// Name messages that were given up on in the chat.
 pub(crate) fn tell_not_sent(
     state: &ServerState,
@@ -157,10 +207,12 @@ pub(crate) async fn process_ended(state: &ServerState, chat_session_id: &str) {
         session.pending_permissions.clear();
         return;
     }
-    let ended = agents.remove(chat_session_id);
+    let ended = agents.remove(chat_session_id).map(|mut session| {
+        let queued = take_all(state, &mut session);
+        (session, queued)
+    });
     drop(agents);
-    if let Some(session) = ended {
-        let queued: Vec<_> = session.pending_message_queue.into();
+    if let Some((session, queued)) = ended {
         let why = "the agent process ended";
         tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
     }
@@ -201,6 +253,8 @@ fn standing(session: Option<&AgentSessionState>, ticket: Ticket, now: Option<Pro
 trait Chat: Send + Sync + 'static {
     fn turn(&self) -> Turn;
     fn process(&self, session: &AgentSessionState) -> Option<Process>;
+    /// Whether the sender may still prompt this chat.
+    fn may_send(&self, message: &QueuedMessage) -> QueuedPrompt;
     /// Give `message` to the agent. The session is marked as working already.
     fn send(&self, message: QueuedMessage) -> impl Future<Output = Result<(), String>> + Send;
     fn give_up(&self, messages: &[QueuedMessage], why: &str);
@@ -215,7 +269,7 @@ struct Queue<C> {
 
 enum Step {
     Done,
-    /// A bot has the workspace, or nobody can tell.
+    /// A bot has the workspace, or a check failed, and why.
     Wait(Option<String>),
 }
 
@@ -223,70 +277,109 @@ impl<C: Chat> Queue<C> {
     /// Send the next message if the workspace is free and the session still
     /// waits for it. `seen` keeps what is queued, in case the session goes.
     async fn step(&self, seen: &mut Vec<QueuedMessage>) -> Step {
-        let turn = self.chat.turn();
-        // Looking and marking the session as working is one step, so no other
-        // turn starts in between.
-        let next = {
+        loop {
+            // Checked while the ticket is still held and nothing is marked, so
+            // that a message sent meanwhile goes behind these.
+            let mut wait = match self.chat.turn() {
+                Turn::Free => None,
+                Turn::Busy => Some(None),
+                Turn::Unknown(why) => Some(Some(format!(
+                    "could not check whether a bot edits files: {why}"
+                ))),
+            };
+            let mut checked = None;
+            if wait.is_none()
+                && let Some(message) = self.head().await
+            {
+                let check = self.chat.may_send(&message);
+                if let QueuedPrompt::Unchecked(why) = &check {
+                    wait = Some(Some(why.clone()));
+                }
+                checked = Some((message, check));
+            }
+            // Looking and marking the session as working is one step, so no
+            // other turn starts in between.
             let mut agents = self.state.agents.write().await;
             let session = agents.get_mut(&self.chat_session_id);
             let process = session.as_ref().and_then(|s| self.chat.process(s));
-            match (standing(session.as_deref(), self.ticket, process), session) {
-                (Standing::Idle, Some(session)) => {
-                    match turn {
-                        Turn::Free => {}
-                        Turn::Busy | Turn::Unknown(_) => {
-                            *seen = session.pending_message_queue.iter().cloned().collect();
-                            return Step::Wait(match turn {
-                                Turn::Unknown(why) => Some(why),
-                                _ => None,
-                            });
-                        }
-                    }
-                    session.queue_ticket = None;
-                    session.active_pid = session.persistent_session.as_ref().map(|p| p.pid());
-                    session.turn_count += 1;
-                    let next = session.pending_message_queue.pop_front();
-                    next.map(|message| {
-                        let chat = &self.chat_session_id;
-                        let sending = SendingGuard::new(&self.state, chat, &message);
-                        (message, sending)
-                    })
-                }
+            let session = match (standing(session.as_deref(), self.ticket, process), session) {
+                (Standing::Idle, Some(session)) => session,
                 (Standing::Gone, session) => {
-                    if let Some(session) = session
-                        && session.queue_ticket == Some(self.ticket.id)
-                    {
-                        session.queue_ticket = None;
-                        *seen = session.pending_message_queue.drain(..).collect();
+                    match session {
+                        Some(session) if session.queue_ticket == Some(self.ticket.id) => {
+                            session.queue_ticket = None;
+                            *seen = take_all(&self.state, session);
+                        }
+                        // Whoever dropped the session dealt with its queue.
+                        _ if self.state.sending.told().remove(&self.ticket.id) => {
+                            return Step::Done;
+                        }
+                        // Another session may have a repeat in its queue.
+                        Some(_) => {}
+                        None => release(&self.state, seen),
                     }
                     drop(agents);
                     self.chat.give_up(seen, "the agent session ended");
                     return Step::Done;
                 }
-                (_, Some(session)) => {
-                    if session.queue_ticket == Some(self.ticket.id) {
+                (_, session) => {
+                    if let Some(session) = session
+                        && session.queue_ticket == Some(self.ticket.id)
+                    {
                         session.queue_ticket = None;
                     }
                     return Step::Done;
                 }
-                (_, None) => return Step::Done,
+            };
+            if let Some(why) = wait {
+                *seen = session.pending_message_queue.iter().cloned().collect();
+                return Step::Wait(why);
             }
-        };
-        // `_sending` until the message is stored or given up on.
-        if let Some((message, _sending)) = next
-            && let Err(e) = self.chat.send(message.clone()).await
-        {
-            // The process is no use any more, so neither are the rest.
-            let mut lost = vec![message];
-            lost.extend(self.take_rest().await);
-            self.chat.give_up(&lost, &e);
+            let Some((message, check)) = checked
+                .filter(|(message, _)| session.pending_message_queue.front() == Some(message))
+            else {
+                // Another message is the next one now.
+                continue;
+            };
+            if let QueuedPrompt::Refused(why) = check {
+                session.pending_message_queue.pop_front();
+                release(&self.state, std::slice::from_ref(&message));
+                drop(agents);
+                self.chat.give_up(std::slice::from_ref(&message), &why);
+                continue;
+            }
+            session.queue_ticket = None;
+            session.active_pid = session.persistent_session.as_ref().map(|p| p.pid());
+            session.turn_count += 1;
+            session.pending_message_queue.pop_front();
+            // `sending` until the message is stored or given up on.
+            let sending = SendingGuard::new(&self.state, &self.chat_session_id, &message);
+            drop(agents);
+            if let Err(e) = self.chat.send(message.clone()).await {
+                // The process is no use any more, so neither are the rest.
+                let rest = self.take_rest(&message, sending).await;
+                let lost: Vec<_> = std::iter::once(message).chain(rest).collect();
+                self.chat.give_up(&lost, &e);
+            }
+            return Step::Done;
         }
-        Step::Done
     }
 
-    /// The send failed: the session works on nothing.
-    async fn take_rest(&self) -> Vec<QueuedMessage> {
+    async fn head(&self) -> Option<QueuedMessage> {
+        let agents = self.state.agents.read().await;
+        let session = agents.get(&self.chat_session_id)?;
+        session.pending_message_queue.front().cloned()
+    }
+
+    /// The send of `message` failed: the session works on nothing.
+    async fn take_rest(
+        &self,
+        message: &QueuedMessage,
+        sending: Option<SendingGuard>,
+    ) -> Vec<QueuedMessage> {
         let mut agents = self.state.agents.write().await;
+        drop(sending);
+        release(&self.state, std::slice::from_ref(message));
         let Some(session) = agents.get_mut(&self.chat_session_id) else {
             return Vec::new();
         };
@@ -294,7 +387,7 @@ impl<C: Chat> Queue<C> {
             return Vec::new();
         }
         session.active_pid = None;
-        session.pending_message_queue.drain(..).collect()
+        take_all(&self.state, session)
     }
 
     async fn wait(self, mut seen: Vec<QueuedMessage>, first: Option<String>, pause: Duration) {
@@ -316,10 +409,9 @@ impl<C: Chat> Queue<C> {
                     && session.queue_ticket == Some(self.ticket.id)
                 {
                     session.queue_ticket = None;
-                    seen = session.pending_message_queue.drain(..).collect();
+                    seen = take_all(&self.state, session);
                 }
                 drop(agents);
-                let why = format!("could not check whether a bot edits files: {why}");
                 self.chat.give_up(&seen, &why);
                 return;
             }
@@ -348,6 +440,14 @@ impl Chat for ServerChat {
 
     fn process(&self, session: &AgentSessionState) -> Option<Process> {
         process_of(session)
+    }
+
+    fn may_send(&self, message: &QueuedMessage) -> QueuedPrompt {
+        check_queued_prompt(
+            &self.state.db_path,
+            &self.chat_session_id,
+            message.message_id.as_deref(),
+        )
     }
 
     async fn send(&self, message: QueuedMessage) -> Result<(), String> {

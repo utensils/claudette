@@ -849,3 +849,21 @@ fn the_scope_of_a_run_reads_its_worktree_permissions_and_branches() {
     assert!(scope.is_protected("main"));
     assert!(scope.is_protected("master"));
 }
+
+#[test]
+fn an_answer_that_may_last_is_the_owner_s() {
+    let s = scope(true, true);
+    let judge = |command: &str, answer| {
+        let input = json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": acp_options(),
+            "command": command,
+        });
+        lead_may_answer("AskUserQuestion", &input, answer, &s).is_ok()
+    };
+    assert!(judge("cargo test", AcpAnswer::AllowsOnce("a")));
+    assert!(!judge("cargo test", AcpAnswer::MayLast("a")));
+    // Allowing it once is an approval of what it names.
+    assert!(!judge("sudo rm -rf /", AcpAnswer::AllowsOnce("a")));
+    assert!(judge("sudo rm -rf /", AcpAnswer::Declines("a")));
+}

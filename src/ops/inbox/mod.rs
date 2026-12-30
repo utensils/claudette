@@ -107,6 +107,13 @@ pub struct QuestionOption {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Only when an ACP agent asks a permission as a question: the option's
+    /// id, which `submit_agent_answer` takes, and its kind (as in
+    /// [`PermissionOption`]). Left out for every other question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -459,6 +466,7 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
     let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let permission = crate::agent::is_antigravity_acp_control_input(input);
     list.iter()
         .filter_map(|q| {
             let question = q.get("question").and_then(Value::as_str)?.to_string();
@@ -468,12 +476,12 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
                 .map(|opts| {
                     opts.iter()
                         .filter_map(|o| {
+                            let text = |key| o.get(key).and_then(Value::as_str).map(String::from);
                             Some(QuestionOption {
-                                label: o.get("label").and_then(Value::as_str)?.to_string(),
-                                description: o
-                                    .get("description")
-                                    .and_then(Value::as_str)
-                                    .map(String::from),
+                                label: text("label")?,
+                                description: text("description"),
+                                option_id: text("optionId").filter(|_| permission),
+                                kind: text("kind").filter(|_| permission),
                             })
                         })
                         .collect()

@@ -443,7 +443,7 @@ async fn a_mark_running_refusal_settles_the_run_and_surfaces_the_code() {
 /// A fresh worker workspace's chat exists (while the setup script runs)
 /// before the run names it. The factory holds the repository's new
 /// workspaces as its own for that time, so a remote prompt from anyone but
-/// the owner is refused (`remote_access::factory_sessions`); afterwards the
+/// the owner is refused (`remote_access::closed_chats`); afterwards the
 /// run names the chat and the hold is gone.
 #[tokio::test]
 async fn a_worker_workspace_is_held_as_the_factorys_while_it_is_set_up() {
@@ -472,7 +472,7 @@ async fn a_worker_workspace_is_held_as_the_factorys_while_it_is_set_up() {
             .unwrap(),
         "released once the run names the chat"
     );
-    let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+    let refused = claudette::remote_access::closed_chats::check_factory_prompt(
         &claudette::remote_access::CallerContext::paired_session(
             "s",
             "phone",

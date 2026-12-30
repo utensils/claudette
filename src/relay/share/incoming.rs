@@ -37,7 +37,7 @@
 //! `retain_until` (§21.9). Nothing here logs an item id, a share id, a
 //! title or any HTML.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
 use crate::relay::mailbox::{ItemDelivery, MAX_EXPIRY_MS, SenderDevice};
 use crate::relay::pins::PinCheck;
-use crate::relay::teams::TeamList;
+use crate::relay::teams::{TeamList, Withheld, teams_of};
 
 /// The `document-received` notice: a local id only (no item, share or
 /// sender id), so it can go to the webview as is.
@@ -103,6 +103,11 @@ pub struct MailboxState {
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
     received: broadcast::Sender<DocumentReceived>,
     held: Mutex<HashMap<Uuid, Vec<u8>>>,
+    /// Senders whose items are held because a team they are known through is
+    /// pending quarantine, with every team they were in (#1473). They are
+    /// judged by these once no team lists them: this device leaves a team it
+    /// quarantines, and a relay may hide one.
+    undecided: Mutex<HashMap<Uuid, HashSet<Uuid>>>,
     /// Fetches this client made of each item, since it started.
     fetches: Mutex<HashMap<Uuid, u32>>,
     swept: Mutex<bool>,
@@ -127,6 +132,7 @@ impl MailboxState {
             worker: Mutex::new(None),
             received: broadcast::channel(64).0,
             held: Mutex::new(HashMap::new()),
+            undecided: Mutex::new(HashMap::new()),
             fetches: Mutex::new(HashMap::new()),
             swept: Mutex::new(false),
             share_lock: tokio::sync::Mutex::new(()),
@@ -371,8 +377,8 @@ enum AccountCheck {
     /// refused, or known only through quarantined teams.
     Drop,
     /// Leave its items on the relay, unacknowledged, for a later listing:
-    /// no answer, an identity change, or a log that does not check out
-    /// (D93).
+    /// no answer, an identity change, a log that does not check out (D93),
+    /// or known only through a team no sync settled yet (#1473).
     Leave,
 }
 
@@ -688,9 +694,7 @@ impl Drain<'_> {
         let inner = self.inner;
         let own = *inner.own_account.read().expect("own account lock");
         let pin = match inner.pins.load(account) {
-            Ok(Some(pin)) => pin,
-            // Not pinned: never opened (D82).
-            Ok(None) => return AccountCheck::Drop,
+            Ok(pin) => pin,
             Err(_) => return AccountCheck::Leave,
         };
         if own != Some(account) {
@@ -699,23 +703,14 @@ impl Drain<'_> {
                 Ok(_) => {}
                 Err(_) => return AccountCheck::Leave,
             }
-            let withheld = match inner.withheld_teams() {
-                Ok(w) => w,
-                Err(_) => return AccountCheck::Leave,
-            };
-            if !withheld.is_empty() {
-                match self.teams().await {
-                    Ok(Some(list)) if withheld.only_through(list, account) => {
-                        return AccountCheck::Drop;
-                    }
-                    // Teams off (`None`): nothing is withheld through them.
-                    Ok(_) => {}
-                    // The team list could not be read: closed, as when
-                    // sending.
-                    Err(_) => return AccountCheck::Leave,
-                }
+            if let Some(verdict) = self.withheld(account, pin.is_some()).await {
+                return verdict;
             }
         }
+        // Not pinned: never opened (D82).
+        let Some(pin) = pin else {
+            return AccountCheck::Drop;
+        };
         let checked = match fetch_log_with(inner, self.ch, account, pin.head().0).await {
             Ok(entries) => inner.pins.check(account, &entries),
             Err(e) => Err(e),
@@ -750,6 +745,46 @@ impl Drain<'_> {
             // No answer, a log the relay refuses to serve, or one that
             // fails validation: left for a later listing (D93).
             Err(_) => AccountCheck::Leave,
+        }
+    }
+
+    /// The verdict on an account the withheld teams decide (§12.3), or
+    /// `None` if they do not.
+    async fn withheld(&mut self, account: Uuid, pinned: bool) -> Option<AccountCheck> {
+        let inner = self.inner;
+        let Ok(withheld) = inner.withheld_teams() else {
+            return Some(AccountCheck::Leave);
+        };
+        // An account that is not pinned is dropped anyway, unless a sync may
+        // still pin it through a team that is only pending.
+        if withheld.is_empty() || !(pinned || withheld.is_pending()) {
+            return None;
+        }
+        let list = match self.teams().await {
+            Ok(Some(list)) => list,
+            // Teams off: nothing is withheld through them.
+            Ok(None) => return None,
+            // The team list could not be read: closed, as when sending.
+            Err(_) => return Some(AccountCheck::Leave),
+        };
+        let mut undecided = MailboxState::lock(&inner.mailbox.undecided);
+        let mut teams = teams_of(list, account);
+        if teams.is_empty() {
+            teams = undecided.get(&account)?.clone();
+        }
+        match withheld.all_of(&teams) {
+            Some(Withheld::Quarantined) => Some(AccountCheck::Drop),
+            // Not known yet whether the team is one of this account's, and a
+            // drop could not be undone. The sync that settles it asks for
+            // another listing (#1473).
+            Some(Withheld::Pending) => {
+                undecided.insert(account, teams);
+                Some(AccountCheck::Leave)
+            }
+            None => {
+                undecided.remove(&account);
+                None
+            }
         }
     }
 

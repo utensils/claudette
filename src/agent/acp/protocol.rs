@@ -815,11 +815,15 @@ pub fn acp_server_request_to_control_event_with_label(
                 let q_options: Vec<Value> = options
                     .iter()
                     .filter_map(|opt| {
-                        let option_id = opt.get("optionId").and_then(Value::as_str)?;
-                        let name = opt.get("name").and_then(Value::as_str).unwrap_or(option_id);
+                        let option_id = acp_option_id(opt)?;
+                        let name = opt.get("name").and_then(Value::as_str);
+                        // The id and kind let a client say which choices
+                        // last, and answer with the one pressed.
                         Some(json!({
-                            "label": name,
+                            "label": name.filter(|n| !n.trim().is_empty()).unwrap_or(option_id),
                             "description": option_id,
+                            "optionId": option_id,
+                            "kind": acp_option_kind(opt),
                         }))
                     })
                     .collect();
@@ -1150,42 +1154,100 @@ pub fn build_acp_approval_response_payload_with_option(
     }))
 }
 
-/// The permission option an answer to an `interaction_*` question selects:
-/// the first answer, matched against each option's name, then its id. `None`
-/// for any other input or an answer that matches no option (the response is
-/// then `cancelled`).
-fn find_answered_acp_option<'a>(
-    original_input: &'a Value,
-    answers: &HashMap<String, String>,
-) -> Option<&'a Value> {
-    if original_input.get("acpMethod").and_then(Value::as_str) != Some("session/request_permission")
-    {
-        return None;
-    }
-    let answer = answers.values().next().map(|s| s.trim())?;
-    original_input
-        .get("acpOptions")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|opt| {
-            let Some(oid) = opt.get("optionId").and_then(Value::as_str) else {
-                return false;
-            };
-            let name = opt.get("name").and_then(Value::as_str).unwrap_or(oid);
-            name == answer || oid == answer
-        })
+/// What an answer to an ACP question selects among its permission options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpAnswer<'a> {
+    /// No option: a form, another agent's question, or an answer that names
+    /// none (the response is then `cancelled`).
+    NoOption,
+    /// An option that declines.
+    Declines(&'a str),
+    /// An option that allows the request this once.
+    AllowsOnce(&'a str),
+    /// An option that allows it and can cover later requests: any other kind,
+    /// including a missing or unknown one (D103).
+    MayLast(&'a str),
 }
 
-/// Whether answering this ACP question grants a permission: the answer
-/// selects one of the request's permission options and its kind is not a
-/// reject kind. Questions without permission options (forms, Claude
-/// `AskUserQuestion`) and unmatched answers never grant. The factory review
-/// ceiling uses this on every answer path.
-pub fn acp_user_input_response_allows(
-    original_input: &Value,
+impl<'a> AcpAnswer<'a> {
+    fn option_id(self) -> Option<&'a str> {
+        match self {
+            Self::NoOption => None,
+            Self::Declines(id) | Self::AllowsOnce(id) | Self::MayLast(id) => Some(id),
+        }
+    }
+
+    /// Whether it grants the permission asked for.
+    pub fn grants(self) -> bool {
+        matches!(self, Self::AllowsOnce(_) | Self::MayLast(_))
+    }
+}
+
+/// What answering an `interaction_*` question (a permission request) selects.
+/// Every host and every check reads an answer here, so what is judged is what
+/// is sent.
+///
+/// `option_id` is the option the user pressed. Without it (a client from
+/// before it, the CLI, a factory lead) the answers are matched against the
+/// options' names and ids, and refused when they fit more than one option.
+/// Options that share an id cannot be told apart by the agent either, so the
+/// widest of their kinds counts.
+pub fn acp_answer<'a>(
+    original_input: &'a Value,
     answers: &HashMap<String, String>,
-) -> bool {
-    find_answered_acp_option(original_input, answers).is_some_and(acp_option_grants)
+    option_id: Option<&str>,
+) -> Result<AcpAnswer<'a>, String> {
+    if original_input.get("acpMethod").and_then(Value::as_str) != Some("session/request_permission")
+    {
+        return Ok(AcpAnswer::NoOption);
+    }
+    let options = original_input
+        .get("acpOptions")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let selected = if option_id.is_some_and(|id| !id.trim().is_empty()) {
+        find_explicit_acp_option(original_input, option_id)
+            .and_then(acp_option_id)
+            .ok_or("answer_option_unknown: the agent does not offer the option this answer names")?
+    } else {
+        let given: Vec<&str> = answers.values().map(|a| a.trim()).collect();
+        let named = |o: &Value, id: &str| {
+            let name = o.get("name").and_then(Value::as_str).unwrap_or(id);
+            given
+                .iter()
+                .any(|a| !a.is_empty() && (*a == name.trim() || *a == id.trim()))
+        };
+        let mut ids: Vec<&str> = options
+            .iter()
+            .filter_map(|o| acp_option_id(o).filter(|id| named(o, id)))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        match ids[..] {
+            [] => return Ok(AcpAnswer::NoOption),
+            [id] => id,
+            _ => {
+                return Err(format!(
+                    "answer_ambiguous: this answer fits more than one of the agent's options \
+                     (option ids {ids:?}). Choose one by its id"
+                ));
+            }
+        }
+    };
+    let kinds: Vec<String> = options
+        .iter()
+        .filter(|o| acp_option_id(o) == Some(selected))
+        .map(acp_option_kind)
+        .collect();
+    let rejects = |kind: &String| ACP_REJECT_OPTION_KINDS.contains(&kind.as_str());
+    Ok(if kinds.iter().all(rejects) {
+        AcpAnswer::Declines(selected)
+    } else if kinds.iter().all(|k| rejects(k) || k == ACP_ALLOW_ONCE_KIND) {
+        AcpAnswer::AllowsOnce(selected)
+    } else {
+        AcpAnswer::MayLast(selected)
+    })
 }
 
 /// Build the `send_control_response` payload for an ACP question
@@ -1193,6 +1255,7 @@ pub fn acp_user_input_response_allows(
 pub fn build_acp_user_input_response_payload(
     original_input: &Value,
     answers: &HashMap<String, String>,
+    option_id: Option<&str>,
 ) -> Result<Value, String> {
     let method = original_input
         .get("acpMethod")
@@ -1200,10 +1263,7 @@ pub fn build_acp_user_input_response_payload(
         .ok_or_else(|| "ACP user-input payload is missing acpMethod".to_string())?;
     match method {
         "session/request_permission" => {
-            let option_id = find_answered_acp_option(original_input, answers)
-                .and_then(|opt| opt.get("optionId"))
-                .and_then(Value::as_str);
-            let outcome = match option_id {
+            let outcome = match acp_answer(original_input, answers, option_id)?.option_id() {
                 Some(id) => json!({ "outcome": "selected", "optionId": id }),
                 None => json!({ "outcome": "cancelled" }),
             };
@@ -1474,7 +1534,7 @@ mod tests {
     /// selects a non-reject permission option (by name or id); the payload
     /// builder selects that same option.
     #[test]
-    fn acp_user_input_response_allows_follows_the_answered_option_kind() {
+    fn an_acp_answer_grants_as_the_answered_option_does() {
         let input = json!({
             "acpMethod": "session/request_permission",
             "acpOptions": [
@@ -1484,6 +1544,9 @@ mod tests {
             ],
         });
         let answer = |a: &str| HashMap::from([("q".to_string(), a.to_string())]);
+        let grants = |input: &Value, answers: &HashMap<String, String>| {
+            acp_answer(input, answers, None).unwrap().grants()
+        };
         for (given, allows) in [
             ("Allow", true),
             ("allow-1", true),
@@ -1492,22 +1555,83 @@ mod tests {
             ("reject-1", false),
             ("unrelated", false),
         ] {
-            assert_eq!(
-                acp_user_input_response_allows(&input, &answer(given)),
-                allows,
-                "{given}"
-            );
+            assert_eq!(grants(&input, &answer(given)), allows, "{given}");
         }
-        assert!(!acp_user_input_response_allows(&input, &HashMap::new()));
-        let payload = build_acp_user_input_response_payload(&input, &answer("Allow")).unwrap();
+        assert!(!grants(&input, &HashMap::new()));
+        let payload =
+            build_acp_user_input_response_payload(&input, &answer("Allow"), None).unwrap();
         assert_eq!(selected(&payload), "allow-1");
-        let payload = build_acp_user_input_response_payload(&input, &answer("x")).unwrap();
+        let payload = build_acp_user_input_response_payload(&input, &answer("x"), None).unwrap();
         assert_eq!(payload["response"]["outcome"]["outcome"], "cancelled");
         // Genuine questions carry no permission options and never grant.
         let form = json!({ "acpMethod": "elicitation/create", "acpOptions": input["acpOptions"] });
-        assert!(!acp_user_input_response_allows(&form, &answer("Allow")));
+        assert!(!grants(&form, &answer("Allow")));
         let claude = json!({ "questions": [{ "question": "q" }] });
-        assert!(!acp_user_input_response_allows(&claude, &answer("Allow")));
+        assert!(!grants(&claude, &answer("Allow")));
+    }
+
+    /// Only `allow_once` allows once. Any other kind that grants may last, and
+    /// so does an id that a lasting option shares.
+    #[test]
+    fn an_acp_answer_says_whether_the_option_may_last() {
+        let kind_of = |options: Value, id: &str| {
+            let input = json!({ "acpMethod": "session/request_permission", "acpOptions": options });
+            format!(
+                "{:?}",
+                acp_answer(&input, &HashMap::new(), Some(id)).unwrap()
+            )
+        };
+        for (kind, expected) in [
+            (json!(" Allow_Once "), "AllowsOnce(\"a\")"),
+            (json!("allow_always"), "MayLast(\"a\")"),
+            (json!("something_new"), "MayLast(\"a\")"),
+            (Value::Null, "MayLast(\"a\")"),
+            (json!("Reject_Always"), "Declines(\"a\")"),
+        ] {
+            let options = json!([{ "optionId": "a", "kind": kind }]);
+            assert_eq!(kind_of(options, "a"), expected, "{kind}");
+        }
+        let shared = json!([
+            { "optionId": "a", "kind": "allow_once" }, { "optionId": "a", "kind": "allow_always" },
+        ]);
+        assert_eq!(kind_of(shared, "a"), "MayLast(\"a\")");
+    }
+
+    /// An answer that fits two options is refused, by name, by id or by two
+    /// answers; the option's own id settles it. A client that sends no id
+    /// still answers by a name that fits one option.
+    #[test]
+    fn an_acp_answer_that_fits_two_options_is_refused_unless_it_names_the_id() {
+        let input = json!({
+            "acpMethod": "session/request_permission",
+            "acpOptions": [
+                { "optionId": "once", "name": "Allow", "kind": "allow_once" },
+                { "optionId": "always", "name": "Allow ", "kind": "allow_always" },
+                { "optionId": "no", "name": "Deny", "kind": "reject_once" },
+                { "optionId": "odd", "name": "no", "kind": "allow_always" },
+            ],
+        });
+        let answers = |given: &[&str]| -> HashMap<String, String> {
+            let answer = |(i, a): (usize, &&str)| (i.to_string(), a.to_string());
+            given.iter().enumerate().map(answer).collect()
+        };
+        for given in [&["Allow"][..], &["no"], &["Deny", "always"]] {
+            let err = acp_answer(&input, &answers(given), None).unwrap_err();
+            assert!(err.starts_with("answer_ambiguous: "), "{given:?}: {err}");
+            let sent = build_acp_user_input_response_payload(&input, &answers(given), None);
+            assert!(sent.is_err(), "{given:?}");
+        }
+        for (given, id, sent) in [
+            ("Allow", Some("once"), "once"),
+            ("Allow", Some("always"), "always"),
+            ("Deny", None, "no"),
+            ("once", None, "once"),
+        ] {
+            let payload = build_acp_user_input_response_payload(&input, &answers(&[given]), id);
+            assert_eq!(selected(&payload.unwrap()), sent, "{given} {id:?}");
+        }
+        let err = acp_answer(&input, &answers(&["Deny"]), Some("gone")).unwrap_err();
+        assert!(err.starts_with("answer_option_unknown: "), "{err}");
     }
 
     #[test]
