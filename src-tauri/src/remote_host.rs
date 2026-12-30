@@ -415,6 +415,15 @@ impl RpcHost for TauriRpcHost {
             .is_some_and(|s| s.persistent_session.is_some() || s.active_pid.is_some())
     }
 
+    async fn is_starting_agent(&self, chat_session_id: &str) -> bool {
+        crate::commands::workflow::is_sending(&self.app, chat_session_id)
+    }
+
+    async fn end_agent(&self, chat_session_id: &str) -> Result<(), String> {
+        crate::commands::remote_work::end_agent(&self.app, chat_session_id).await;
+        Ok(())
+    }
+
     fn people_removed(&self, removed: &claudette::remote_work::Removed) {
         for factory in &removed.factories {
             crate::commands::factory::manage::emit_updated(&self.app, factory);

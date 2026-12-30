@@ -318,7 +318,7 @@ pub async fn stop_agent_graceful(pid: u32) -> Result<(), String> {
     // the pid in stdout.
     for _ in 0..10 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        if !pid_is_alive(pid).await {
+        if !is_running(pid).await {
             return Ok(());
         }
     }
@@ -331,7 +331,7 @@ pub async fn stop_agent_graceful(pid: u32) -> Result<(), String> {
 /// still be running, `false` if the probe indicates it's gone (or if
 /// the probe itself fails — a failed probe is treated as "dead" so
 /// `stop_agent_graceful` doesn't loop forever on a misbehaving OS).
-async fn pid_is_alive(pid: u32) -> bool {
+pub async fn is_running(pid: u32) -> bool {
     #[cfg(unix)]
     {
         let probe = crate::process::command("kill")

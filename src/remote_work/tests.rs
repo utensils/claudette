@@ -187,7 +187,8 @@ async fn removing_a_person_asks_for_the_stop_of_what_they_started_and_only_that(
     admit(&fx.db, "kim");
     assert_eq!(fx.stops(), kims);
     for work in &kims {
-        fx.db.remote_work_stopped(APP, work).unwrap();
+        let asked = fx.db.asked_to_stop(APP, work).unwrap();
+        fx.db.remote_work_stopped(&asked).unwrap();
     }
     assert!(fx.stops().is_empty());
 }

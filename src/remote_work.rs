@@ -25,14 +25,21 @@
 //! - **Not stopping the owner's.** The owner's prompt holds the chat's lock
 //!   for reading until its rows are gone, and a stop holds it for writing
 //!   while it checks the row and stops ([`chat_lock`]).
+//! - **Order.** Prompts wait for each other, so whose a chat is follows the
+//!   order in which their messages are saved ([`saving`]): the owner takes
+//!   over what was started before theirs, not what waits behind it.
+//! - **A revoked paired device.** Only a session that a second, later look at
+//!   `server.toml` misses too has ended, unless this process revoked it
+//!   ([`session_revoked`]). A file without its list of sessions says nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 use tokio::sync::{Notify, OwnedRwLockReadGuard, RwLock};
 
 use crate::db::Database;
+use crate::db::remote_work::Rows;
 use crate::factory::starter::Starter;
 use crate::remote_access::CallerContext;
 
@@ -142,6 +149,7 @@ impl Removed {
 static LOCKS: LazyLock<Mutex<HashMap<String, Weak<RwLock<()>>>>> = LazyLock::new(Default::default);
 static STARTING: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
 static REMOVED: LazyLock<Mutex<Removed>> = LazyLock::new(Default::default);
+static REVOKED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 static CHANGED: LazyLock<Arc<Notify>> = LazyLock::new(Default::default);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -223,13 +231,72 @@ pub enum PromptBy {
 /// stay, since its agent may have started.
 #[derive(Debug)]
 pub struct ChatStart {
+    prompt: Arc<Prompt>,
+    /// While the owner takes the chat over.
+    _taking_over: Option<OwnedRwLockReadGuard<()>>,
+    starting: Option<Starting>,
+}
+
+#[derive(Debug)]
+struct Prompt {
     db_path: PathBuf,
     host: &'static str,
     chat: String,
     by: PromptBy,
-    /// While the owner takes the chat over.
-    _taking_over: Option<OwnedRwLockReadGuard<()>>,
-    starting: Option<Starting>,
+    /// What a prompt that takes the chat over found when it was saved.
+    found: Mutex<Option<Rows>>,
+}
+
+tokio::task_local! {
+    /// The prompt that the current task delivers ([`ChatStart::deliver`]).
+    static DELIVERING: Arc<Prompt>;
+}
+
+/// The message of the prompt that the current task delivers to
+/// `chat_session_id` is saved, or queued, next. Call it under the lock that
+/// puts the chat's messages in order. `Err`: its person was removed while it
+/// waited, and it must be neither saved nor sent.
+pub fn saving(db: &Database, chat_session_id: &str) -> Result<(), String> {
+    DELIVERING
+        .try_with(|prompt| match prompt.chat == chat_session_id {
+            true => prompt.saving(db),
+            false => Ok(()),
+        })
+        .unwrap_or(Ok(()))
+}
+
+impl Prompt {
+    fn takes_over(&self) -> bool {
+        match &self.by {
+            PromptBy::Owner => true,
+            PromptBy::Remote(starts) => starts.takes_over,
+            PromptBy::Routine(_) | PromptBy::Agent => false,
+        }
+    }
+
+    fn saving(&self, db: &Database) -> Result<(), String> {
+        let failed = |e: rusqlite::Error| e.to_string();
+        if self.takes_over() {
+            *lock(&self.found) = Some(db.chat_rows(&self.chat).map_err(failed)?);
+        }
+        let allowed = match &self.by {
+            PromptBy::Owner | PromptBy::Agent => Ok(true),
+            PromptBy::Remote(s) => db.save_remote_chat(self.host, &self.chat, &s.starter),
+            PromptBy::Routine(id) => db.begin_routine_chat(id, &self.chat),
+        };
+        match allowed.map_err(failed)? {
+            true => Ok(()),
+            false => Err(self.refusal()),
+        }
+    }
+
+    fn refusal(&self) -> String {
+        match self.by {
+            PromptBy::Routine(_) => ROUTINE_STARTER_REMOVED_BODY,
+            _ => NO_ACCESS_MESSAGE,
+        }
+        .into()
+    }
 }
 
 impl ChatStart {
@@ -252,19 +319,22 @@ impl ChatStart {
             }
             by => by,
         };
-        let takes_over = match &by {
-            PromptBy::Owner => true,
-            PromptBy::Remote(starts) => starts.takes_over,
-            PromptBy::Routine(_) | PromptBy::Agent => false,
+        let prompt = Prompt {
+            db_path: db_path.to_path_buf(),
+            host,
+            chat: chat.to_string(),
+            by,
+            found: Mutex::default(),
         };
-        let taking_over = match takes_over {
+        let by = &prompt.by;
+        let taking_over = match prompt.takes_over() {
             true => Some(chat_lock(chat).read_owned().await),
             false => None,
         };
         // Before the row: a stop that sees the row must also see this.
         let starting =
             matches!(by, PromptBy::Remote(_) | PromptBy::Routine(_)).then(|| Starting::new(chat));
-        let allowed = match &by {
+        let allowed = match by {
             PromptBy::Owner | PromptBy::Agent => true,
             PromptBy::Remote(starts) => open()?
                 .begin_remote_chat(host, chat, &starts.starter)
@@ -274,20 +344,23 @@ impl ChatStart {
                 .map_err(|e| e.to_string())?,
         };
         if !allowed {
-            return Err(match by {
-                PromptBy::Routine(_) => ROUTINE_STARTER_REMOVED_BODY,
-                _ => NO_ACCESS_MESSAGE,
-            }
-            .into());
+            return Err(prompt.refusal());
         }
         Ok(Self {
-            db_path: db_path.to_path_buf(),
-            host,
-            chat: chat.to_string(),
-            by,
+            prompt: Arc::new(prompt),
             _taking_over: taking_over,
             starting,
         })
+    }
+
+    /// Hand the prompt over. The host calls [`saving`] once it is its turn.
+    pub async fn deliver<F: Future>(&self, send: F) -> F::Output {
+        DELIVERING.scope(Arc::clone(&self.prompt), send).await
+    }
+
+    /// As [`saving`], for a prompt that is not under [`Self::deliver`].
+    pub fn saving(&self, db: &Database) -> Result<(), String> {
+        self.prompt.saving(db)
     }
 
     /// The prompt was delivered, or not. A person removed meanwhile has
@@ -295,13 +368,24 @@ impl ChatStart {
     /// the prompt: a row that cannot be updated is still there to be marked.
     pub fn finish(self, delivered: bool) {
         let alone = self.starting.as_ref().is_none_or(Starting::is_alone);
-        let (host, chat) = (self.host, self.chat.as_str());
-        let done = Database::open(&self.db_path).and_then(|db| match (&self.by, delivered) {
-            (PromptBy::Owner, true) => db.take_over_chat(chat),
+        let p = &*self.prompt;
+        let (host, chat) = (p.host, p.chat.as_str());
+        let found = lock(&p.found).take();
+        let done = Database::open(&p.db_path).and_then(|db| match (&p.by, delivered) {
+            (PromptBy::Owner, true) => match &found {
+                Some(rows) => db.take_over_rows(rows),
+                None => db.take_over_chat(chat),
+            },
             (PromptBy::Owner, false) | (PromptBy::Agent, _) => Ok(()),
-            (PromptBy::Remote(s), true) => db
-                .confirm_remote_chat(host, chat, &s.starter, s.takes_over)
-                .map(drop),
+            (PromptBy::Remote(s), true) => {
+                // Its own row was written again when it was saved.
+                if let Some(rows) = &found {
+                    db.take_over_rows(rows)?;
+                }
+                let all = s.takes_over && found.is_none();
+                db.confirm_remote_chat(host, chat, &s.starter, all)
+                    .map(drop)
+            }
             (PromptBy::Routine(id), true) => db.confirm_routine_chat(id, chat).map(drop),
             // Another prompt of theirs may have started the agent.
             (_, false) if !alone => Ok(()),
@@ -323,6 +407,18 @@ pub fn is_starting(chat_session_id: &str) -> bool {
 /// at its next interval.
 pub fn changed() {
     CHANGED.notify_one();
+}
+
+/// This process is revoking a paired session: it has ended as soon as
+/// `server.toml` no longer holds it.
+pub fn session_revoked(session_id: String) {
+    lock(&REVOKED).insert(session_id);
+    changed();
+}
+
+/// Whether [`session_revoked`] was told of it.
+pub fn was_revoked(session_id: &str) -> bool {
+    lock(&REVOKED).contains(session_id)
 }
 
 /// As [`changed`], after a write that took access away. What it changed is

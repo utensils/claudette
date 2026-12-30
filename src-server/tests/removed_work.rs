@@ -35,8 +35,16 @@ struct Host {
     /// Chats without an agent process.
     dead: Mutex<HashSet<String>>,
     removed: Mutex<Vec<Removed>>,
-    /// Held by a test to keep a prompt on its way.
+    /// Held by a test to keep prompts waiting for their turn.
+    turn: AsyncMutex<()>,
+    /// Held by a test to keep a prompt on its way, once it is saved.
     prompting: AsyncMutex<()>,
+    /// Held by a test to keep a stop on its way.
+    stopping: AsyncMutex<()>,
+    /// Chats whose agent something else is starting.
+    starting: Mutex<HashSet<String>>,
+    /// Runs that were stopped.
+    settled: Mutex<HashSet<String>>,
 }
 
 #[async_trait::async_trait]
@@ -53,19 +61,34 @@ impl RpcHost for Host {
             .find_map(|k| call.params()[k].as_str())
             .unwrap_or_default()
             .to_string();
-        self.calls
-            .lock()
-            .unwrap()
-            .push((method.clone(), id.clone()));
-        if let Some(left) = self.failures.lock().unwrap().get_mut(&method)
-            && *left > 0
-        {
-            *left -= 1;
+        self.log(&method, &id);
+        if self.fails(&method) {
             return Err("database is locked".into());
         }
         match method.as_str() {
             "send_chat_message" => {
+                let _turn = self.turn.lock().await;
+                let db = Database::open(&self.db_path).unwrap();
+                claudette::remote_work::saving(&db, &id)?;
+                drop(db);
+                self.log("saved", &id);
                 let _on_its_way = self.prompting.lock().await;
+                self.dead.lock().unwrap().remove(&id);
+                Ok(Value::Null)
+            }
+            "stop_agent" => {
+                let _on_its_way = self.stopping.lock().await;
+                Ok(Value::Null)
+            }
+            "factory_run_stop" => {
+                // As the desktop does: the run is settled, and an agent that
+                // could not be stopped is only logged.
+                if self.settled.lock().unwrap().insert(id.clone())
+                    && let Ok(Some(chat)) = Database::open(&self.db_path).unwrap().run_chat(&id)
+                    && !self.fails("stop_agent")
+                {
+                    self.dead.lock().unwrap().insert(chat);
+                }
                 Ok(Value::Null)
             }
             "factory_run_spawn" => Ok(json!({"run": {"id": id}})),
@@ -96,8 +119,41 @@ impl RpcHost for Host {
         !self.dead.lock().unwrap().contains(chat)
     }
 
+    async fn is_starting_agent(&self, chat: &str) -> bool {
+        self.starting.lock().unwrap().contains(chat)
+    }
+
+    async fn end_agent(&self, chat: &str) -> Result<(), String> {
+        self.log("end_agent", chat);
+        if self.fails("end_agent") {
+            return Err("it still runs".into());
+        }
+        self.dead.lock().unwrap().insert(chat.into());
+        Ok(())
+    }
+
     fn people_removed(&self, removed: &Removed) {
         self.removed.lock().unwrap().push(removed.clone());
+    }
+}
+
+impl Host {
+    fn log(&self, what: &str, id: &str) {
+        self.calls.lock().unwrap().push((what.into(), id.into()));
+    }
+
+    fn fails(&self, what: &str) -> bool {
+        let mut failures = self.failures.lock().unwrap();
+        let left = failures.get_mut(what).filter(|left| **left > 0);
+        left.map(|left| *left -= 1).is_some()
+    }
+
+    /// Wait until the host was asked for `what` of `id`.
+    async fn asked(&self, what: &str, id: &str) {
+        let call = (what.to_string(), id.to_string());
+        while !self.calls.lock().unwrap().contains(&call) {
+            tokio::task::yield_now().await;
+        }
     }
 }
 
@@ -126,14 +182,20 @@ async fn world() -> World {
            VALUES ('chat-1', 'w', '1'), ('chat-2', 'w', '2');",
         )
         .unwrap();
-    admit(&db);
+    for account in ["kim", "lee"] {
+        admit(&db, account);
+    }
     let host = Arc::new(Host {
         db_path,
         calls: Mutex::default(),
         failures: Mutex::default(),
         dead: Mutex::default(),
         removed: Mutex::default(),
+        turn: AsyncMutex::new(()),
         prompting: AsyncMutex::new(()),
+        settled: Mutex::default(),
+        stopping: AsyncMutex::new(()),
+        starting: Mutex::default(),
     });
     World {
         config: dir.path().join("server.toml"),
@@ -143,11 +205,11 @@ async fn world() -> World {
     }
 }
 
-fn admit(db: &Database) {
+fn admit(db: &Database, account: &str) {
     db.relay_grant_put(&PersonGrantRow {
         relay_origin: ORIGIN.into(),
-        account_id: "kim".into(),
-        account_fingerprint: "fp-kim".into(),
+        account_id: account.into(),
+        account_fingerprint: format!("fp-{account}"),
         display_name: None,
         role: "owner".into(),
         whole_machine: true,
@@ -158,9 +220,27 @@ fn admit(db: &Database) {
     .unwrap();
 }
 
+fn guest(account: &str) -> CallerContext {
+    CallerContext::relay_session(
+        "s",
+        "l",
+        Role::Owner,
+        Arc::new(Scope::Machine),
+        "d",
+        account,
+    )
+    .with_account_identity(format!("fp-{account}"), None, false)
+    .with_relay_origin(Some(ORIGIN.into()))
+}
+
 fn kim() -> CallerContext {
-    CallerContext::relay_session("s", "l", Role::Owner, Arc::new(Scope::Machine), "d", "kim")
-        .with_account_identity("fp-kim", None, false)
+    guest("kim")
+}
+
+/// The machine owner's own phone, over the relay.
+fn own_phone() -> CallerContext {
+    CallerContext::relay_session("o", "p", Role::Owner, Arc::new(Scope::Machine), "o", "me")
+        .with_account_identity("fp-me", None, true)
         .with_relay_origin(Some(ORIGIN.into()))
 }
 
@@ -174,8 +254,31 @@ impl World {
         Remover::new(self.host.clone(), self.config.clone())
     }
 
+    fn remove(&self, account: &str) {
+        self.db().relay_grant_delete(ORIGIN, account).unwrap();
+    }
+
     fn remove_kim(&self) {
-        self.db().relay_grant_delete(ORIGIN, "kim").unwrap();
+        self.remove("kim");
+    }
+
+    /// Runs in a chat, by id and status.
+    fn runs(&self, chat: &str, runs: &[(&str, &str)]) {
+        let db = rusqlite::Connection::open(&self.host.db_path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        for (id, status) in runs {
+            db.execute(
+                "INSERT INTO factory_runs (id, factory_id, role, role_kind, chat_session_id,
+                   status, created_at) VALUES (?1, 'f', 'implement', 'worker', ?2, ?3, '0')",
+                [id, &chat, status],
+            )
+            .unwrap();
+        }
+    }
+
+    fn count(&self, what: &str) -> usize {
+        let calls = self.host.calls.lock().unwrap();
+        calls.iter().filter(|(m, _)| m == what).count()
     }
 
     async fn call(&self, by: &CallerContext, method: &str, params: Value) -> Result<(), String> {
@@ -417,7 +520,7 @@ async fn removals_racing_prompts_stop_exactly_the_removed_persons() {
     let w = Arc::new(world().await);
     for round in 0..25 {
         w.host.calls.lock().unwrap().clear();
-        admit(&w.db());
+        admit(&w.db(), "kim");
         w.prompt(&kim(), CHATS[0]).await.unwrap();
         let [one, two, three] = [(); 3].map(|()| Arc::clone(&w));
         let removal = tokio::spawn(async move {
@@ -444,10 +547,324 @@ async fn removals_racing_prompts_stop_exactly_the_removed_persons() {
             let owner = at("owner_done", "").unwrap();
             assert!(stop < owner, "round {round}: {calls:?}");
         }
-        if let Some(sent) = at("send_chat_message", CHATS[1]) {
+        if let Some(sent) = at("saved", CHATS[1]) {
             let stop = at("stop_agent", CHATS[1]);
             assert!(stop.is_some_and(|s| s > sent), "round {round}: {calls:?}");
         }
         assert!(w.db().requested_stops(HOST).unwrap().is_empty());
     }
+}
+
+/// Kim prompts the chat while the stop that Lee's removal asked for is on its
+/// way. The end of that stop must not forget Kim's work.
+#[tokio::test]
+async fn a_prompt_during_the_stop_of_another_persons_is_still_known() {
+    let w = world().await;
+    w.prompt(&guest("lee"), CHATS[0]).await.unwrap();
+    w.remove("lee");
+    let on_its_way = w.host.stopping.lock().await;
+    let mut remover = w.remover();
+    let caller = kim();
+    let kims = async {
+        w.host.asked("stop_agent", CHATS[0]).await;
+        w.prompt(&caller, CHATS[0]).await.unwrap();
+        drop(on_its_way);
+    };
+    tokio::join!(remover.pass(true), kims);
+    assert_eq!(w.stopped(), ["chat-1"]);
+    // Nothing of Lee's is left, and removing Kim stops it again.
+    remover.pass(true).await;
+    assert_eq!(w.stopped(), ["chat-1"]);
+    w.prompt(&caller, CHATS[0]).await.unwrap();
+    w.remove_kim();
+    remover.pass(true).await;
+    assert_eq!(w.stopped(), ["chat-1", "chat-1"]);
+}
+
+/// As above, but Kim is removed before the stop is over: that stop came too
+/// early for Kim's agent.
+#[tokio::test]
+async fn a_removal_during_a_stop_asks_for_another() {
+    let w = world().await;
+    w.prompt(&guest("lee"), CHATS[0]).await.unwrap();
+    w.remove("lee");
+    let on_its_way = w.host.stopping.lock().await;
+    let mut remover = w.remover();
+    let caller = kim();
+    let kims = async {
+        w.host.asked("stop_agent", CHATS[0]).await;
+        w.prompt(&caller, CHATS[0]).await.unwrap();
+        w.remove_kim();
+        drop(on_its_way);
+    };
+    tokio::join!(remover.pass(true), kims);
+    w.host.dead.lock().unwrap().clear();
+    remover.pass(true).await;
+    assert_eq!(w.stopped(), ["chat-1", "chat-1"]);
+}
+
+/// Prompts wait for each other. Kim's was sent before the owner's was saved,
+/// but comes after it, so the chat is Kim's again.
+#[tokio::test]
+async fn a_prompt_behind_the_owners_is_still_its_persons() {
+    let w = world().await;
+    let on_its_way = w.host.turn.lock().await;
+    let caller = kim();
+    let owners = async {
+        w.host.asked("send_chat_message", CHATS[0]).await;
+        let start = ChatStart::begin(&w.host.db_path, HOST, CHATS[0], PromptBy::Owner)
+            .await
+            .unwrap();
+        start.saving(&w.db()).unwrap();
+        start.finish(true);
+        drop(on_its_way);
+    };
+    let (sent, ()) = tokio::join!(w.prompt(&caller, CHATS[0]), owners);
+    sent.unwrap();
+    w.remove_kim();
+    w.remover().pass(true).await;
+    assert_eq!(w.stopped(), ["chat-1"]);
+}
+
+/// The same when Kim's is saved after the owner's, but before the owner's is
+/// reported as delivered.
+#[tokio::test]
+async fn a_prompt_before_the_owners_is_reported_is_still_its_persons() {
+    let w = world().await;
+    let start = ChatStart::begin(&w.host.db_path, HOST, CHATS[0], PromptBy::Owner)
+        .await
+        .unwrap();
+    start.saving(&w.db()).unwrap();
+    w.prompt(&kim(), CHATS[0]).await.unwrap();
+    start.finish(true);
+    w.remove_kim();
+    w.remover().pass(true).await;
+    assert_eq!(w.stopped(), ["chat-1"]);
+}
+
+/// The other way round: Kim's was saved first, so the chat is the owner's,
+/// whenever Kim's is reported as delivered.
+#[tokio::test]
+async fn a_prompt_before_the_owners_does_not_take_the_chat_back() {
+    let w = world().await;
+    let kims = ChatStart::begin(&w.host.db_path, HOST, CHATS[0], by("kim"))
+        .await
+        .unwrap();
+    kims.saving(&w.db()).unwrap();
+    w.prompt(&own_phone(), CHATS[0]).await.unwrap();
+    kims.finish(true);
+    w.remove_kim();
+    w.remover().pass(true).await;
+    assert!(w.stopped().is_empty());
+}
+
+fn by(account: &str) -> PromptBy {
+    PromptBy::Remote(Starts {
+        starter: Starter::from_caller(&guest(account)).unwrap(),
+        takes_over: false,
+    })
+}
+
+/// Kim is removed while a prompt of theirs waits for its turn.
+#[tokio::test]
+async fn a_waiting_prompt_of_a_removed_person_is_not_sent() {
+    let w = world().await;
+    let on_its_way = w.host.turn.lock().await;
+    let caller = kim();
+    let removal = async {
+        w.host.asked("send_chat_message", CHATS[0]).await;
+        w.remove_kim();
+        drop(on_its_way);
+    };
+    let (sent, ()) = tokio::join!(w.prompt(&caller, CHATS[0]), removal);
+    sent.unwrap_err();
+    assert_eq!(w.count("saved"), 0);
+    w.remover().pass(true).await;
+    assert!(w.db().requested_stops(HOST).unwrap().is_empty());
+}
+
+/// Only the stop of the agent fails. The run is settled and the call says
+/// that all is well, so the agent itself has to be looked at.
+#[tokio::test]
+async fn a_run_is_not_forgotten_while_its_agent_runs() {
+    let w = world().await;
+    w.runs(CHATS[0], &[("run", "running")]);
+    w.spawn(&kim(), "run").await;
+    w.remove_kim();
+    w.fail("stop_agent", 1);
+    w.fail("end_agent", 2);
+    let mut remover = w.remover();
+    for tries in 1..=3 {
+        assert!(!w.db().requested_stops(HOST).unwrap().is_empty());
+        remover.pass(false).await;
+        assert_eq!(w.count("end_agent"), tries);
+    }
+    assert!(w.host.dead.lock().unwrap().contains(CHATS[0]));
+    assert!(w.db().requested_stops(HOST).unwrap().is_empty());
+}
+
+/// Kim's run ended, and one that is not Kim's works in its chat now.
+#[tokio::test]
+async fn a_later_run_in_the_same_chat_goes_on() {
+    let w = world().await;
+    w.runs(CHATS[0], &[("run", "completed"), ("later", "running")]);
+    w.spawn(&kim(), "run").await;
+    w.remove_kim();
+    w.fail("stop_agent", 1);
+    w.remover().pass(true).await;
+    assert_eq!(w.count("end_agent"), 0);
+    assert!(w.db().requested_stops(HOST).unwrap().is_empty());
+}
+
+/// A stop alone interrupts the turn. What the agent left running would wake
+/// it again.
+#[tokio::test]
+async fn a_stopped_chats_agent_is_ended_too() {
+    let w = world().await;
+    w.prompt(&kim(), CHATS[0]).await.unwrap();
+    w.remove_kim();
+    w.fail("end_agent", 1);
+    let mut remover = w.remover();
+    remover.pass(true).await;
+    assert!(!w.db().requested_stops(HOST).unwrap().is_empty());
+    remover.pass(false).await;
+    let calls = w.host.calls.lock().unwrap().clone();
+    let calls: Vec<_> = calls.iter().map(|(m, _)| m.as_str()).collect();
+    let stop = ["stop_agent", "end_agent"];
+    assert_eq!(calls[2..], [stop, stop].concat());
+}
+
+/// A run whose agent is still being started: its stop would wait for that,
+/// and the owner's prompt for the stop.
+#[tokio::test]
+async fn a_stop_does_not_hold_the_owner_up_while_an_agent_starts() {
+    let w = world().await;
+    w.runs(CHATS[0], &[("run", "running")]);
+    w.spawn(&kim(), "run").await;
+    w.remove_kim();
+    w.host.starting.lock().unwrap().insert(CHATS[0].into());
+    let mut remover = w.remover();
+    remover.pass(true).await;
+    assert!(w.stopped().is_empty());
+    w.host.starting.lock().unwrap().clear();
+    remover.pass(false).await;
+    assert_eq!(w.stopped(), ["run"]);
+}
+
+const TWO_DEVICES: &str = r#"
+[server]
+name = "laptop"
+port = 1
+bind = "127.0.0.1"
+
+[auth]
+pairing_token = "t"
+
+[[sessions]]
+token = "phone-token"
+name = "phone"
+created_at = "0"
+last_seen = "0"
+"#;
+
+/// `server.toml` is gone, broken, cut short or without its sessions for a
+/// while, or for good: nobody was revoked. A valid file without the phone is
+/// believed at the second look.
+#[tokio::test(start_paused = true)]
+async fn only_a_settled_file_without_a_device_ends_its_work() {
+    let w = world().await;
+    let tablet = "\n[[sessions]]\ntoken = \"t2\"\nname = \"tablet\"\ncreated_at = \"0\"\nlast_seen = \"0\"\n";
+    let both = format!("{TWO_DEVICES}{tablet}");
+    std::fs::write(&w.config, &both).unwrap();
+    let phone = ServerConfig::read_file(&w.config).unwrap();
+    let phone = phone.session_caller("phone-token").unwrap();
+    let mut remover = w.remover();
+    remover.pass(false).await;
+    w.prompt(&phone, CHATS[0]).await.unwrap();
+
+    let without_sessions = &TWO_DEVICES[..TWO_DEVICES.find("[[sessions]]").unwrap()];
+    for text in [None, Some("[auth"), Some(without_sessions)] {
+        match text {
+            Some(text) => std::fs::write(&w.config, text).unwrap(),
+            None => std::fs::remove_file(&w.config).unwrap(),
+        }
+        // Also for a process that starts just then.
+        for remover in [&mut remover, &mut w.remover()] {
+            for _ in 0..3 {
+                remover.pass(true).await;
+                tokio::time::advance(Duration::from_secs(60)).await;
+            }
+        }
+        w.remover().read_access_at_start();
+        assert!(w.stopped().is_empty(), "{text:?}");
+    }
+
+    // Valid, but the phone is missing for a moment.
+    let without_phone = format!("{without_sessions}{tablet}");
+    std::fs::write(&w.config, &without_phone).unwrap();
+    remover.pass(true).await;
+    remover.pass(true).await;
+    std::fs::write(&w.config, &both).unwrap();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    remover.pass(true).await;
+    // That it was missing before does not count.
+    std::fs::write(&w.config, &without_phone).unwrap();
+    remover.pass(true).await;
+    assert!(w.stopped().is_empty());
+
+    tokio::time::advance(Duration::from_secs(3)).await;
+    remover.pass(false).await;
+    assert_eq!(w.stopped(), ["chat-1"]);
+}
+
+/// Revoked by another program while this one was not running.
+#[tokio::test]
+async fn a_device_revoked_before_the_start_is_found_at_the_start() {
+    let w = world().await;
+    std::fs::write(&w.config, TWO_DEVICES).unwrap();
+    let phone = ServerConfig::read_file(&w.config).unwrap();
+    let phone = phone.session_caller("phone-token").unwrap();
+    w.remover().pass(false).await;
+    w.prompt(&phone, CHATS[0]).await.unwrap();
+    let start = TWO_DEVICES.find("[server]").unwrap();
+    let end = TWO_DEVICES.find("[[sessions]]").unwrap();
+    let none = format!("sessions = []\n{}", &TWO_DEVICES[start..end]);
+    std::fs::write(&w.config, none).unwrap();
+    w.remover().read_access_at_start();
+    assert!(!w.db().requested_stops(HOST).unwrap().is_empty());
+}
+
+/// The last device is revoked: the file still has its (empty) list.
+#[tokio::test]
+async fn revoking_the_only_device_counts_at_once() {
+    let w = world().await;
+    let phone = ServerConfig::edit_file(&w.config, |c| {
+        c.set_pairing_role(Role::Owner);
+        paired(c, "phone")
+    })
+    .unwrap();
+    let mut remover = w.remover();
+    remover.pass(false).await;
+    w.prompt(&phone, CHATS[0]).await.unwrap();
+    ServerConfig::edit_file(&w.config, |c| c.regenerate_token()).unwrap();
+    remover.pass(true).await;
+    assert_eq!(w.stopped(), ["chat-1"]);
+}
+
+/// A stop that never works is tried less and less often, while a revoked
+/// device is still noticed within seconds.
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_keeps_failing_is_tried_less_often() {
+    let w = world().await;
+    w.prompt(&kim(), CHATS[0]).await.unwrap();
+    w.remove_kim();
+    w.fail("stop_agent", u32::MAX);
+    let running = tokio::spawn(w.remover().run());
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let first = w.stopped().len();
+    assert!((6..=9).contains(&first), "{first}");
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let later = w.stopped().len() - first;
+    assert!((9..=11).contains(&later), "{later}");
+    running.abort();
 }

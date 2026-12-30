@@ -102,6 +102,24 @@ pub trait RpcHost: Send + Sync + 'static {
         true
     }
 
+    /// Whether an agent is being started in the chat by something that is not
+    /// a prompt of its own ([`claudette::remote_work::is_starting`]), such as
+    /// a factory's brief. That can take minutes, and a stop would wait for it.
+    async fn is_starting_agent(&self, chat_session_id: &str) -> bool {
+        let _ = chat_session_id;
+        false
+    }
+
+    /// End the chat's agent process, with a turn in flight and everything it
+    /// runs in the background, after its last person was removed. Nothing of
+    /// it may start the agent again. `Ok` only when it is gone: the work is
+    /// then forgotten. The default is for a host whose `stop_agent` ends the
+    /// process.
+    async fn end_agent(&self, chat_session_id: &str) -> Result<(), String> {
+        let _ = chat_session_id;
+        Ok(())
+    }
+
     /// Removing people paused their factories and disabled their routines:
     /// tell the window. Must not block.
     fn people_removed(&self, removed: &claudette::remote_work::Removed) {
@@ -263,10 +281,14 @@ pub async fn dispatch_attributed(
             });
         }
     };
-    let result = host.dispatch_rpc(call).await;
-    if let Some(start) = start {
-        start.finish(result.is_ok());
-    }
+    let result = match start {
+        Some(start) => {
+            let result = start.deliver(host.dispatch_rpc(call)).await;
+            start.finish(result.is_ok());
+            result
+        }
+        None => host.dispatch_rpc(call).await,
+    };
     if let Ok(value) = &result {
         crate::remote_work::record_runs(host, &caller, &host.started_runs(&method, value));
     }

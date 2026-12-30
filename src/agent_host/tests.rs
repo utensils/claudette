@@ -459,3 +459,14 @@ async fn a_stopped_or_archived_session_takes_no_reply() {
     let reply = host.respond_to_request(&other, "p1", answer()).await;
     assert_eq!(reply, Ok(0));
 }
+
+#[tokio::test]
+async fn a_send_is_in_flight_while_its_lock_is_held() {
+    let locks = SessionLocks::default();
+    assert!(!locks.is_sending("chat"));
+    let lock = locks.send_lock("chat");
+    let sending = lock.lock().await;
+    assert!(locks.is_sending("chat") && !locks.is_sending("other"));
+    drop(sending);
+    assert!(!locks.is_sending("chat"));
+}

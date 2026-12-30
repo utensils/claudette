@@ -310,6 +310,21 @@ pub(crate) async fn end_process(app: &AppHandle, chat_session_id: &str, pid: u32
     crate::tray::rebuild_tray(app);
 }
 
+/// End whatever the session runs, a turn in flight included, with everything
+/// it started: the person it ran for was removed. The conversation is kept,
+/// and a turn that somebody else began in it meanwhile goes on.
+pub(crate) async fn end_all(app: &AppHandle, chat_session_id: &str) {
+    let state = app.state::<AppState>();
+    let events = end_all_of(&state, chat_session_id).await;
+    show_stopped(app, events);
+    crate::tray::rebuild_tray(app);
+}
+
+async fn end_all_of(state: &AppState, chat_session_id: &str) -> Vec<AgentBackgroundTaskEvent> {
+    let chat = vec![chat_session_id.to_string()];
+    end_sessions(state, chat, Ending::MayGoOn, |_| EndReason::Stopped).await
+}
+
 async fn end_process_of(
     state: &AppState,
     chat_session_id: &str,
@@ -682,6 +697,24 @@ pub(crate) mod tests {
             "background_stop::mark_stopped(",
         ] {
             from += stop[from..].find(step).unwrap_or_else(|| panic!("{step}"));
+        }
+    }
+
+    /// The person an ordinary chat ran for was removed: its agent ends in the
+    /// middle of a turn and with what it runs in the background, so that
+    /// nothing starts it again.
+    #[tokio::test]
+    async fn a_removed_persons_agent_ends_with_all_it_started() {
+        for mid_turn in [true, false] {
+            let (mut agent, command) = agent_with_command().await;
+            let (state, _dir) = state_with(&mut agent).await;
+            if mid_turn {
+                let mut agents = state.agents.write().await;
+                agents.get_mut("chat").unwrap().active_pid = agent.id();
+            }
+            end_all_of(&state, "chat").await;
+            assert!(gone(&mut agent, command).await);
+            assert!(!state.agents.read().await.contains_key("chat"));
         }
     }
 

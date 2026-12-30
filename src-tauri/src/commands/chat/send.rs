@@ -1125,7 +1125,9 @@ pub async fn steer_queued_chat_message(
     let prompt =
         claudette::attribution::with_agent_context(&db, &prepared_user_send.user_msg.id, prompt);
 
-    if let Err(e) = persist_user_send(&db, &prepared_user_send) {
+    let saved = crate::commands::remote_work::saving(&db, &chat_session_id, take_over.as_ref())
+        .and_then(|()| persist_user_send(&db, &prepared_user_send));
+    if let Err(e) = saved {
         cleanup_failed_steer_persistence(
             &db,
             &pre_steer_checkpoint_id,
@@ -1321,6 +1323,7 @@ pub async fn send_chat_message(
         &factory_session,
         prepared_user_send.user_msg.scheduled_task_id.is_some() || prepared_user_send.app_sent,
     );
+    crate::commands::remote_work::saving(&db, &chat_session_id, take_over.as_ref())?;
     persist_user_send(&db, &prepared_user_send)?;
     if let Some(take_over) = take_over {
         take_over.finish(true);

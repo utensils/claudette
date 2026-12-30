@@ -14,6 +14,17 @@ use crate::remote_work::{
 };
 use crate::scheduling::ScheduledTask;
 
+/// Rows as they were at one moment. One that was written again since is not
+/// among them any more.
+#[derive(Debug, Default)]
+pub struct Rows(Vec<(i64, String)>);
+
+impl Rows {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
@@ -121,12 +132,13 @@ fn forget_in(conn: &Connection, work: &Work) -> rusqlite::Result<()> {
 /// Give `to` the rows `from` has.
 fn inherit_in(conn: &Connection, from: &Work, to: &Work, confirmed: bool) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT OR IGNORE INTO remote_work
+        "INSERT INTO remote_work
            (work, work_id, host, kind, relay_origin, account_id, account_fingerprint,
             device_id, confirmed, started_at)
          SELECT ?3, ?4, host, kind, relay_origin, account_id, account_fingerprint,
                 device_id, ?6, ?5
-           FROM remote_work WHERE work = ?1 AND work_id = ?2",
+           FROM remote_work WHERE work = ?1 AND work_id = ?2
+         ON CONFLICT DO UPDATE SET started_at = excluded.started_at",
         params![from.kind(), from.id(), to.kind(), to.id(), now(), confirmed],
     )?;
     Ok(())
@@ -207,6 +219,96 @@ impl Database {
             starter,
             false,
         )
+    }
+
+    /// The message of [`Self::begin_remote_chat`] is about to be saved, in its
+    /// turn: the row counts from now, and is back if the owner took the chat
+    /// over while the message waited. A stop that is asked for stays so.
+    /// `false`: their access is gone, and nothing is written.
+    pub fn save_remote_chat(
+        &self,
+        host: &str,
+        chat_session_id: &str,
+        starter: &Starter,
+    ) -> rusqlite::Result<bool> {
+        let Some(id) = identity(starter) else {
+            return Ok(true);
+        };
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let at = now();
+            let row = params![
+                "chat",
+                chat_session_id,
+                host,
+                id[0],
+                id[1],
+                id[2],
+                id[3],
+                id[4],
+                at
+            ];
+            tx.execute(
+                "INSERT INTO remote_work
+                   (work, work_id, host, kind, relay_origin, account_id, account_fingerprint,
+                    device_id, confirmed, started_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9)
+                 ON CONFLICT DO UPDATE SET started_at = excluded.started_at",
+                row,
+            )?;
+            let lost: bool = tx.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM remote_work s
+                      WHERE {THIS_ROW_SQL} AND {LOST_ACCESS_SQL})"
+                ),
+                &row[..8],
+                |r| r.get(0),
+            )?;
+            if !lost {
+                tx.commit()?;
+            }
+            Ok(!lost)
+        })
+    }
+
+    /// The rows of a chat and of the factory runs in it.
+    pub fn chat_rows(&self, chat_session_id: &str) -> rusqlite::Result<Rows> {
+        self.rows(
+            "(work = 'chat' AND work_id = ?1) OR (work = 'run' AND work_id IN
+               (SELECT id FROM factory_runs WHERE chat_session_id = ?1))",
+            [chat_session_id],
+        )
+    }
+
+    fn rows(&self, which: &str, params: impl rusqlite::Params) -> rusqlite::Result<Rows> {
+        self.conn
+            .prepare(&format!(
+                "SELECT rowid, started_at FROM remote_work WHERE {which}"
+            ))?
+            .query_map(params, |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()
+            .map(Rows)
+    }
+
+    /// The machine's owner has what `rows` are about now. Work that was
+    /// started since [`Self::chat_rows`] read them stays whose it is.
+    pub fn take_over_rows(&self, rows: &Rows) -> rusqlite::Result<()> {
+        self.delete_rows(rows, "1")
+    }
+
+    fn delete_rows(&self, rows: &Rows, only: &str) -> rusqlite::Result<()> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            for (rowid, started_at) in &rows.0 {
+                tx.execute(
+                    &format!(
+                        "DELETE FROM remote_work WHERE rowid = ?1 AND started_at = ?2 AND {only}"
+                    ),
+                    params![rowid, started_at],
+                )?;
+            }
+            tx.commit()
+        })
     }
 
     /// The prompt of [`Self::begin_remote_chat`] was delivered. `false`: its
@@ -559,26 +661,40 @@ impl Database {
         Ok(works)
     }
 
-    /// Whether the stop of `work` is still asked for.
-    pub fn stop_is_requested(&self, host: &str, work: &Work) -> rusqlite::Result<bool> {
-        self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM remote_work
-              WHERE work = ?1 AND work_id = ?2 AND host = ?3 AND stop_requested_at IS NOT NULL)",
+    /// Those of whose start of `work` the stop is asked for. None: not any
+    /// more.
+    pub fn asked_to_stop(&self, host: &str, work: &Work) -> rusqlite::Result<Rows> {
+        self.rows(
+            "work = ?1 AND work_id = ?2 AND host = ?3 AND stop_requested_at IS NOT NULL",
             [work.kind(), work.id(), host],
-            |r| r.get(0),
         )
     }
 
-    /// `work` was stopped, or nothing of it runs: no row of it is needed.
-    /// A chat's next prompt writes a new one.
-    pub fn remote_work_stopped(&self, host: &str, work: &Work) -> rusqlite::Result<()> {
-        retry_on_busy(|| {
-            self.conn.execute(
-                "DELETE FROM remote_work WHERE work = ?1 AND work_id = ?2 AND host = ?3",
-                [work.kind(), work.id(), host],
-            )
-        })?;
-        Ok(())
+    /// What [`Self::asked_to_stop`] found was stopped. Whoever prompted the
+    /// chat meanwhile, or was not to be stopped, keeps their row.
+    pub fn remote_work_stopped(&self, asked: &Rows) -> rusqlite::Result<()> {
+        self.delete_rows(asked, "stop_requested_at IS NOT NULL")
+    }
+
+    /// The sessions `config` was last seen to hold that have not ended.
+    pub fn paired_sessions_of(&self, config: &std::path::Path) -> rusqlite::Result<Vec<String>> {
+        self.conn
+            .prepare(
+                "SELECT session_id FROM paired_sessions WHERE config = ?1 AND ended_at IS NULL",
+            )?
+            .query_map([config.to_string_lossy()], |r| r.get(0))?
+            .collect()
+    }
+
+    /// Whether another run than `run_id` is at work in its chat now.
+    pub fn another_run_is_in(&self, chat: &str, run_id: &str) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM factory_runs
+              WHERE chat_session_id = ?1 AND id <> ?2
+                AND status IN ('queued', 'running', 'needs_attention'))",
+            [chat, run_id],
+            |r| r.get(0),
+        )
     }
 
     /// The chat a factory run works in.

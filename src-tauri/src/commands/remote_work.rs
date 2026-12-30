@@ -3,10 +3,12 @@
 //! prompts directly is recorded by the transport
 //! (`claudette_server::host::dispatch_attributed`).
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use claudette::db::Database;
-use claudette::remote_work::{ChatStart, PromptBy, StartedBy};
+use claudette::remote_work::{ChatStart, PromptBy, StartedBy, chat_lock};
 use claudette::scheduling::ScheduledTask;
 
 use super::factory::host::Host;
@@ -41,9 +43,75 @@ pub(crate) async fn send_for(
     send: impl Future<Output = Result<(), String>>,
 ) -> Result<(), String> {
     let start = ChatStart::begin(db_path, HOST, chat_session_id, by).await?;
-    let sent = send.await;
+    let sent = start.deliver(send).await;
     start.finish(sent.is_ok());
     sent
+}
+
+/// A message to the chat is saved next: whose the chat is follows the order
+/// of its messages. `take_over` is that of [`owner_prompt`]. Call it under
+/// the lock that orders the chat's sends. `Err`: it must not be sent.
+pub(crate) fn saving(
+    db: &Database,
+    chat_session_id: &str,
+    take_over: Option<&ChatStart>,
+) -> Result<(), String> {
+    if let Some(take_over) = take_over {
+        take_over.saving(db)?;
+    }
+    claudette::remote_work::saving(db, chat_session_id)
+}
+
+/// How often the agent of each chat was ended by a removal.
+static ENDED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+fn ended() -> MutexGuard<'static, HashMap<String, u64>> {
+    ENDED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// End the chat's agent after a removal, with what it left running. Nothing
+/// that listened to it wakes it again ([`Listener`]).
+pub(crate) async fn end_agent(app: &tauri::AppHandle, chat_session_id: &str) {
+    forget_listeners(chat_session_id);
+    super::chat::background_stop::end_all(app, chat_session_id).await;
+}
+
+fn forget_listeners(chat_session_id: &str) {
+    *ended().entry(chat_session_id.to_string()).or_default() += 1;
+}
+
+/// Something an agent set up that prompts its chat again later. It has no
+/// starter of its own, so it ends with the agent when somebody's removal
+/// ends that.
+pub(crate) struct Listener {
+    chat: String,
+    ended: u64,
+}
+
+impl Listener {
+    pub(crate) fn new(chat_session_id: &str) -> Self {
+        Self {
+            chat: chat_session_id.to_string(),
+            ended: ended().get(chat_session_id).copied().unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn is_over(&self) -> bool {
+        Self::new(&self.chat).ended != self.ended
+    }
+
+    /// Prompt the chat, unless that is over. A removal's stop waits for the
+    /// prompt, and then ends the agent it woke.
+    pub(crate) async fn prompt(
+        &self,
+        send: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        let _not_stopped_meanwhile = chat_lock(&self.chat).read_owned().await;
+        match self.is_over() {
+            true => Ok(()),
+            false => send.await,
+        }
+    }
 }
 
 /// Resume a factory run for whoever asks for it now. It can go on in the
@@ -123,7 +191,7 @@ pub(crate) fn start(app: &tauri::AppHandle) {
         let mut remover = claudette_server::remote_work::Remover::new(host, config);
         // Now: the scheduler starts next, and a routine of somebody removed
         // while the app was closed must not fire.
-        remover.read_access();
+        remover.read_access_at_start();
         tauri::async_runtime::spawn(remover.run());
     }
     #[cfg(not(feature = "server"))]
@@ -228,10 +296,168 @@ mod tests {
             let body = &send[send.find(name).unwrap()..];
             let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("{name} {what}"));
             assert!(at("remote_work::owner_prompt(") < at(lock), "{name}");
+            // Whose the chat is follows the order of its messages.
+            assert!(at(lock) < at("remote_work::saving(&db"), "{name}");
+            assert!(
+                at("remote_work::saving(&db") < at("persist_user_send(&db"),
+                "{name}"
+            );
             assert!(
                 at("persist_user_send(&db") < at("take_over.finish(true)"),
                 "{name}"
             );
         }
+    }
+
+    /// The owner's own message, and the prompt of whoever the app sends for.
+    #[tokio::test]
+    async fn a_saved_message_decides_whose_the_chat_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let db = Database::open(&path).unwrap();
+        let phone = Starter::PairedDevice {
+            session_id: "phone".into(),
+        };
+        let kept = || !db.chat_rows("c").unwrap().is_empty();
+        let theirs = PromptBy::Remote(Starts {
+            starter: phone.clone(),
+            takes_over: false,
+        });
+        assert!(db.begin_remote_chat(HOST, "c", &phone).unwrap());
+        let owners = owner_prompt(&path, "c", false).await.unwrap().unwrap();
+        saving(&db, "c", Some(&owners)).unwrap();
+        // One that is started after the owner's was saved stays.
+        assert!(db.begin_remote_chat(HOST, "c", &phone).unwrap());
+        owners.finish(true);
+        assert!(kept());
+        db.take_over_chat("c").unwrap();
+
+        let send = async {
+            // The owner's was saved while this one waited.
+            db.take_over_chat("c").unwrap();
+            saving(&db, "another", None)?;
+            assert!(!kept());
+            saving(&db, "c", None)
+        };
+        send_for(&path, "c", theirs, send).await.unwrap();
+        assert!(kept());
+    }
+
+    /// Whatever listened to an agent that a removal ended is over, one that
+    /// starts after it is not, and neither is another chat's.
+    #[tokio::test]
+    async fn a_listener_does_not_wake_an_agent_that_a_removal_ended() {
+        let (theirs, others) = (Listener::new("ended"), Listener::new("goes on"));
+        let prompt = async |listener: &Listener| {
+            let sent = std::cell::Cell::new(false);
+            let send = async {
+                sent.set(true);
+                Ok(())
+            };
+            listener.prompt(send).await.unwrap();
+            sent.get()
+        };
+        assert!(prompt(&theirs).await);
+        // It waits for the stop, and then sees that the agent was ended.
+        let lock = chat_lock("ended");
+        let stopping = lock.write().await;
+        let stop = async {
+            tokio::task::yield_now().await;
+            forget_listeners("ended");
+            drop(stopping);
+        };
+        assert!(!tokio::join!(prompt(&theirs), stop).0);
+        assert!(theirs.is_over() && !others.is_over());
+        assert!(prompt(&others).await && prompt(&Listener::new("ended")).await);
+
+        let end = include_str!("remote_work.rs");
+        let end = &end[end.find("pub(crate) async fn end_agent(").unwrap()..];
+        let forget = end.find("forget_listeners(chat_session_id)").unwrap();
+        assert!(forget < end.find("background_stop::end_all(").unwrap());
+        let sink = include_str!("../agent_mcp_sink.rs");
+        let tailer = &sink[sink.find("fn spawn_monitor_tailer(").unwrap()..];
+        let at = |what: &str| tailer.find(what).unwrap_or_else(|| panic!("{what}"));
+        assert!(at("Listener::new(&chat_session_id)") < at("tokio::spawn("));
+        assert!(at("dispatch_prompt_to_session(") < at("listener.prompt(send).await"));
+        let host = include_str!("../remote_host.rs");
+        let ends = &host[host.find("async fn end_agent(").unwrap()..];
+        assert!(ends[..200].contains("remote_work::end_agent(&self.app, chat_session_id)"));
+        let starting = &host[host.find("async fn is_starting_agent(").unwrap()..];
+        assert!(starting[..200].contains("workflow::is_sending(&self.app, chat_session_id)"));
+    }
+
+    /// Every place that writes a routine for somebody says for whom, and
+    /// every prompt the app sends for somebody is recorded as theirs. Those
+    /// functions need a running app, so this reads them.
+    #[test]
+    fn routines_and_app_prompts_are_somebodys() {
+        let code = |text: &'static str| text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let scheduling = code(include_str!("scheduling.rs"));
+        let sink = code(include_str!("../agent_mcp_sink.rs"));
+        let body = |source: &'static str, name: &str| {
+            let body = &source[source.find(name).unwrap_or_else(|| panic!("{name}"))..];
+            &body[..body.find("\n}\n").unwrap()]
+        };
+        let writes = [
+            "db.create_agent_wakeup(",
+            "db.create_agent_cron_task(",
+            "db.update_agent_scheduled_task(",
+            "db.resume_agent_scheduled_task(",
+        ];
+        for (source, name, by, write) in [
+            (
+                scheduling,
+                "fn schedule_wakeup(",
+                "schedule(&db, None, |db| {",
+                0,
+            ),
+            (
+                scheduling,
+                "fn create_cron_routine(",
+                "schedule(&db, None, |db| {",
+                1,
+            ),
+            (
+                scheduling,
+                "fn update_scheduled_routine(",
+                "schedule(&db, Some(&id), |db| {",
+                2,
+            ),
+            (
+                scheduling,
+                "fn resume_scheduled_routine(",
+                "schedule(&db, Some(&task.id), |db| {",
+                3,
+            ),
+            (
+                sink,
+                "fn schedule_wakeup(",
+                "schedule_for_agent(&db, &chat_session_id, |db| {",
+                0,
+            ),
+            (
+                sink,
+                "fn create_cron(",
+                "schedule_for_agent(&db, &chat_session_id, |db| {",
+                1,
+            ),
+        ] {
+            let body = body(source, name);
+            let (_, inside) = body.split_once(by).unwrap_or_else(|| panic!("{name}"));
+            assert!(inside.trim_start().starts_with(writes[write]), "{name}");
+        }
+        // And nowhere else in these files.
+        for (source, places) in [(scheduling, 4), (sink, 2)] {
+            let found: usize = writes.iter().map(|w| source.matches(w).count()).sum();
+            assert_eq!(found, places);
+        }
+
+        let fire = body(scheduling, "async fn dispatch_prompt_to_session_inner(");
+        assert!(fire.contains("Some(by) => send_for(&db_path, &chat, by, send).await"));
+        let review = code(include_str!("review_workspace.rs"));
+        let send = &review[review.find("scheduling::dispatch_prompt_with(").unwrap()..];
+        let by = send.find("started_by::started_by()?").unwrap();
+        let sent = send.find("remote_work::send_for(&state.db_path, session, by.into(), send)");
+        assert!(by < sent.unwrap());
     }
 }

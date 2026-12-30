@@ -160,3 +160,17 @@ async fn a_run_whose_chat_the_cleanup_also_stops_settles_once() {
     }
     assert!(!wakes_held(&f.db(), &f.factory.id).unwrap());
 }
+
+/// Only the stop of the agent fails: the call succeeds, and so does the next
+/// one. So a removal has to look at the agent itself (`end_agent`).
+#[tokio::test]
+async fn a_stopped_run_does_not_say_that_its_agent_still_runs() {
+    let f = fx();
+    let (_, worker) = f.spawned("theirs").await;
+    f.fake.fail.lock().unwrap().insert("stop");
+    for newly_settled in [true, false] {
+        let stop = stop_run_with(&f.host, &worker.run.id, None).await.unwrap();
+        assert_eq!(stop.newly_settled, newly_settled);
+        assert!(f.fake.live.lock().unwrap()[&worker.chat_session_id].busy);
+    }
+}

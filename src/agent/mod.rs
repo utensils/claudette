@@ -62,7 +62,7 @@ pub use naming::{
     generate_session_name, generate_session_name_with_target, persist_claude_custom_title,
     resolve_naming_model, sanitize_branch_name, workspace_naming_model_setting_key,
 };
-pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_graceful};
+pub use process::{AgentEvent, TurnHandle, is_running, run_turn, stop_agent, stop_agent_graceful};
 pub use provider_subagents::{
     ChildControlReplay, strip_subagent_run_id, strip_subagent_run_id_in_place,
 };

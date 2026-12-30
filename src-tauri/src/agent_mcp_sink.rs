@@ -30,7 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::commands::remote_work::schedule_for_agent;
+use crate::commands::remote_work::{Listener, schedule_for_agent};
 use crate::state::{AppState, AttentionKind, PendingPermission};
 
 /// Tauri-side implementation of [`Sink`] — one per persistent agent session.
@@ -832,6 +832,7 @@ fn spawn_monitor_tailer(
     output_path: String,
     until: Option<String>,
 ) {
+    let listener = Listener::new(&chat_session_id);
     tokio::spawn(async move {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
@@ -842,6 +843,9 @@ fn spawn_monitor_tailer(
         let mut pending = String::new();
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
+            if listener.is_over() {
+                break;
+            }
             let is_running = {
                 let state = app.state::<AppState>();
                 let agents = state.agents.read().await;
@@ -887,13 +891,13 @@ fn spawn_monitor_tailer(
                 // the workspace must not cost the agent its event.
                 let sent = crate::commands::workflow::turn::retry_while_busy(|| {
                     let (app, session) = (app.clone(), chat_session_id.clone());
-                    let prompt = prompt.clone();
+                    let (prompt, listener) = (prompt.clone(), &listener);
                     async move {
                         wait_for_session_idle(&app, &session).await;
-                        crate::commands::scheduling::dispatch_prompt_to_session(
+                        let send = crate::commands::scheduling::dispatch_prompt_to_session(
                             app, session, prompt,
-                        )
-                        .await
+                        );
+                        listener.prompt(send).await
                     }
                 });
                 if let Err(err) = sent.await {
