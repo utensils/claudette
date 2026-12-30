@@ -1,6 +1,6 @@
 use super::*;
 
-fn system_event(subtype: &str, task: &str, status: Option<&str>) -> AgentEvent {
+pub(crate) fn system_event(subtype: &str, task: &str, status: Option<&str>) -> AgentEvent {
     let mut event = json!({ "type": "system", "subtype": subtype, "task_id": task });
     if let Some(status) = status {
         event["status"] = json!(status);

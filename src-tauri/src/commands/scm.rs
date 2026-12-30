@@ -6,10 +6,11 @@ use futures::stream::{self, StreamExt};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use super::auto_archive::Outcome;
 use claudette::db::{Database, WorkspaceScmLinkRow};
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
-use claudette::scm::auto_archive::{self, AutoArchiveVerdict, ObservedPr};
+use claudette::scm::auto_archive::{AutoArchiveVerdict, ObservedPr, Waiting};
 use claudette::scm::current_user::CURRENT_USER_OPERATION;
 use claudette::scm::detect;
 use claudette::scm::repo_list::{
@@ -20,6 +21,7 @@ use claudette::scm::types::{
     PullRequestScope, pull_request_list_limit,
 };
 use claudette::scm::workspace_pr::{self, pull_request_for_branch};
+use claudette::workflow::workspace_turn::InUse;
 
 use crate::state::{AppState, AsyncGateEntry, ScmCacheEntry};
 
@@ -1643,6 +1645,9 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
         // Small delay to let the app fully initialize
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
+        // Merged workspaces that something still works in.
+        let mut waiting = Waiting::default();
+
         loop {
             let app_state = handle.state::<AppState>();
 
@@ -1663,7 +1668,7 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
             let selected_snapshot = app_state.selected_workspace_id.read().await.clone();
             let activity_snapshot = app_state.workspace_activity.read().await.clone();
             let last_polled_snapshot = app_state.scm_last_polled.read().await.clone();
-            let running_workspaces: std::collections::HashSet<String> = {
+            let mut hot_workspaces: std::collections::HashSet<String> = {
                 let agents = app_state.agents.read().await;
                 agents
                     .values()
@@ -1671,6 +1676,8 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                     .map(|s| s.workspace_id.clone())
                     .collect()
             };
+            let running_count = hot_workspaces.len();
+            hot_workspaces.extend(super::auto_archive::ready(&app_state, &mut waiting).await);
             let now = Instant::now();
 
             // Filter down to workspaces that are actually due on this tick.
@@ -1681,7 +1688,7 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                     let interval = tier_interval(
                         ws_id,
                         selected_snapshot.as_deref(),
-                        running_workspaces.contains(ws_id),
+                        hot_workspaces.contains(ws_id),
                         &activity_snapshot,
                     );
                     match last_polled_snapshot.get(ws_id) {
@@ -1697,7 +1704,7 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                     target: "claudette::scm",
                     due_count = due.len(),
                     selected = selected_snapshot.as_deref().unwrap_or("none"),
-                    running_count = running_workspaces.len(),
+                    running_count,
                     "polling cycle"
                 );
             }
@@ -1753,25 +1760,38 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                         }
                     }
 
-                    if should_archive && let Some(pr) = detail.pull_request.as_ref() {
+                    if !should_archive {
+                        waiting.forget(&ws_id);
+                    } else {
                         let created_at = settings
                             .workspace_created_at
                             .get(&ws_id)
                             .map(String::as_str)
                             .unwrap_or_default();
-                        match auto_archive::evaluate(pr, created_at, observed_before.as_ref()) {
-                            AutoArchiveVerdict::Archive => {
-                                tracing::info!(target: "claudette::scm", workspace_id = %ws_id, pr_number = pr.number, "PR merged — auto-archiving workspace");
-                                auto_archive_workspace(
-                                    &handle,
-                                    &app_state,
-                                    &ws_id,
-                                    Some(pr.number),
-                                )
-                                .await;
+                        let pr = detail.pull_request.as_ref();
+                        let verdict = waiting.evaluate(
+                            &ws_id,
+                            pr,
+                            detail.error.is_some(),
+                            created_at,
+                            observed_before.as_ref(),
+                        );
+                        match (verdict, pr) {
+                            (AutoArchiveVerdict::NotMerged, _) | (_, None) => {}
+                            (AutoArchiveVerdict::Archive, Some(pr)) => {
+                                let number = Some(pr.number);
+                                match auto_archive_workspace(&handle, &app_state, &ws_id, number)
+                                    .await
+                                {
+                                    Outcome::Settled => waiting.forget(&ws_id),
+                                    Outcome::Waits(in_use) => {
+                                        if waiting.wait(&ws_id, pr.number) {
+                                            tracing::info!(target: "claudette::scm", workspace_id = %ws_id, pr_number = pr.number, reason = %in_use, "PR merged — auto-archive waits until the workspace is idle");
+                                        }
+                                    }
+                                }
                             }
-                            AutoArchiveVerdict::NotMerged => {}
-                            verdict => {
+                            (verdict, Some(pr)) => {
                                 // Only on the first sighting of this merged
                                 // PR — a workspace parked on an adopted
                                 // merged PR would otherwise log every tick.
@@ -2175,15 +2195,6 @@ async fn auto_create_ci_fix_session(
     true
 }
 
-/// Auto-archive a workspace when its PR is merged.
-///
-/// Performs the same core steps as the `archive_workspace` Tauri command:
-/// removes the worktree, updates the DB status, stops any running agent,
-/// and emits a `workspace-auto-archived` event to the frontend.
-///
-/// When `git_delete_branch_on_archive` is enabled, also deletes the local
-/// branch and fully removes the workspace record (preserving lifetime stats)
-/// instead of moving it to Archived status.
 /// Whether PR auto-archive may remove `workspace_id`: never the lead or a
 /// worker workspace of an active or paused factory (D27, D29).
 fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
@@ -2202,12 +2213,23 @@ fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
     true
 }
 
+/// Auto-archive a workspace when its PR is merged.
+///
+/// Performs the same core steps as the `archive_workspace` Tauri command:
+/// stops the agents, removes the worktree, updates the DB status,
+/// and emits a `workspace-auto-archived` event to the frontend.
+///
+/// When `git_delete_branch_on_archive` is enabled, also deletes the local
+/// branch and fully removes the workspace record (preserving lifetime stats)
+/// instead of moving it to Archived status.
+///
+/// A workspace in use is left alone, and the caller tries again.
 async fn auto_archive_workspace(
     handle: &tauri::AppHandle,
     app_state: &AppState,
     workspace_id: &str,
     pr_number: Option<u64>,
-) {
+) -> Outcome {
     // Read-only DB block — capture workspace/repo info and settings.
     // DB mutations are deferred until after async cleanup so the workspace row
     // remains available while worktree removal and agent stop run, and the
@@ -2228,20 +2250,18 @@ async fn auto_archive_workspace(
             Ok(db) => db,
             Err(e) => {
                 tracing::warn!(target: "claudette::scm", error = %e, "failed to open DB for auto-archive");
-                return;
+                return Outcome::Waits(InUse::Unknown(e.to_string()));
             }
         };
-        let ws = db
-            .list_workspaces()
-            .unwrap_or_default()
-            .into_iter()
-            .find(|w| w.id == workspace_id);
-        let ws = match ws {
-            Some(ws) => ws,
-            None => return,
+        let workspaces = match db.list_workspaces() {
+            Ok(workspaces) => workspaces,
+            Err(e) => return Outcome::Waits(InUse::Unknown(e.to_string())),
+        };
+        let Some(ws) = workspaces.into_iter().find(|w| w.id == workspace_id) else {
+            return Outcome::Settled;
         };
         if !auto_archive_allowed(&db, &ws.id) {
-            return;
+            return Outcome::Settled;
         }
         let repo_path = db
             .get_repository(&ws.repository_id)
@@ -2287,8 +2307,15 @@ async fn auto_archive_workspace(
         resolved,
     }) = archive_info
     else {
-        return;
+        return Outcome::Settled;
     };
+
+    // Until this function is done no turn starts here, so none is stopped.
+    let _closing = match super::auto_archive::claim(app_state, &ws_id).await {
+        Ok(closing) => closing,
+        Err(in_use) => return Outcome::Waits(in_use),
+    };
+    tracing::info!(target: "claudette::scm", workspace_id = %ws_id, ?pr_number, "PR merged — auto-archiving workspace");
 
     // As for an archive by hand: bots stop before their worktree goes.
     crate::commands::workflow::stop_workspace_runs(handle, &ws_id).await;
@@ -2300,22 +2327,8 @@ async fn auto_archive_workspace(
     )
     .await;
 
-    // Remove worktree (async — must happen outside the DB block)
-    if let (Some(wt_path), Some(repo_path)) = (&wt_path, &repo_path) {
-        let _ = claudette::git::remove_worktree(repo_path, wt_path, false).await;
-    }
-
-    // Delete the local branch when the setting is enabled and Claudette made it.
-    if delete_record && let Some(repo_path) = &repo_path {
-        let _ = claudette::git::delete_created_branch(
-            repo_path,
-            created_branch.as_deref(),
-            &branch_name,
-        )
-        .await;
-    }
-
-    // Stop any running agents for sessions belonging to this workspace.
+    // Stop the agents that are left, idle ones and what began by itself since:
+    // none may still run in a worktree that goes.
     // Collect PIDs under the lock, drop the lock, then perform the async
     // process teardowns to avoid stalling other agent operations.
     let removed: Vec<(String, crate::state::AgentSessionState)> = {
@@ -2338,6 +2351,21 @@ async fn auto_archive_workspace(
         for pid in crate::commands::chat::background_stop::agent_pids(&session) {
             let _ = claudette::agent::stop_agent(pid).await;
         }
+    }
+
+    // Remove worktree (async — must happen outside the DB block)
+    if let (Some(wt_path), Some(repo_path)) = (&wt_path, &repo_path) {
+        let _ = claudette::git::remove_worktree(repo_path, wt_path, false).await;
+    }
+
+    // Delete the local branch when the setting is enabled and Claudette made it.
+    if delete_record && let Some(repo_path) = &repo_path {
+        let _ = claudette::git::delete_created_branch(
+            repo_path,
+            created_branch.as_deref(),
+            &branch_name,
+        )
+        .await;
     }
 
     // Now that async cleanup is done, persist the archive/delete mutation.
@@ -2378,7 +2406,7 @@ async fn auto_archive_workspace(
             workspace_name = %ws_name,
             "DB mutation failed while auto-archiving workspace"
         );
-        return;
+        return Outcome::Settled;
     }
 
     let deleted = delete_record;
@@ -2431,6 +2459,7 @@ async fn auto_archive_workspace(
         action = %verb,
         "auto-archived workspace"
     );
+    Outcome::Settled
 }
 
 #[cfg(test)]

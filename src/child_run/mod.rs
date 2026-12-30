@@ -279,6 +279,27 @@ pub fn reconcile_lost(
     Ok(changed)
 }
 
+/// Whether a child run started from one of the workspace's chats still works.
+/// One whose launcher is gone does not, though nobody marked it `lost` yet.
+pub fn works_in_workspace(
+    db: &Database,
+    instance_id: &str,
+    workspace_id: &str,
+    is_alive: impl Fn(u32) -> bool,
+) -> rusqlite::Result<bool> {
+    for (run, observer) in db.running_child_runs(None)? {
+        if observer == instance_id
+            && is_alive(run.pid)
+            && db
+                .get_chat_session(&run.session_id)?
+                .is_some_and(|chat| chat.workspace_id == workspace_id)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `<data dir>/child-runs`, derived from the database location so dev
 /// sandboxes (`CLAUDETTE_DATA_DIR`) stay self-contained.
 pub fn log_dir_for_db(db_path: &Path) -> PathBuf {

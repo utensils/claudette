@@ -296,7 +296,7 @@ pub async fn archive_chat_session(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
     use claudette::plugin_runtime::PluginRegistry;
@@ -304,7 +304,7 @@ mod tests {
     use std::time::Duration;
     use tempfile::tempdir;
 
-    fn make_repo(id: &str) -> Repository {
+    pub(crate) fn make_repo(id: &str) -> Repository {
         Repository {
             id: id.into(),
             path: format!("/tmp/{id}"),
@@ -326,7 +326,7 @@ mod tests {
         }
     }
 
-    fn make_workspace(id: &str, repo_id: &str) -> Workspace {
+    pub(crate) fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         Workspace {
             id: id.into(),
             repository_id: repo_id.into(),

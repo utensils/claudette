@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
 
+use crate::agents::session_is_busy;
 use crate::ops_hooks::TauriHooks;
 use crate::state::{AgentSessionState, AppState};
 
@@ -39,7 +40,7 @@ use crate::state::{AgentSessionState, AppState};
 /// starts or ends in it, however it ends (`super::review_state`).
 pub(crate) const LINK_UPDATED_EVENT: &str = "workspace-scm-link-updated";
 
-pub(super) static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::default);
+pub(crate) static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::default);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ReviewRequest {
@@ -424,16 +425,6 @@ impl ReviewHost for AppReviewHost<'_> {
     }
 }
 
-/// Whether an agent works in this session: in a turn, or as a child agent or
-/// background task that outlived its turn.
-fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
-    session.active_pid.is_some()
-        || !session.running_background_tasks.is_empty()
-        || session.background_wake_active
-        || session.teardown.is_running()
-        || REVIEWS.has_live_children(chat_session_id, Instant::now())
-}
-
 // ----- the review turn -----
 
 /// The review a chat turn carries out, watched to its end. The rules are
@@ -581,4 +572,4 @@ pub(super) async fn fetch_scm_results(
 
 #[cfg(test)]
 #[path = "review_workspace_tests.rs"]
-mod tests;
+pub(crate) mod tests;

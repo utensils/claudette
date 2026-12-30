@@ -8,10 +8,12 @@
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
+use std::time::Instant;
 
 use claudette::agent_host::{LivenessInput, SessionLiveness};
 use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 
+use crate::commands::review_workspace::REVIEWS;
 use crate::state::{AgentSessionState, ClaudeRemoteControlLifecycle};
 
 type Sessions = HashMap<String, AgentSessionState>;
@@ -121,6 +123,22 @@ pub fn liveness(session: &AgentSessionState) -> SessionLiveness {
                 | ClaudeRemoteControlLifecycle::Reconnecting
         ),
     })
+}
+
+/// Whether an agent works in this session: in a turn, or as a child agent or
+/// background task that outlived its turn.
+pub(crate) fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
+    session.active_pid.is_some()
+        || !session.running_background_tasks.is_empty()
+        || session.background_wake_active
+        || session.teardown.is_running()
+        || REVIEWS.has_live_children(chat_session_id, Instant::now())
+}
+
+/// Whether a question, a plan or a tool request in this session still waits for
+/// an answer. Looking at the chat clears only the first.
+pub(crate) fn waits_for_owner(session: &AgentSessionState) -> bool {
+    session.needs_attention || !session.pending_permissions.is_empty()
 }
 
 #[cfg(test)]

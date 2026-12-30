@@ -6,7 +6,7 @@ use super::*;
 use crate::agent_host::SessionLiveness;
 use crate::db::NewReviewLink;
 use crate::workflow::workspace_turn::{
-    StartedTurn, TurnRefused, check_recorded, is_workspace_busy,
+    Closing, InUse, StartedTurn, TurnRefused, check_recorded, is_workspace_busy,
 };
 
 const BUSY: SessionLiveness = SessionLiveness {
@@ -931,4 +931,102 @@ async fn no_end_of_a_turn_is_missed() {
         f.sent(1).await;
         f.executor.turns().close();
     }
+}
+
+// ----- closing a workspace that nobody works in -----
+
+impl Fixture {
+    async fn close(&self) -> Result<Closing, InUse> {
+        let idle = std::future::ready(Ok(()));
+        self.executor
+            .turns()
+            .close_if_idle(&self.path, "w1", idle)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn no_turn_begins_in_a_workspace_that_is_being_closed() {
+    let f = Fixture::with_writers();
+    let closing = f.close().await.unwrap();
+    let refused = f.begin(&f.chat).await.err().unwrap();
+    assert_eq!(refused, TurnRefused::Closing);
+    // Senders that wait for a bot wait for this too.
+    assert!(is_workspace_busy(&refused.to_string()));
+    assert_eq!(f.close().await.unwrap_err(), InUse::Closing);
+    // A bot called now does not begin either.
+    let run = f.saved(&["writer"]).await;
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.sends(), []);
+    // It was not archived after all.
+    drop(closing);
+    assert!(f.begin(&f.chat).await.is_ok());
+    f.settle().await;
+    assert_eq!(f.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_workspace_in_use_is_not_closed() {
+    let f = Fixture::new();
+    // A send on its way, before its agent is live.
+    let begun = f.begin(&f.chat).await.unwrap();
+    assert_eq!(f.close().await.unwrap_err(), InUse::TurnStarting);
+    drop(begun);
+    // What the caller knows.
+    let working = std::future::ready(Err(InUse::Working("a question is open".into())));
+    let turns = f.executor.turns();
+    let refused = turns.close_if_idle(&f.path, "w1", working).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        InUse::Working("a question is open".into())
+    );
+    // And that left the workspace open.
+    drop(f.begin(&f.chat).await.unwrap());
+
+    let (run, agents) = f.running(&["talker"]).await;
+    assert_eq!(f.close().await.unwrap_err(), InUse::Run(run.clone()));
+    f.executor.stop_run(&run).await.unwrap();
+    // A message to a bot that only reads, after its run.
+    let begun = f.begin(session(&agents[0])).await.unwrap();
+    assert_eq!(f.close().await.unwrap_err(), InUse::TurnStarting);
+    drop(begun);
+    let closing = f.close().await.unwrap();
+    let refused = f.begin(session(&agents[0])).await.err();
+    assert_eq!(refused, Some(TurnRefused::Closing));
+    drop(closing);
+
+    // A database that cannot be read says nothing.
+    let nowhere = f.dir.path();
+    let idle = std::future::ready(Ok(()));
+    let refused = turns.close_if_idle(nowhere, "w1", idle).await;
+    assert!(matches!(refused, Err(InUse::Unknown(_))), "{refused:?}");
+}
+
+/// A send and an archive at the same moment: one of them wins, never both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_send_and_a_close_never_both_go_ahead() {
+    let f = Arc::new(Fixture::new());
+    let mut won = [0, 0];
+    for _ in 0..100 {
+        let start = Arc::new(tokio::sync::Barrier::new(2));
+        let send = {
+            let (f, start) = (f.clone(), start.clone());
+            tokio::spawn(async move {
+                start.wait().await;
+                f.begin(&f.chat).await
+            })
+        };
+        let close = {
+            let (f, start) = (f.clone(), start.clone());
+            tokio::spawn(async move {
+                start.wait().await;
+                f.close().await
+            })
+        };
+        // Both are held until both are in.
+        let (send, close) = (send.await.unwrap(), close.await.unwrap());
+        assert_ne!(send.is_ok(), close.is_ok());
+        won[usize::from(close.is_ok())] += 1;
+    }
+    assert_eq!(won.iter().sum::<i32>(), 100);
 }

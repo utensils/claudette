@@ -42,6 +42,7 @@ mod usage;
 mod voice;
 mod webview2_check;
 mod window_state;
+mod window_work;
 
 use std::path::{Path, PathBuf};
 
@@ -1100,6 +1101,11 @@ fn main() {
 
             Ok(())
         })
+        .on_page_load(|webview, load| {
+            if webview.label() == "main" && load.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<state::AppState>().window_work.page_loads();
+            }
+        })
         .on_window_event(|window, event| {
             match event {
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
@@ -1139,6 +1145,7 @@ fn main() {
             commands::devtools::open_devtools,
             // Data
             commands::data::load_initial_data,
+            window_work::report_window_work,
             // Boot-health probation
             commands::boot::boot_stage,
             commands::boot::boot_ok,

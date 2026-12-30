@@ -7,6 +7,7 @@ pub mod agent_files;
 pub mod app_chat;
 pub mod apps;
 pub mod auth;
+pub(crate) mod auto_archive;
 pub mod boot;
 pub mod bots;
 pub mod bundle;
