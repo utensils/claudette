@@ -465,7 +465,9 @@ smoke_mark() { adb shell "log -t claudette-smoke '$1'" >/dev/null 2>&1 || true; 
 # process, configuration changes, and this test's steps.
 smoke_timeline() { # application id
   echo "android: what happened to the app, by the device's clock:"
-  # configuration_changed names no app.
+  # configuration_changed names no app; its number is the sum of the flags
+  # android:configChanges takes, and -2147483648 is the one it cannot (a new
+  # system theme or navigation mode).
   # threadtime: date time pid tid level tag: message
   awk -v id="$1" '
     { tag = $6; sub(/:$/, "", tag) }
@@ -591,7 +593,7 @@ cmd_smoke() {
   if [ "$now" != "$pid" ]; then
     adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
     smoke_diagnostics "$id" "$pid"
-    die "$id ended when the text or display size changed (its crash log, if any, is above)"
+    die "$id ended when the text or display size changed (see android:configChanges in android/AndroidManifest.overlay.xml)"
   fi
   note "the app stayed up through a change of text size and display size"
   # The button is found again: the page was laid out afresh.

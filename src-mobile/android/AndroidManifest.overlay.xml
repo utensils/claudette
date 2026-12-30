@@ -12,7 +12,8 @@
   scanner on the pairing screen). `scripts/android.sh verify` checks the
   merged list.
 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!--
       No backups and no device-to-device transfer. The app's secrets (paired
       servers' session tokens, the relay device key and relay tokens) are
@@ -28,5 +29,24 @@
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
-        android:dataExtractionRules="@xml/data_extraction_rules" />
+        android:dataExtractionRules="@xml/data_extraction_rules">
+        <!--
+          The configuration changes the app takes without a new activity: the
+          generated list, plus every other one that can be declared and would
+          recreate it. Android destroys an activity and makes a new one for a
+          change that is not here, and with this Tauri version (tao 0.34) the
+          process ends with its activity: changing the text or display size
+          with the app open closed it, and crashed it on the way out (#1525).
+          The web view lays the page out again by itself.
+
+          Not covered, because Android has no flag an app could declare: a
+          change of the system's theme or navigation mode ("assets paths",
+          0x80000000 in the log). mcc and mnc never recreate an activity
+          since Android 8.
+        -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|layoutDirection|fontScale|fontWeightAdjustment|grammaticalGender|colorMode|navigation|touchscreen"
+            tools:replace="android:configChanges" />
+    </application>
 </manifest>
