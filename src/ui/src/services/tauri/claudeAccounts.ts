@@ -73,3 +73,26 @@ export function setWorkspaceClaudeAccount(
 ): Promise<void> {
   return invoke("set_workspace_claude_account", { workspaceId, choice });
 }
+
+/** Anthropic's access-program badges for one Claude login. */
+export interface ClaudeModelAccess {
+  /** Concrete model id to Anthropic's badge text; badged models only. */
+  badges: Record<string, string>;
+  /** When `badges` was read (Unix ms). `null`: unknown, so an empty `badges`
+   *  says nothing about the account. */
+  checked_at_ms: number | null;
+  /** Why the latest read failed or was skipped. */
+  error: string | null;
+}
+
+/** `never` only returns what is stored. `if_stale` and `force` may read the
+ *  Claude login from the keychain, so use them on a user action only. */
+export type ClaudeModelAccessRefresh = "never" | "if_stale" | "force";
+
+/** `accountId: null` is the system login. */
+export function getClaudeModelAccess(
+  accountId: string | null,
+  refresh: ClaudeModelAccessRefresh,
+): Promise<ClaudeModelAccess> {
+  return invoke("get_claude_model_access", { accountId, refresh });
+}

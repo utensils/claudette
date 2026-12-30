@@ -12,6 +12,7 @@ pub mod harness;
 pub mod history_seeder;
 pub mod live_tasks;
 pub mod model_aliases;
+pub mod model_switch;
 mod naming;
 mod process;
 mod provider_subagents;

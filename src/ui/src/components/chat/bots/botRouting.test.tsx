@@ -115,6 +115,8 @@ describe("where a chat message goes", () => {
           };
         case "start_bot_run":
           return startBot(args as Args);
+        case "get_claude_model_access":
+          return { badges: {}, checked_at_ms: null, error: null };
         case "get_workflow_run":
           return run();
         case "load_chat_history_page":

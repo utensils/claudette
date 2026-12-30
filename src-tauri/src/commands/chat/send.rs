@@ -3089,6 +3089,13 @@ pub async fn send_chat_message(
                     build_compaction_sentinel(&ws_id, &chat_session_id_for_stream, meta, now_iso());
                 let _ = db.insert_chat_message(&msg);
             }
+            super::model_switch::post_notice(
+                &app,
+                &db_path,
+                &event,
+                &ws_id,
+                &chat_session_id_for_stream,
+            );
 
             // Handle control_request: can_use_tool from the CLI's stdio
             // permission prompt protocol. Three branches:

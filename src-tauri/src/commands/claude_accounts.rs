@@ -6,6 +6,7 @@ use tauri::State;
 
 use claudette::db::Database;
 use claudette::model::{ClaudeAccount, RepositoryClaudeAccounts, WorkspaceClaudeAccountChoice};
+use claudette::usage::claude_model_access::{self, AccessRefresh, ClaudeModelAccess};
 
 use crate::state::AppState;
 
@@ -109,4 +110,16 @@ pub async fn set_workspace_claude_account(
     open(&state)?
         .set_workspace_claude_account(&workspace_id, &choice)
         .map_err(|e| e.to_string())
+}
+
+/// Anthropic's access-program badges for an account's models (`None`: the
+/// system login). `refresh` other than `never` may read the Claude login from
+/// the keychain, so callers pass it only on a user action.
+#[tauri::command]
+pub async fn get_claude_model_access(
+    account_id: Option<String>,
+    refresh: AccessRefresh,
+    state: State<'_, AppState>,
+) -> Result<ClaudeModelAccess, String> {
+    claude_model_access::get_model_access(&state.db_path, account_id.as_deref(), refresh).await
 }

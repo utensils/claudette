@@ -2407,6 +2407,12 @@ pub struct CodexPlanStep {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CodexNotificationEvent {
+    /// Codex moved the running turn to another model.
+    ModelRerouted {
+        from_model: String,
+        to_model: String,
+        reason: String,
+    },
     AgentMessageDelta {
         thread_id: String,
         turn_id: String,
@@ -2835,6 +2841,11 @@ pub fn decode_notification(notification: JsonRpcNotification) -> CodexNotificati
             turn_id: string_field(params, "turnId"),
             diff: string_field(params, "diff"),
         },
+        ("model/rerouted", Some(params)) => CodexNotificationEvent::ModelRerouted {
+            from_model: string_field(params, "fromModel"),
+            to_model: string_field(params, "toModel"),
+            reason: string_field(params, "reason"),
+        },
         ("thread/compacted", Some(params)) => CodexNotificationEvent::ContextCompacted {
             thread_id: string_field(params, "threadId"),
             turn_id: string_field(params, "turnId"),
@@ -2935,6 +2946,15 @@ fn map_notification_to_agent_events_with_context(
                 is_error: None,
             })]
         }
+        CodexNotificationEvent::ModelRerouted {
+            from_model,
+            to_model,
+            reason,
+        } => vec![AgentEvent::Stream(StreamEvent::codex_model_rerouted(
+            &from_model,
+            &to_model,
+            &reason,
+        ))],
         CodexNotificationEvent::TurnPlanUpdated {
             explanation, plan, ..
         } => map_codex_plan_updated_to_agent_events(explanation, plan),
@@ -3213,6 +3233,7 @@ fn codex_compacting_status_event() -> AgentEvent {
         compact_result: None,
         compact_metadata: None,
         command_line: None,
+        model_switch: None,
     })
 }
 
@@ -3249,6 +3270,7 @@ fn codex_context_compaction_event() -> AgentEvent {
             duration_ms: 0,
         }),
         command_line: None,
+        model_switch: None,
     })
 }
 
@@ -3311,6 +3333,7 @@ fn codex_command_execution_status_event(item: &Value, status: &str) -> AgentEven
         compact_result: None,
         compact_metadata: None,
         command_line: None,
+        model_switch: None,
     })
 }
 
@@ -3433,6 +3456,7 @@ pub fn codex_turn_start_events(thread_id: &str) -> Vec<AgentEvent> {
             compact_result: None,
             compact_metadata: None,
             command_line: None,
+            model_switch: None,
         }),
         AgentEvent::Stream(StreamEvent::Stream {
             event: InnerStreamEvent::MessageStart {},

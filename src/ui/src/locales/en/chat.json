@@ -108,6 +108,8 @@
   "more_models": "More",
   "model_limited_access": "Limited access",
   "model_limited_access_tip": "Anthropic only serves this model to accounts it has verified. Without access, messages fail.",
+  "model_access_badge_tip": "Anthropic's access program for your account on this model",
+  "change_model_access": "Change model · {{badge}}",
   "model_picker_search_placeholder": "Search models…",
   "model_picker_show_all_in_subsection": "Show all {{count}}",
   "model_picker_no_results": "No models match",

@@ -104,6 +104,8 @@
   "more_models": "Mais",
   "model_limited_access": "Acesso limitado",
   "model_limited_access_tip": "A Anthropic só oferece este modelo a contas verificadas. Sem acesso, as mensagens falham.",
+  "model_access_badge_tip": "Programa de acesso da Anthropic para sua conta neste modelo",
+  "change_model_access": "Alterar modelo · {{badge}}",
   "model_picker_search_placeholder": "Buscar modelos…",
   "model_picker_show_all_in_subsection": "Mostrar os {{count}}",
   "model_picker_no_results": "Nenhum modelo corresponde",

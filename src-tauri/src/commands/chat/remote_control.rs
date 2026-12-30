@@ -1147,6 +1147,13 @@ async fn ensure_remote_control_monitor(
                 );
                 let _ = db.insert_chat_message(&msg);
             }
+            super::model_switch::post_notice(
+                &app,
+                &db_path,
+                &event,
+                &workspace_id,
+                &chat_session_id,
+            );
 
             if let AgentEvent::Stream(StreamEvent::User {
                 message,

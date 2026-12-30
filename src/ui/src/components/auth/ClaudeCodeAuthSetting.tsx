@@ -7,6 +7,7 @@ import {
   useClaudeAuthRecovery,
 } from "./claudeAuth";
 import { ClaudeAuthCodeForm } from "./ClaudeAuthCodeForm";
+import { ClaudeModelAccessStatus } from "./ClaudeModelAccessStatus";
 import {
   getClaudeAuthStatus,
   type AgentBackendConfig,
@@ -195,6 +196,9 @@ export function ClaudeCodeAuthSetting({
           {t("auth_setting_desc")}
         </div>
         {renderStatus()}
+        {statusCheck.status === "ready" && statusCheck.value.state === "signed_in" && (
+          <ClaudeModelAccessStatus accountId={null} />
+        )}
         {anthropicBackend && onNamingModelChange && (
           <div className={styles.backendForm}>
             <WorkspaceNamingModelField

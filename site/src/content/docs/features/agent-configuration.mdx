@@ -31,6 +31,14 @@ The model selection is per-workspace — you can use different models for differ
 
 Set the default model for new sessions in `Settings > Models > Default model`.
 
+### Access programs (CVP)
+
+Anthropic's access programs, such as the Cyber Verification Program (CVP), change what a model does for a verified account without changing its name. When your Claude login is in one, Claudette shows it next to the models it covers: in full in the model picker (`CVP: Defense Access`), and shortened on the model button (`CVP`, with the full text in its tooltip). A covered Mythos model shows its program instead of **Limited access**.
+
+`Settings > Models > Claude Code` lists the programs Anthropic reports for each signed-in account, the models they cover and when that was last checked, with a **Refresh** button. Claudette keeps the answer for a day and checks again when you open the model picker or that settings page. **Unknown** means Claudette couldn't find out, not that you have no access. It is always unknown when Claude Code uses an API key, a token from the environment, a custom endpoint or a cloud provider. If your login has expired, the last known answer stays until your next Claude turn renews it.
+
+If a provider's safeguards move a turn to another model, the chat says so: **Model switched**, with the model that is answering and the one you picked. Your selection doesn't change.
+
 ### Switching models mid-conversation
 
 You can change the model on an active chat at any time — from the toolbar dropdown or with the `/model` slash command. Whether the conversation continues depends on whether the swap stays inside the same runtime:

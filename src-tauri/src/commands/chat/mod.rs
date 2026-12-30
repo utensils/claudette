@@ -6,6 +6,7 @@ pub(crate) mod child_runs;
 pub mod conclusions;
 pub mod interaction;
 pub mod lifecycle;
+mod model_switch;
 mod naming;
 pub mod remote_control;
 pub(crate) mod review_posts;

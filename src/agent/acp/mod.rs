@@ -1419,6 +1419,7 @@ fn acp_init_system_event(session_id: &str) -> AgentEvent {
         compact_result: None,
         compact_metadata: None,
         command_line: None,
+        model_switch: None,
     })
 }
 
@@ -1887,6 +1888,7 @@ fn acp_system_event(subtype: &str, state: Option<String>) -> AgentEvent {
         compact_result: None,
         compact_metadata: None,
         command_line: None,
+        model_switch: None,
     })
 }
 
