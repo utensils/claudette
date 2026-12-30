@@ -629,6 +629,17 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   runner_args=(--runner "$repo_root/scripts/macos-dev-app-runner.sh")
 fi
 
+# `exec` replaces this shell, so its EXIT trap never runs for a session that
+# got this far. A small watcher cleans up instead: it waits for the session
+# (same PID after the exec) to end, gives the app a moment to stop writing,
+# then removes the discovery file and a --new sandbox.
+(
+  trap '' INT TERM HUP
+  while kill -0 "$$" 2>/dev/null; do sleep 1; done
+  sleep 3
+  cleanup
+) </dev/null >/dev/null 2>&1 &
+
 exec "${tauri_cmd[@]}" dev --features "$features" \
   "${runner_args[@]}" \
   -c "{\"build\":{\"devUrl\":\"http://localhost:$vite_port\"}}"
