@@ -238,12 +238,14 @@ pub const METHOD_SCOPES: &[(&str, MethodScope)] = &[
 ];
 
 /// The scope rule of `method`, `None` when it has none (refused to a
-/// scoped caller).
+/// scoped caller). Mobile area methods declare theirs in their area
+/// (`crate::model::capabilities`).
 pub fn method_scope(method: &str) -> Option<MethodScope> {
     METHOD_SCOPES
         .iter()
         .find(|(name, _)| *name == method)
         .map(|(_, rule)| *rule)
+        .or_else(|| crate::model::capabilities::area_method(method).map(|m| m.scope))
 }
 
 /// The kind of id an event payload key holds.
@@ -372,6 +374,10 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
     (
         crate::transport::EVENTS_DROPPED_EVENT,
         EventScope::NoHostData,
+    ),
+    (
+        crate::ops::inbox::INBOX_CHANGED_EVENT,
+        EventScope::Ids(&[("workspace_id", WS)]),
     ),
     // One event per workspace; the chats its participants are in all
     // belong to that workspace (the host drops any other).
@@ -910,6 +916,10 @@ pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) 
                 );
             }
             Value::Object(out)
+        }
+        "get_workspace_churn" => keep_items(Some(&result), by_ws),
+        crate::model::capabilities::inbox::GET_INBOX => {
+            crate::ops::inbox::filter_for_scope(result, |ws| v.workspaces.contains(ws))
         }
         // A listing this function does not know how to filter: nothing.
         _ => Value::Null,

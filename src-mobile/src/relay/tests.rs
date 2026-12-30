@@ -16,7 +16,7 @@ use claudette::relay::pins::PinStore;
 use claudette::relay::session::loopback::LoopbackRelay;
 use claudette::relay::session::{
     AcceptorConfig, Attachment, Inbound, LogicalSession, SecureChannel, SessionServer,
-    SessionTimings, run_acceptor,
+    SessionTimings, end_reason, run_acceptor,
 };
 use claudette::relay::{OwnDevice, RelayError};
 use claudette::transport::Transport;
@@ -258,19 +258,32 @@ fn the_device_list_shows_machines_not_phones_or_itself() {
 
 // ---- Relayed sessions over the loopback relay ----
 
-/// Answers every request with the method it was asked.
+/// Answers every request with the method it was asked, and says why the
+/// session ended, as the real server does.
 struct Echo;
 
 #[async_trait::async_trait]
 impl SessionServer for Echo {
     async fn serve(
         &self,
-        _session: Arc<LogicalSession>,
+        session: Arc<LogicalSession>,
         _attachment: Attachment,
         channel: SecureChannel,
         mut inbound: mpsc::Receiver<Inbound>,
     ) {
-        while let Some(msg) = inbound.recv().await {
+        let mut ended = session.ended_signal();
+        loop {
+            let msg = tokio::select! {
+                msg = inbound.recv() => match msg {
+                    Some(msg) => msg,
+                    None => break,
+                },
+                reason = async { ended.wait_for(|r| r.is_some()).await.ok().and_then(|r| *r) } => {
+                    let reason = end_reason::wire(reason.unwrap_or_default());
+                    channel.end_with_control(json!({"type": "session_ended", "reason": reason}));
+                    break;
+                }
+            };
             if let Inbound::Message(v) = msg
                 && let Some(id) = v.get("id").cloned()
             {
@@ -351,6 +364,93 @@ async fn a_relayed_session_carries_rpc_like_a_direct_connection() {
 
     transport.close().await.unwrap();
     acceptor.stop().await;
+}
+
+/// A real relayed session, registered the way `relay_connect` does. `end`
+/// ends it from outside the phone, and what it returns is kept until the end
+/// was reported. Returns the state reported last.
+async fn end_of_a_registered_session<T, F: Future<Output = T>>(
+    end: impl FnOnce(Arc<LoopbackRelay>, claudette::relay::session::AcceptorHandle, [u8; 32]) -> F,
+) -> crate::link::LinkState {
+    use crate::relay_commands::register_relayed;
+    use crate::test_support::{Recorder, env};
+
+    let relay = LoopbackRelay::new(RelayOrigin::parse(ORIGIN).unwrap());
+    let account = Uuid::new_v4();
+    let (host_id, phone_id) = (identity(), identity());
+    let host_key = host_id.public_identity().ed25519_public;
+    let phone_key = phone_id.public_identity().ed25519_public;
+    relay.set_log(account, log(account, &host_id, &phone_id));
+    let host = relay.device(host_id, account).unwrap();
+    let phone = relay.device(phone_id, account).unwrap();
+    let acceptor = run_acceptor(
+        host,
+        Arc::new(Echo),
+        AcceptorConfig {
+            server_name: "Mac".into(),
+            app_version: "test".into(),
+            timings: timings(),
+            direct: None,
+            access: None,
+        },
+    );
+    let transport = open_session(phone.as_ref(), &b64(&host_key), "Phone", timings())
+        .await
+        .unwrap();
+    let manager = crate::state::ConnectionManager::default();
+    let sink = Arc::new(Recorder::default());
+    let active = register_relayed(
+        &manager,
+        manager.open_ticket("relay:DEV"),
+        "DEV",
+        ORIGIN.into(),
+        "Mac".into(),
+        transport.into(),
+        env(sink.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        manager.link_state(&active.id),
+        Some(crate::link::LinkState::Connected)
+    );
+    let _held = end(relay, acceptor, phone_key).await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while manager.link_state(&active.id) == Some(crate::link::LinkState::Connected) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the session's end was reported");
+    sink.last_state().unwrap().state
+}
+
+#[tokio::test]
+async fn a_host_that_ends_the_session_is_named_as_the_reason() {
+    let state =
+        end_of_a_registered_session(|_relay, acceptor, _| async move { acceptor.stop().await })
+            .await;
+    assert_eq!(
+        state,
+        crate::link::LinkState::Ended {
+            reason: Some(crate::relay_link::SessionEnd::EndedByHost)
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_phone_is_told_so_when_its_session_ends() {
+    let state = end_of_a_registered_session(|relay, acceptor, phone| async move {
+        relay.cut_off(&phone);
+        acceptor
+    })
+    .await;
+    assert_eq!(
+        state,
+        crate::link::LinkState::Ended {
+            reason: Some(crate::relay_link::SessionEnd::DeviceRevoked)
+        }
+    );
 }
 
 /// Counts how often the host was asked to offer its direct listener.

@@ -10,6 +10,7 @@ use claudette::agent::PersistentSession;
 use claudette::claude_help::ClaudeFlagDef;
 use claudette::env_provider::EnvCache;
 use claudette::env_provider::types::EnvMap;
+use claudette::model::capabilities;
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::remote_access::{self, CallerContext};
 use futures_util::{SinkExt, StreamExt};
@@ -52,6 +53,11 @@ pub struct ServerState {
     /// authenticated connection subscribes, so activity started from one
     /// client (desktop, phone) is visible on all of them.
     pub events: broadcast::Sender<serde_json::Value>,
+    /// Each chat's plan mode and model as its last turn here ran with them,
+    /// reported on `get_chat_snapshot`. In memory.
+    pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
+    /// Messages taken from a queue whose send has not settled yet.
+    pub(crate) sending: crate::queued::Sending,
     /// Who is in which workspace (#1127), published on [`Self::events`].
     pub presence: Arc<claudette::presence::PresenceHub>,
 }
@@ -166,6 +172,8 @@ impl ServerState {
             claude_flag_defs: RwLock::new(None),
             presence: presence_hub(&events),
             events,
+            turn_settings: Default::default(),
+            sending: Default::default(),
         }
     }
 
@@ -190,6 +198,8 @@ impl ServerState {
             claude_flag_defs: RwLock::new(None),
             presence: presence_hub(&events),
             events,
+            turn_settings: Default::default(),
+            sending: Default::default(),
         }
     }
 
@@ -716,6 +726,7 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             };
             let result = crate::host::dispatch_attributed(&*host, call).await;
             track_connection_ptys(&opened_ptys, method, closing_pty, result.as_ref().ok());
+            let result = result.map(|v| capabilities::role::for_caller(&caller, method, v));
             send_message(&writer, &handler::rpc_envelope_with_data(id, result)).await;
         });
     }

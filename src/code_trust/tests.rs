@@ -608,6 +608,43 @@ mod git_gate {
         assert_eq!(fx.ran(), [".tools-textconv"]);
     }
 
+    /// The phone's commit list. `log.showSignature` makes `git log` check
+    /// signatures, and the pull request's author can sign.
+    #[tokio::test]
+    async fn the_commit_list_runs_no_signature_program() {
+        let fx = Fixture::new(&[
+            ("log.showSignature", "true"),
+            ("gpg.program", ".tools/filter"),
+        ]);
+        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
+        let raw = git(&wt, &["cat-file", "commit", "HEAD"]).stdout;
+        let raw = String::from_utf8(raw).unwrap();
+        let (headers, message) = raw.split_once("\n\n").unwrap();
+        let signature = "-----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----";
+        let object = fx.root.join("signed");
+        let signed = format!("{headers}\ngpgsig {signature}\n\n{message}");
+        std::fs::write(&object, signed).unwrap();
+        let args = [
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            object.to_str().unwrap(),
+        ];
+        let id = String::from_utf8(git(&wt, &args).stdout).unwrap();
+        git(&wt, &["update-ref", "HEAD", id.trim()]);
+        fx.ran();
+
+        let log = crate::ops::changes::git_log_numstat(&wt, "main", 10)
+            .await
+            .unwrap();
+        assert_eq!(fx.ran(), [""; 0]);
+        assert!(
+            log.starts_with('\x1e') && log.contains("from a fork"),
+            "{log}"
+        );
+    }
+
     /// Agents, terminals and `gh` run git themselves.
     #[tokio::test]
     async fn git_started_by_a_child_process_is_guarded_too() {

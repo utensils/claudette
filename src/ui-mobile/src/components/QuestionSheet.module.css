@@ -1,0 +1,31 @@
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.count {
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+}
+
+.question {
+  margin: 0;
+  font-size: var(--type-sheet-size);
+  font-weight: 600;
+  line-height: var(--type-sheet-lh);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}

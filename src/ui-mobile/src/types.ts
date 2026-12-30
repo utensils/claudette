@@ -109,12 +109,16 @@ export interface Workspace {
   worktree_path?: string | null;
   status: WorkspaceStatus;
   created_at?: string;
+  /** Set by the user: still active, but the host has stopped its background work. */
+  sleeping?: boolean;
 }
 
 export interface InitialData {
   repositories: Repository[];
   workspaces: Workspace[];
   worktree_base_dir: string;
+  /** Per repository id, the branch a new branch starts from, often with its remote ("origin/main"). */
+  default_branches?: Record<string, string>;
 }
 
 export interface ChatSession {

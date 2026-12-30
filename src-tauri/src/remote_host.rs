@@ -58,6 +58,7 @@ const FORWARDED_EVENTS: &[&str] = &[
     "workflow-activity-status",
     "pty-output",
     "pty-exit",
+    claudette::ops::inbox::INBOX_CHANGED_EVENT,
     // The factory board's refresh signal; `{factory_id}`.
     "factory-updated",
     // Who is in which workspace (#1127), from `crate::presence`.
@@ -95,15 +96,16 @@ impl TauriRpcHost {
         if let Ok(mut listeners) = host.listeners.lock() {
             *listeners = ids;
         }
+        crate::mobile_rpc::inbox::start(&app);
         host
     }
 
     /// Stop mirroring local events.
     pub fn detach(&self) {
-        let ids = match self.listeners.lock() {
-            Ok(mut listeners) => std::mem::take(&mut *listeners),
-            Err(_) => return,
+        let Some(ids) = crate::mobile_rpc::inbox::take_attached(&self.listeners) else {
+            return;
         };
+        crate::mobile_rpc::inbox::stop(&self.app);
         for id in ids {
             self.app.unlisten(id);
         }
@@ -330,6 +332,10 @@ impl RpcHost for TauriRpcHost {
                     crate::pty::close_pty(u64_param(&params, "pty_id")?, self.state()).await?;
                     Ok(json!(null))
                 }
+                // Mobile-facing methods live in their own module (`mobile_rpc.rs`).
+                m if crate::mobile_rpc::handles(m) => {
+                    crate::mobile_rpc::dispatch(app, m, &params).await
+                }
                 _ => {
                     // The standalone server's `create_workspace` takes
                     // `repository_id`; the IPC handler takes `repo_id`.
@@ -408,11 +414,11 @@ pub(crate) fn desktop_started_runs(method: &str, result: &Value) -> Vec<String> 
         .collect()
 }
 
-/// The chat the desktop's IPC handlers act on: `send_chat_message` reads
-/// `session_id` first (`parse_send_chat_params`), steering reads
-/// `chat_session_id` first (`param_chat_session_id`).
+/// The chat the desktop's IPC handlers act on: `send_chat_message` and
+/// `send_chat_photos` read `session_id` first (`parse_send_chat_params`),
+/// steering reads `chat_session_id` first (`param_chat_session_id`).
 fn desktop_prompted_chat(method: &str, params: &Value) -> Option<String> {
-    if method == "send_chat_message" {
+    if claudette::remote_access::is_prompt_method(method) {
         claudette_server::host::chat_id_preferring(params, "session_id", "chat_session_id")
     } else {
         claudette_server::host::chat_id_preferring(params, "chat_session_id", "session_id")
@@ -498,10 +504,13 @@ mod tests {
     #[test]
     fn the_prompted_chat_is_the_one_the_desktop_handler_reads() {
         let both = serde_json::json!({"chat_session_id": "a", "session_id": "b"});
-        assert_eq!(
-            super::desktop_prompted_chat("send_chat_message", &both).as_deref(),
-            Some("b")
-        );
+        for method in claudette::remote_access::PROMPT_METHODS {
+            assert_eq!(
+                super::desktop_prompted_chat(method, &both).as_deref(),
+                Some("b"),
+                "{method}"
+            );
+        }
         assert_eq!(
             super::desktop_prompted_chat("steer_queued_chat_message", &both).as_deref(),
             Some("a")

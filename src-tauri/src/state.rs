@@ -717,6 +717,9 @@ pub struct AppState {
     /// Ephemeral in-memory state for Claudette Chat (app-level configuration
     /// and orchestration assistant). Never persisted to SQLite.
     pub app_chat: RwLock<crate::commands::app_chat::AppChatState>,
+    /// Each chat's plan mode, model and backend as its last turn ran with
+    /// them, reported to remote callers on `get_chat_snapshot`. In memory.
+    pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
     /// Currently focused chat session id in the active workspace, synced by
     /// the frontend so background cleanup (e.g. auto-archiving resolved
     /// factory review tabs) never closes the tab the user is actively viewing.
@@ -786,6 +789,7 @@ impl AppState {
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
             app_chat: RwLock::new(crate::commands::app_chat::AppChatState::default()),
+            turn_settings: Default::default(),
             selected_chat_session_id: Mutex::new(None),
         }
     }

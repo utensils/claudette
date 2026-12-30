@@ -39,9 +39,11 @@ use serde_json::Value;
 use super::{AccessDenied, AuthorizedCall, CallerContext};
 use crate::db::Database;
 
-/// The remote methods that put a caller's text in front of an agent.
+/// The remote methods that put a caller's text in front of an agent: every
+/// [`super::PROMPT_METHODS`] entry (a test checks it), steers and answers.
 pub const FACTORY_PROMPT_METHODS: &[&str] = &[
     "send_chat_message",
+    "send_chat_photos",
     "steer_queued_chat_message",
     "submit_agent_answer",
 ];
@@ -50,15 +52,16 @@ pub const FACTORY_PROMPT_METHODS: &[&str] = &[
 pub const FACTORY_VERDICT_METHODS: &[&str] = &["submit_agent_approval", "submit_plan_approval"];
 
 /// Hosts disagree on which spelling of the chat id wins, so each one
-/// present is checked.
-const CHAT_KEYS: &[&str] = &["chat_session_id", "session_id"];
+/// present is checked: the ones the scope check reads (`scope.rs`).
+const CHAT_KEYS: &[&str] = &["chat_session_id", "session_id", "chatSessionId"];
 
 /// Everything a verdict may carry besides its note: which chat, which
-/// request, the verdict and the agent's own option id. Both spellings of
-/// each, as the hosts read them.
+/// request, the verdict and the agent's own option id. Every spelling of
+/// each that a check reads.
 const DENIAL_KEYS: &[&str] = &[
     "chat_session_id",
     "session_id",
+    "chatSessionId",
     "tool_use_id",
     "toolUseId",
     "approved",
@@ -292,6 +295,15 @@ mod tests {
         }
     }
 
+    /// A method that prompts an agent (a phone's photo send included) must
+    /// not be a way round this rule.
+    #[test]
+    fn every_prompt_method_is_closed() {
+        for method in crate::remote_access::PROMPT_METHODS {
+            assert!(FACTORY_PROMPT_METHODS.contains(method), "{method}");
+        }
+    }
+
     #[test]
     fn the_refusal_names_the_owner_role() {
         let (_dir, path, _) = fx();
@@ -323,6 +335,8 @@ mod tests {
         for params in [
             json!({ "chat_session_id": PLAIN, "session_id": REVIEWER }),
             json!({ "chat_session_id": REVIEWER, "session_id": PLAIN }),
+            json!({ "chat_session_id": PLAIN, "chatSessionId": REVIEWER }),
+            json!({ "chatSessionId": REVIEWER }),
         ] {
             assert!(
                 check_factory_prompt(&caller, &path, "send_chat_message", &params).is_err(),

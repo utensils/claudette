@@ -2340,6 +2340,13 @@ fn every_non_owner_entry_is_scoped() {
             params,
             crate::commands::chat::lifecycle::stop_agent(chat_session_id, app.clone(), state),"
     )));
+    // A photo send is `send_chat_message` with attachments.
+    let photos = flat(include_str!("../../mobile_rpc/usage.rs"));
+    assert!(photos.contains(&flat(
+        "crate::commands::factory::orchestrator::as_ipc_caller(
+            params,
+            crate::commands::chat::send::send_chat_message("
+    )));
     let host = flat(include_str!("host.rs"));
     assert!(host.contains(&flat(
         "super::orchestrator::not_the_owner(crate::commands::chat::lifecycle::stop_agent("

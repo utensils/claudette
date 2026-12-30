@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use super::*;
 
 const PAUSE: Duration = Duration::from_millis(5);
@@ -15,6 +13,8 @@ struct Inner {
     sent: Mutex<Vec<String>>,
     given_up: Mutex<Vec<String>>,
     send_fails: bool,
+    /// Set: a send says that it began, and waits to be told to go on.
+    hold: Option<(tokio::sync::Notify, tokio::sync::Notify)>,
 }
 
 impl Chat for Fake {
@@ -29,6 +29,10 @@ impl Chat for Fake {
 
     async fn send(&self, message: QueuedMessage) -> Result<(), String> {
         self.0.sent.lock().unwrap().push(message.content);
+        if let Some((began, go_on)) = &self.0.hold {
+            began.notify_one();
+            go_on.notified().await;
+        }
         if self.0.send_fails {
             return Err("the process is dead".into());
         }
@@ -97,6 +101,7 @@ async fn fx(turn: Turn, queued: &[&str], send_fails: bool) -> Fx {
         sent: Mutex::default(),
         given_up: Mutex::default(),
         send_fails,
+        hold: None,
     }));
     Fx {
         _dir: dir,
@@ -380,4 +385,100 @@ async fn a_process_that_ends_while_messages_wait_leaves_them_to_the_wait() {
     ];
     assert_eq!(f.fake.given_up(), told);
     assert!(events.try_recv().is_err(), "not named twice");
+}
+
+/// Between the queue and the database a message is in neither, and a client
+/// that got no reply may send it again just then.
+#[tokio::test]
+async fn a_retry_of_a_message_on_its_way_out_of_the_queue_is_not_sent() {
+    use claudette::db::Database;
+    use claudette::model::{AgentStatus, CodeTrust, Repository, Workspace, WorkspaceStatus};
+
+    for send_fails in [false, true] {
+        let f = fx(Turn::Free, &[], false).await;
+        let db = Database::open(&f.state.db_path).unwrap();
+        db.insert_repository(&Repository {
+            id: "r".into(),
+            path: "/tmp/r".into(),
+            name: "r".into(),
+            path_slug: "r".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        db.insert_workspace(&Workspace {
+            id: "w".into(),
+            repository_id: "r".into(),
+            name: "w".into(),
+            branch_name: "b".into(),
+            // No agent can start here.
+            worktree_path: Some(f._dir.path().join("gone").to_string_lossy().into()),
+            status: WorkspaceStatus::Active,
+            agent_status: AgentStatus::Idle,
+            status_line: String::new(),
+            created_at: String::new(),
+            sort_order: 0,
+            input_values: None,
+            sleeping: false,
+            code_trust: CodeTrust::Trusted,
+        })
+        .unwrap();
+        let chat = db.default_session_id_for_workspace("w").unwrap().unwrap();
+        let mut session = f.state.agents.write().await.remove("s").unwrap();
+        session.pending_message_queue.push_back(QueuedMessage {
+            message_id: Some("m1".into()),
+            ..message("hi")
+        });
+        let ticket = turn_ended(&mut session).unwrap();
+        f.state.agents.write().await.insert(chat.clone(), session);
+
+        let fake = Fake(Arc::new(Inner {
+            turn: Mutex::new(Turn::Free),
+            process: Mutex::new(Some(1)),
+            checks: AtomicU64::new(0),
+            sent: Mutex::default(),
+            given_up: Mutex::default(),
+            send_fails,
+            hold: Some(Default::default()),
+        }));
+        let queue = Queue {
+            state: Arc::clone(&f.state),
+            chat_session_id: chat.clone(),
+            ticket: Ticket {
+                process: Some(1),
+                ..ticket
+            },
+            chat: fake.clone(),
+        };
+        let sending = tokio::spawn(queue.start(PAUSE));
+        let (began, go_on) = fake.0.hold.as_ref().unwrap();
+        began.notified().await;
+
+        let retry = || {
+            let params = serde_json::json!({
+                "chat_session_id": chat, "message_id": "m1", "content": "hi",
+            });
+            crate::handler::dispatch(&f.state, "send_chat_message", params)
+        };
+        assert_eq!(retry().await, Ok(serde_json::Value::Null));
+        assert_eq!(db.chat_session_of_message("m1").unwrap(), None);
+
+        go_on.notify_one();
+        sending.await.unwrap();
+        assert_eq!(fake.sent(), ["hi"]);
+        // The fake stored nothing, so the id is free again: this one is sent.
+        let _ = retry().await;
+        assert_eq!(db.chat_session_of_message("m1").unwrap(), Some(chat));
+    }
 }
