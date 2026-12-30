@@ -39,10 +39,11 @@ export interface DraftTask {
   after: string[];
   spec: string;
   acceptance: string[];
-  outOfScope: string;
   hotFiles: string[];
-  implementRole: string | null;
-  reviewRole: string | null;
+  /** From an imported blueprint; the sheet passes these on without showing them. */
+  outOfScope?: string;
+  implementRole?: string | null;
+  reviewRole?: string | null;
 }
 
 let nextKey = 1;
@@ -51,18 +52,7 @@ export function newTaskKey(): string {
 }
 
 export function blankTask(title = ""): DraftTask {
-  return {
-    key: newTaskKey(),
-    title,
-    risk: null,
-    after: [],
-    spec: "",
-    acceptance: [],
-    outOfScope: "",
-    hotFiles: [],
-    implementRole: null,
-    reviewRole: null,
-  };
+  return { key: newTaskKey(), title, risk: null, after: [], spec: "", acceptance: [], hotFiles: [] };
 }
 
 /** The plan an agent proposed; its `depends_on` positions become row keys. Out-of-range positions are kept off (core would refuse them). */
@@ -70,14 +60,14 @@ export function draftFromProposed(tasks: readonly ProposedTask[]): DraftTask[] {
   const rows = tasks.map((t) => ({
     key: newTaskKey(),
     title: t.title,
-    risk: t.risk ?? null,
+    risk: t.risk,
     after: [] as string[],
-    spec: t.spec ?? "",
+    spec: t.spec,
     acceptance: [...(t.acceptance ?? [])],
-    outOfScope: t.out_of_scope ?? "",
     hotFiles: [...(t.hot_files ?? [])],
-    implementRole: t.implement_role ?? null,
-    reviewRole: t.review_role ?? null,
+    ...(t.out_of_scope && { outOfScope: t.out_of_scope }),
+    ...(t.implement_role && { implementRole: t.implement_role }),
+    ...(t.review_role && { reviewRole: t.review_role }),
   }));
   tasks.forEach((t, i) => {
     rows[i].after = (t.depends_on ?? []).flatMap((d) =>
@@ -118,7 +108,7 @@ export function toNewTasks(tasks: readonly DraftTask[]): NewTaskInput[] {
         title: t.title.trim(),
         spec: t.spec,
         acceptance: t.acceptance,
-        out_of_scope: t.outOfScope,
+        out_of_scope: t.outOfScope ?? "",
         risk: t.risk,
         depends_on: [],
         hot_files: t.hotFiles,
@@ -135,6 +125,16 @@ export function keptTasks(tasks: readonly DraftTask[]): DraftTask[] {
   const kept = tasks.filter((t) => t.title.trim() !== "");
   const keys = new Set(kept.map((t) => t.key));
   return kept.map((t) => ({ ...t, after: t.after.filter((k) => keys.has(k)) }));
+}
+
+/** A task without the roles the recipe lacks: core refuses those, and the sheet has no field to change them. */
+function withKnownRoles(task: NewTaskInput, recipe: Recipe): NewTaskInput {
+  const has = (id: string | undefined, kind: "implement" | "review") =>
+    recipe.roles.some((r) => r.id === id && r.kind === kind);
+  const out = { ...task };
+  if (!has(out.implement_role, "implement")) delete out.implement_role;
+  if (!has(out.review_role, "review")) delete out.review_role;
+  return out;
 }
 
 export interface SetupForm {
@@ -185,7 +185,7 @@ export function buildSetupInput(form: SetupForm, start: boolean): BuiltSetup {
     max_workers: maxWorkers,
     budget_usd: budgetUsd,
     permissions: form.permissions,
-    tasks: toNewTasks(keptTasks(form.tasks)),
+    tasks: toNewTasks(keptTasks(form.tasks)).map((task) => withKnownRoles(task, form.recipe)),
     delivery_mode: form.deliveryMode,
   };
   if (form.deliveryMode === "integration_branch") {

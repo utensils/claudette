@@ -118,6 +118,10 @@ export interface LuaWorkflowSummary {
   hooks: string[];
   has_static_roles: boolean;
   recipe?: Recipe | null;
+  /** The script's `guidance`, whether or not it returned `roles`. */
+  guidance?: string | null;
+  /** Which of `guidance` and `roles` the base recipe has differently, so the script's do nothing. */
+  unused?: string[];
 }
 
 export interface HookFactoryInfo {

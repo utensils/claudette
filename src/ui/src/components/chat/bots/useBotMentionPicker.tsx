@@ -4,7 +4,7 @@ import { listBots } from "../../../services/tauri/bots";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { Bot, BotList } from "../../../types/bots";
 import { Icon } from "../../ui";
-import { revealInvisible } from "../documents/docRefBlock";
+import { revealInvisible } from "../../../utils/revealInvisible";
 import { removeMentionToken } from "../documents/useDocumentMentionPicker";
 import pickerStyles from "../FileMentionPicker.module.css";
 import { MAX_BOTS_PER_MESSAGE, sameBot, type BotRef } from "./botMessage";

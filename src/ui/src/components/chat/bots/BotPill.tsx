@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import pill from "../documents/DocRefPill.module.css";
-import { revealInvisible, truncateForDisplay } from "../documents/docRefBlock";
+import { revealInvisible } from "../../../utils/revealInvisible";
+import { truncateForDisplay } from "../documents/docRefBlock";
 import type { BotRef } from "./botMessage";
 
 const NAME_DISPLAY = 48;

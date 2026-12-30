@@ -27,8 +27,12 @@ use super::format::{
 };
 use super::validate::Workflow;
 use crate::db::Database;
-use crate::factory::lua_workflow::{LuaWorkflowSummary, validate_lua_workflow};
+use crate::factory::lua_workflow::LuaWorkflowSummary;
 use crate::model::TaskStage;
+
+mod save;
+
+pub use save::{Expected, delete, save};
 
 /// App setting holding user-saved app workflow definitions as a JSON array.
 pub const APP_WORKFLOWS_SETTING_KEY: &str = "app_workflows";
@@ -61,6 +65,10 @@ pub struct ListedWorkflow {
     pub issues: Vec<DefinitionError>,
     pub shadowed_by: Option<WorkflowSource>,
     pub origin_path: Option<String>,
+    /// Names the stored version of an app workflow, to pass back when saving
+    /// over it (`save`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 impl ListedWorkflow {
@@ -77,13 +85,29 @@ impl ListedWorkflow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RepoLuaWorkflowInfo {
     /// Where the policy came from: `".claudette/workflow.lua"`, `"factory.workflow"`,
-    /// or `"factory.workflow_lua"`.
+    /// or `"factory.workflow_lua"`; `".claudette.json"` when that file is broken.
     pub origin: String,
     /// Repo-relative path when loaded from a file.
     pub path: Option<String>,
+    /// Empty when it could not be read.
     pub source: String,
     pub summary: Option<LuaWorkflowSummary>,
+    /// Why the policy is not in effect.
     pub error: Option<String>,
+}
+
+impl RepoLuaWorkflowInfo {
+    /// `.claudette.json`, or its `factory` section, cannot be read, so
+    /// whatever policy the repository has is not in effect.
+    pub(crate) fn unreadable_config(error: &str) -> Self {
+        Self {
+            origin: ".claudette.json".into(),
+            path: Some(".claudette.json".into()),
+            source: String::new(),
+            summary: None,
+            error: Some(error.to_string()),
+        }
+    }
 }
 
 /// All workflows visible for a repository (or app + built-in when no repository
@@ -110,6 +134,8 @@ pub enum WorkflowCatalogError {
     Invalid(Vec<DefinitionError>),
     InvalidId(String),
     IdTaken(String),
+    /// Someone saved or deleted the workflow after it was read.
+    Changed(String),
     NotFound(String),
     BuiltinReadOnly(String),
     RepositoryNotFound(String),
@@ -122,6 +148,7 @@ impl WorkflowCatalogError {
             Self::Invalid(_) => "workflow_invalid",
             Self::InvalidId(_) => "workflow_invalid_id",
             Self::IdTaken(_) => "workflow_id_taken",
+            Self::Changed(_) => "workflow_changed",
             Self::NotFound(_) | Self::RepositoryNotFound(_) => "not_found",
             Self::BuiltinReadOnly(_) => "workflow_builtin",
             Self::Settings(_) => "config_invalid",
@@ -138,6 +165,10 @@ impl fmt::Display for WorkflowCatalogError {
             }
             Self::InvalidId(msg) => write!(f, "invalid workflow id: {msg}"),
             Self::IdTaken(id) => write!(f, "a workflow with id {id:?} already exists"),
+            Self::Changed(id) => write!(
+                f,
+                "workflow {id:?} was saved or deleted by someone else since it was read"
+            ),
             Self::NotFound(id) => write!(f, "no workflow with id {id:?}"),
             Self::BuiltinReadOnly(id) => write!(
                 f,
@@ -499,7 +530,7 @@ fn settings_error(e: rusqlite::Error) -> WorkflowCatalogError {
     WorkflowCatalogError::Settings(e.to_string())
 }
 
-pub(crate) fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCatalogError> {
+fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCatalogError> {
     match db
         .get_app_setting(APP_WORKFLOWS_SETTING_KEY)
         .map_err(settings_error)?
@@ -510,7 +541,7 @@ pub(crate) fn load_raw(db: &Database) -> Result<Vec<Box<RawValue>>, WorkflowCata
     }
 }
 
-pub(crate) fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), WorkflowCatalogError> {
+fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), WorkflowCatalogError> {
     let json =
         serde_json::to_string(raws).map_err(|e| WorkflowCatalogError::Settings(e.to_string()))?;
     db.set_app_setting(APP_WORKFLOWS_SETTING_KEY, &json)
@@ -522,10 +553,18 @@ fn change(
     f: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), WorkflowCatalogError>,
 ) -> Result<(), WorkflowCatalogError> {
     let tx = db.immediate_tx().map_err(settings_error)?;
+    change_in_tx(db, f)?;
+    tx.commit().map_err(settings_error)
+}
+
+/// [`change`] inside a transaction the caller took with `immediate_tx`.
+fn change_in_tx(
+    db: &Database,
+    f: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), WorkflowCatalogError>,
+) -> Result<(), WorkflowCatalogError> {
     let mut raws = load_raw(db)?;
     f(&mut raws)?;
-    save_raw(db, &raws)?;
-    tx.commit().map_err(settings_error)
+    save_raw(db, &raws)
 }
 
 fn raw_id(raw: &RawValue) -> Option<String> {
@@ -536,7 +575,7 @@ fn raw_id(raw: &RawValue) -> Option<String> {
         .map(ToString::to_string)
 }
 
-pub(crate) fn position(raws: &[Box<RawValue>], id: &str) -> Option<usize> {
+fn position(raws: &[Box<RawValue>], id: &str) -> Option<usize> {
     let wanted = id_key(id);
     raws.iter()
         .position(|raw| raw_id(raw).is_some_and(|existing| id_key(&existing) == wanted))
@@ -551,7 +590,7 @@ fn missing(id: &str) -> WorkflowCatalogError {
     }
 }
 
-pub(crate) fn checked(def: &Definition) -> Result<Box<RawValue>, WorkflowCatalogError> {
+fn checked(def: &Definition) -> Result<Box<RawValue>, WorkflowCatalogError> {
     validate_id(&def.id).map_err(WorkflowCatalogError::InvalidId)?;
     Workflow::new(def.clone()).map_err(WorkflowCatalogError::Invalid)?;
     serde_json::value::to_raw_value(def).map_err(|e| WorkflowCatalogError::Settings(e.to_string()))
@@ -576,6 +615,7 @@ fn parse_entry(
                 }],
                 shadowed_by: None,
                 origin_path,
+                revision: None,
             };
         }
     };
@@ -601,6 +641,7 @@ fn parse_entry(
                 issues,
                 shadowed_by: None,
                 origin_path,
+                revision: None,
             }
         }
         Err(mut issues) => {
@@ -621,12 +662,13 @@ fn parse_entry(
                 issues,
                 shadowed_by: None,
                 origin_path,
+                revision: None,
             }
         }
     }
 }
 
-pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>) {
+fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>) {
     let dir = repo_path.join(REPO_WORKFLOWS_DIR);
     if !dir.exists() {
         return (Vec::new(), None);
@@ -697,6 +739,7 @@ pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Opt
                     }],
                     shadowed_by: None,
                     origin_path: Some(rel),
+                    revision: None,
                 });
                 continue;
             }
@@ -711,6 +754,7 @@ pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Opt
                     }],
                     shadowed_by: None,
                     origin_path: Some(rel),
+                    revision: None,
                 });
                 continue;
             }
@@ -731,6 +775,7 @@ pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Opt
                 }],
                 shadowed_by: None,
                 origin_path: Some(rel),
+                revision: None,
             });
             continue;
         }
@@ -751,6 +796,7 @@ pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Opt
                 }],
                 shadowed_by: None,
                 origin_path: Some(rel),
+                revision: None,
             }),
         }
     }
@@ -758,74 +804,23 @@ pub(crate) fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Opt
     (out, None)
 }
 
-/// Inspect a repository's factory Lua workflow policy (`.claudette/workflow.lua`
-/// or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`).
+/// The ids of the workflow files in the repository at `repo_path`, usable or
+/// not, and why its folder could not be read.
+pub(crate) fn repository_workflow_ids(repo_path: &Path) -> (Vec<String>, Option<String>) {
+    let (workflows, problem) = load_repo_workflows(repo_path);
+    let ids = workflows.into_iter().map(|w| w.id);
+    (ids.filter(|id| !id.is_empty()).collect(), problem)
+}
+
+/// The factory Lua workflow policy the repository chose (`.claudette/workflow.lua`
+/// or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`), as
+/// `config::load_config` resolved it for new factories. One that is broken,
+/// and so not in effect, has an error.
 pub fn inspect_repo_lua_workflow(repo_path: &Path) -> Option<RepoLuaWorkflowInfo> {
-    let config = crate::config::load_config(repo_path).ok().flatten();
-    if let Some(ref cfg) = config
-        && let Some(ref factory) = cfg.factory
-        && let Some(ref source) = factory.workflow_lua
-    {
-        let (origin, path) = match factory.workflow.as_deref() {
-            Some(p) => ("factory.workflow".to_string(), Some(p.to_string())),
-            None => {
-                let default_path = repo_path.join(".claudette/workflow.lua");
-                if default_path.is_file() {
-                    (
-                        ".claudette/workflow.lua".to_string(),
-                        Some(".claudette/workflow.lua".to_string()),
-                    )
-                } else {
-                    ("factory.workflow_lua".to_string(), None)
-                }
-            }
-        };
-        return Some(match validate_lua_workflow(source, None) {
-            Ok(summary) => RepoLuaWorkflowInfo {
-                origin,
-                path,
-                source: source.clone(),
-                summary: Some(summary),
-                error: None,
-            },
-            Err(err) => RepoLuaWorkflowInfo {
-                origin,
-                path,
-                source: source.clone(),
-                summary: None,
-                error: Some(err.message),
-            },
-        });
+    match crate::config::load_config(repo_path) {
+        Ok(config) => config?.workflow_policy,
+        Err(err) => Some(RepoLuaWorkflowInfo::unreadable_config(&err)),
     }
-
-    // Also surface `.claudette/workflow.lua` even if it had syntax errors and
-    // was dropped by lenient config loading.
-    let default_path = repo_path.join(".claudette/workflow.lua");
-    if default_path.is_file()
-        && let Ok(canonical_root) = fs::canonicalize(repo_path)
-        && let Ok(canonical_file) = fs::canonicalize(&default_path)
-        && canonical_file.starts_with(&canonical_root)
-        && let Ok(source) = fs::read_to_string(&canonical_file)
-    {
-        return Some(match validate_lua_workflow(&source, None) {
-            Ok(summary) => RepoLuaWorkflowInfo {
-                origin: ".claudette/workflow.lua".into(),
-                path: Some(".claudette/workflow.lua".into()),
-                source,
-                summary: Some(summary),
-                error: None,
-            },
-            Err(err) => RepoLuaWorkflowInfo {
-                origin: ".claudette/workflow.lua".into(),
-                path: Some(".claudette/workflow.lua".into()),
-                source,
-                summary: None,
-                error: Some(err.message),
-            },
-        });
-    }
-
-    None
 }
 
 /// List all app, built-in, and (optionally) repository workflows.
@@ -835,7 +830,10 @@ pub fn list(
 ) -> Result<WorkflowList, WorkflowCatalogError> {
     let app_entries: Vec<ListedWorkflow> = load_raw(db)?
         .iter()
-        .map(|raw| parse_entry(WorkflowSource::App, raw.get(), None, None))
+        .map(|raw| ListedWorkflow {
+            revision: Some(save::revision(raw)),
+            ..parse_entry(WorkflowSource::App, raw.get(), None, None)
+        })
         .collect();
 
     let builtin_entries: Vec<ListedWorkflow> = builtin_workflows()
@@ -850,6 +848,7 @@ pub fn list(
                 issues: Vec::new(),
                 shadowed_by: None,
                 origin_path: None,
+                revision: None,
             }
         })
         .collect();
@@ -917,46 +916,21 @@ pub fn create(db: &Database, def: Definition) -> Result<Definition, WorkflowCata
     Ok(def)
 }
 
-/// Update an existing app workflow definition (optionally renaming its id).
-pub fn update(
-    db: &Database,
-    original_id: &str,
-    def: Definition,
-) -> Result<Definition, WorkflowCatalogError> {
-    let raw = checked(&def)?;
-    change(db, |raws| {
-        let at = position(raws, original_id).ok_or_else(|| missing(original_id))?;
-        if position(raws, &def.id).is_some_and(|other| other != at) {
-            return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
+/// Save `def`, over an app workflow with its id if there is one, for a caller
+/// that saves more in the same `immediate_tx`, which it must hold.
+pub(crate) fn put_in_tx(db: &Database, def: &Definition) -> Result<(), WorkflowCatalogError> {
+    let raw = checked(def)?;
+    change_in_tx(db, |raws| {
+        match position(raws, &def.id) {
+            Some(at) => raws[at] = raw,
+            None => raws.push(raw),
         }
-        raws[at] = raw;
-        Ok(())
-    })?;
-    Ok(def)
-}
-
-/// Upsert an app workflow definition (create if absent, replace if present).
-pub fn upsert(db: &Database, def: Definition) -> Result<Definition, WorkflowCatalogError> {
-    let raw = checked(&def)?;
-    change(db, |raws| {
-        if let Some(at) = position(raws, &def.id) {
-            raws[at] = raw;
-        } else {
-            raws.push(raw);
-        }
-        Ok(())
-    })?;
-    Ok(def)
-}
-
-/// Delete an app workflow definition.
-pub fn delete(db: &Database, id: &str) -> Result<(), WorkflowCatalogError> {
-    change(db, |raws| {
-        let at = position(raws, id).ok_or_else(|| missing(id))?;
-        raws.remove(at);
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod repo_policy_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1018,14 +992,14 @@ mod tests {
         // Rename custom workflow.
         let mut renamed = custom.clone();
         renamed.id = "custom-review-v2".into();
-        update(&db, "custom-review", renamed).unwrap();
+        save(&db, "custom-review", Expected::Anything, &renamed).unwrap();
         assert!(get(&db, None, "custom-review").is_err());
         assert!(get(&db, None, "custom-review-v2").is_ok());
 
         // Delete app override restores built-in; deleting built-in fails.
-        delete(&db, "plan-to-pr").unwrap();
+        delete(&db, "plan-to-pr", Expected::Anything).unwrap();
         assert!(matches!(
-            delete(&db, "plan-to-pr"),
+            delete(&db, "plan-to-pr", Expected::Anything),
             Err(WorkflowCatalogError::BuiltinReadOnly(_))
         ));
     }
@@ -1151,14 +1125,14 @@ mod tests {
 
         def.title = Some("Changed".into());
         def.description = None;
-        update(&db, "mine", def.clone()).unwrap();
+        save(&db, "mine", Expected::Anything, &def).unwrap();
         let listed = get(&db, None, "mine").unwrap();
         assert_eq!(listed.definition, Some(def.clone()));
         assert!(!listed.raw_json.unwrap().contains("null"));
 
         def.title = Some("two\nlines".into());
         assert!(matches!(
-            update(&db, "mine", def),
+            save(&db, "mine", Expected::Anything, &def),
             Err(WorkflowCatalogError::Invalid(_))
         ));
     }

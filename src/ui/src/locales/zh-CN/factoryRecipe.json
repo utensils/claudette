@@ -199,6 +199,7 @@
     "simulating": "Simulating…",
     "clear": "Remove policy",
     "ask_chat": "Design in Claudette Chat",
-    "valid": "Valid Luau policy"
+    "valid": "Valid Luau policy",
+    "apply": "将 {{fields}} 应用到配方"
   }
 }

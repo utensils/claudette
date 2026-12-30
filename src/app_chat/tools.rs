@@ -333,7 +333,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "workflow_lua": {
                         "type": "string",
-                        "description": "Optional validated Lua workflow policy script."
+                        "description": "Optional validated Lua workflow policy script. If it returns `guidance` or `roles`, they must match the recipe's own; guidance the recipe leaves empty is filled in from the script."
                     }
                 },
                 "required": ["name", "recipe"]
@@ -348,6 +348,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "definition": {
                         "type": "object",
                         "description": "Workflow definition JSON object with `version: 1`, `id`, `start`, optional `title` (up to 80 characters), `description` (up to 300) and `defaults`, and `steps`. Give the workflow a title and description, and each step a short `title`, so people can read it."
+                    },
+                    "base_revision": {
+                        "type": "string",
+                        "description": "Needed to replace one of the user's own workflows (source `app`): the `revision` listed with the version you changed. If the user saved it since, the save is refused: list it again and redo your change on that version. Leave out for a new workflow."
                     }
                 },
                 "required": ["definition"]

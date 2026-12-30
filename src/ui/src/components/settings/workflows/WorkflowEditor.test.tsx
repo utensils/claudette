@@ -51,7 +51,7 @@ describe("WorkflowEditor", () => {
     await act(async () => {
       root.render(
         <WorkflowEditor
-          editing={{ originalId: "mine", definition }}
+          editing={{ originalId: "mine", revision: "r1", definition }}
           onSaved={vi.fn()}
           onCancel={vi.fn()}
         />,
@@ -77,7 +77,9 @@ describe("WorkflowEditor", () => {
     const expected = structuredClone(definition);
     expected.steps.checks.stage = "in_review";
     expected.steps.done.stage = "backlog";
-    expect(mocks.updateWorkflowDefinition).toHaveBeenCalledWith("mine", expected);
+    expect(mocks.updateWorkflowDefinition).toHaveBeenCalledWith("mine", expected, {
+      baseRevision: "r1",
+    });
     await act(async () => root.unmount());
   });
 });
