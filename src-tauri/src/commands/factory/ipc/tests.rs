@@ -1050,6 +1050,37 @@ async fn an_unknown_id_is_not_found_for_every_method() {
     );
 }
 
+/// Resuming a run here makes its chat the owner's, whoever prompted it.
+#[tokio::test]
+async fn a_resumed_run_is_the_owners() {
+    use crate::commands::remote_work::HOST;
+    use claudette::{factory::starter::Starter, remote_work::Work};
+
+    let fx = fx();
+    let (mut params, _) = sample(&fx, "factory_run_spawn");
+    params["role_id"] = json!("implement-routine");
+    let v = fx.call("factory_run_spawn", params).await.unwrap();
+    let run = json!({ "run_id": v["run"]["id"] });
+    let chat = v["chat_session_id"].as_str().unwrap().to_string();
+    fx.call("factory_run_stop", run.clone()).await.unwrap();
+    fx.fake.set_idle(&chat);
+
+    let db = Database::open(&fx.rec.db_path).unwrap();
+    let phone = Starter::PairedDevice {
+        session_id: "phone".into(),
+    };
+    assert!(db.begin_remote_chat(HOST, &chat, &phone).unwrap());
+    db.confirm_remote_chat(HOST, &chat, &phone, false).unwrap();
+    let mut resume = run;
+    resume["blocking_findings"] = json!([{ "path": "a.rs", "line": 3,
+                                           "scenario": "empty input", "fix": "guard it" }]);
+    let v = fx.call("factory_run_resume", resume).await.unwrap();
+    assert_eq!(v["chat_session_id"].as_str(), Some(&*chat));
+    db.request_work_stop(HOST, &Work::Chat(chat), &phone)
+        .unwrap();
+    assert_eq!(db.requested_stops(HOST).unwrap(), vec![]);
+}
+
 // ----- params: one test per method -----
 
 /// Removing any required param (or nulling it) is a clear `invalid` error

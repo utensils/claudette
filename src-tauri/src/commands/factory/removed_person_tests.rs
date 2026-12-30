@@ -15,6 +15,59 @@ fn cleanup_caller() -> CallerContext {
     caller
 }
 
+/// Kim prompted a worker's chat. When the owner then resumes the run, it goes
+/// on in that chat, which removing Kim must not stop. An agent's resume, or
+/// one by another guest, changes nothing.
+#[tokio::test]
+async fn a_run_the_owner_resumed_is_theirs() {
+    use crate::commands::remote_work::{HOST, resume_run};
+    use claudette::factory::starter::Starter;
+
+    let guest = CallerContext::relay_session(
+        "r",
+        "laptop",
+        Role::Owner,
+        Arc::new(Scope::Machine),
+        "dev",
+        "bob",
+    )
+    .with_account_identity("fp-bob", None, false)
+    .with_relay_origin(Some("https://relay.example.com".into()));
+    let paired = CallerContext::paired_session("tablet", "Tablet", Role::Owner);
+    for (caller, agent, theirs) in [
+        (None, false, true),
+        (Some(paired), false, true),
+        (Some(guest), false, false),
+        (None, true, false),
+    ] {
+        let f = fx();
+        let (_, worker) = reviewed(&f).await;
+        let chat = worker.chat_session_id.clone();
+        // A paired device whose session has ended.
+        let phone = Starter::PairedDevice {
+            session_id: "phone".into(),
+        };
+        assert!(f.db().begin_remote_chat(HOST, &chat, &phone).unwrap());
+        f.db()
+            .confirm_remote_chat(HOST, &chat, &phone, false)
+            .unwrap();
+        let resume = resume_run(&f.host, fix_input(&worker));
+        let resumed = match (&caller, agent) {
+            (Some(caller), _) => as_remote_caller(caller, resume).await,
+            (None, true) => {
+                as_ipc_caller(&serde_json::json!({"caller_session_id": "x"}), resume).await
+            }
+            (None, false) => resume.await,
+        };
+        assert_eq!(resumed.unwrap().chat_session_id, chat);
+        f.db()
+            .request_work_stop(HOST, &claudette::remote_work::Work::Chat(chat), &phone)
+            .unwrap();
+        let stops = f.db().requested_stops(HOST).unwrap();
+        assert_eq!(stops.is_empty(), theirs, "{caller:?} {agent}");
+    }
+}
+
 /// The runs are read out of what the factory calls really return, so a
 /// changed result shape fails here instead of leaving runs untracked.
 #[tokio::test]

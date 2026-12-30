@@ -431,7 +431,7 @@ pub async fn factory_run_resume(
         note,
         ..Default::default()
     };
-    cmd(orchestrator::resume_run_with(&TauriHost::for_app(&app), input).await)
+    cmd(crate::commands::remote_work::resume_run(&TauriHost::for_app(&app), input).await)
 }
 
 #[cfg(test)]

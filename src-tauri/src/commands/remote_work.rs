@@ -9,6 +9,8 @@ use claudette::db::Database;
 use claudette::remote_work::{ChatStart, PromptBy, StartedBy};
 use claudette::scheduling::ScheduledTask;
 
+use super::factory::host::Host;
+use super::factory::orchestrator::{self, OrchestratorError, codes};
 use super::factory::started_by::{is_the_local_owner, started_by};
 
 /// This program in `remote_work`.
@@ -42,6 +44,40 @@ pub(crate) async fn send_for(
     let sent = send.await;
     start.finish(sent.is_ok());
     sent
+}
+
+/// Resume a factory run for whoever asks for it now. It can go on in the
+/// chat of the run before it, which is then the owner's when they (or a
+/// paired Owner) resume it, as after a prompt of theirs. The new run itself
+/// is recorded by the transport.
+pub(crate) async fn resume_run(
+    host: &Host,
+    input: orchestrator::ResumeRunInput,
+) -> orchestrator::OrchResult<orchestrator::SpawnedRun> {
+    let failed = |e: String| OrchestratorError::new(codes::SEND_FAILED, e);
+    let by = match started_by().map_err(failed)? {
+        StartedBy::Remote(starts) if !starts.takes_over => None,
+        StartedBy::Agent { .. } => None,
+        by => Some(PromptBy::from(by)),
+    };
+    let chat = Database::open(host.db_path())
+        .and_then(|db| db.run_chat(&input.run_id))
+        .map_err(|e| failed(e.to_string()))?;
+    let start = match (by, &chat) {
+        (Some(by), Some(chat)) => Some(
+            ChatStart::begin(host.db_path(), HOST, chat, by)
+                .await
+                .map_err(failed)?,
+        ),
+        _ => None,
+    };
+    let resumed = orchestrator::resume_run_with(host, input).await;
+    if let Some(start) = start {
+        // A fresh session leaves the old chat whose it was.
+        let goes_on = |run: &orchestrator::SpawnedRun| Some(&run.chat_session_id) == chat.as_ref();
+        start.finish(resumed.as_ref().is_ok_and(goes_on));
+    }
+    resumed
 }
 
 /// Who a routine's prompt is sent for: whoever's the routine is, or whoever
