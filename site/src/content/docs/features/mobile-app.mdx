@@ -253,7 +253,7 @@ The **Android** workflow (`.github/workflows/android.yml`) builds the app on a L
 - **ref**: the branch, tag or commit to build (default `main`). The build uses that ref's scripts and toolchain pins.
 - **mode**:
   - `debug` (the default): a debug APK for phones and emulators, launched once on an emulator to check that it starts, and attached to the run for three days. It uses no secrets and needs no approval. Install it with `adb install -r Claudette-debug.apk`.
-  - `release`: a release APK, which installs directly on a phone, and an AAB, the file Google Play takes. Both are signed with the release keystore and checked, the APK is launched once on an emulator with its QR scanner opened, and both are attached to the run for 30 days.
+  - `release`: a release APK, which installs directly on a phone, and an AAB, the file Google Play takes. The build is checked and launched once on an emulator with its QR scanner opened. After a reviewer approves, both files are signed with the release keystore and attached to the run for 30 days.
 
 Nothing is uploaded to Google Play. Play accepts a new app's first bundle only through the Play Console, so the AAB from a `release` run is the file to upload there by hand.
 
@@ -284,14 +284,16 @@ Pull requests also build a release APK, signed with a throwaway key, and launch 
 
 - A `debug` run starts at once. Its job has no access to the environment or its secrets.
 - Every run first resolves **ref** to one commit and shows the ref and the commit SHA in the run's summary. All later steps build exactly that commit, even if the branch moves.
-- A `release` run waits until a required reviewer approves it (**Review deployments** on the run). Before approving, check that the commit SHA in the run's summary is the one you mean to sign. Only then does the job start and receive the secrets. Its first step, before any code from the ref runs, checks that all four secrets are set and well formed and names any that are missing or malformed, without showing their values.
-- The app is built unsigned and signed afterwards, so the build itself, including every tool it runs, never has the keystore's password.
-- It then checks the signed files: version, version code, application ID, the Android versions it supports and targets, that it asks only for the permissions the repository allows, that backups are off, that it is not debuggable, that it is signed by the keystore's certificate, and that its native libraries support 16 KB memory pages, which Google Play requires. The run's summary shows the version, the version code and the certificate's fingerprint.
-- The signed job does not use the build cache, so nothing a build of another ref left behind can reach a signed build.
+- A `release` run has two parts. The first builds the app **unsigned**, in a job with no access to the environment or its secrets, so no tool or dependency the build runs can reach the signing key. It uses no build cache, so nothing a build of another ref left behind can reach a release.
+- That job then signs a copy with a throwaway key, checks it, and launches it on an emulator. It checks the version, version code, application ID, the Android versions it supports and targets, that it asks only for the permissions the repository allows, that backups are off, that it is not debuggable, and that its native libraries support 16 KB memory pages, which Google Play requires. The run's summary shows the version and the version code.
+- The run then waits until a required reviewer approves it (**Review deployments** on the run). Before approving, check that the commit SHA in the run's summary is the one you mean to sign. GitHub fails a run that nobody approves within 30 days.
+- Only then does the signing job start and receive the secrets. It checks that all four are set and well formed, naming any that are missing or malformed without showing their values. It signs the two files with the tools of GitHub's runner image and a script from the branch the workflow was started from, runs nothing from **ref**, and checks that both signatures are your key's. The run's summary shows the certificate's fingerprint and each file's SHA-256.
 
-The run attaches its build log for seven days; in a signed run, only after checking that neither password is in it. The keystore file exists only in the runner's temporary directory during the run and is deleted at the end, whether the run succeeded or not.
+Signing apart from the build protects the key. It does not check what is in the app, so approve only commits and dependencies you trust.
 
-Only one signed run goes at a time; another waits for it. A re-run reuses its run's version code.
+The run attaches its build log for seven days; the job that writes it has no secrets. The keystore file exists only in the signing job's temporary directory and is deleted at the end, whether the run succeeded or not.
+
+Only one release run goes at a time; another waits until the first is signed, rejected or cancelled. If a third starts while one is waiting, GitHub cancels the waiting one.
 
 ## Privacy implications
 

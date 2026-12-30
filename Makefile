@@ -205,7 +205,7 @@ ios-upload: ## Upload the ios-archive IPA to TestFlight (APPLE_API_KEY, APPLE_AP
 # signs with the keystore in ANDROID_KEYSTORE_*. src-mobile/gen/ is generated
 # (gitignored); see src-mobile/README.md "Build for Android".
 
-.PHONY: android-setup android-init android-build android-run android-smoke android-release
+.PHONY: android-setup android-init android-build android-run android-smoke android-release android-release-unsigned android-sign android-sign-test
 
 android-setup: ## Android Rust targets + src/ui-mobile deps; checks the JDK, Android SDK and NDK
 	$(RUN) scripts/android.sh setup
@@ -224,3 +224,12 @@ android-smoke: ## Install and launch, then fail unless the app shows, its QR sca
 
 android-release: ## Signed release APK + AAB (ANDROID_BUILD_NUMBER=<n> and the ANDROID_KEYSTORE_* variables)
 	$(RUN) scripts/android.sh release
+
+android-release-unsigned: ## Only the build half of android-release: needs ANDROID_BUILD_NUMBER, no keystore
+	$(RUN) scripts/android.sh release-unsigned
+
+android-sign: ## Only the signing half: signs and checks what android-release-unsigned left
+	$(RUN) scripts/android.sh sign
+
+android-sign-test: ## Test the signing script and that android.yml keeps the secrets from the build (needs a JDK only)
+	$(RUN) scripts/test-android-sign.sh

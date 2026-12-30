@@ -157,7 +157,16 @@ Regenerates `gen/android`, builds a release for `aarch64`, `armv7` and `x86_64` 
 - `Claudette-<version>-<n>.apk`: installs directly on a phone (`adb install`, or opening the file).
 - `Claudette-<version>-<n>.aab`: the bundle Google Play takes.
 
-The keystore comes only from the environment and is never written to a tracked file. The Tauri docs sign inside Gradle, by editing the generated `build.gradle.kts` to read a `keystore.properties`; this build does not. It builds the app unsigned, then signs the APK with `apksigner` (after `zipalign`) and the AAB with `jarsigner`, the SDK's and JDK's own tools. The passwords are taken out of the environment before the build starts, so nothing the build runs (Gradle, cargo build scripts, the front end's tooling) can read them, and `gen/` needs no edit. Before building, the script opens the keystore once, so a wrong password or alias fails in a second and not after the build.
+The keystore comes only from the environment and is never written to a tracked file. The Tauri docs sign inside Gradle, by editing the generated `build.gradle.kts` to read a `keystore.properties`; this build does not. It builds the app unsigned, then signs the APK with `apksigner` (after `zipalign`) and the AAB with `jarsigner`, the SDK's and JDK's own tools. The passwords are taken out of the environment before the build starts, so nothing the build runs (Gradle, cargo build scripts, the front end's tooling) inherits them, and `gen/` needs no edit. Before building, the script opens the keystore once, so a wrong password or alias fails in a second and not after the build.
+
+The shell and the `make` that started the build still hold the passwords, and the keystore file is on the same disk, so a malicious build dependency running as your user could find them. To keep the key away from the build, run the two halves separately, with the keystore and its variables only in the second (another shell, or better another user or machine; copy `gen/android/unsigned/` across):
+
+```bash
+make android-release-unsigned ANDROID_BUILD_NUMBER=<n>   # unsigned files in gen/android/unsigned/
+make android-sign ANDROID_BUILD_NUMBER=<n> ANDROID_KEYSTORE_PATH=...   # signs and checks them, into gen/android/release/
+```
+
+`scripts/android-sign.sh` does the signing and needs nothing else from the repository. `make android-sign-test` tests it with only a JDK.
 
 To create a keystore (once; keep it and its password somewhere safe, an update must be signed with the same key):
 
@@ -174,7 +183,11 @@ A PKCS12 keystore has one password: use it for both `ANDROID_KEYSTORE_PASSWORD` 
 `.github/workflows/android.yml`, started by hand (Actions > Android > Run workflow; GitHub only offers it once the file is on `main`). Same shape as the TestFlight workflow: inputs `ref` (default `main`) and `mode`, a `resolve` job that pins the ref to one commit SHA, and jobs that run that ref's make targets with that ref's pins.
 
 - **`mode: debug`** (default): job `debug`, no environment and no secrets, no approval. A debug APK for `aarch64` and `x86_64` (phones and both kinds of emulator), `verify`, `make android-smoke` on an emulator, and the APK attached for three days. Uses the Rust cache.
-- **`mode: release`**: job `release`, in the protected environment `android-release` (create it with a required reviewer before the first run, otherwise GitHub creates it unprotected; restrict its deployment branches to `main`; keep no repository secrets with the same four names). Its first step, before checkout, fails naming each missing or malformed secret, never a value. Then `make android-release`, and `make android-smoke ARGS=release` on an emulator, so the signed APK has been launched and its scanner opened before anyone is handed it. No Rust cache, restored or saved. The signed APK and AAB are attached for 30 days: they hold the signing certificate, which is public, and no secret.
+- **`mode: release`**: two jobs, so that nothing the build runs can reach the signing key.
+  - `release-build` has no environment and no secrets. It runs the ref's `make android-release-unsigned`, then signs a copy with a key made on the spot, so that `verify` and `make android-smoke ARGS=release` can check and launch it before anyone is asked to approve. No Rust cache, restored or saved. The unsigned files are attached for 30 days, as long as a run can wait for approval.
+  - `sign` is in the protected environment `android-release` (create it with a required reviewer before the first run, otherwise GitHub creates it unprotected; restrict its deployment branches to `main`; keep no repository secrets with the same four names). It first fails naming each missing or malformed secret, never a value. Then it takes the unsigned files as data and signs them with `scripts/android-sign.sh` from the workflow's own commit (not the ref's) and the runner image's `apksigner` and `jarsigner`. It installs nothing and runs nothing from the ref. The script checks that both signatures are the keystore's. The signed APK and AAB are attached for 30 days: they hold the signing certificate, which is public, and no secret. The signed files themselves are not launched; the copy differs from them only in its signature.
+  - This protects the key, not the app: whatever a bad dependency puts into the build is still signed.
+- **One release at a time:** a second release run waits until the first is signed, rejected or cancelled. If a third starts meanwhile, GitHub cancels the waiting one.
 - **Version code:** `github.run_number`. A re-run keeps its number and so rebuilds the same version.
 - **Secrets** (in the `android-release` environment; names only):
 
@@ -185,7 +198,7 @@ A PKCS12 keystore has one password: use it for both `ANDROID_KEYSTORE_PASSWORD` 
   | `ANDROID_KEY_ALIAS` | `ANDROID_KEY_ALIAS` | The alias of the key to sign with |
   | `ANDROID_KEY_PASSWORD` | `ANDROID_KEY_PASSWORD` | That key's password (for PKCS12, the keystore's) |
 
-- **Build log:** attached for seven days. In the signed job, `scripts/android.sh check-log` first fails, so the log is not attached, if either password is in it.
+- **Build log:** the build jobs' log is attached for seven days; they have no secret to leak. The `sign` job attaches no log.
 - **Google Play:** nothing is uploaded. Play takes a new app's first bundle only through the Play Console, and an upload step needs an app record and a service account that do not exist yet; the AAB this workflow attaches is the file to upload by hand.
 - **Toolchain:** `.github/actions/mobile-toolchain`, also used by CI's `Mobile (Android)` job: Rust and the Tauri CLI at `mise.toml`'s versions, bun, JDK 17, and the SDK packages `scripts/android.sh sdk-packages` prints.
 
