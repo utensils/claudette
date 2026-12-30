@@ -49,10 +49,12 @@ export function issueText(
   t: TFunction<"workflows">,
   tMap: TFunction<"workflowMap">,
   err: WorkflowDefinitionError,
+  /** What to call a step. */
+  stepName: (id: string) => string = nameOf,
 ): string {
   const say = t as unknown as Loose;
   const known = (ISSUE_CODES as readonly string[]).includes(err.code);
-  const name = (id: string | undefined) => (id ? nameOf(id) : "-");
+  const name = (id: string | undefined) => (id ? stepName(id) : "-");
   const field = (id: string) =>
     (FIELDS as readonly string[]).includes(id) ? say(`issue.field.${id}`) : nameOf(id);
   const result = (id: string) =>
@@ -72,8 +74,8 @@ export function issueText(
       session: name(err.session),
       gate: name(err.gate),
       choose: revealHidden(err.choose ?? "-"),
-      agent: name(err.agent),
-      steps: (err.steps ?? []).map(nameOf).join(", "),
+      agent: err.agent ? nameOf(err.agent) : "-",
+      steps: (err.steps ?? []).map((id) => stepName(id)).join(", "),
       agents: (err.agents ?? []).map(nameOf).join(", "),
     });
   }
@@ -81,5 +83,5 @@ export function issueText(
   if (err.message) reason = say("issue.detail", { reason, detail: revealHidden(err.message) });
   // The `defaults` block reports itself as a step of that name.
   if (err.step === "defaults") return say("issue.in_defaults", { reason });
-  return err.step ? say("issue.in_step", { step: nameOf(err.step), reason }) : reason;
+  return err.step ? say("issue.in_step", { step: stepName(err.step), reason }) : reason;
 }

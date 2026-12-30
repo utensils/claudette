@@ -6,7 +6,7 @@ import { isValidHandle } from "../../settings/bots/botModel";
 import { Button, Icon, Surface } from "../../ui";
 import { describeStep, nameOf, type WorkflowModel } from "../map";
 import { revealHidden } from "../../../utils/revealInvisible";
-import { botFor, botTrouble, swapBot, type BotView } from "./pageModel";
+import { accessMismatch, botFor, botTrouble, swapBot, type BotView } from "./pageModel";
 import { nextRows } from "./stepNext";
 import styles from "./Workflows.module.css";
 
@@ -134,8 +134,7 @@ function BotLine({
   const trouble = bots ? botTrouble(bots, handle) : null;
   const taken = new Set(inStep.map((h) => h.toLowerCase()));
   // What the step asks for and what the bot can do are set apart.
-  const mismatch =
-    bot?.access == null ? null : (bot.access === "standard" || bot.access === "full") === writes ? null : writes;
+  const mismatch = accessMismatch(bot, writes);
   const others = (bots?.bots ?? []).filter(
     (b) => !b.shadowed_by && b.access !== null && !taken.has(b.handle.toLowerCase()),
   );
@@ -149,10 +148,10 @@ function BotLine({
       {bot?.access && <span className={styles.hint}>{t(`access.${bot.access}`)}</span>}
       {bot?.source === "repository" && <span className={styles.hint}>{t("bot.needs_trust")}</span>}
       {!bot && bots?.partial && <span className={styles.hint}>{t("bot.unknown")}</span>}
-      {mismatch !== null && (
+      {mismatch && (
         <span className={styles.warning}>
           <Icon name="warning" size={14} />
-          <span>{t(mismatch ? "bot.cannot_edit" : "bot.can_edit")}</span>
+          <span>{t(`bot.${mismatch}`)}</span>
         </span>
       )}
       {trouble && (

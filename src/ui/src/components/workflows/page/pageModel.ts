@@ -158,6 +158,14 @@ export function stripOf(t: TFunction<"workflowMap">, model: WorkflowModel): Stri
     });
 }
 
+/** How a bot's access and what a step asks of it disagree, if they do. The
+ *  engine does not hold a bot to the step's access. */
+export function accessMismatch(bot: ListedBot | undefined, writes: boolean): "can_edit" | "cannot_edit" | null {
+  if (bot?.access == null) return null;
+  const edits = bot.access === "standard" || bot.access === "full";
+  return edits === writes ? null : writes ? "cannot_edit" : "can_edit";
+}
+
 /** Why a bot a step names cannot be used here. */
 export type BotTrouble = "missing" | "approval" | "unusable";
 

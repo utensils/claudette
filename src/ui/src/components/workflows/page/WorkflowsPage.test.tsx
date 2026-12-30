@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ListedWorkflow, WorkflowDefinition, WorkflowList } from "../../../types/workflowDefinitions";
 import type { BotList } from "../../../types/bots";
-import { starterWorkflow } from "../../settings/workflows/workflowModel";
+import { starterWorkflow } from "../edit/create";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -339,7 +339,8 @@ describe("WorkflowsPage", () => {
     await click('[data-field="workflow.save"]');
     expect(mocks.updateWorkflowDefinition.mock.calls[0][2]).toEqual({ baseRevision: "r1" });
     expect($('[data-testid="workflow-editor"]')).toBeTruthy();
-    expect($<HTMLInputElement>('[data-field="workflow.id"]')!.value).toBe("mine");
+    await click('[data-field="workflow.settings"]');
+    expect($<HTMLInputElement>('[data-field="workflow.title"]')!.value).toBe("Old");
     expect(host.textContent).toContain("Overwrite with mine");
   });
 
@@ -354,8 +355,43 @@ describe("WorkflowsPage", () => {
       pick.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await new Promise((r) => setTimeout(r, 250));
+    // The swap is not saved yet, so leaving asks.
+    await click('[data-field="workflow.cancel"]');
+    const keep = document.body.querySelector<HTMLElement>('[data-field="leave.keep"]');
+    expect(keep).toBeTruthy();
+    await act(async () => keep!.click());
     await click('[data-field="workflow.save"]');
     expect(mocks.updateWorkflowDefinition.mock.calls[0][2]).toEqual({ baseRevision: "r1" });
+  });
+
+  it("shows the version stored now after a conflict is left by loading it and cancelling", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValueOnce(stored("Old", "r1"));
+    mocks.listWorkflowDefinitions.mockResolvedValue(stored("New", "r2"));
+    mocks.getWorkflowDefinition.mockResolvedValue(stored("New", "r2").workflows[0]);
+    mocks.updateWorkflowDefinition.mockRejectedValueOnce(changed);
+    await render();
+    await open("app:mine");
+    await click('[data-field="edit"]');
+    await new Promise((r) => setTimeout(r, 250));
+    await click('[data-field="workflow.save"]');
+    await click('[data-field="workflow.reload"]');
+    await click('[data-field="workflow.cancel"]');
+    expect($("h1")?.textContent).toBe("New");
+  });
+
+  it("numbers a second copy, so that no two rows read alike", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [
+        listed({ id: "quick-review", source: "builtin" }),
+        listed({ id: "quick-review-copy", definition: { ...definition("quick-review-copy"), title: "Quick review copy" } }),
+      ],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    await render();
+    await open("builtin:quick-review");
+    await click('[data-field="duplicate"]');
+    expect($("h1")?.textContent).toBe("Quick review copy 2");
   });
 
   it("exports the row that was picked, also an overridden built-in", async () => {
@@ -455,7 +491,8 @@ describe("WorkflowsPage", () => {
     await click('[data-field="workflow.save"]');
     const saved = mocks.createWorkflowDefinition.mock.calls[0][0] as WorkflowDefinition;
     expect(saved.id).toBe("quick-review-copy");
-    expect(saved.title).toBeUndefined();
+    // Told apart from the built-in in the list.
+    expect(saved.title).toBe("Quick review copy");
     expect(saved.steps.review).toMatchObject({ use: ["other"] });
   });
 });

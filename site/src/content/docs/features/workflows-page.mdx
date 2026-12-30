@@ -45,14 +45,29 @@ If a bot is missing, **Create** opens [Settings → Bots](/claudette/features/se
 
 | Action | What it does |
 |--------|--------------|
-| New workflow | Opens the editor on a starter workflow. Switch between **Steps** and **JSON**, with validation as you type. |
-| Edit | Changes one of your own. |
-| Duplicate | Opens a copy in the editor. A copy of a built-in keeps the titles as written, in English. |
+| New workflow | Opens the [editor](#editing) on a starter workflow. |
+| Edit | Opens one of your own in the editor. |
+| Duplicate | Opens a copy in the editor, titled like the original with "copy" added, and a number if that title is taken. The steps of a built-in keep their names as written, in English. |
 | Delete | Deletes one of your own, after you confirm. |
 | Export / Import | Saves or reads a JSON bundle of bots, workflows, factory recipe templates and factory blueprints. **Export** at the top selects all your workflows; on one workflow it selects that one, also when another overrides it. An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. |
 | View JSON | Shows the definition as written, to read or copy. [Workflow files](/claudette/features/workflow-files/) describes the format. |
 | Design in Claudette Chat | Opens [Claudette Chat](/claudette/features/claudette-chat/) beside the page to write or change a workflow. |
 | Reload | Reads the workflows again, for example after you edit a repository file or the chat saves one. |
+
+## Editing
+
+The editor shows the same map, with one switch for **Map**, **List** and **JSON**. Where the map does not fit, only the list and JSON are offered. Built-in and repository workflows are never changed in place: **Duplicate** one and edit your copy.
+
+- **Change a step**: select it, then change it in the panel beside the map, or below it when the window is narrow. You can set its name, who does it (bots from a list, or a plugin that picks them), the command, what it may touch, how many times it may run at most (the first run counts), and where each result leads. Only results that kind of step can have are offered. A warning shows where a bot's access and the step disagree.
+- **Add a step**: press **+** on a line, or beside a result in the panel. The new step goes where the line went. When a line carries several results, you choose which one goes through the new step. **Workflow settings** has **Add a step at the start**.
+- **Delete a step**: **Delete step** in the panel. If the step led to exactly one other place, whatever led to it goes there instead. Otherwise those results are left pointing at nothing, and are listed as problems until you fix them.
+- **Workflow settings**: the name, the description, where it starts, and what happens when a step gives no answer. The workflow's id, step ids and a command's time limit are changed in **JSON**.
+- **Problems** are marked on their step and listed above the map. **Save** stays off until there are none. While a save runs, nothing can be changed.
+- **JSON** shows the whole definition, including what the panel does not show. Editing on the map leaves that alone. Text that cannot be read stays as you typed it, with the line or step at fault where that is known, and the map keeps the last version that could be read.
+- **Undo** and **Redo** cover every change, also ones typed as JSON. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z work too; inside a text field they undo your typing there.
+- **Ask Claudette** opens [Claudette Chat](/claudette/features/claudette-chat/). It works on the saved version, not on changes you have not saved.
+
+**Cancel**, or going back to the list, asks first if you would lose changes. So does reloading the window, where the system allows it. Closing the window or quitting Claudette does not ask.
 
 If a workflow was saved or deleted somewhere else while you were editing it, for example by Claudette Chat, saving is refused and your changes stay in the editor. You can load the latest version instead, or overwrite it with yours. A workflow that was saved somewhere else since you opened it isn't deleted either: the page shows the latest version, and you can delete that one.
 

@@ -367,11 +367,6 @@
   gap: var(--space-5);
 }
 
-.map {
-  flex: 1;
-  min-width: 0;
-}
-
 .panel {
   display: flex;
   flex: 0 0 280px;

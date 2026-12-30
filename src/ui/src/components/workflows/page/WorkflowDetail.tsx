@@ -8,13 +8,10 @@ import { revealHidden } from "../../../utils/revealInvisible";
 import { issueText } from "./issueText";
 import { botTrouble, descriptionOf, titleOf, type BotView } from "./pageModel";
 import { StepPanel } from "./StepPanel";
-import { useElementWidth } from "./useElementWidth";
+import { useBesideMap } from "./useBesideMap";
 import styles from "./Workflows.module.css";
 
-/** The panel beside the map, the gap between them, and the room a list needs. */
 const PANEL_WIDTH = 280;
-const SPLIT_GAP = 20;
-const LIST_WIDTH = 420;
 
 interface WorkflowDetailProps {
   listed: ListedWorkflow;
@@ -52,8 +49,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const del = useRef<HTMLButtonElement>(null);
-  const [split, width] = useElementWidth();
-  const [mapWidth, setMapWidth] = useState<number | null>(null);
+  const { split, beside, mapStyle, setMapWidth } = useBesideMap(PANEL_WIDTH);
   const wasConfirming = useRef(false);
 
   useEffect(() => heading.current?.focus(), []);
@@ -80,9 +76,6 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
   const description = descriptionOf(definition);
   const editable = listed.source === "app";
 
-  // Beside the map only where both fit; never over it. Otherwise it is docked
-  // under the map's own scroll area.
-  const beside = width === 0 || width >= (mapWidth ?? LIST_WIDTH) + SPLIT_GAP + PANEL_WIDTH;
   const panel = selected !== null && (
     <StepPanel
       key={selected}
@@ -195,14 +188,15 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
 
           {model.steps.size > 0 && (
             <div ref={split} className={styles.split}>
-              <WorkflowMap
-                className={styles.map}
-                definition={definition}
-                selectedStep={selected}
-                onSelectStep={setPicked}
-                onMapWidth={setMapWidth}
-                decorateStep={decorate}
-              />
+              <div style={mapStyle}>
+                <WorkflowMap
+                  definition={definition}
+                  selectedStep={selected}
+                  onSelectStep={setPicked}
+                  onMapWidth={setMapWidth}
+                  decorateStep={decorate}
+                />
+              </div>
               {beside && panel}
             </div>
           )}
