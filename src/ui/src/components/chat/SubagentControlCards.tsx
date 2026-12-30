@@ -35,7 +35,7 @@ export function SubagentControlCards({ sessionId, connectionId, setError }: Prop
       const questions = parseAskUserQuestion(input);
       if (!questions.length) return null;
       card = <AgentQuestionCard question={{ sessionId, toolUseId: id, questions }}
-        onRespond={(answers) => void respond(id, submitAgentAnswer(sessionId, id, answers, connectionId))} />;
+        onRespond={(answers, optionId) => void respond(id, submitAgentAnswer(sessionId, id, answers, connectionId, ...(optionId ? [optionId] : [])))} />;
     } else {
       const approval = parseCodexApproval(sessionId, id, name, input);
       if (!approval) return null;

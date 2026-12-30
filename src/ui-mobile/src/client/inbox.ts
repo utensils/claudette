@@ -28,7 +28,7 @@ export interface InboxSource {
 }
 
 export type InboxAnswer =
-  | { kind: "question"; answers: Record<string, string>; annotations?: unknown }
+  | { kind: "question"; answers: Record<string, string>; annotations?: unknown; optionId?: string }
   | { kind: "plan"; approved: boolean; reason?: string }
   | { kind: "permission"; approved: boolean; reason?: string; optionId?: string };
 
@@ -82,6 +82,7 @@ export function rpcInboxSource(rpc: RpcClient, connectionId?: string): InboxSour
             ...ids,
             answers: answer.answers,
             ...(answer.annotations === undefined ? {} : { annotations: answer.annotations }),
+            ...(answer.optionId ? { option_id: answer.optionId } : {}),
           });
           return;
         case "plan":

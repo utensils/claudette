@@ -1,5 +1,6 @@
 import { arr, asRecord, str, type Json } from "../client/decode";
 import type { AgentQuestion, ChatSnapshot, QuestionOption } from "../client";
+import { optionRef } from "../client/provisional";
 
 // What an agent is waiting on, read from `get_chat_snapshot`'s
 // `pending_controls` or an `agent-permission-prompt` event. The tool input is
@@ -42,6 +43,8 @@ export function pendingFromPrompt(payload: unknown): { chatSessionId: string; co
 
 export function questionsOf(input: Json): AgentQuestion[] {
   const out: AgentQuestion[] = [];
+  // Only the host adds an option's id and kind; another agent's input could only imitate them.
+  const permission = str(input, "acpMethod") !== null;
   for (const raw of arr(input, "questions")) {
     const q = asRecord(raw);
     const question = q && str(q, "question");
@@ -50,7 +53,7 @@ export function questionsOf(input: Json): AgentQuestion[] {
     for (const o of arr(q, "options")) {
       const opt = asRecord(o);
       const label = opt && str(opt, "label");
-      if (opt && label) options.push({ label, description: str(opt, "description") });
+      if (opt && label) options.push({ label, description: str(opt, "description"), ...(permission ? optionRef(str(opt, "optionId"), str(opt, "kind")) : {}) });
     }
     out.push({
       question,
@@ -108,6 +111,13 @@ export function lastingOptions(options: AcpOption[] | null): AcpOption[] | null 
 
 /** Whether the option is known to allow every later request like this one. */
 export const isAlways = (o: AcpOption): boolean => kindOfOption(o) === "allow_always";
+
+/** A question's option that can cover later requests too, as an `AcpOption`. `null` for any other. */
+export function lastingChoice(o: QuestionOption): AcpOption | null {
+  if (o.optionId === undefined) return null;
+  const option = { optionId: o.optionId, kind: o.kind ?? "", name: o.label };
+  return kindOfOption(option) === "allow_once" || isReject(option) ? null : option;
+}
 
 export function planOf(input: Json): string {
   return str(input, "plan") ?? "";

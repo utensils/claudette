@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::oneshot;
 
 use claudette::agent::{
-    self, AgentSession, build_antigravity_user_input_response_payload,
+    self, AgentSession, acp_answer, build_antigravity_user_input_response_payload,
     build_codex_user_input_response_payload, is_antigravity_acp_control_input,
 };
 use claudette::agent_mcp::bridge::McpBridgeSession;
@@ -425,31 +425,46 @@ pub async fn app_chat_reset(app: AppHandle, state: State<'_, AppState>) -> Resul
     Ok(())
 }
 
+/// Take down the question `tool_use_id` for its answer. An answer that cannot
+/// be sent leaves it, so it can be answered again.
+fn take_answered(
+    app_chat: &mut AppChatState,
+    tool_use_id: &str,
+    answers: &HashMap<String, String>,
+    option_id: Option<&str>,
+) -> Result<AppChatPendingPermission, String> {
+    match app_chat.pending_permission.as_ref() {
+        None => {
+            return Err(format!("No pending question for tool_use_id {tool_use_id}"));
+        }
+        Some(p) if p.tool_use_id() != tool_use_id => {
+            return Err(format!(
+                "Pending question tool_use_id mismatch: expected {}, got {tool_use_id}",
+                p.tool_use_id()
+            ));
+        }
+        Some(AppChatPendingPermission::Cli { original_input, .. }) => {
+            acp_answer(original_input, answers, option_id)?;
+        }
+        Some(_) => {}
+    }
+    Ok(app_chat
+        .pending_permission
+        .take()
+        .expect("checked pending_permission above"))
+}
+
 #[tauri::command]
 pub async fn app_chat_submit_answer(
     tool_use_id: String,
     answers: HashMap<String, String>,
+    option_id: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let (pending, ps, snapshot) = {
         let mut app_chat = state.app_chat.write().await;
-        match app_chat.pending_permission.as_ref() {
-            None => {
-                return Err(format!("No pending question for tool_use_id {tool_use_id}"));
-            }
-            Some(p) if p.tool_use_id() != tool_use_id => {
-                return Err(format!(
-                    "Pending question tool_use_id mismatch: expected {}, got {tool_use_id}",
-                    p.tool_use_id()
-                ));
-            }
-            Some(_) => {}
-        }
-        let pending = app_chat
-            .pending_permission
-            .take()
-            .expect("checked pending_permission above");
+        let pending = take_answered(&mut app_chat, &tool_use_id, &answers, option_id.as_deref())?;
         let ps = app_chat.persistent_session.clone();
         app_chat.pending_question = None;
         app_chat.status = "running".to_string();
@@ -482,7 +497,11 @@ pub async fn app_chat_submit_answer(
                 obj.insert("answers".to_string(), answers_value);
             }
             let response = if is_antigravity_acp_control_input(&original_input) {
-                build_antigravity_user_input_response_payload(&original_input, &answers)?
+                build_antigravity_user_input_response_payload(
+                    &original_input,
+                    &answers,
+                    option_id.as_deref(),
+                )?
             } else if original_input
                 .get("codexMethod")
                 .and_then(serde_json::Value::as_str)
@@ -648,6 +667,30 @@ mod tests {
         };
         db.insert_repository(&repo).unwrap();
         (dir, db, repo.id)
+    }
+
+    /// An answer that fits two options is refused with the question kept; the
+    /// option's id then answers it.
+    #[test]
+    fn a_refused_answer_leaves_the_question() {
+        let mut chat = AppChatState::default();
+        chat.pending_permission = Some(AppChatPendingPermission::Cli {
+            request_id: "r".into(),
+            tool_use_id: "q".into(),
+            original_input: serde_json::json!({
+                "acpMethod": "session/request_permission",
+                "acpOptions": [
+                    { "optionId": "once", "name": "Allow", "kind": "allow_once" },
+                    { "optionId": "always", "name": "Allow", "kind": "allow_always" },
+                ],
+            }),
+        });
+        let answers = HashMap::from([("Go on?".to_string(), "Allow".to_string())]);
+        let err = take_answered(&mut chat, "q", &answers, None).err().unwrap();
+        assert!(err.starts_with("answer_ambiguous: "), "{err}");
+        assert!(chat.pending_permission.is_some());
+        assert!(take_answered(&mut chat, "q", &answers, Some("once")).is_ok());
+        assert!(chat.pending_permission.is_none());
     }
 
     #[test]

@@ -599,3 +599,40 @@ fn no_mobile_method_collides_with_a_desktop_method() {
         }
     }
 }
+
+/// The desktop host hands an answer over with its caller's role, which decides
+/// whether it may grant a permission that lasts (#1535). The local path, which
+/// has no role, must not serve it.
+#[test]
+fn the_desktop_host_answers_with_the_callers_role() {
+    let host = include_str!("../../src-tauri/src/remote_host.rs");
+    let arm = host.split_once("\"submit_agent_answer\" => {").unwrap().1;
+    let arm = &arm[..arm.find('}').unwrap()];
+    assert!(
+        arm.contains("crate::ipc::submit_remote_answer(app, &params, caller.role)"),
+        "{arm}"
+    );
+    let ipc = include_str!("../../src-tauri/src/ipc.rs");
+    let served = ipc.split_once("async fn submit_remote_answer(").unwrap().1;
+    let served = &served[..served.find("\n}\n").unwrap()];
+    assert!(
+        served.contains("submit_answer(app, params, Some(role))"),
+        "{served}"
+    );
+    // The option the user pressed goes along, on both of the desktop's paths.
+    let answer = ipc.split_once("async fn submit_answer(").unwrap().1;
+    let answer = &answer[..answer.find("\n}\n").unwrap()];
+    assert!(answer.contains(".get(\"option_id\")"), "{answer}");
+    let sent = "annotations,\n        option_id,\n        remote,";
+    assert!(answer.contains(sent), "{answer}");
+    let gui = include_str!("../../src-tauri/src/commands/chat/interaction.rs");
+    let gui = gui
+        .split_once("pub async fn submit_agent_answer(")
+        .unwrap()
+        .1;
+    let gui = &gui[..gui.find("\n}\n").unwrap()];
+    assert!(
+        gui.contains("annotations,\n        option_id,\n        None,"),
+        "{gui}"
+    );
+}

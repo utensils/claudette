@@ -8,6 +8,7 @@ use claudette::chat::{
 };
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole};
+use claudette::remote_access::Role;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::json;
 
@@ -154,17 +155,9 @@ pub async fn dispatch(
             )
             .await
         }
-        "submit_agent_answer" => {
-            let chat_session_id = param_chat_session_id(&params);
-            let tool_use_id = param_str(&params, "tool_use_id");
-            let answers: std::collections::HashMap<String, String> = params
-                .get("answers")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let annotations = params.get("annotations").cloned();
-            handle_submit_agent_answer(state, &chat_session_id, &tool_use_id, answers, annotations)
-                .await
-        }
+        // The host serves this with its caller's role; without a caller, with
+        // the least role that may answer at all.
+        "submit_agent_answer" => submit_agent_answer(state, &params, Role::Collaborator).await,
         "submit_plan_approval" => {
             let chat_session_id = param_chat_session_id(&params);
             let tool_use_id = param_str(&params, "tool_use_id");
@@ -1531,6 +1524,29 @@ async fn handle_stop_agent(
     Ok(json!(null))
 }
 
+/// `submit_agent_answer`, for a caller that holds `role`: it decides which
+/// answers are theirs to give ([`claudette::remote_access::check_answer`]).
+pub async fn submit_agent_answer(
+    state: &ServerState,
+    params: &serde_json::Value,
+    role: Role,
+) -> Result<serde_json::Value, String> {
+    let answers = params
+        .get("answers")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    handle_submit_agent_answer(
+        state,
+        &param_chat_session_id(params),
+        &param_str(params, "tool_use_id"),
+        answers,
+        params.get("annotations").cloned(),
+        params.get("option_id").and_then(|v| v.as_str()),
+        role,
+    )
+    .await
+}
+
 /// Resolve a pending `AskUserQuestion` request. Mirrors the desktop's
 /// `submit_agent_answer` in `src-tauri/src/commands/chat/interaction.rs`:
 /// look up the pending entry by `tool_use_id`, verify it's an
@@ -1543,6 +1559,8 @@ pub async fn handle_submit_agent_answer(
     tool_use_id: &str,
     answers: std::collections::HashMap<String, String>,
     annotations: Option<serde_json::Value>,
+    option_id: Option<&str>,
+    role: Role,
 ) -> Result<serde_json::Value, String> {
     let (pending, ps) = {
         let mut agents = state.agents.write().await;
@@ -1565,7 +1583,14 @@ pub async fn handle_submit_agent_answer(
                     p.tool_name
                 ));
             }
-            _ => {}
+            Some(p) => {
+                claudette::remote_access::check_answer(
+                    Some(role),
+                    &p.original_input,
+                    &answers,
+                    option_id,
+                )?;
+            }
         }
         let pending = session
             .pending_permissions
