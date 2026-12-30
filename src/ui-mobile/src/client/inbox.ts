@@ -30,7 +30,7 @@ export interface InboxSource {
 export type InboxAnswer =
   | { kind: "question"; answers: Record<string, string>; annotations?: unknown }
   | { kind: "plan"; approved: boolean; reason?: string }
-  | { kind: "permission"; approved: boolean; reason?: string };
+  | { kind: "permission"; approved: boolean; reason?: string; optionId?: string };
 
 export type AnswerOutcome =
   | { status: "answered" }
@@ -98,7 +98,7 @@ export function rpcInboxSource(rpc: RpcClient, connectionId?: string): InboxSour
             ...ids,
             approved: answer.approved,
             reason: answer.reason,
-            ...(answer.approved ? allowOnceParam(item) : {}),
+            ...(answer.approved ? allowParam(item, answer.optionId) : {}),
           });
           return;
       }
@@ -107,15 +107,14 @@ export function rpcInboxSource(rpc: RpcClient, connectionId?: string): InboxSour
 }
 
 /**
- * `option_id` for an Inbox Allow: the chat's rule (`allowOnceOptionId`) over
- * the options the feed lists. None for an item without options (a non-ACP
- * agent, or a host older than this change), so the host picks as it does today.
+ * `option_id` for an Inbox Allow: the option the user chose by name, or the
+ * chat's rule (`allowOnceOptionId`) over the options the feed lists. None for
+ * an item without options (a non-ACP agent, or an older host), so the host
+ * picks.
  */
-function allowOnceParam(item: NeedsYouItem): { option_id?: string } {
+function allowParam(item: NeedsYouItem, chosen: string | undefined): { option_id?: string } {
   if (item.kind !== "permission") return {};
-  const id = allowOnceOptionId({
-    acpOptions: item.permissionOptions.map((o) => ({ optionId: o.optionId, kind: o.kind })),
-  });
+  const id = chosen ?? allowOnceOptionId(item.permissionOptions);
   return id === null ? {} : { option_id: id };
 }
 

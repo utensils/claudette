@@ -74,6 +74,9 @@ export function firstApprovalDetailString(
   return null;
 }
 
+/** The permission options an ACP agent offers. Kinds are lower-cased, as the
+ *  host compares them; one the agent left out is empty. The id and the name
+ *  (`label`) are as the agent sent them. */
 export function parseAcpApprovalOptions(
   raw: unknown,
 ): Array<{ optionId: string; label: string; kind: string }> {
@@ -82,11 +85,10 @@ export function parseAcpApprovalOptions(
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
-    const optionId = typeof rec.optionId === "string" ? rec.optionId.trim() : "";
-    const kind = typeof rec.kind === "string" ? rec.kind.trim() : "";
-    if (!optionId || !kind) continue;
-    const label =
-      typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : optionId;
+    const optionId = typeof rec.optionId === "string" ? rec.optionId : "";
+    const kind = typeof rec.kind === "string" ? rec.kind.trim().toLowerCase() : "";
+    if (!optionId.trim()) continue;
+    const label = typeof rec.name === "string" ? rec.name : "";
     out.push({ optionId, label, kind });
   }
   return out;

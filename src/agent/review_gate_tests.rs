@@ -557,6 +557,13 @@ fn acp_allow_needs_an_allow_once_option() {
     let answer = acp_answer(&request).expect("answered");
     assert!(!answer.allowed, "allowed without an allow_once option");
     assert_eq!(selected(&answer), "deny_1");
+
+    // However the agent writes the kind.
+    request.params.as_mut().unwrap()["options"][1] =
+        json!({ "optionId": "once_1", "name": "Allow", "kind": "Allow_Once" });
+    let answer = acp_answer(&request).expect("answered");
+    assert!(answer.allowed);
+    assert_eq!(selected(&answer), "once_1");
 }
 
 #[test]

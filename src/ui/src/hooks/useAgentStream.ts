@@ -496,7 +496,8 @@ export function parseCodexApproval(
     toolUseId,
     supportsDenyReason: false,
     agentLabel,
-    ...(options.length > 0 ? { options } : {}),
+    // An ACP agent that offers none can only be denied, so an empty list stays.
+    ...(typeof input.acpMethod === "string" ? { options } : {}),
     ...(securityWarning ? { securityWarning } : {}),
   };
 

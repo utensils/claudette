@@ -177,4 +177,61 @@ describe("AgentApprovalCard", () => {
     await click(buttonNamed(container, "Always allow"));
     expect(onRespond).toHaveBeenCalledWith(true, undefined, "allow_always");
   });
+
+  const ONCE = { optionId: "o", label: "Allow once", kind: "allow_once" };
+  const ALWAYS = { optionId: "a", label: "Always allow git push", kind: "allow_always" };
+  const REJECT = { optionId: "r", label: "No", kind: "reject_once" };
+  const ODD = { optionId: "x", label: "Allow for this folder", kind: "allow_folder" };
+
+  async function approveNames(options: (typeof ONCE)[]) {
+    const onRespond = vi.fn();
+    const container = await render(
+      <AgentApprovalCard approval={makeApproval({ options, supportsDenyReason: false })} onRespond={onRespond} />,
+    );
+    const names = Array.from(container.querySelectorAll("button"), (b) => b.textContent);
+    return { container, onRespond, names: names.filter((n) => n !== "agent_approval_deny") };
+  }
+
+  it("Approve sends the allow-once option when it is the only one that allows", async () => {
+    const { container, onRespond, names } = await approveNames([REJECT, ONCE]);
+    expect(names).toEqual(["agent_approval_approve"]);
+    await click(buttonNamed(container, "agent_approval_approve"));
+    expect(onRespond).toHaveBeenCalledWith(true, undefined, "o");
+  });
+
+  it("offers a lasting option under its own name, and no Approve, when nothing allows once", async () => {
+    const { container, onRespond, names } = await approveNames([ALWAYS, ODD, REJECT]);
+    expect(names).toEqual([
+      "agent_approval_always: Always allow git push",
+      "agent_approval_lasting: Allow for this folder",
+    ]);
+    expect(container.textContent).toContain("agent_approval_not_once");
+    await click(buttonNamed(container, "agent_approval_always: Always allow git push"));
+    expect(onRespond).toHaveBeenCalledWith(true, undefined, "a");
+  });
+
+  it("says that an option lasts, whatever the agent calls it and whatever else it offers", async () => {
+    const { container, onRespond, names } = await approveNames([
+      { ...ONCE, label: "Allow" },
+      { ...ALWAYS, label: "Allow once" },
+    ]);
+    expect(names).toEqual(["Allow", "agent_approval_always: Allow once"]);
+    await click(buttonNamed(container, "Allow"));
+    expect(onRespond).toHaveBeenLastCalledWith(true, undefined, "o");
+  });
+
+  it("names an option itself when the agent's name shows nothing", async () => {
+    const blank = [ONCE, ALWAYS].map((o) => ({ ...o, label: "\u200b" }));
+    expect((await approveNames(blank)).names).toEqual(["agent_approval_approve", "agent_approval_always"]);
+    expect((await approveNames([{ ...ODD, label: "" }])).names).toEqual(["agent_approval_lasting"]);
+  });
+
+  it.each([["only options that refuse", [REJECT]], ["no options at all", []]])(
+    "offers only Deny for %s",
+    async (_, options) => {
+      const { container, names } = await approveNames(options);
+      expect(names).toEqual([]);
+      expect(container.textContent).toContain("agent_approval_none");
+    },
+  );
 });

@@ -12,6 +12,7 @@ import {
   type NeedsYouItem,
   type RunningItem,
 } from "../client";
+import { lastingOptions } from "../chat/pending";
 import { NeedsYouCard, usePromptAccess, type PromptView } from "../components/NeedsYouCard";
 import { QuestionSheet } from "../components/QuestionSheet";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
@@ -45,6 +46,7 @@ function promptOf(item: NeedsYouItem, fallbackTitle: string): PromptView {
     isCommand: item.kind === "permission" && item.toolName === "Bash",
     stepCount: item.kind === "plan" ? item.stepCount : null,
     waitingSince: item.waitingSince,
+    lasting: item.kind === "permission" ? lastingOptions(item.permissionOptions) : null,
   };
 }
 
@@ -123,7 +125,7 @@ export function InboxScreen({ machine, onPairAgain, onOpenChat, onReviewPlan }: 
                 }
                 onApprove={() => void answer(item, { kind: "plan", approved: true })}
                 onDeny={() => void answer(item, { kind: "permission", approved: false })}
-                onAllow={() => void answer(item, { kind: "permission", approved: true })}
+                onAllow={(optionId) => void answer(item, { kind: "permission", approved: true, optionId })}
               />
             ))}
           </section>
