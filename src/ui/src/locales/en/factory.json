@@ -52,7 +52,7 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "paused_starter_removed": "Paused because the person who started this factory no longer has access to this machine. Resume it to carry on.",
+    "paused_starter_removed": "Paused because the person who started this factory lost access to this machine. Resume it to carry on.",
     "wakes_held": "Lead stopped by you; wakes held until you message the lead or resume.",
     "budget_held": "Budget reached ({{spent}} of {{budget}}). No new work starts and the lead is not being woken. To continue, raise the budget from a terminal:",
     "budget_held_clear": "or clear it with",

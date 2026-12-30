@@ -766,8 +766,15 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
             Ok(prompt) => {
                 let text = super::start::with_source_chat(host, prompt.text, source);
                 let agent = plan.lead_role.agents.first().cloned().unwrap_or_default();
-                host.send_prompt(&ws.session_id, text, &agent, LEAD_PERMISSION)
-                    .await
+                super::start::deliver_first_brief(
+                    host,
+                    &factory.id,
+                    &ws.session_id,
+                    text,
+                    &agent,
+                    source,
+                )
+                .await
             }
             Err(e) => Err(e.to_string()),
         };

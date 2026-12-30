@@ -52,7 +52,7 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "paused_starter_removed": "En pausa porque la persona que inició esta fábrica ya no tiene acceso a este equipo. Reanúdala para continuar.",
+    "paused_starter_removed": "En pausa porque la persona que inició esta fábrica perdió el acceso a este equipo. Reanúdala para continuar.",
     "wakes_held": "Detuviste al lead; los avisos quedan retenidos hasta que le escribas o reanudes.",
     "budget_held": "Presupuesto alcanzado ({{spent}} de {{budget}}). No empieza trabajo nuevo y ya no se avisa al lead. Para continuar, sube el presupuesto desde una terminal:",
     "budget_held_clear": "o quítalo con",

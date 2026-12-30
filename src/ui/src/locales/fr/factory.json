@@ -52,7 +52,7 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "paused_starter_removed": "En pause : la personne qui a démarré cette fabrique n'a plus accès à cette machine. Reprenez-la pour continuer.",
+    "paused_starter_removed": "En pause : la personne qui a démarré cette fabrique a perdu l'accès à cette machine. Reprenez-la pour continuer.",
     "wakes_held": "Lead arrêté par vous ; réveils suspendus jusqu'à ce que vous lui écriviez ou repreniez.",
     "budget_held": "Budget atteint ({{spent}} sur {{budget}}). Aucun nouveau travail ne démarre et le lead n'est plus réveillé. Pour continuer, augmentez le budget depuis un terminal :",
     "budget_held_clear": "ou supprimez-le avec",

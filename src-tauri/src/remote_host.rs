@@ -100,6 +100,15 @@ impl TauriRpcHost {
         host
     }
 
+    /// A host that only carries out calls: no event reaches its bus.
+    pub fn without_events(app: AppHandle) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            app,
+            events: broadcast::channel(1).0,
+            listeners: Mutex::new(Vec::new()),
+        })
+    }
+
     /// Stop mirroring local events.
     pub fn detach(&self) {
         let Some(ids) = crate::mobile_rpc::inbox::take_attached(&self.listeners) else {
@@ -392,6 +401,27 @@ impl RpcHost for TauriRpcHost {
 
     fn started_runs(&self, method: &str, result: &Value) -> Vec<String> {
         desktop_started_runs(method, result)
+    }
+
+    fn work_host(&self) -> &'static str {
+        crate::commands::remote_work::HOST
+    }
+
+    async fn has_live_agent(&self, chat_session_id: &str) -> bool {
+        let state = self.state();
+        let agents = state.agents.read().await;
+        agents
+            .get(chat_session_id)
+            .is_some_and(|s| s.persistent_session.is_some() || s.active_pid.is_some())
+    }
+
+    fn people_removed(&self, removed: &claudette::remote_work::Removed) {
+        for factory in &removed.factories {
+            crate::commands::factory::manage::emit_updated(&self.app, factory);
+        }
+        if removed.routines > 0 {
+            crate::commands::scheduling::notify_schedules_changed(&self.app);
+        }
     }
 
     fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {

@@ -18,6 +18,7 @@ use claudette::attribution::ClaimError;
 use claudette::db::Database;
 use claudette::remote_access::scope::{self, ScopeEnv};
 use claudette::remote_access::{self, AccessDenied, AuthorizedCall, CallerContext};
+use claudette::remote_work::{ChatStart, StartedBy};
 
 use tokio::sync::broadcast;
 
@@ -86,6 +87,25 @@ pub trait RpcHost: Send + Sync + 'static {
     fn started_runs(&self, method: &str, result: &serde_json::Value) -> Vec<String> {
         let _ = (method, result);
         Vec::new()
+    }
+
+    /// Which program this is in `remote_work`: the desktop app and the
+    /// standalone server can share a database, and each stops only the
+    /// agents it runs.
+    fn work_host(&self) -> &'static str {
+        "server"
+    }
+
+    /// Whether the chat has an agent process, or messages waiting for one.
+    async fn has_live_agent(&self, chat_session_id: &str) -> bool {
+        let _ = chat_session_id;
+        true
+    }
+
+    /// Removing people paused their factories and disabled their routines:
+    /// tell the window. Must not block.
+    fn people_removed(&self, removed: &claudette::remote_work::Removed) {
+        let _ = removed;
     }
 
     /// `caller` disconnected for good (a paired socket closed, a relayed
@@ -194,6 +214,10 @@ pub async fn authorize_session_call(
 /// before it runs: with an error ([`claudette::attribution::ClaimError`]),
 /// or for a photo send that already landed with its `duplicate` reply.
 /// Hosts without a database ([`RpcHost::db_path`]) record nothing.
+///
+/// Agents and factory runs the call starts are recorded as the caller's
+/// ([`claudette::remote_work`]), so they stop when the caller is removed. A
+/// prompt whose caller was removed meanwhile is refused.
 pub async fn dispatch_attributed(
     host: &dyn RpcHost,
     call: AuthorizedCall,
@@ -224,16 +248,65 @@ pub async fn dispatch_attributed(
         }
         _ => None,
     };
+    let caller = call.caller().clone();
+    let method = call.method().to_string();
+    let start = match begin_prompt(host, &call).await {
+        Ok(start) => start,
+        Err(message) => {
+            if let Some(pending) = pending {
+                pending.finish(false);
+            }
+            return Err(claudette::rpc::RpcError {
+                code: -1,
+                message,
+                data: None,
+            });
+        }
+    };
     let result = host.dispatch_rpc(call).await;
+    if let Some(start) = start {
+        start.finish(result.is_ok());
+    }
+    if let Ok(value) = &result {
+        crate::remote_work::record_runs(host, &caller, &host.started_runs(&method, value));
+    }
     if let Some(pending) = pending {
         pending.finish(result.is_ok());
     }
     result
 }
 
+/// Whether `method` hands a chat's agent something to do.
+pub(crate) fn prompts(method: &str) -> bool {
+    method == "steer_queued_chat_message" || remote_access::is_prompt_method(method)
+}
+
+/// Record a prompt's chat as the caller's, before it is delivered. `None` for
+/// every other call.
+async fn begin_prompt(
+    host: &dyn RpcHost,
+    call: &AuthorizedCall,
+) -> Result<Option<ChatStart>, String> {
+    if !prompts(call.method()) {
+        return Ok(None);
+    }
+    let chat = host.prompted_chat(call.method(), call.params());
+    let (Some(db_path), Some(chat)) = (host.db_path(), chat) else {
+        return Ok(None);
+    };
+    // Without the relay it came through (an acceptor with no person grants) a
+    // person cannot be named; their session still tracks the chat itself.
+    let Ok(by) = StartedBy::caller(call.caller()) else {
+        return Ok(None);
+    };
+    ChatStart::begin(&db_path, host.work_host(), &chat, by.into())
+        .await
+        .map(Some)
+}
+
 /// The chat an attributed call acts on, read as `host` reads it.
 fn attributed_chat(host: &dyn RpcHost, method: &str, params: &serde_json::Value) -> Option<String> {
-    if method == "steer_queued_chat_message" || remote_access::is_prompt_method(method) {
+    if prompts(method) {
         host.prompted_chat(method, params)
     } else {
         chat_id_preferring(params, "chat_session_id", "session_id")
@@ -295,6 +368,15 @@ impl RpcHost for StandaloneHost {
 
     fn db_path(&self) -> Option<PathBuf> {
         Some(self.state.db_path.clone())
+    }
+
+    async fn has_live_agent(&self, chat_session_id: &str) -> bool {
+        let agents = self.state.agents.read().await;
+        agents.get(chat_session_id).is_some_and(|s| {
+            s.persistent_session.is_some()
+                || s.active_pid.is_some()
+                || !s.pending_message_queue.is_empty()
+        })
     }
 
     fn caller_left(&self, caller: &CallerContext) {

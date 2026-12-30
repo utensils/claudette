@@ -38,6 +38,8 @@ Claude Code usually answers a finished task by itself: once the agent is idle, i
 
 If the owning workspace is archived, deleted, or otherwise has no worktree when a task comes due, Claudette pauses the task instead of retrying it forever. The Automation settings row and `routine list` payload include the disabled reason and last error so you can delete or recreate the routine deliberately.
 
+The same happens when you remove the person or revoke the paired device that created a task, or that last changed or resumed it (disabled reason `starter_removed`). A task an agent created counts as created by whoever prompted that agent's chat. Resume the task to take it over; an agent can't resume it.
+
 ## CLI
 
 The CLI exposes routines for automation and scripts:

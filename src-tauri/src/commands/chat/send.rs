@@ -1044,6 +1044,12 @@ pub async fn steer_queued_chat_message(
     app_sent: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
+    let take_over = crate::commands::remote_work::owner_prompt(
+        &state.db_path,
+        &session_id,
+        app_sent == Some(true),
+    )
+    .await?;
     let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
@@ -1140,6 +1146,9 @@ pub async fn steer_queued_chat_message(
         );
         return Err(e);
     }
+    if let Some(take_over) = take_over {
+        take_over.finish(true);
+    }
     Ok(Some(pre_steer_checkpoint))
 }
 
@@ -1191,6 +1200,12 @@ pub async fn send_chat_message(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let quiet_completion = quiet_completion.unwrap_or(false);
+    let take_over = crate::commands::remote_work::owner_prompt(
+        &state.db_path,
+        &session_id,
+        app_sent == Some(true) || scheduled_task_id.is_some(),
+    )
+    .await?;
     let startup = state.session_startup.acquire(&session_id).await;
     // Before anything is saved: a refused message leaves no trace. Held until
     // `active_pid` says that the turn runs.
@@ -1307,6 +1322,9 @@ pub async fn send_chat_message(
         prepared_user_send.user_msg.scheduled_task_id.is_some() || prepared_user_send.app_sent,
     );
     persist_user_send(&db, &prepared_user_send)?;
+    if let Some(take_over) = take_over {
+        take_over.finish(true);
+    }
     let user_msg = prepared_user_send.user_msg.clone();
     let image_attachments = prepared_user_send.cli_atts;
 

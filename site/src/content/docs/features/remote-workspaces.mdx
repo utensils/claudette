@@ -27,9 +27,9 @@ claudette://work-laptop.local:7683/aBcDeFgH1234...
 **Each connection string pairs one device.** As soon as a device pairs, the string (and its QR code) stops working and the modal shows a new one. Devices that already paired keep their access. Claudette shows a notification naming the device and the role it paired with.
 
 - **New devices pair as** sets the [role](#roles) the next device gets. It starts at **Owner**, which is the access every paired device had before roles existed. Changing it issues a new connection string, so a string you handed out earlier can't pair with the new role.
-- **Paired devices** lists every device paired with this machine, with when it paired and when it was last seen. Pick a role from a device's menu to change it: the device is disconnected and gets the new role when it reconnects. Claudette on a desktop reconnects on its own within a few seconds. **Revoke** (click it twice to confirm) disconnects the device and forgets it; it has to pair again.
+- **Paired devices** lists every device paired with this machine, with when it paired and when it was last seen. Pick a role from a device's menu to change it: the device is disconnected and gets the new role when it reconnects. Claudette on a desktop reconnects on its own within a few seconds. **Revoke** (click it twice to confirm) disconnects the device and forgets it; it has to pair again. Within a few seconds, whatever it started stops: agents in chats it prompted, factory runs, and reviews. Factories it created or last resumed pause, and its routines and wake-ups are switched off. Work you have prompted or resumed yourself since goes on, and changing a role stops nothing. If Claudette isn't running, this happens at its next start.
 - **Stop sharing** closes the server and disconnects every paired device.
-- **Reset pairing** issues a new connection string and revokes every paired device; each one has to pair again. Use it if a device is lost or a string leaked.
+- **Reset pairing** issues a new connection string and revokes every paired device, which also stops what they started; each one has to pair again. Use it if a device is lost or a string leaked.
 
 Roles and paired devices can only be changed on the machine itself. A paired device, even an Owner, can only un-pair itself.
 

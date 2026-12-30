@@ -1661,14 +1661,14 @@ pub(crate) async fn as_ipc_caller<F: std::future::Future>(
     params: &serde_json::Value,
     fut: F,
 ) -> F::Output {
-    let from_an_agent = params
+    let agent = params
         .get(super::ipc::CALLER_PARAM)
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
-    if from_an_agent {
-        not_the_owner(fut).await
-    } else {
-        fut.await
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match agent {
+        Some(chat) => not_the_owner(super::started_by::for_agent(chat, fut)).await,
+        None => fut.await,
     }
 }
 

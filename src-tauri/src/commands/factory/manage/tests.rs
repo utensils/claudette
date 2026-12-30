@@ -146,6 +146,8 @@ struct TestHost {
     /// At each checkpoint: whether a paired Collaborator's prompt into the
     /// new lead workspace's chat was refused.
     remote_prompt_refused: Mutex<Vec<(CreateStep, bool)>>,
+    /// Remove this account while the next prompt is on its way.
+    removed_by_send: Mutex<Option<(&'static str, &'static str)>>,
 }
 
 impl TestHost {
@@ -229,6 +231,10 @@ impl FactoryHost for TestHost {
         agent: &RecipeAgent,
         permission: &str,
     ) -> Result<(), String> {
+        if let Some((origin, account)) = self.removed_by_send.lock().unwrap().take() {
+            let db = Database::open(&self.db_path).unwrap();
+            db.relay_grant_delete(origin, account).unwrap();
+        }
         self.sent.lock().unwrap().push((
             session_id.to_string(),
             prompt,

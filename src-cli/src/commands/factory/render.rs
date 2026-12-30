@@ -238,7 +238,7 @@ fn status(snap: &Value) -> String {
         budget.map_or(String::new(), |b| format!(" of {}", money(Some(b)))),
     );
     if snap.get("pause_reason").and_then(Value::as_str) == Some("starter_removed") {
-        out.push_str("Paused: the person who started this factory no longer has access\n");
+        out.push_str("Paused: the person who started this factory lost access\n");
     }
     if let Some(line) = snap.get("health").and_then(health_line) {
         let _ = writeln!(out, "Health: {line}");

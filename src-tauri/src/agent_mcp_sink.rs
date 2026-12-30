@@ -30,6 +30,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::commands::remote_work::schedule_for_agent;
 use crate::state::{AppState, AttentionKind, PendingPermission};
 
 /// Tauri-side implementation of [`Sink`] — one per persistent agent session.
@@ -673,14 +674,18 @@ fn schedule_wakeup(
     // concern (toolbar choice via `/loop` / `/schedule`); the agent itself
     // is already running on a backend and doesn't get to choose for the
     // fired turn.
-    match db.create_agent_wakeup(
-        &ScheduleTarget::Session(chat_session_id),
-        fire_at,
-        &prompt,
-        reason.as_deref(),
-        None,
-        None,
-    ) {
+    let created = schedule_for_agent(&db, &chat_session_id, |db| {
+        db.create_agent_wakeup(
+            &ScheduleTarget::Session(chat_session_id.clone()),
+            fire_at,
+            &prompt,
+            reason.as_deref(),
+            None,
+            None,
+        )
+        .map_err(|e| e.to_string())
+    });
+    match created {
         Ok(task) => {
             crate::commands::scheduling::notify_schedules_changed(&app);
             BridgeResponse::data(
@@ -705,15 +710,19 @@ fn create_cron(
         Ok(db) => db,
         Err(err) => return BridgeResponse::err(format!("open db: {err}")),
     };
-    match db.create_agent_cron_task(
-        &ScheduleTarget::Session(chat_session_id),
-        name.as_deref(),
-        &cron_expr,
-        &prompt,
-        recurring,
-        None,
-        None,
-    ) {
+    let created = schedule_for_agent(&db, &chat_session_id, |db| {
+        db.create_agent_cron_task(
+            &ScheduleTarget::Session(chat_session_id.clone()),
+            name.as_deref(),
+            &cron_expr,
+            &prompt,
+            recurring,
+            None,
+            None,
+        )
+        .map_err(|e| e.to_string())
+    });
+    match created {
         Ok(task) => {
             crate::commands::scheduling::notify_schedules_changed(&app);
             BridgeResponse::data(
