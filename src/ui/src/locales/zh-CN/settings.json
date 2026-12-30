@@ -843,6 +843,7 @@
   "bots_discard_question": "此机器人有未保存的更改。",
   "bots_discard_keep": "继续编辑",
   "bots_discard_confirm": "放弃更改",
+  "bots_finish_first": "你正在编辑另一个机器人。请先完成或取消，再创建 @{{handle}}。",
   "bots_done": "完成",
   "bots_saved_with_warnings": "已保存，上方有一条警告。",
   "bots_save_failed": "无法保存机器人：{{message}}",

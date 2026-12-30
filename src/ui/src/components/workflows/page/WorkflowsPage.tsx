@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ExportSelection } from "../../../types/bundle";
@@ -11,6 +11,7 @@ import { WorkflowEditor, type WorkflowEditing } from "../../settings/workflows/W
 import { starterWorkflow } from "../../settings/workflows/workflowModel";
 import { PanelHeader } from "../../shared/PanelHeader";
 import { Button, Icon, LoadingLabel } from "../../ui";
+import { reveal } from "../reveal";
 import { rowsOf, titleOf, localized, rawDefinition } from "./pageModel";
 import { useWorkflowData } from "./useWorkflowData";
 import { WorkflowDetail } from "./WorkflowDetail";
@@ -45,11 +46,18 @@ export function WorkflowsPage() {
   const selected = useAppStore((s) => s.workflowsSelected);
   const select = useAppStore((s) => s.selectWorkflow);
 
-  const { list, bots, error, setError, reload } = useWorkflowData(repositoryId);
+  const { list, bots, botsError, error, setError, reload } = useWorkflowData(repositoryId);
+  const botView = useMemo(
+    () => (bots ? { bots: bots.bots, partial: !!bots.repository_problem } : null),
+    [bots],
+  );
+  const botsProblem = bots?.repository_problem ?? botsError;
   const rows = useMemo(() => rowsOf(list?.workflows ?? []), [list]);
   const open = rows.find((r) => r.key === selected);
 
   const [status, setStatus] = useState("");
+  /** A save whose list has not been read back yet. */
+  const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<WorkflowEditing | null>(null);
   const [exportInitial, setExportInitial] = useState<ExportSelection | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -63,6 +71,15 @@ export function WorkflowsPage() {
     setWorkflowsEditing(isEditing);
     return () => setWorkflowsEditing(false);
   }, [isEditing, setWorkflowsEditing]);
+
+  // Deleted or renamed somewhere else while its page was open.
+  const gone = selected !== null && !!list && !open && !editing && !saving;
+  useEffect(() => {
+    if (!gone) return;
+    returnTo.current = NEW_BUTTON;
+    select(null);
+    setStatus(t("gone"));
+  }, [gone, select, t]);
 
   useEffect(() => {
     if (selected !== null || editing || !returnTo.current) return;
@@ -97,40 +114,6 @@ export function WorkflowsPage() {
     setStatus(t("deleted", { name: titleOf(rawDefinition(listed), listed) }));
   };
 
-  // The list's heading is the panel header's; a workflow's page has its own.
-  const frame = (body: ReactNode) => (
-    <div className={styles.frame}>
-      <PanelHeader
-        left={
-          open || editing ? (
-            <span className={styles.headerTitle}>{t("title")}</span>
-          ) : (
-            <h1 className={styles.headerTitle}>{t("title")}</h1>
-          )
-        }
-      />
-      <div className={styles.scroll}>{body}</div>
-    </div>
-  );
-
-  if (editing) {
-    return frame(
-      <div className={styles.page}>
-        <WorkflowEditor
-          editing={editing}
-          onSaved={(id) => {
-            setEditing(null);
-            setStatus(t("saved", { id }));
-            // Its page, when it was opened from one: the id may be new.
-            if (selected !== null) select(`app:${id}:`);
-            void reload();
-          }}
-          onCancel={() => setEditing(null)}
-        />
-      </div>,
-    );
-  }
-
   const mine = rows.filter((r) => r.listed.source === "app" && r.listed.definition).map((r) => r.listed);
   const actions = {
     onEdit: (listed: ListedWorkflow) => {
@@ -143,54 +126,130 @@ export function WorkflowsPage() {
     onDelete: (listed: ListedWorkflow) => void remove(listed),
   };
 
-  return frame(
-    <div ref={page} className={styles.page} data-testid="workflows-page">
-      {!open && (
-        <header className={styles.header}>
-          <div className={styles.headerText}>
-            <p className={styles.lead}>{t("intro")}</p>
-          </div>
-          <div className={styles.actions}>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-field="workflows.chat"
-              onClick={() => useAppStore.getState().openClaudetteChatDrawer()}
-            >
-              <Icon name="chat" size={14} />
-              <span>{t("design_in_chat")}</span>
-            </Button>
-            <Button size="sm" data-field="workflows.reload" onClick={() => void reload()}>
-              {t("reload")}
-            </Button>
-            <Button size="sm" data-field="workflows.import" onClick={() => setImportOpen(true)}>
-              {t("import")}
-            </Button>
-            <Button size="sm" data-field="workflows.export" onClick={() => exportRows(mine)}>
-              {t("export")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              data-field="new"
-              disabled={!list}
-              onClick={() => {
-                returnTo.current = NEW_BUTTON;
-                startEditing(newEditing(starterWorkflow((list?.workflows ?? []).map((w) => w.id))));
+  const content = () => {
+    if (editing) {
+      return (
+        <div className={styles.scroll}>
+          <div className={styles.page}>
+            <WorkflowEditor
+              editing={editing}
+              onSaved={(id) => {
+                setEditing(null);
+                setStatus(t("saved", { id }));
+                // Its page, when it was opened from one: the id may be new.
+                setSaving(true);
+                if (selected !== null) select(`app:${id}:`);
+                void reload().finally(() => setSaving(false));
               }}
-            >
-              <Icon name="add" size={14} />
-              <span>{t("new")}</span>
-            </Button>
+              onCancel={() => setEditing(null)}
+            />
           </div>
-        </header>
-      )}
+        </div>
+      );
+    }
+    if (list && open) {
+      return (
+        <WorkflowDetail
+          key={open.key}
+          listed={open.listed}
+          definition={
+            open.listed.definition
+              ? localized(t, open.listed.source, open.listed.definition)
+              : rawDefinition(open.listed)
+          }
+          bots={botView}
+          onBack={() => select(null)}
+          onSwapBot={(definition) =>
+            startEditing(
+              open.listed.source === "app"
+                ? editingFor(open.listed, definition)
+                : duplicateEditing(list.workflows, definition),
+            )
+          }
+          {...actions}
+        />
+      );
+    }
+    return (
+      <div className={styles.scroll}>
+        <div className={styles.page}>
+          <header className={styles.header}>
+            <div className={styles.headerText}>
+              <p className={styles.lead}>{t("intro")}</p>
+            </div>
+            <div className={styles.actions}>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-field="workflows.chat"
+                onClick={() => useAppStore.getState().openClaudetteChatDrawer()}
+              >
+                <Icon name="chat" size={14} />
+                <span>{t("design_in_chat")}</span>
+              </Button>
+              <Button size="sm" data-field="workflows.reload" onClick={() => void reload()}>
+                {t("reload")}
+              </Button>
+              <Button size="sm" data-field="workflows.import" onClick={() => setImportOpen(true)}>
+                {t("import")}
+              </Button>
+              <Button size="sm" data-field="workflows.export" onClick={() => exportRows(mine)}>
+                {t("export")}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                data-field="new"
+                disabled={!list}
+                onClick={() => {
+                  returnTo.current = NEW_BUTTON;
+                  startEditing(newEditing(starterWorkflow((list?.workflows ?? []).map((w) => w.id))));
+                }}
+              >
+                <Icon name="add" size={14} />
+                <span>{t("new")}</span>
+              </Button>
+            </div>
+          </header>
+          {!list && !error && <LoadingLabel />}
+          {list && (
+            <WorkflowList
+              rows={rows}
+              list={list}
+              bots={botView}
+              repositories={repositories}
+              repository={repository}
+              onOpen={openRow}
+              onCopied={() => setStatus(t("copied"))}
+            />
+          )}
+        </div>
+      </div>
+    );
+  };
 
+  // The list's heading is the panel header's; a workflow's page has its own.
+  return (
+    <div ref={page} className={styles.frame} data-testid="workflows-page">
+      <PanelHeader
+        left={
+          open || editing ? (
+            <span className={styles.headerTitle}>{t("title")}</span>
+          ) : (
+            <h1 className={styles.headerTitle}>{t("title")}</h1>
+          )
+        }
+      />
       <p role="status" className={styles.status}>
         {status}
       </p>
-      {error && (
-        <div className={styles.errorRow}>
+      {botsProblem && !editing && (
+        <p role="alert" className={styles.notice}>
+          {t("bots_problem", { message: reveal(botsProblem) })}
+        </p>
+      )}
+      {error && !editing && (
+        <div className={`${styles.errorRow} ${styles.notice}`}>
           <span role="alert" className={styles.error}>
             {error}
           </span>
@@ -199,41 +258,7 @@ export function WorkflowsPage() {
           </Button>
         </div>
       )}
-      {!list && !error && <LoadingLabel />}
-
-      {list &&
-        (open ? (
-          <WorkflowDetail
-            key={open.key}
-            listed={open.listed}
-            definition={
-              open.listed.definition
-                ? localized(t, open.listed.source, open.listed.definition)
-                : rawDefinition(open.listed)
-            }
-            bots={bots?.bots ?? null}
-            onBack={() => select(null)}
-            onSwapBot={(definition) =>
-              startEditing(
-                open.listed.source === "app"
-                  ? editingFor(open.listed, definition)
-                  : duplicateEditing(list.workflows, definition),
-              )
-            }
-            {...actions}
-          />
-        ) : (
-          <WorkflowList
-            rows={rows}
-            list={list}
-            bots={bots?.bots ?? null}
-            repositories={repositories}
-            repository={repository}
-            onOpen={openRow}
-            onCopied={() => setStatus(t("copied"))}
-          />
-        ))}
-
+      {content()}
       {exportInitial && (
         <BundleExportModal initialSelection={exportInitial} onClose={() => setExportInitial(null)} />
       )}
@@ -246,6 +271,6 @@ export function WorkflowsPage() {
           }}
         />
       )}
-    </div>,
+    </div>
   );
 }

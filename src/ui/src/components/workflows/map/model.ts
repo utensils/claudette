@@ -3,6 +3,8 @@
  *  Step ids are arbitrary strings: they are only ever Map keys, never object
  *  keys. */
 
+import { reveal } from "../reveal";
+
 export const ASK_OWNER = "ask_owner";
 
 export type StepKind = "agents" | "gate" | "command" | "scm" | "end" | "unknown";
@@ -48,6 +50,11 @@ type Obj = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
+/** Text that is only shown, never looked up by. */
+const shown = (v: unknown): string | null => {
+  const found = text(v);
+  return found === null ? null : reveal(found);
+};
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
 
 const KINDS: readonly StepKind[] = ["agents", "gate", "command", "scm", "end"];
@@ -118,14 +125,14 @@ function readStep(id: string, raw: unknown): { step: ModelStep; ok: boolean } {
     step: {
       id,
       kind,
-      title: text(obj.title),
+      title: shown(obj.title),
       routes,
       outcomes,
       agents: strings(obj.use),
-      chooser: choose ? choose.replace(/^lua:/, "") : null,
+      chooser: choose ? reveal(choose.replace(/^lua:/, "")) : null,
       writes: kind === "agents" && obj.access === "write",
-      run: strings(obj.run),
-      action: text(obj.action),
+      run: strings(obj.run).map(reveal),
+      action: shown(obj.action),
       needsApproval: (kind === "command" || kind === "scm") && obj.needs_approval !== false,
       stage: text(obj.stage),
       maxRounds,
@@ -148,7 +155,7 @@ export function readWorkflow(definition: unknown): WorkflowModel {
   if (!optional(failed, isName)) malformed = true;
   return {
     id: text(def.id),
-    title: text(def.title),
+    title: shown(def.title),
     start: typeof def.start === "string" ? def.start : "",
     failTarget: text(failed) ?? ASK_OWNER,
     steps,

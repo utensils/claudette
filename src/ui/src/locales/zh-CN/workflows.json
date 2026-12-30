@@ -1,6 +1,6 @@
 {
   "title": "工作流",
-  "intro": "可让机器人反复执行的任务。粉色步骤会等你处理。",
+  "intro": "交给机器人的可重复任务。带人物图标的步骤会等待你处理。",
   "design_in_chat": "在 Claudette Chat 中设计",
   "reload": "重新加载",
   "import": "导入",
@@ -48,8 +48,10 @@
     "steps_other": "{{count}} 个步骤",
     "asks_one": "询问你一次",
     "asks_other": "询问你 {{count}} 次",
-    "never_asks": "无需询问你",
-    "read_only": "从不修改文件"
+    "read_only": "从不修改文件",
+    "asks_trouble": "仅在出现问题时询问你",
+    "asks_maybe": "视结果而定，可能会询问你",
+    "asks_never": "运行时不询问你"
   },
   "bot": {
     "missing": "需要名为 @{{handle}} 的机器人",
@@ -58,7 +60,11 @@
     "create": "创建 @{{handle}}",
     "open_settings": "打开机器人设置",
     "pick": "改用其他机器人…",
-    "pick_label": "用于替换 @{{handle}} 的机器人"
+    "pick_label": "用于替换 @{{handle}} 的机器人",
+    "unknown": "无法确认该机器人是否存在。",
+    "needs_trust": "仓库中的机器人：还需要受信任的工作区。",
+    "can_edit": "该步骤本应只读，但此机器人可以编辑文件。不要指望步骤本身能阻止它。",
+    "cannot_edit": "此机器人只能读取，因此无法完成该步骤要求的修改。"
   },
   "access": {
     "readonly": "机器人权限：只读",
@@ -79,7 +85,7 @@
     "writes": "此步骤会修改文件，并在工作区中独占运行。",
     "reads": "此步骤应只读取，不修改文件。",
     "gate_touches": "不做任何操作，等待你的答复。",
-    "command_touches": "在本机的工作区中运行。",
+    "command_touches": "它在这台电脑的工作区中运行，可以更改你的账户能够更改的任何内容。",
     "scm_pull_request": "创建拉取请求。",
     "scm_other": "源代码管理操作：{{action}}",
     "after_approval": "仅在你批准后执行。",
@@ -90,7 +96,9 @@
     "missing_step": "{{step}}（不存在的步骤）",
     "no_answer": "无响应",
     "retry_then_one": "重试一次，之后：{{then}}",
-    "retry_then_other": "重试 {{count}} 次，之后：{{then}}"
+    "retry_then_other": "重试 {{count}} 次，之后：{{then}}",
+    "any_other": "其他任何结果",
+    "no_choice": "无法选出机器人"
   },
   "policy": {
     "title": "Lua 工厂策略",
@@ -101,10 +109,10 @@
     "invalid": "无法使用该策略：{{message}}"
   },
   "issue": {
-    "other": "无效（{{code}}）。",
-    "detail": "{{reason}} 详情：{{detail}}",
+    "other": "它无效。",
+    "detail": "{{reason}} 技术详情：{{detail}}",
     "in_step": "步骤 {{step}}：{{reason}}",
-    "malformed": "Claudette 无法读取它。",
+    "malformed": "文件中有此版本 Claudette 无法读取的内容。",
     "unknown_version": "版本为 {{found}}，本应用读取版本 {{expected}}。",
     "unknown_step_type": "Claudette 不认识其类型（{{found}}）。",
     "missing_start": "起始步骤（{{start}}）不存在。",
@@ -115,8 +123,8 @@
     "write_step_with_several_agents": "修改文件的步骤只能使用一个机器人，而非 {{agents}}。",
     "no_agents": "未指定机器人。",
     "duplicate_agent": "机器人 {{agent}} 被重复指定。",
-    "use_and_choose": "同时设置了 use 和 choose，请只保留一个。",
-    "bad_choose": "choose 必须为 lua:<plugin> 格式，而不是 {{choose}}。",
+    "use_and_choose": "它既指定了机器人，又让插件来挑选；请只保留一种。",
+    "bad_choose": "挑选机器人的插件写法无法被 Claudette 识别：{{choose}}。",
     "combine_without_findings": "设置了合并发现项，但并不报告发现项。",
     "unknown_session": "它要延续 {{session}} 的对话，但后者不是机器人步骤。",
     "exhausted_without_limit": "指定了轮次用尽后的去向，但未设置上限。",
@@ -125,7 +133,7 @@
     "bad_text_too_long": "{{field}} 超过 {{max}} 个字符。",
     "bad_text_not_plain": "{{field}} 必须是单行纯文本。",
     "nothing_to_run": "没有可执行的内容。",
-    "no_approve_outcome": "关卡需要一个 approve 答复。",
+    "no_approve_outcome": "审批步骤没有可用于批准的选项。",
     "needs_approval_before_gate": "需要批准，但可以绕过批准到达。",
     "requirement_needs_approval": "关卡依赖 {{requires}}，而它本身需要批准。",
     "unknown_requirement": "关卡依赖 {{requires}}，但它不是命令或审查步骤。",
@@ -133,8 +141,15 @@
     "requirement_always_stale": "关卡需要 {{requires}} 的结果，但其后文件总会改变。",
     "approval_always_stale": "它需要 {{gate}} 的批准，但两者之间文件总会改变。",
     "never_finishes": "永远无法结束：通往终点的每条路径都需要批准，而后续改动会使其失效。",
-    "empty_requires": "requires 为空，请指定步骤或省略该字段。",
-    "reserved_name": "该名称为内置名称，请重命名步骤。"
+    "empty_requires": "审批所依据内容的列表为空；请列出步骤或省略该列表。",
+    "reserved_name": "该名称为内置名称，请重命名步骤。",
+    "in_defaults": "失败处理设置：{{reason}}",
+    "field": {
+      "title": "标题",
+      "description": "说明",
+      "max_rounds": "轮次上限",
+      "timeout_minutes": "时间限制（分钟）"
+    }
   },
   "builtin": {
     "plan-to-pr": {
@@ -174,5 +189,7 @@
         "done": "完成"
       }
     }
-  }
+  },
+  "gone": "该工作流已不在此处，可能已被重命名或删除。",
+  "bots_problem": "无法读取全部机器人，因此可能缺少一些警告：{{message}}"
 }

@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
 import type { AppState } from "../useAppStore";
 
 /** The Workflows page. UI state only, never persisted. */
@@ -15,9 +16,10 @@ export interface WorkflowsSlice {
   /** An editor is open, so the page stays mounted while hidden. */
   workflowsEditing: boolean;
   setWorkflowsEditing: (editing: boolean) => void;
-  /** A bot handle the Bots settings should open a new bot for. */
-  newBotRequest: string | null;
-  requestNewBot: (handle: string) => void;
+  /** A bot the Bots settings should open a new one for; `edits` when a step
+   *  that writes names it. */
+  newBotRequest: { handle: string; edits: boolean } | null;
+  requestNewBot: (handle: string, edits: boolean) => void;
   clearNewBotRequest: () => void;
 }
 
@@ -40,9 +42,21 @@ export const createWorkflowsSlice: StateCreator<AppState, [], [], WorkflowsSlice
   workflowsEditing: false,
   setWorkflowsEditing: (editing) => set({ workflowsEditing: editing }),
   newBotRequest: null,
-  requestNewBot: (handle) => {
-    set({ newBotRequest: handle });
-    get().openSettings("bots");
+  requestNewBot: (handle, edits) => {
+    const show = {
+      settingsOpen: true,
+      schedulerOpen: false,
+      documentsOpen: false,
+      workflowsOpen: false,
+      claudetteChatOpen: false,
+    };
+    // Set only as Bots comes on screen: a request the open section's guard
+    // turns down must not open a form later.
+    const go = () =>
+      set({ ...show, settingsSection: "bots", settingsFocus: null, newBotRequest: { handle, edits } });
+    if (get().settingsSection === "bots") go();
+    // Settings may be mounted but hidden: show it, so the question can be seen.
+    else if (leaveSettingsSection(go)) set(show);
   },
   clearNewBotRequest: () => set({ newBotRequest: null }),
 });

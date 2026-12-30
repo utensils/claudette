@@ -2,6 +2,7 @@
 // `failed` and `give_up` in `src/workflow/engine.rs`.
 import type { TFunction } from "i18next";
 import { ASK_OWNER, nameOf, resultName, type ModelStep, type WorkflowModel } from "../map";
+import { reveal } from "../reveal";
 import { retriesOf } from "./pageModel";
 
 export interface NextRow {
@@ -20,7 +21,7 @@ export function nextRows(
   const target = (to: string) => {
     if (to === ASK_OWNER) return t("panel.asks_you");
     const next = model.steps.get(to);
-    return next ? (next.title ?? nameOf(to)) : t("panel.missing_step", { step: to });
+    return next ? (next.title ?? nameOf(to)) : t("panel.missing_step", { step: reveal(to) });
   };
   const rows: NextRow[] = step.routes.map((route, i) => ({
     key: `route:${i}`,
@@ -33,6 +34,14 @@ export function nextRows(
     if (!handled.has(outcome)) {
       rows.push({ key: `left:${outcome}`, result: resultName(tMap, outcome), then: target(model.failTarget) });
     }
+  }
+  // Source control's results are not fixed: any other one is a failure too.
+  if (step.kind === "scm") {
+    rows.push({ key: "other", result: t("panel.any_other"), then: target(model.failTarget) });
+  }
+  // The same question would get the same answer, so a failed choice is not retried.
+  if (step.kind === "agents" && step.chooser) {
+    rows.push({ key: "no-choice", result: t("panel.no_choice"), then: target(model.failTarget) });
   }
   // A gate waits for as long as it takes, so it has no failure.
   if (step.kind === "agents" || step.kind === "command" || step.kind === "scm") {

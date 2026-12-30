@@ -1,6 +1,6 @@
 {
   "title": "ワークフロー",
-  "intro": "ボットに繰り返し任せられる作業です。ピンクのステップはあなたを待ちます。",
+  "intro": "ボットに繰り返し任せる作業です。人のアイコンが付いたステップはあなたを待ちます。",
   "design_in_chat": "Claudette Chat で設計",
   "reload": "再読み込み",
   "import": "インポート",
@@ -48,8 +48,10 @@
     "steps_other": "{{count}} ステップ",
     "asks_one": "確認は 1 回",
     "asks_other": "確認は {{count}} 回",
-    "never_asks": "確認なしで進みます",
-    "read_only": "ファイルは編集しません"
+    "read_only": "ファイルは編集しません",
+    "asks_trouble": "問題が起きたときだけ確認します",
+    "asks_maybe": "結果によっては確認することがあります",
+    "asks_never": "確認なしで実行します"
   },
   "bot": {
     "missing": "@{{handle}} という名前のボットが必要です",
@@ -58,7 +60,11 @@
     "create": "@{{handle}} を作成",
     "open_settings": "ボット設定を開く",
     "pick": "別のボットを使う…",
-    "pick_label": "@{{handle}} の代わりのボット"
+    "pick_label": "@{{handle}} の代わりのボット",
+    "unknown": "このボットが存在するか確認できませんでした。",
+    "needs_trust": "リポジトリのボットです。信頼されたワークスペースも必要です。",
+    "can_edit": "このステップは読み取りのみを想定していますが、このボットはファイルを編集できます。ステップが止めてくれるとは考えないでください。",
+    "cannot_edit": "このボットは読み取りしかできないため、このステップが求める変更を行えません。"
   },
   "access": {
     "readonly": "ボットの権限: 読み取り専用",
@@ -79,7 +85,7 @@
     "writes": "このステップはファイルを編集します。ワークスペースで単独で作業します。",
     "reads": "このステップは読み取りのみを想定しており、ファイルは変更しません。",
     "gate_touches": "何も触れません。あなたの回答を待ちます。",
-    "command_touches": "このコンピューターのワークスペース内で実行されます。",
+    "command_touches": "このコンピューターのワークスペースで実行され、あなたのアカウントで変更できるものはすべて変更できます。",
     "scm_pull_request": "プルリクエストを作成します。",
     "scm_other": "ソース管理の操作: {{action}}",
     "after_approval": "あなたの承認後にのみ実行します。",
@@ -90,7 +96,9 @@
     "missing_step": "{{step}}（存在しないステップ）",
     "no_answer": "応答なし",
     "retry_then_one": "1 回再試行し、その後: {{then}}",
-    "retry_then_other": "{{count}} 回再試行し、その後: {{then}}"
+    "retry_then_other": "{{count}} 回再試行し、その後: {{then}}",
+    "any_other": "その他の結果",
+    "no_choice": "ボットを選べない場合"
   },
   "policy": {
     "title": "Lua ファクトリーポリシー",
@@ -101,10 +109,10 @@
     "invalid": "ポリシーを使用できません: {{message}}"
   },
   "issue": {
-    "other": "無効です（{{code}}）。",
-    "detail": "{{reason}} 詳細: {{detail}}",
+    "other": "有効ではありません。",
+    "detail": "{{reason}} 技術的な詳細: {{detail}}",
     "in_step": "ステップ {{step}}: {{reason}}",
-    "malformed": "Claudette はこれを読み取れませんでした。",
+    "malformed": "このファイルには、このバージョンの Claudette が読めない内容があります。",
     "unknown_version": "バージョン {{found}} です。このアプリが読めるのはバージョン {{expected}} です。",
     "unknown_step_type": "種類（{{found}}）を Claudette は認識できません。",
     "missing_start": "最初のステップ（{{start}}）が存在しません。",
@@ -115,8 +123,8 @@
     "write_step_with_several_agents": "ファイルを編集するステップのボットは 1 つだけです（指定: {{agents}}）。",
     "no_agents": "ボットが指定されていません。",
     "duplicate_agent": "ボット {{agent}} が重複して指定されています。",
-    "use_and_choose": "use と choose の両方があります。どちらか一方にしてください。",
-    "bad_choose": "choose は lua:<plugin> の形式にしてください（現在: {{choose}}）。",
+    "use_and_choose": "ボットの指定とプラグインによる選択の両方があります。どちらか一方にしてください。",
+    "bad_choose": "ボットを選ぶプラグインの指定が、Claudette に理解できない形式です: {{choose}}。",
     "combine_without_findings": "指摘をまとめる設定ですが、指摘を報告しません。",
     "unknown_session": "ボットのステップではない {{session}} の会話を引き継いでいます。",
     "exhausted_without_limit": "回数切れの行き先はありますが、上限が設定されていません。",
@@ -125,7 +133,7 @@
     "bad_text_too_long": "{{field}} が {{max}} 文字を超えています。",
     "bad_text_not_plain": "{{field}} は 1 行のプレーンテキストにしてください。",
     "nothing_to_run": "実行する内容がありません。",
-    "no_approve_outcome": "ゲートには approve の回答が必要です。",
+    "no_approve_outcome": "承認ステップに承認する手段がありません。",
     "needs_approval_before_gate": "承認が必要ですが、承認を経ずに到達できます。",
     "requirement_needs_approval": "ゲートが必要とする {{requires}} 自体に承認が必要です。",
     "unknown_requirement": "ゲートが必要とする {{requires}} は、コマンドでもレビューでもありません。",
@@ -133,8 +141,15 @@
     "requirement_always_stale": "ゲートは {{requires}} の結果を必要としますが、その後に必ずファイルが変更されます。",
     "approval_always_stale": "{{gate}} の承認が必要ですが、その間に必ずファイルが変更されます。",
     "never_finishes": "終了できません。どの経路も承認が必要ですが、後の変更で無効になります。",
-    "empty_requires": "requires が空です。ステップを指定するか省いてください。",
-    "reserved_name": "この名前は予約されています。ステップ名を変更してください。"
+    "empty_requires": "承認の根拠の一覧が空です。ステップを指定するか、一覧を省いてください。",
+    "reserved_name": "この名前は予約されています。ステップ名を変更してください。",
+    "in_defaults": "失敗時の設定: {{reason}}",
+    "field": {
+      "title": "タイトル",
+      "description": "説明",
+      "max_rounds": "ラウンドの上限",
+      "timeout_minutes": "制限時間（分）"
+    }
   },
   "builtin": {
     "plan-to-pr": {
@@ -174,5 +189,7 @@
         "done": "完了"
       }
     }
-  }
+  },
+  "gone": "そのワークフローはもうここにありません。名前が変更されたか削除された可能性があります。",
+  "bots_problem": "一部のボットを読み込めなかったため、警告が表示されない場合があります: {{message}}"
 }

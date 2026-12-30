@@ -119,7 +119,7 @@ describe("WorkflowsPage", () => {
     ]);
     const torn = $('[data-workflow="app:torn"]')!;
     expect(torn.textContent).toContain("This workflow cannot be used as it is.");
-    expect(torn.textContent).toContain("EOF at line 1");
+    expect(torn.textContent).toContain("Technical detail: EOF at line 1");
     expect($('[data-workflow="repository:Mine"]')!.textContent).toContain("Overridden by one of yours");
     expect($('[data-workflow="app:mine"]')!.textContent).toContain("Needs a bot named @reviewer");
     expect(mocks.listWorkflowDefinitions).toHaveBeenCalledWith("r1");
@@ -168,15 +168,114 @@ describe("WorkflowsPage", () => {
     expect($('[data-field="delete"]')).toBeTruthy();
   });
 
-  it("moves a chosen step out from under the panel", async () => {
+  const widths = (width: number) => vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+
+  it("puts the panel beside the map where both fit, else docked below it", async () => {
+    const spy = widths(1200);
     const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
     await render();
     await open("app:mine");
-    const step = [...document.querySelectorAll<HTMLElement>("[data-step]")].at(-1)!;
+    expect($('[data-testid="step-dock"]')).toBeNull();
     expect(scrolled).not.toHaveBeenCalled();
-    await act(async () => step.click());
-    expect(scrolled.mock.contexts[0]).toBe(step);
+    spy.mockReturnValue(500);
+    await click('button[data-step="done"]');
+    expect(scrolled.mock.contexts.at(-1)).toBe($('button[data-step="done"]'));
     scrolled.mockRestore();
+    const dock = $('[data-testid="step-dock"]')!;
+    expect(dock.querySelector('[data-testid="step-panel"]')).toBeTruthy();
+    // The dock is outside the area the map scrolls in, so it cannot cover it.
+    expect(dock.previousElementSibling?.querySelector('button[data-step="done"]')).toBeTruthy();
+    expect(dock.previousElementSibling?.contains(dock)).toBe(false);
+    spy.mockRestore();
+  });
+
+  it("marks a step whose bot is missing on the map", async () => {
+    await render();
+    await open("app:mine");
+    expect($('button[data-step="review"]')!.textContent).toContain("Needs a bot named @reviewer");
+  });
+
+  it("says why the bots are unreadable and offers to create none", async () => {
+    mocks.listBots.mockResolvedValue({ bots: [], repository_problem: "bad bot file" });
+    await render();
+    expect($('[role="alert"]')!.textContent).toContain("bad bot file");
+    expect(host.textContent).not.toContain("Needs a bot named");
+    await open("app:mine");
+    expect($('[data-field="bot.create"]')).toBeNull();
+    expect($('[data-testid="step-panel"]')!.textContent).toContain("Could not check whether this bot exists.");
+  });
+
+  it("says so when the open workflow is gone, and keeps focus on the page", async () => {
+    await render();
+    await open("app:mine");
+    await act(async () => useAppStore.getState().selectWorkflow("app:renamed:"));
+    await flush();
+    expect($('[role="status"]')!.textContent).toContain("no longer here");
+    expect(useAppStore.getState().workflowsSelected).toBeNull();
+    expect(document.activeElement).toBe($('[data-field="new"]'));
+  });
+
+  it("ignores a repository's list that arrives after another was picked", async () => {
+    const answer = (title: string): WorkflowList => ({
+      workflows: [listed({ id: "w", definition: { ...definition("w"), title } })],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    let late: (value: WorkflowList) => void = () => {};
+    mocks.listWorkflowDefinitions.mockImplementation((repositoryId) =>
+      repositoryId === "r1"
+        ? new Promise<WorkflowList>((resolve) => {
+            late = resolve;
+          })
+        : Promise.resolve(answer("Second")),
+    );
+    useAppStore.setState({
+      repositories: [
+        { id: "r1", name: "one", path: "/1" },
+        { id: "r2", name: "two", path: "/2" },
+      ] as never,
+    });
+    await render();
+    await act(async () => useAppStore.getState().setWorkflowsRepositoryId("r2"));
+    await flush();
+    await act(async () => late(answer("First")));
+    await flush();
+    expect(host.textContent).toContain("Second");
+    expect(host.textContent).not.toContain("First");
+  });
+
+  it("shows hidden characters in what a file says", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [
+        listed({
+          id: "sly",
+          definition: {
+            ...definition("sly"),
+            title: "Tidy\u202e",
+            start: "run",
+            steps: {
+              run: {
+                type: "command",
+                stage: "in_flight",
+                run: ["echo", "a\u200bb"],
+                needs_approval: false,
+                on: { passed: "done", failed: "done" },
+              },
+              done: { type: "end", stage: "done" },
+            },
+          } as WorkflowDefinition,
+          origin_path: ".claudette/workflows/sly\u202e.json",
+        }),
+      ],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    await render();
+    await open("app:sly");
+    const page = $('[data-testid="workflows-page"]')!.textContent!;
+    expect(page).not.toMatch(/[\u200b\u202e]/);
+    expect(page).toContain("a\u27e8U+200B\u27e9b");
+    expect(page).toContain("Tidy\u27e8U+202E\u27e9");
   });
 
   it("deletes only after a confirmation, then returns to the list", async () => {
@@ -195,7 +294,7 @@ describe("WorkflowsPage", () => {
     await open("app:mine");
     await click('[data-field="bot.create"]');
     const state = useAppStore.getState();
-    expect(state.newBotRequest).toBe("reviewer");
+    expect(state.newBotRequest).toEqual({ handle: "reviewer", edits: false });
     expect([state.settingsOpen, state.settingsSection, state.workflowsOpen]).toEqual([true, "bots", false]);
   });
 

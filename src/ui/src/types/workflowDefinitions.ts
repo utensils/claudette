@@ -101,6 +101,7 @@ export type WorkflowDefinitionError = {
   agent?: string;
   choose?: string;
   session?: string;
+  gate?: string;
   field?: string;
   value?: number;
   min?: number;

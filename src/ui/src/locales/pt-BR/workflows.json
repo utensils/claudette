@@ -1,6 +1,6 @@
 {
   "title": "Fluxos de trabalho",
-  "intro": "Tarefas repetíveis para os seus bots. As etapas em rosa esperam por você.",
+  "intro": "Tarefas repetíveis para seus bots. As etapas com o ícone de pessoa esperam por você.",
   "design_in_chat": "Criar no Claudette Chat",
   "reload": "Recarregar",
   "import": "Importar",
@@ -48,8 +48,10 @@
     "steps_other": "{{count}} etapas",
     "asks_one": "Pergunta a você uma vez",
     "asks_other": "Pergunta a você {{count}} vezes",
-    "never_asks": "Executa sem perguntar",
-    "read_only": "Nunca edita arquivos"
+    "read_only": "Nunca edita arquivos",
+    "asks_trouble": "Só pergunta a você se algo der errado",
+    "asks_maybe": "Pode perguntar a você, dependendo dos resultados",
+    "asks_never": "Roda sem perguntar a você"
   },
   "bot": {
     "missing": "Precisa de um bot chamado @{{handle}}",
@@ -58,7 +60,11 @@
     "create": "Criar @{{handle}}",
     "open_settings": "Abrir configurações de bots",
     "pick": "Usar outro bot…",
-    "pick_label": "Outro bot no lugar de @{{handle}}"
+    "pick_label": "Outro bot no lugar de @{{handle}}",
+    "unknown": "Não foi possível verificar se este bot existe.",
+    "needs_trust": "Um bot do repositório: ele também precisa de um workspace confiável.",
+    "can_edit": "Este bot pode editar arquivos, embora a etapa deva apenas ler. Não conte com a etapa para impedi-lo.",
+    "cannot_edit": "Este bot só pode ler, então não pode fazer as alterações que esta etapa pede."
   },
   "access": {
     "readonly": "Acesso do bot: somente leitura",
@@ -79,7 +85,7 @@
     "writes": "Esta etapa edita arquivos. Ela trabalha sozinha no workspace.",
     "reads": "Esta etapa deve apenas ler, sem alterar arquivos.",
     "gate_touches": "Nada. Aguarda sua resposta.",
-    "command_touches": "Executa neste computador, no workspace.",
+    "command_touches": "Roda neste computador, no workspace, e pode alterar tudo o que sua conta pode alterar.",
     "scm_pull_request": "Abre um pull request.",
     "scm_other": "Ação de controle de versão: {{action}}",
     "after_approval": "Somente depois que você aprovar.",
@@ -90,7 +96,9 @@
     "missing_step": "{{step}} (etapa inexistente)",
     "no_answer": "Sem resposta",
     "retry_then_one": "Tenta mais uma vez, depois: {{then}}",
-    "retry_then_other": "Tenta mais {{count}} vezes, depois: {{then}}"
+    "retry_then_other": "Tenta mais {{count}} vezes, depois: {{then}}",
+    "any_other": "Qualquer outro resultado",
+    "no_choice": "Nenhum bot pode ser escolhido"
   },
   "policy": {
     "title": "Política Lua de factory",
@@ -101,10 +109,10 @@
     "invalid": "A política não pode ser usada: {{message}}"
   },
   "issue": {
-    "other": "Não é válido ({{code}}).",
-    "detail": "{{reason}} Detalhes: {{detail}}",
+    "other": "Ele não é válido.",
+    "detail": "{{reason}} Detalhe técnico: {{detail}}",
     "in_step": "Etapa {{step}}: {{reason}}",
-    "malformed": "O Claudette não conseguiu lê-lo.",
+    "malformed": "O arquivo tem algo que esta versão do Claudette não consegue ler.",
     "unknown_version": "É a versão {{found}}; este app lê a versão {{expected}}.",
     "unknown_step_type": "O Claudette não conhece o tipo ({{found}}).",
     "missing_start": "A primeira etapa ({{start}}) não existe.",
@@ -115,8 +123,8 @@
     "write_step_with_several_agents": "Uma etapa que edita arquivos só pode ter um bot, não {{agents}}.",
     "no_agents": "Não indica nenhum bot.",
     "duplicate_agent": "Indica o bot {{agent}} mais de uma vez.",
-    "use_and_choose": "Tem use e choose ao mesmo tempo; mantenha só um.",
-    "bad_choose": "choose deve ter o formato lua:<plugin>, não {{choose}}.",
+    "use_and_choose": "Ele nomeia bots e também deixa um plugin escolhê-los; mantenha apenas um.",
+    "bad_choose": "O plugin que escolhe os bots está escrito de um jeito que o Claudette não entende: {{choose}}.",
     "combine_without_findings": "Combina achados, mas não relata achados.",
     "unknown_session": "Continua a conversa de {{session}}, que não é uma etapa de bot.",
     "exhausted_without_limit": "Diz para onde ir quando as rodadas acabam, mas não define limite.",
@@ -125,7 +133,7 @@
     "bad_text_too_long": "{{field}} tem mais de {{max}} caracteres.",
     "bad_text_not_plain": "{{field}} deve ser uma única linha de texto simples.",
     "nothing_to_run": "Não há nada para executar.",
-    "no_approve_outcome": "O gate precisa de uma resposta approve.",
+    "no_approve_outcome": "A etapa de aprovação não tem como aprovar.",
     "needs_approval_before_gate": "Precisa de aprovação, mas pode ser alcançada sem ela.",
     "requirement_needs_approval": "O gate exige {{requires}}, que também precisa de aprovação.",
     "unknown_requirement": "O gate exige {{requires}}, que não é um comando nem uma revisão.",
@@ -133,8 +141,15 @@
     "requirement_always_stale": "O gate precisa de {{requires}}, mas arquivos sempre mudam depois.",
     "approval_always_stale": "Precisa da aprovação de {{gate}}, mas arquivos sempre mudam no intervalo.",
     "never_finishes": "Nunca termina: todo caminho até o fim exige uma aprovação que uma mudança posterior desfaz.",
-    "empty_requires": "requires está vazio; indique as etapas ou omita.",
-    "reserved_name": "Este nome é reservado; renomeie a etapa."
+    "empty_requires": "A lista daquilo em que a aprovação se baseia está vazia; nomeie as etapas ou omita-a.",
+    "reserved_name": "Este nome é reservado; renomeie a etapa.",
+    "in_defaults": "Configurações de falha: {{reason}}",
+    "field": {
+      "title": "O título",
+      "description": "A descrição",
+      "max_rounds": "O limite de rodadas",
+      "timeout_minutes": "O limite de tempo em minutos"
+    }
   },
   "builtin": {
     "plan-to-pr": {
@@ -174,5 +189,7 @@
         "done": "Concluído"
       }
     }
-  }
+  },
+  "gone": "Esse fluxo de trabalho não está mais aqui. Ele pode ter sido renomeado ou excluído.",
+  "bots_problem": "Não foi possível ler todos os bots, então alguns avisos podem faltar: {{message}}"
 }

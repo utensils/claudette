@@ -971,6 +971,7 @@
   "bots_discard_question": "Dieser Bot hat ungespeicherte Änderungen.",
   "bots_discard_keep": "Weiter bearbeiten",
   "bots_discard_confirm": "Änderungen verwerfen",
+  "bots_finish_first": "Du bearbeitest bereits einen Bot. Schließe ihn ab oder brich ab, dann erstelle @{{handle}}.",
   "bots_done": "Fertig",
   "bots_saved_with_warnings": "Gespeichert, mit einer Warnung oben.",
   "bots_save_failed": "Der Bot konnte nicht gespeichert werden: {{message}}",

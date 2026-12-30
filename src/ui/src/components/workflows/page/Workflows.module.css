@@ -15,6 +15,9 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: none;
+  /* The page's width decides where the panel goes, so a scrollbar coming
+     and going must not change it. */
+  scrollbar-gutter: stable;
 }
 
 .headerTitle {
@@ -38,6 +41,10 @@
   color: var(--text-primary);
   font-size: var(--type-body-size);
   line-height: var(--type-body-lh);
+}
+
+.frame > p {
+  margin: 0;
 }
 
 .page p,
@@ -66,6 +73,12 @@
   min-width: 0;
 }
 
+/* Focus moves here when a workflow opens; it is no control, so no ring. */
+.title:focus {
+  outline: none;
+  box-shadow: none;
+}
+
 .title {
   font-size: var(--type-title-lg-size);
   line-height: var(--type-title-lg-lh);
@@ -89,6 +102,10 @@
 /* Out of the layout while empty, but still there to be announced into. */
 .status:empty {
   position: absolute;
+}
+
+.status:not(:empty) {
+  padding: var(--space-3) var(--space-6) 0;
 }
 
 .status,
@@ -217,7 +234,6 @@
 
 .rowTitle:focus-visible,
 .back:focus-visible,
-.title:focus-visible,
 .code:focus-visible,
 .select:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -298,11 +314,45 @@
   color: var(--text-primary);
 }
 
-.detail {
+.detailFrame {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: var(--space-5);
-  min-width: 0;
+  min-height: 0;
+}
+
+/* The step panel where there is no room beside the map: a part of its own
+   below the map's scroll area, scrolling by itself. */
+.dock {
+  flex: 0 1 auto;
+  max-height: 40%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-6);
+  border-top: 1px solid var(--divider);
+}
+
+.dock .panel {
+  max-width: 640px;
+}
+
+.notice {
+  padding: var(--space-3) var(--space-6) 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.stepProblem {
+  display: flex;
+  flex: none;
+  color: var(--accent-warning);
 }
 
 .problems {
@@ -312,21 +362,19 @@
 }
 
 .split {
-  container: workflow-split / inline-size;
   display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-5);
 }
 
 .map {
-  flex: 1 1 420px;
+  flex: 1;
   min-width: 0;
 }
 
 .panel {
   display: flex;
-  flex: 0 1 280px;
+  flex: 0 0 280px;
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
@@ -433,28 +481,4 @@
   font-family: var(--font-mono);
   font-size: var(--type-caption-size);
   user-select: text;
-}
-
-/* Under this the map (about 790px) does not fit beside the panel. The panel
-   goes below it, held at the bottom of the view so a chosen step still shows. */
-@container workflow-split (max-width: 1099px) {
-  .map {
-    flex-basis: 100%;
-  }
-
-  .panel {
-    position: sticky;
-    bottom: 0;
-    flex-basis: 100%;
-    max-width: 560px;
-    max-height: 40vh;
-    overflow-y: auto;
-    border-color: var(--divider);
-    box-shadow: var(--shadow-md);
-  }
-
-  /* A chosen or focused step must not end up under the panel. */
-  .map button {
-    scroll-margin-bottom: calc(40vh + var(--space-8));
-  }
 }

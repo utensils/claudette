@@ -843,6 +843,7 @@
   "bots_discard_question": "Este bot tem alterações não salvas.",
   "bots_discard_keep": "Continuar editando",
   "bots_discard_confirm": "Descartar alterações",
+  "bots_finish_first": "Você já está editando um bot. Conclua ou cancele e depois crie @{{handle}}.",
   "bots_done": "Concluído",
   "bots_saved_with_warnings": "Salvo, com um aviso acima.",
   "bots_save_failed": "Não foi possível salvar o bot: {{message}}",

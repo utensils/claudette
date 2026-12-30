@@ -1,11 +1,11 @@
 import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { ListedBot } from "../../../types/bots";
 import type { Repository } from "../../../types/repository";
 import type { WorkflowList as Listing, WorkflowSource } from "../../../types/workflowDefinitions";
 import { Icon, Surface } from "../../ui";
 import { readWorkflow } from "../map";
+import { reveal } from "../reveal";
 import { IconStrip } from "./IconStrip";
 import { issueText } from "./issueText";
 import {
@@ -17,6 +17,7 @@ import {
   summaryOf,
   titleOf,
   troubledBots,
+  type BotView,
   type Row,
 } from "./pageModel";
 import { RepoPolicy } from "./RepoPolicy";
@@ -25,7 +26,7 @@ import styles from "./Workflows.module.css";
 interface WorkflowListProps {
   rows: Row[];
   list: Listing;
-  bots: ListedBot[] | null;
+  bots: BotView | null;
   repositories: Repository[];
   repository: Repository | null;
   onOpen: (key: string) => void;
@@ -83,7 +84,7 @@ export function WorkflowList({ rows, list, bots, repositories, repository, onOpe
               <>
                 {list.repository_problem ? (
                   <p role="alert" className={styles.error}>
-                    {t("repository_problem", { message: list.repository_problem })}
+                    {t("repository_problem", { message: reveal(list.repository_problem) })}
                   </p>
                 ) : (
                   group(source)
@@ -102,7 +103,7 @@ export function WorkflowList({ rows, list, bots, repositories, repository, onOpe
   );
 }
 
-function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: ListedBot[] | null; onOpen: (key: string) => void }) {
+function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: BotView | null; onOpen: (key: string) => void }) {
   const { t } = useTranslation("workflows");
   const { t: tMap } = useTranslation("workflowMap");
   const about = useId();
@@ -113,7 +114,9 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: ListedBot[] | null
   );
   const model = useMemo(() => readWorkflow(definition), [definition]);
   const strip = useMemo(() => stripOf(tMap, model), [tMap, model]);
-  const summary = summaryOf(model);
+  const summary = summaryOf(model, bots);
+  const asks =
+    summary.asks === "usual" ? t("summary.asks", { count: summary.gates }) : t(`summary.asks_${summary.asks}`);
   const description = descriptionOf(definition);
   const missing = bots ? troubledBots(bots, model) : [];
   const unreadable = listed.definition === null || listed.issues.length > 0;
@@ -140,7 +143,7 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: ListedBot[] | null
               </p>
               {listed.issues.map((issue, i) => (
                 <p key={i} className={styles.reason}>
-                  {issueText(t, issue)}
+                  {issueText(t, tMap, issue)}
                 </p>
               ))}
             </>
@@ -148,7 +151,7 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: ListedBot[] | null
             <p className={styles.meta}>
               {[
                 t("summary.steps", { count: summary.steps }),
-                summary.asks > 0 ? t("summary.asks", { count: summary.asks }) : t("summary.never_asks"),
+                asks,
                 summary.neverEdits ? t("summary.read_only") : null,
               ]
                 .filter(Boolean)
@@ -167,7 +170,7 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: ListedBot[] | null
               <span>{t(`bot.${trouble}`, { handle })}</span>
             </p>
           ))}
-          {listed.origin_path && <p className={styles.path}>{listed.origin_path}</p>}
+          {listed.origin_path && <p className={styles.path}>{reveal(listed.origin_path)}</p>}
         </div>
       </div>
       <IconStrip steps={strip} />

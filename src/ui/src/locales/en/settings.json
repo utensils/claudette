@@ -1448,6 +1448,7 @@
   "bots_discard_question": "This bot has unsaved changes.",
   "bots_discard_keep": "Keep editing",
   "bots_discard_confirm": "Discard changes",
+  "bots_finish_first": "You are already editing a bot. Finish or cancel it, then create @{{handle}}.",
   "bots_done": "Done",
   "bots_saved_with_warnings": "Saved, with a warning above.",
   "bots_save_failed": "The bot could not be saved: {{message}}",

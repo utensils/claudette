@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cx } from "../../ui/cx";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -27,10 +27,12 @@ export interface WorkflowMapProps extends MapSlots {
   /** Leave out to let the component keep the selection itself. */
   selectedStep?: string | null;
   onSelectStep?: (stepId: string) => void;
+  /** How wide the map is drawn; null where only the list can be. */
+  onMapWidth?: (width: number | null) => void;
   className?: string;
 }
 
-export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateStep, lineTone, lineControl, className }: WorkflowMapProps) {
+export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateStep, lineTone, lineControl, onMapWidth, className }: WorkflowMapProps) {
   const { t } = useTranslation("workflowMap");
   const model = useMemo(() => readWorkflow(definition), [definition]);
   const topology = useMemo(() => topologyOf(model), [model]);
@@ -56,6 +58,8 @@ export function WorkflowMap({ definition, selectedStep, onSelectStep, decorateSt
   });
   const narrow = result.layout !== null && measured.width > 0 && result.layout.width > measured.width;
   const showMap = chosen === "map" && result.layout !== null && !narrow;
+  const mapWidth = result.layout?.width ?? null;
+  useEffect(() => onMapWidth?.(mapWidth), [mapWidth, onMapWidth]);
 
   const decoration = (key: string) => {
     const id = text.steps.get(key)?.id;

@@ -4,6 +4,8 @@ import {
   WORKFLOW_FORMAT_VERSION,
   type WorkflowDefinitionError,
 } from "../../../types/workflowDefinitions";
+import { nameOf, resultName } from "../map";
+import { reveal } from "../reveal";
 
 /** The codes `DefinitionError` in `src/workflow/error.rs` sends that have their own words. */
 export const ISSUE_CODES = [
@@ -40,22 +42,44 @@ export const ISSUE_CODES = [
 
 type Loose = (key: string, options?: Record<string, unknown>) => string;
 
-export function issueText(t: TFunction<"workflows">, err: WorkflowDefinitionError): string {
+/** The fields a problem can be about, which have words of their own. */
+export const FIELDS = ["title", "description", "max_rounds", "timeout_minutes"] as const;
+
+export function issueText(
+  t: TFunction<"workflows">,
+  tMap: TFunction<"workflowMap">,
+  err: WorkflowDefinitionError,
+): string {
   const say = t as unknown as Loose;
   const known = (ISSUE_CODES as readonly string[]).includes(err.code);
+  const name = (id: string | undefined) => (id ? nameOf(id) : "-");
+  const field = (id: string) =>
+    (FIELDS as readonly string[]).includes(id) ? say(`issue.field.${id}`) : nameOf(id);
+  const result = (id: string) =>
+    id === "exhausted" ? tMap("result.exhausted") : id === "failed" ? tMap("result.fail") : resultName(tMap, id);
   let reason: string;
-  if (!known) reason = err.message ?? say("issue.other", { code: err.code });
-  else if (err.code === "bad_text" && err.problem) reason = say(`issue.bad_text_${err.problem}`, { ...err });
+  if (!known) reason = say("issue.other");
   else {
-    reason = say(`issue.${err.code}`, {
+    reason = say(err.code === "bad_text" && err.problem ? `issue.bad_text_${err.problem}` : `issue.${err.code}`, {
       ...err,
-      found: err.found ?? "-",
+      found: reveal(err.found ?? "-"),
       expected: WORKFLOW_FORMAT_VERSION,
-      steps: (err.steps ?? []).join(", "),
-      agents: (err.agents ?? []).join(", "),
+      start: err.start ? name(err.start) : "-",
+      target: name(err.target),
+      outcome: err.outcome ? result(err.outcome) : "-",
+      field: err.field ? field(err.field) : "-",
+      requires: name(err.requires),
+      session: name(err.session),
+      gate: name(err.gate),
+      choose: reveal(err.choose ?? "-"),
+      agent: name(err.agent),
+      steps: (err.steps ?? []).map(nameOf).join(", "),
+      agents: (err.agents ?? []).map(nameOf).join(", "),
     });
-    // What the reader of the file said is the only clue to where it broke.
-    if (err.message) reason = say("issue.detail", { reason, detail: err.message });
   }
-  return err.step ? say("issue.in_step", { step: err.step, reason }) : reason;
+  // What the reader of the file said is the only clue to where it broke.
+  if (err.message) reason = say("issue.detail", { reason, detail: reveal(err.message) });
+  // The `defaults` block reports itself as a step of that name.
+  if (err.step === "defaults") return say("issue.in_defaults", { reason });
+  return err.step ? say("issue.in_step", { step: nameOf(err.step), reason }) : reason;
 }

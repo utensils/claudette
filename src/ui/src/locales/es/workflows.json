@@ -1,6 +1,6 @@
 {
   "title": "Flujos de trabajo",
-  "intro": "Tareas repetibles para tus bots. Los pasos en rosa te esperan.",
+  "intro": "Tareas repetibles para tus bots. Los pasos con el icono de persona te esperan.",
   "design_in_chat": "Diseñar en Claudette Chat",
   "reload": "Recargar",
   "import": "Importar",
@@ -48,8 +48,10 @@
     "steps_other": "{{count}} pasos",
     "asks_one": "Te pregunta una vez",
     "asks_other": "Te pregunta {{count}} veces",
-    "never_asks": "Se ejecuta sin preguntarte",
-    "read_only": "Nunca edita archivos"
+    "read_only": "Nunca edita archivos",
+    "asks_trouble": "Solo te pregunta si algo sale mal",
+    "asks_maybe": "Puede preguntarte según los resultados",
+    "asks_never": "Se ejecuta sin preguntarte"
   },
   "bot": {
     "missing": "Necesita un bot llamado @{{handle}}",
@@ -58,7 +60,11 @@
     "create": "Crear @{{handle}}",
     "open_settings": "Abrir ajustes de bots",
     "pick": "Usar otro bot…",
-    "pick_label": "Otro bot en lugar de @{{handle}}"
+    "pick_label": "Otro bot en lugar de @{{handle}}",
+    "unknown": "No se pudo comprobar si este bot existe.",
+    "needs_trust": "Un bot del repositorio: además necesita un espacio de trabajo de confianza.",
+    "can_edit": "Este bot puede modificar archivos, aunque el paso solo debería leer. No confíes en que el paso se lo impida.",
+    "cannot_edit": "Este bot solo puede leer, así que no puede hacer los cambios que pide este paso."
   },
   "access": {
     "readonly": "Acceso del bot: solo lectura",
@@ -79,7 +85,7 @@
     "writes": "Este paso edita archivos. Trabaja solo en el espacio de trabajo.",
     "reads": "Este paso está pensado solo para leer, no para cambiar archivos.",
     "gate_touches": "Nada. Espera tu respuesta.",
-    "command_touches": "Se ejecuta en este equipo, en el espacio de trabajo.",
+    "command_touches": "Se ejecuta en este equipo, en el espacio de trabajo, y puede cambiar todo lo que tu cuenta puede cambiar.",
     "scm_pull_request": "Abre una pull request.",
     "scm_other": "Acción de control de versiones: {{action}}",
     "after_approval": "Solo después de que lo apruebes.",
@@ -90,7 +96,9 @@
     "missing_step": "{{step}} (no existe ese paso)",
     "no_answer": "Sin respuesta",
     "retry_then_one": "Reintenta una vez y después: {{then}}",
-    "retry_then_other": "Reintenta {{count}} veces y después: {{then}}"
+    "retry_then_other": "Reintenta {{count}} veces y después: {{then}}",
+    "any_other": "Cualquier otro resultado",
+    "no_choice": "No se puede elegir ningún bot"
   },
   "policy": {
     "title": "Política Lua de factory",
@@ -101,10 +109,10 @@
     "invalid": "La política no se puede usar: {{message}}"
   },
   "issue": {
-    "other": "No es válido ({{code}}).",
-    "detail": "{{reason}} Detalles: {{detail}}",
+    "other": "No es válido.",
+    "detail": "{{reason}} Detalle técnico: {{detail}}",
     "in_step": "Paso {{step}}: {{reason}}",
-    "malformed": "Claudette no pudo leerlo.",
+    "malformed": "El archivo tiene algo que esta versión de Claudette no puede leer.",
     "unknown_version": "Es la versión {{found}}; esta app lee la versión {{expected}}.",
     "unknown_step_type": "Claudette no conoce su tipo ({{found}}).",
     "missing_start": "Su primer paso ({{start}}) no existe.",
@@ -115,8 +123,8 @@
     "write_step_with_several_agents": "Un paso que edita archivos solo puede tener un bot, no {{agents}}.",
     "no_agents": "No indica ningún bot.",
     "duplicate_agent": "Indica el bot {{agent}} más de una vez.",
-    "use_and_choose": "Tiene use y choose a la vez; deja solo uno.",
-    "bad_choose": "choose debe tener la forma lua:<plugin>, no {{choose}}.",
+    "use_and_choose": "Nombra bots y además deja que un plugin los elija; deja solo una de las dos cosas.",
+    "bad_choose": "El plugin que elige los bots está escrito de una forma que Claudette no entiende: {{choose}}.",
     "combine_without_findings": "Combina hallazgos pero no informa hallazgos.",
     "unknown_session": "Continúa la conversación de {{session}}, que no es un paso de bot.",
     "exhausted_without_limit": "Indica qué hacer al agotar las rondas pero no fija un límite.",
@@ -125,7 +133,7 @@
     "bad_text_too_long": "{{field}} supera los {{max}} caracteres.",
     "bad_text_not_plain": "{{field}} debe ser una sola línea de texto sin formato.",
     "nothing_to_run": "No tiene nada que ejecutar.",
-    "no_approve_outcome": "La compuerta necesita una respuesta approve.",
+    "no_approve_outcome": "El paso de aprobación no ofrece forma de aprobar.",
     "needs_approval_before_gate": "Necesita aprobación pero se puede llegar a él sin ella.",
     "requirement_needs_approval": "La compuerta requiere {{requires}}, que a su vez necesita aprobación.",
     "unknown_requirement": "La compuerta requiere {{requires}}, que no es un paso de comando ni de revisión.",
@@ -133,8 +141,15 @@
     "requirement_always_stale": "La compuerta necesita {{requires}}, pero siempre cambian archivos después.",
     "approval_always_stale": "Necesita la aprobación de {{gate}}, pero siempre cambian archivos entre medias.",
     "never_finishes": "Nunca puede terminar: todo camino al final necesita una aprobación que un cambio posterior anula.",
-    "empty_requires": "requires está vacío; indica los pasos u omítelo.",
-    "reserved_name": "Este nombre está reservado; cambia el nombre del paso."
+    "empty_requires": "La lista de aquello en lo que se basa la aprobación está vacía; nombra los pasos u omítela.",
+    "reserved_name": "Este nombre está reservado; cambia el nombre del paso.",
+    "in_defaults": "Ajustes de fallos: {{reason}}",
+    "field": {
+      "title": "El título",
+      "description": "La descripción",
+      "max_rounds": "El límite de rondas",
+      "timeout_minutes": "El límite de tiempo en minutos"
+    }
   },
   "builtin": {
     "plan-to-pr": {
@@ -174,5 +189,7 @@
         "done": "Hecho"
       }
     }
-  }
+  },
+  "gone": "Ese flujo de trabajo ya no está aquí. Puede que lo hayan renombrado o eliminado.",
+  "bots_problem": "No se pudieron leer todos los bots, así que pueden faltar avisos: {{message}}"
 }

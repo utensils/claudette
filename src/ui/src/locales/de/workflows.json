@@ -1,6 +1,6 @@
 {
   "title": "Workflows",
-  "intro": "Wiederholbare Aufgaben für deine Bots. Die pinken Schritte warten auf dich.",
+  "intro": "Wiederholbare Aufgaben für deine Bots. Schritte mit dem Personensymbol warten auf dich.",
   "design_in_chat": "Im Claudette Chat entwerfen",
   "reload": "Neu laden",
   "import": "Importieren",
@@ -48,8 +48,10 @@
     "steps_other": "{{count}} Schritte",
     "asks_one": "Fragt dich einmal",
     "asks_other": "Fragt dich {{count}}-mal",
-    "never_asks": "Läuft ohne Rückfrage",
-    "read_only": "Ändert nie Dateien"
+    "read_only": "Ändert nie Dateien",
+    "asks_trouble": "Fragt dich nur, wenn etwas schiefgeht",
+    "asks_maybe": "Fragt dich je nach Ergebnis eventuell",
+    "asks_never": "Läuft ohne Rückfrage"
   },
   "bot": {
     "missing": "Benötigt einen Bot namens @{{handle}}",
@@ -58,7 +60,11 @@
     "create": "@{{handle}} erstellen",
     "open_settings": "Bot-Einstellungen öffnen",
     "pick": "Anderen Bot verwenden…",
-    "pick_label": "Anderer Bot anstelle von @{{handle}}"
+    "pick_label": "Anderer Bot anstelle von @{{handle}}",
+    "unknown": "Ob es diesen Bot gibt, konnte nicht geprüft werden.",
+    "needs_trust": "Ein Repository-Bot: Er braucht außerdem einen vertrauenswürdigen Workspace.",
+    "can_edit": "Dieser Bot kann Dateien ändern, obwohl der Schritt nur lesen soll. Verlass dich nicht darauf, dass der Schritt das verhindert.",
+    "cannot_edit": "Dieser Bot kann nur lesen und daher die Änderungen nicht vornehmen, die dieser Schritt verlangt."
   },
   "access": {
     "readonly": "Bot-Zugriff: nur lesen",
@@ -79,7 +85,7 @@
     "writes": "Dieser Schritt ändert Dateien. Er arbeitet allein im Workspace.",
     "reads": "Dieser Schritt soll nur lesen und keine Dateien ändern.",
     "gate_touches": "Nichts. Er wartet auf deine Antwort.",
-    "command_touches": "Er läuft auf diesem Computer im Workspace.",
+    "command_touches": "Er läuft auf diesem Computer im Workspace und kann alles ändern, was dein Konto ändern kann.",
     "scm_pull_request": "Öffnet einen Pull Request.",
     "scm_other": "Aktion der Versionsverwaltung: {{action}}",
     "after_approval": "Erst nach deiner Freigabe.",
@@ -90,7 +96,9 @@
     "missing_step": "{{step}} (Schritt fehlt)",
     "no_answer": "Keine Antwort",
     "retry_then_one": "Einmal wiederholen, dann: {{then}}",
-    "retry_then_other": "{{count}}-mal wiederholen, dann: {{then}}"
+    "retry_then_other": "{{count}}-mal wiederholen, dann: {{then}}",
+    "any_other": "Jedes andere Ergebnis",
+    "no_choice": "Kein Bot kann ausgewählt werden"
   },
   "policy": {
     "title": "Lua-Factory-Richtlinie",
@@ -101,10 +109,10 @@
     "invalid": "Die Richtlinie kann nicht verwendet werden: {{message}}"
   },
   "issue": {
-    "other": "Er ist ungültig ({{code}}).",
-    "detail": "{{reason}} Details: {{detail}}",
+    "other": "Er ist nicht gültig.",
+    "detail": "{{reason}} Technisches Detail: {{detail}}",
     "in_step": "Schritt {{step}}: {{reason}}",
-    "malformed": "Claudette konnte ihn nicht lesen.",
+    "malformed": "Die Datei enthält etwas, das diese Version von Claudette nicht lesen kann.",
     "unknown_version": "Er hat Version {{found}}; diese App liest Version {{expected}}.",
     "unknown_step_type": "Claudette kennt seinen Typ ({{found}}) nicht.",
     "missing_start": "Sein erster Schritt ({{start}}) existiert nicht.",
@@ -115,8 +123,8 @@
     "write_step_with_several_agents": "Ein Schritt, der Dateien ändert, darf nur einen Bot haben, nicht {{agents}}.",
     "no_agents": "Er nennt keinen Bot.",
     "duplicate_agent": "Er nennt den Bot {{agent}} mehrfach.",
-    "use_and_choose": "Er hat sowohl use als auch choose; behalte nur eines.",
-    "bad_choose": "choose muss die Form lua:<plugin> haben, nicht {{choose}}.",
+    "use_and_choose": "Er nennt Bots und lässt sie zugleich von einem Plugin auswählen; behalte eines davon.",
+    "bad_choose": "Das Plugin, das die Bots auswählt, ist so angegeben, dass Claudette es nicht versteht: {{choose}}.",
     "combine_without_findings": "Er führt Befunde zusammen, meldet aber keine Befunde.",
     "unknown_session": "Er setzt das Gespräch von {{session}} fort, das kein Bot-Schritt ist.",
     "exhausted_without_limit": "Er legt fest, was nach der letzten Runde passiert, setzt aber kein Limit.",
@@ -125,7 +133,7 @@
     "bad_text_too_long": "{{field}} ist länger als {{max}} Zeichen.",
     "bad_text_not_plain": "{{field}} muss eine Zeile reiner Text sein.",
     "nothing_to_run": "Er hat nichts auszuführen.",
-    "no_approve_outcome": "Das Gate braucht die Antwort „approve“.",
+    "no_approve_outcome": "Der Freigabeschritt bietet keine Möglichkeit zur Freigabe.",
     "needs_approval_before_gate": "Er braucht eine Freigabe, ist aber ohne sie erreichbar.",
     "requirement_needs_approval": "Das Gate verlangt {{requires}}, das selbst eine Freigabe braucht.",
     "unknown_requirement": "Das Gate verlangt {{requires}}, das weder Befehl noch Review ist.",
@@ -133,8 +141,15 @@
     "requirement_always_stale": "Das Gate braucht {{requires}}, doch danach ändern sich immer Dateien.",
     "approval_always_stale": "Er braucht die Freigabe von {{gate}}, doch dazwischen ändern sich immer Dateien.",
     "never_finishes": "Er kann nie enden: Jeder Weg zum Ende braucht eine Freigabe, die eine spätere Änderung aufhebt.",
-    "empty_requires": "requires ist leer; nenne die Schritte oder lass es weg.",
-    "reserved_name": "Dieser Name ist reserviert; benenne den Schritt um."
+    "empty_requires": "Die Liste dessen, worauf die Freigabe beruht, ist leer; nenne die Schritte oder lass sie weg.",
+    "reserved_name": "Dieser Name ist reserviert; benenne den Schritt um.",
+    "in_defaults": "Einstellungen für Fehlschläge: {{reason}}",
+    "field": {
+      "title": "Der Titel",
+      "description": "Die Beschreibung",
+      "max_rounds": "Die Rundengrenze",
+      "timeout_minutes": "Das Zeitlimit in Minuten"
+    }
   },
   "builtin": {
     "plan-to-pr": {
@@ -174,5 +189,7 @@
         "done": "Fertig"
       }
     }
-  }
+  },
+  "gone": "Dieser Workflow ist nicht mehr da. Vielleicht wurde er umbenannt oder gelöscht.",
+  "bots_problem": "Nicht alle Bots konnten gelesen werden, daher fehlen möglicherweise Warnungen: {{message}}"
 }

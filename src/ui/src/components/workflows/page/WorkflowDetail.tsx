@@ -1,20 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
-import type { ListedBot } from "../../../types/bots";
 import type { ListedWorkflow, WorkflowDefinition } from "../../../types/workflowDefinitions";
 import { Button, Icon, Surface } from "../../ui";
-import { readWorkflow, WorkflowMap } from "../map";
+import { readWorkflow, WorkflowMap, type StepDecoration } from "../map";
+import { reveal } from "../reveal";
 import { issueText } from "./issueText";
-import { descriptionOf, titleOf } from "./pageModel";
+import { botTrouble, descriptionOf, titleOf, type BotView } from "./pageModel";
 import { StepPanel } from "./StepPanel";
+import { useElementWidth } from "./useElementWidth";
 import styles from "./Workflows.module.css";
+
+/** The panel beside the map, the gap between them, and the room a list needs. */
+const PANEL_WIDTH = 280;
+const SPLIT_GAP = 20;
+const LIST_WIDTH = 420;
 
 interface WorkflowDetailProps {
   listed: ListedWorkflow;
   /** As it is shown: translated for a built-in, or whatever of a broken one parses. */
   definition: unknown;
-  bots: ListedBot[] | null;
+  bots: BotView | null;
   onBack: () => void;
   onEdit: (listed: ListedWorkflow) => void;
   onDuplicate: (listed: ListedWorkflow) => void;
@@ -29,6 +35,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
   const { listed, definition, bots, onBack } = props;
   const { t } = useTranslation("workflows");
   const { t: tCommon } = useTranslation("common");
+  const { t: tMap } = useTranslation("workflowMap");
   const model = useMemo(() => readWorkflow(definition), [definition]);
   const [picked, setPicked] = useState<string | null>(null);
   const selected =
@@ -43,22 +50,23 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const del = useRef<HTMLButtonElement>(null);
-  const split = useRef<HTMLDivElement>(null);
+  const [split, width] = useElementWidth();
+  const [mapWidth, setMapWidth] = useState<number | null>(null);
   const wasConfirming = useRef(false);
 
   useEffect(() => heading.current?.focus(), []);
+  // The dock takes its room from the map, which can push the chosen step past
+  // the edge: bring it back once the panel is drawn.
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (picked === null) return;
+    frame.current?.querySelector(`[data-step="${CSS.escape(picked)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [picked]);
   useEffect(() => {
     if (confirming) keep.current?.focus();
     else if (wasConfirming.current) del.current?.focus();
     wasConfirming.current = confirming;
   }, [confirming]);
-
-  // In a narrow window the panel is held over the bottom of the map: move the
-  // chosen step out from under it (its scroll margin says by how much).
-  const choose = (id: string) => {
-    setPicked(id);
-    split.current?.querySelector(`[data-step="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-  };
 
   // The file as written: never the translated copy.
   const json = listed.definition ? JSON.stringify(listed.definition, null, 2) : (listed.raw_json ?? "");
@@ -70,116 +78,153 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
   const description = descriptionOf(definition);
   const editable = listed.source === "app";
 
+  // Beside the map only where both fit; never over it. Otherwise it is docked
+  // under the map's own scroll area.
+  const beside = width === 0 || width >= (mapWidth ?? LIST_WIDTH) + SPLIT_GAP + PANEL_WIDTH;
+  const panel = selected !== null && (
+    <StepPanel
+      key={selected}
+      definition={definition}
+      model={model}
+      stepId={selected}
+      bots={bots}
+      onSwapBot={props.onSwapBot}
+      written={listed.definition}
+    />
+  );
+
+  /** The map's marker for a step that names a bot it cannot use. */
+  const decorate = (stepId: string): StepDecoration | undefined => {
+    const step = model.steps.get(stepId);
+    if (!bots || !step || step.chooser) return undefined;
+    const problems = step.agents.flatMap((handle) => {
+      const trouble = botTrouble(bots, handle);
+      return trouble ? [t(`bot.${trouble}`, { handle: reveal(handle) })] : [];
+    });
+    if (problems.length === 0) return undefined;
+    return {
+      tone: "problem",
+      badge: (
+        <span className={styles.stepProblem} title={problems.join(" ")}>
+          <Icon name="warning" size={14} />
+          <span className={styles.srOnly}>{problems.join(" ")}</span>
+        </span>
+      ),
+    };
+  };
+
   return (
-    <div className={styles.detail} data-testid="workflow-detail">
-      <header className={styles.header}>
-        <div className={styles.headerText}>
-          <button type="button" className={styles.back} data-field="back" onClick={onBack}>
-            <Icon name="chevron-left" size={14} />
-            {t("title")}
-          </button>
-          <h1 ref={heading} tabIndex={-1} className={styles.title}>
-            {titleOf(definition, listed) || t("untitled")}
-          </h1>
-          {description && <p className={styles.lead}>{description}</p>}
-          <p className={styles.meta}>
-            {t(`source.${listed.source}`)}
-            {listed.origin_path && <span className={styles.path}> · {listed.origin_path}</span>}
-          </p>
-          {listed.shadowed_by && (
-            <p className={styles.warning}>
-              <Icon name="warning" size={14} />
-              <span>{t(`overridden.${listed.shadowed_by}`)}</span>
-            </p>
-          )}
-        </div>
-        <div className={styles.actions}>
-          <Button size="sm" variant="ghost" data-field="json" aria-expanded={showJson} onClick={() => setShowJson((v) => !v)}>
-            <Icon name="code" size={14} />
-            <span>{showJson ? t("hide_json") : t("view_json")}</span>
-          </Button>
-          {listed.definition && (
-            <>
-              <Button size="sm" data-field="export" onClick={() => props.onExport(listed)}>
-                {t("export")}
+    <div ref={frame} className={styles.detailFrame} data-testid="workflow-detail">
+      <div className={styles.scroll}>
+        <div className={styles.page}>
+          <header className={styles.header}>
+            <div className={styles.headerText}>
+              <button type="button" className={styles.back} data-field="back" onClick={onBack}>
+                <Icon name="chevron-left" size={14} />
+                {t("title")}
+              </button>
+              <h1 ref={heading} tabIndex={-1} className={styles.title}>
+                {titleOf(definition, listed) || t("untitled")}
+              </h1>
+              {description && <p className={styles.lead}>{description}</p>}
+              <p className={styles.meta}>
+                {t(`source.${listed.source}`)}
+                {listed.origin_path && <span className={styles.path}> · {reveal(listed.origin_path)}</span>}
+              </p>
+              {listed.shadowed_by && (
+                <p className={styles.warning}>
+                  <Icon name="warning" size={14} />
+                  <span>{t(`overridden.${listed.shadowed_by}`)}</span>
+                </p>
+              )}
+            </div>
+            <div className={styles.actions}>
+              <Button size="sm" variant="ghost" data-field="json" aria-expanded={showJson} onClick={() => setShowJson((v) => !v)}>
+                <Icon name="code" size={14} />
+                <span>{showJson ? t("hide_json") : t("view_json")}</span>
               </Button>
-              <Button size="sm" data-field="duplicate" onClick={() => props.onDuplicate(listed)}>
-                {t("duplicate")}
-              </Button>
-            </>
-          )}
-          {editable &&
-            (confirming ? (
-              <>
-                <Button size="sm" variant="destructive" data-field="delete-confirm" onClick={() => props.onDelete(listed)}>
-                  {t("delete_confirm")}
+              {listed.definition && (
+                <>
+                  <Button size="sm" data-field="export" onClick={() => props.onExport(listed)}>
+                    {t("export")}
+                  </Button>
+                  <Button size="sm" data-field="duplicate" onClick={() => props.onDuplicate(listed)}>
+                    {t("duplicate")}
+                  </Button>
+                </>
+              )}
+              {editable &&
+                (confirming ? (
+                  <>
+                    <Button size="sm" variant="destructive" data-field="delete-confirm" onClick={() => props.onDelete(listed)}>
+                      {t("delete_confirm")}
+                    </Button>
+                    <Button ref={keep} size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+                      {tCommon("cancel")}
+                    </Button>
+                  </>
+                ) : (
+                  <Button ref={del} size="sm" variant="ghost" data-field="delete" onClick={() => setConfirming(true)}>
+                    {t("delete")}
+                  </Button>
+                ))}
+              {editable && listed.definition && (
+                <Button size="sm" variant="primary" data-field="edit" onClick={() => props.onEdit(listed)}>
+                  <Icon name="edit" size={14} />
+                  <span>{t("edit")}</span>
                 </Button>
-                <Button ref={keep} size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-                  {tCommon("cancel")}
+              )}
+            </div>
+          </header>
+
+          {(listed.issues.length > 0 || listed.definition === null) && (
+            <div role="alert" className={styles.problems}>
+              <p className={styles.warning}>
+                <Icon name="warning" size={14} />
+                <span>{t("cannot_use")}</span>
+              </p>
+              {listed.issues.map((issue, i) => (
+                <p key={i} className={styles.reason}>
+                  {issueText(t, tMap, issue)}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {model.steps.size > 0 && (
+            <div ref={split} className={styles.split}>
+              <WorkflowMap
+                className={styles.map}
+                definition={definition}
+                selectedStep={selected}
+                onSelectStep={setPicked}
+                onMapWidth={setMapWidth}
+                decorateStep={decorate}
+              />
+              {beside && panel}
+            </div>
+          )}
+
+          {showJson && (
+            <Surface className={styles.json}>
+              <div className={styles.policyHead}>
+                <h2 className={styles.groupTitle}>{t("json_title")}</h2>
+                <Button size="sm" variant="ghost" onClick={copy}>
+                  <Icon name="copy" size={14} />
+                  <span>{copied ? t("copied") : t("copy_json")}</span>
                 </Button>
-              </>
-            ) : (
-              <Button ref={del} size="sm" variant="ghost" data-field="delete" onClick={() => setConfirming(true)}>
-                {t("delete")}
-              </Button>
-            ))}
-          {editable && listed.definition && (
-            <Button size="sm" variant="primary" data-field="edit" onClick={() => props.onEdit(listed)}>
-              <Icon name="edit" size={14} />
-              <span>{t("edit")}</span>
-            </Button>
+              </div>
+              <pre className={styles.code} tabIndex={0}>
+                {reveal(json)}
+              </pre>
+            </Surface>
           )}
         </div>
-      </header>
-
-      {(listed.issues.length > 0 || listed.definition === null) && (
-        <div role="alert" className={styles.problems}>
-          <p className={styles.warning}>
-            <Icon name="warning" size={14} />
-            <span>{t("cannot_use")}</span>
-          </p>
-          {listed.issues.map((issue, i) => (
-            <p key={i} className={styles.reason}>
-              {issueText(t, issue)}
-            </p>
-          ))}
+      </div>
+      {!beside && panel && (
+        <div className={styles.dock} data-testid="step-dock">
+          {panel}
         </div>
-      )}
-
-      {model.steps.size > 0 && (
-        <div ref={split} className={styles.split}>
-          <WorkflowMap
-            className={styles.map}
-            definition={definition}
-            selectedStep={selected}
-            onSelectStep={choose}
-          />
-          {selected !== null && (
-            <StepPanel
-              definition={definition}
-              model={model}
-              stepId={selected}
-              bots={bots}
-              onSwapBot={props.onSwapBot}
-              written={listed.definition}
-            />
-          )}
-        </div>
-      )}
-
-      {showJson && (
-        <Surface className={styles.json}>
-          <div className={styles.policyHead}>
-            <h2 className={styles.groupTitle}>{t("json_title")}</h2>
-            <Button size="sm" variant="ghost" onClick={copy}>
-              <Icon name="copy" size={14} />
-              <span>{copied ? t("copied") : t("copy_json")}</span>
-            </Button>
-          </div>
-          <pre className={styles.code} tabIndex={0}>
-            {json}
-          </pre>
-        </Surface>
       )}
     </div>
   );
