@@ -25,6 +25,13 @@ fn bundle() -> String {
     .to_string()
 }
 
+fn options() -> BundleImportOptions {
+    BundleImportOptions {
+        change_default_recipe: true,
+        ..BundleImportOptions::default()
+    }
+}
+
 fn stored(db: &Database) -> Vec<Option<String>> {
     SETTINGS
         .iter()
@@ -35,7 +42,7 @@ fn stored(db: &Database) -> Vec<Option<String>> {
 #[test]
 fn a_write_that_fails_undoes_the_ones_before_it() {
     let db = Database::open_in_memory().unwrap();
-    let options = BundleImportOptions::default();
+    let options = options();
     db.execute_batch(&format!(
         "CREATE TRIGGER refuse BEFORE INSERT ON app_settings
          WHEN NEW.key = '{}' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END;",
@@ -66,7 +73,7 @@ fn imports_and_other_saves_at_once_lose_nothing() {
                 let db = Database::open(path).unwrap();
                 barrier.wait();
                 if i % 2 == 0 {
-                    let options = BundleImportOptions::default();
+                    let options = options();
                     apply_import(&db, &bundle(), &options, &|_| false).unwrap();
                 } else {
                     let name = format!("Mine {i}");
@@ -94,7 +101,7 @@ fn an_import_waits_for_a_template_being_saved() {
         // Moving `done` in ends the wait below if this fails.
         scope.spawn(move || {
             let db = Database::open(path).unwrap();
-            apply_import(&db, &bundle(), &BundleImportOptions::default(), &|_| false).unwrap();
+            apply_import(&db, &bundle(), &options(), &|_| false).unwrap();
             done.send(()).unwrap();
         });
         let early = imported.recv_timeout(std::time::Duration::from_millis(300));

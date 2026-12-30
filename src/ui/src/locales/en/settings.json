@@ -1373,5 +1373,11 @@
   "bundle_conflict_badge_repository": "Same name in {{repository}}",
   "bundle_conflict_hides_hint": "With Overwrite, the imported item is used instead of the built-in or repository one of the same name, in every repository.",
   "bundle_commands": "Commands it runs",
-  "bundle_full_contents": "Show everything in it"
+  "bundle_full_contents": "Show everything in it",
+  "bundle_default_becomes": "You have no saved recipe templates, so new factories start from the built-in recipe. If you import \"{{name}}\", new factories start from it instead.",
+  "bundle_default_becomes_keep": "Keep the built-in recipe, skip templates",
+  "bundle_default_becomes_change": "Import templates and use it",
+  "bundle_default_replaces": "New factories start from your template \"{{name}}\". Overwriting it changes what they start from.",
+  "bundle_default_replaces_keep": "Keep mine, import a copy",
+  "bundle_default_replaces_change": "Overwrite it"
 }

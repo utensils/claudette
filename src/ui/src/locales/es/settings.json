@@ -970,5 +970,11 @@
   "bundle_conflict_badge_repository": "Mismo nombre en {{repository}}",
   "bundle_conflict_hides_hint": "Con Sobrescribir, el elemento importado se usa en todos los repositorios en lugar del integrado o del repositorio con el mismo nombre.",
   "bundle_commands": "Comandos que ejecuta",
-  "bundle_full_contents": "Mostrar todo el contenido"
+  "bundle_full_contents": "Mostrar todo el contenido",
+  "bundle_default_becomes": "No tienes plantillas de receta guardadas, así que las fábricas nuevas parten de la receta integrada. Si importas «{{name}}», partirán de ella.",
+  "bundle_default_becomes_keep": "Mantener la receta integrada y omitir las plantillas",
+  "bundle_default_becomes_change": "Importar las plantillas y usarla",
+  "bundle_default_replaces": "Las fábricas nuevas parten de tu plantilla «{{name}}». Si la sobrescribes, cambia su punto de partida.",
+  "bundle_default_replaces_keep": "Mantener la mía e importar una copia",
+  "bundle_default_replaces_change": "Sobrescribirla"
 }

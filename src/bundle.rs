@@ -31,9 +31,10 @@
 mod atomic_tests;
 mod blueprint;
 mod conflict;
+#[cfg(test)]
+mod default_recipe_tests;
 mod names;
 
-use std::collections::HashSet;
 use std::fmt;
 
 use chrono::Utc;
@@ -193,12 +194,24 @@ pub struct WorkflowImportPreview {
     pub definition: WorkflowDefinition,
 }
 
+/// How a template would change the recipe new factories start from: the first
+/// saved template, or the built-in recipe when there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultRecipeChange {
+    /// No template is saved, so this one would be the first.
+    BecomesDefault,
+    /// It has the first saved template's name. Overwriting changes the default.
+    ReplacesDefault,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RecipeTemplateImportPreview {
     pub name: String,
     pub role_count: usize,
     pub has_workflow_lua: bool,
     pub conflict: bool,
+    pub default_change: Option<DefaultRecipeChange>,
     pub issues: Vec<String>,
     pub template: RecipeTemplate,
 }
@@ -228,6 +241,11 @@ pub struct BundleImportPreview {
 pub struct BundleImportOptions {
     #[serde(default)]
     pub conflict_resolution: ConflictResolution,
+    /// Whether the import may change the recipe new factories start from.
+    /// Without it, a template that would become the default is not imported,
+    /// and one that would overwrite the default is imported as a copy.
+    #[serde(default)]
+    pub change_default_recipe: bool,
     #[serde(default = "default_true")]
     pub import_bots: bool,
     #[serde(default = "default_true")]
@@ -254,6 +272,7 @@ impl Default for BundleImportOptions {
     fn default() -> Self {
         Self {
             conflict_resolution: ConflictResolution::Rename,
+            change_default_recipe: false,
             import_bots: true,
             import_workflows: true,
             import_recipe_templates: true,
@@ -562,11 +581,12 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
     let mut in_use = conflict::names_outside_app(db)?;
     in_use.add_app(db)?;
 
-    let existing_template_names: HashSet<String> = load_recipe_templates(db)
+    let saved_templates: Vec<String> = load_recipe_templates(db)
         .map_err(|e| BundleError::Storage(e.to_string()))?
-        .into_iter()
+        .iter()
         .map(|t| template_key(&t.name))
         .collect();
+    let mut new_default_seen = false;
 
     let mut has_errors = false;
 
@@ -637,7 +657,18 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_template_names.contains(&template_key(&tpl.name));
+            let key = template_key(&tpl.name);
+            let conflict = saved_templates.contains(&key);
+            let becomes_default =
+                saved_templates.is_empty() && issues.is_empty() && !new_default_seen;
+            new_default_seen |= becomes_default;
+            let default_change = if becomes_default {
+                Some(DefaultRecipeChange::BecomesDefault)
+            } else if saved_templates.first() == Some(&key) {
+                Some(DefaultRecipeChange::ReplacesDefault)
+            } else {
+                None
+            };
             let has_workflow_lua = tpl
                 .recipe
                 .workflow_lua
@@ -648,6 +679,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                 role_count: tpl.recipe.roles.len(),
                 has_workflow_lua,
                 conflict,
+                default_change,
                 issues,
                 template: tpl,
             }
@@ -822,7 +854,23 @@ pub fn apply_import(
                 continue;
             }
             let mut tpl = item.template;
-            let Some(name) = naming.place(tpl.name.trim()) else {
+            if saved.is_empty() && !options.change_default_recipe {
+                result.warnings.push(format!(
+                    "Skipped recipe template {:?}: new factories would start from it",
+                    tpl.name
+                ));
+                result.skipped_recipe_templates.push(tpl.name);
+                continue;
+            }
+            let keep_default = !options.change_default_recipe
+                && policy == ConflictResolution::Overwrite
+                && template_key(&saved[0].name) == template_key(&tpl.name);
+            let place = if keep_default {
+                Some(naming.place_copy(&tpl.name))
+            } else {
+                naming.place(tpl.name.trim())
+            };
+            let Some(name) = place else {
                 result.skipped_recipe_templates.push(tpl.name);
                 continue;
             };
@@ -1029,8 +1077,11 @@ mod tests {
             vec!["push_branches", "open_prs"]
         );
 
-        let applied =
-            apply_import(&target_db, &json, &BundleImportOptions::default(), &no_lack).unwrap();
+        let options = BundleImportOptions {
+            change_default_recipe: true,
+            ..BundleImportOptions::default()
+        };
+        let applied = apply_import(&target_db, &json, &options, &no_lack).unwrap();
         assert_eq!(applied.imported_bots, vec!["sec-bot"]);
         assert_eq!(applied.imported_workflows, vec!["team-pr-flow"]);
         assert_eq!(applied.imported_recipe_templates, vec!["Strict Rust"]);

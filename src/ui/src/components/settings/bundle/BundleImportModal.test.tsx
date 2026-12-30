@@ -4,11 +4,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../../types/bots";
+import type { Recipe } from "../../../types/factory";
 import type {
   BotImportPreview,
   BundleImportOptions,
   BundleImportPreview,
   BundleImportResult,
+  RecipeTemplateImportPreview,
   WorkflowImportPreview,
 } from "../../../types/bundle";
 
@@ -25,7 +27,7 @@ vi.mock("../../../services/tauri", () => mocks);
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => null) }));
 
 import { BundleImportModal } from "./BundleImportModal";
-import { makePreview, makeResult, previewBundle } from "./bundleTestKit";
+import { clickField, field, makePreview, makeResult, previewBundle } from "./bundleTestKit";
 
 const BOT: Bot = {
   format_version: 1,
@@ -79,6 +81,19 @@ const WORKFLOW: WorkflowImportPreview = {
   },
 };
 
+function template(name: string, over: Partial<RecipeTemplateImportPreview>) {
+  return {
+    name,
+    role_count: 1,
+    has_workflow_lua: false,
+    conflict: false,
+    default_change: null,
+    issues: [],
+    template: { name, recipe: {} as Recipe },
+    ...over,
+  };
+}
+
 let host: HTMLDivElement;
 let root: Root;
 
@@ -125,5 +140,34 @@ describe("the import preview", () => {
     expect(document.body.textContent).not.toContain("With Overwrite");
     await choose("Overwrite");
     expect(document.body.textContent).toContain("With Overwrite, the imported item is used");
+  });
+});
+
+describe("the recipe new factories start from", () => {
+  const applyButton = () => field<HTMLButtonElement>("bundle-import.apply")!;
+  const sentOptions = () => mocks.applyClaudetteBundleImport.mock.calls[0][1];
+
+  it("is asked about before a first template is imported", async () => {
+    const first = template("Team", { default_change: "becomes_default" });
+    await open(makePreview({ recipe_templates: [first] }));
+    expect(document.body.textContent).toContain('If you import "Team"');
+    expect(applyButton().disabled).toBe(true);
+    await choose("Keep the built-in recipe, skip templates");
+    await clickField("bundle-import.apply");
+    expect(sentOptions().change_default_recipe).toBe(false);
+  });
+
+  it("is asked about only when the default would be overwritten", async () => {
+    const mine = template("Team", { conflict: true, default_change: "replaces_default" });
+    await open(makePreview({ recipe_templates: [mine] }));
+    expect(applyButton().disabled).toBe(false);
+    await choose("Overwrite");
+    expect(applyButton().disabled).toBe(true);
+    await choose("Overwrite it");
+    await clickField("bundle-import.apply");
+    expect(sentOptions()).toEqual({
+      conflict_resolution: "overwrite",
+      change_default_recipe: true,
+    });
   });
 });

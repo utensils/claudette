@@ -94,14 +94,24 @@ impl Naming {
                 _ => self.copy_name(name),
             }
         };
+        Some(self.give(place))
+    }
+
+    /// The name of a copy of `name`, whatever the policy.
+    pub(super) fn place_copy(&mut self, name: &str) -> String {
+        let place = self.copy_name(name);
+        self.give(place)
+    }
+
+    fn give(&mut self, place: String) -> String {
         let key = (self.rules.key)(&place);
         self.taken.insert(key.clone());
         self.given.insert(key);
-        Some(place)
+        place
     }
 
     /// The first free name for a copy of `name`, cut to fit the limit.
-    pub(super) fn copy_name(&self, name: &str) -> String {
+    fn copy_name(&self, name: &str) -> String {
         let mut n = 1;
         loop {
             let suffix = (self.rules.suffix)(n);

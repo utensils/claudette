@@ -67,11 +67,15 @@ export interface WorkflowImportPreview {
   definition: WorkflowDefinition;
 }
 
+/** How a template would change the recipe new factories start from. */
+export type DefaultRecipeChange = "becomes_default" | "replaces_default";
+
 export interface RecipeTemplateImportPreview {
   name: string;
   role_count: number;
   has_workflow_lua: boolean;
   conflict: boolean;
+  default_change: DefaultRecipeChange | null;
   issues: string[];
   template: RecipeTemplate;
 }
@@ -97,6 +101,8 @@ export interface BundleImportPreview {
 
 export interface BundleImportOptions {
   conflict_resolution?: ConflictResolution;
+  /** Without it, the recipe new factories start from stays as it is. */
+  change_default_recipe?: boolean;
   import_bots?: boolean;
   import_workflows?: boolean;
   import_recipe_templates?: boolean;

@@ -24,6 +24,11 @@ import {
   WorkflowCommands,
   hidesOthers,
 } from "./BundlePreviewParts";
+import {
+  DefaultRecipeChoice,
+  defaultRecipeCandidate,
+  type DefaultRecipeAnswer,
+} from "./DefaultRecipeChoice";
 import styles from "./BundleModals.module.css";
 
 interface BundleImportModalProps {
@@ -35,11 +40,15 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   const { t } = useTranslation("settings");
   const [rawJson, setRawJson] = useState("");
   const [conflictResolution, setConflictResolution] = useState<ConflictResolution>("rename");
+  const [defaultAnswer, setDefaultAnswer] = useState<DefaultRecipeAnswer | null>(null);
   const [preview, setPreview] = useState<BundleImportPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<BundleImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  // An answer is about one bundle under one conflict policy.
+  useEffect(() => setDefaultAnswer(null), [rawJson, conflictResolution]);
 
   useEffect(() => {
     const trimmed = rawJson.trim();
@@ -93,6 +102,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
     try {
       const res = await applyClaudetteBundleImport(rawJson.trim(), {
         conflict_resolution: conflictResolution,
+        change_default_recipe: defaultAnswer === "change",
       });
       setResult(res);
       onImported?.(res);
@@ -118,6 +128,11 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   );
   const hidesAny = [...(preview?.bots ?? []), ...(preview?.workflows ?? [])].some((item) =>
     hidesOthers(item.conflict_with),
+  );
+
+  const defaultCandidate = defaultRecipeCandidate(
+    preview?.recipe_templates ?? [],
+    conflictResolution,
   );
 
   return (
@@ -279,6 +294,14 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               </div>
             ))}
 
+            {defaultCandidate && !result && (
+              <DefaultRecipeChoice
+                template={defaultCandidate}
+                answer={defaultAnswer}
+                onAnswer={setDefaultAnswer}
+              />
+            )}
+
             {preview.factories.map((bp, idx) => (
               <div key={`bp:${bp.name}:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
@@ -363,7 +386,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             <Button
               size="sm"
               variant="primary"
-              disabled={!preview || importing}
+              disabled={!preview || importing || Boolean(defaultCandidate && !defaultAnswer)}
               data-field="bundle-import.apply"
               onClick={() => void handleImport()}
             >

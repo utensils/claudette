@@ -1373,5 +1373,11 @@
   "bundle_conflict_badge_repository": "Même nom dans {{repository}}",
   "bundle_conflict_hides_hint": "Avec Écraser, l’élément importé est utilisé dans tous les dépôts à la place de l’élément intégré ou du dépôt du même nom.",
   "bundle_commands": "Commandes exécutées",
-  "bundle_full_contents": "Afficher tout le contenu"
+  "bundle_full_contents": "Afficher tout le contenu",
+  "bundle_default_becomes": "Vous n'avez aucun modèle de recette enregistré : les nouvelles fabriques partent de la recette intégrée. Si vous importez « {{name}} », elles partiront de ce modèle.",
+  "bundle_default_becomes_keep": "Garder la recette intégrée, ignorer les modèles",
+  "bundle_default_becomes_change": "Importer les modèles et l'utiliser",
+  "bundle_default_replaces": "Les nouvelles fabriques partent de votre modèle « {{name}} ». Le remplacer change leur point de départ.",
+  "bundle_default_replaces_keep": "Garder le mien, importer une copie",
+  "bundle_default_replaces_change": "Le remplacer"
 }

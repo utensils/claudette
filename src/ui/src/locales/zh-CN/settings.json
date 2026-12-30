@@ -970,5 +970,11 @@
   "bundle_conflict_badge_repository": "与 {{repository}} 中的项同名",
   "bundle_conflict_hides_hint": "选择“覆盖”后，所有仓库都会使用导入的项，而不是同名的内置项或仓库项。",
   "bundle_commands": "它会运行的命令",
-  "bundle_full_contents": "显示全部内容"
+  "bundle_full_contents": "显示全部内容",
+  "bundle_default_becomes": "你没有已保存的配方模板，因此新工厂使用内置配方。如果导入“{{name}}”，新工厂将改用它。",
+  "bundle_default_becomes_keep": "保留内置配方，跳过模板",
+  "bundle_default_becomes_change": "导入模板并使用它",
+  "bundle_default_replaces": "新工厂使用你的模板“{{name}}”。覆盖它会改变新工厂的起点。",
+  "bundle_default_replaces_keep": "保留我的，导入副本",
+  "bundle_default_replaces_change": "覆盖它"
 }

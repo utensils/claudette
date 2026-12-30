@@ -970,5 +970,11 @@
   "bundle_conflict_badge_repository": "Mesmo nome em {{repository}}",
   "bundle_conflict_hides_hint": "Com Sobrescrever, o item importado é usado em todos os repositórios no lugar do integrado ou do repositório com o mesmo nome.",
   "bundle_commands": "Comandos que executa",
-  "bundle_full_contents": "Mostrar todo o conteúdo"
+  "bundle_full_contents": "Mostrar todo o conteúdo",
+  "bundle_default_becomes": "Você não tem modelos de receita salvos, então as novas fábricas partem da receita integrada. Se importar \"{{name}}\", elas passarão a partir dela.",
+  "bundle_default_becomes_keep": "Manter a receita integrada e pular os modelos",
+  "bundle_default_becomes_change": "Importar os modelos e usá-la",
+  "bundle_default_replaces": "As novas fábricas partem do seu modelo \"{{name}}\". Sobrescrevê-lo muda o ponto de partida delas.",
+  "bundle_default_replaces_keep": "Manter o meu e importar uma cópia",
+  "bundle_default_replaces_change": "Sobrescrevê-lo"
 }
