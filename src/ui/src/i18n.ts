@@ -114,6 +114,13 @@ import factoryPortfolioFr from "./locales/fr/factoryPortfolio.json";
 import factoryStartFr from "./locales/fr/factoryStart.json";
 import factoryLoopFr from "./locales/fr/factoryLoop.json";
 import factorySettingsFr from "./locales/fr/factorySettings.json";
+import workflowMapEn from "./locales/en/workflowMap.json";
+import workflowMapEs from "./locales/es/workflowMap.json";
+import workflowMapPtBr from "./locales/pt-BR/workflowMap.json";
+import workflowMapJa from "./locales/ja/workflowMap.json";
+import workflowMapZhCn from "./locales/zh-CN/workflowMap.json";
+import workflowMapDe from "./locales/de/workflowMap.json";
+import workflowMapFr from "./locales/fr/workflowMap.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "es", "pt-BR", "ja", "zh-CN", "de", "fr"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -144,6 +151,7 @@ void i18n.use(initReactI18next).init({
     "factoryStart",
     "factoryLoop",
     "factorySettings",
+    "workflowMap",
   ],
   defaultNS: "common",
   resources: {
@@ -165,6 +173,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartEn,
       factoryLoop: factoryLoopEn,
       factorySettings: factorySettingsEn,
+      workflowMap: workflowMapEn,
     },
     es: {
       common: commonEs,
@@ -183,6 +192,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartEs,
       factoryLoop: factoryLoopEs,
       factorySettings: factorySettingsEs,
+      workflowMap: workflowMapEs,
     },
     "pt-BR": {
       common: commonPtBr,
@@ -201,6 +211,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartPtBr,
       factoryLoop: factoryLoopPtBr,
       factorySettings: factorySettingsPtBr,
+      workflowMap: workflowMapPtBr,
     },
     ja: {
       common: commonJa,
@@ -219,6 +230,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartJa,
       factoryLoop: factoryLoopJa,
       factorySettings: factorySettingsJa,
+      workflowMap: workflowMapJa,
     },
     "zh-CN": {
       common: commonZhCn,
@@ -237,6 +249,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartZhCn,
       factoryLoop: factoryLoopZhCn,
       factorySettings: factorySettingsZhCn,
+      workflowMap: workflowMapZhCn,
     },
     de: {
       common: commonDe,
@@ -255,6 +268,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartDe,
       factoryLoop: factoryLoopDe,
       factorySettings: factorySettingsDe,
+      workflowMap: workflowMapDe,
     },
     fr: {
       common: commonFr,
@@ -274,6 +288,7 @@ void i18n.use(initReactI18next).init({
       factoryStart: factoryStartFr,
       factoryLoop: factoryLoopFr,
       factorySettings: factorySettingsFr,
+      workflowMap: workflowMapFr,
     },
   },
   interpolation: {
