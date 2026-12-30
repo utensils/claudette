@@ -273,6 +273,15 @@ describe("the form", () => {
     expect(choose.textContent).toContain("shield");
   });
 
+  it("opens a new bot with the handle the Workflows page asked for", async () => {
+    useAppStore.setState({ newBotRequest: "security-reviewer" });
+    await mount();
+    await flush();
+    expect(mustField<HTMLInputElement>("handle").value).toBe("security-reviewer");
+    expect(mustField<HTMLInputElement>("name").value).toBe("Security reviewer");
+    expect(useAppStore.getState().newBotRequest).toBeNull();
+  });
+
   it("creates a bot from every field", async () => {
     await mount();
     await click(mustField("new"));

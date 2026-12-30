@@ -175,7 +175,8 @@ describe("WorkflowsPage", () => {
     expect(mocks.deleteWorkflowDefinition).not.toHaveBeenCalled();
     await click('[data-field="delete-confirm"]');
     expect(mocks.deleteWorkflowDefinition).toHaveBeenCalledWith("mine");
-    expect($('[data-testid="workflows-page"] h1')?.textContent).toBe("Workflows");
+    expect($("h1")?.textContent).toBe("Workflows");
+    expect(document.activeElement).toBe($('[data-field="new"]'));
   });
 
   it("asks Bots settings for the missing bot", async () => {

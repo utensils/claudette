@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ExportSelection } from "../../../types/bundle";
@@ -9,6 +9,7 @@ import { BundleExportModal } from "../../settings/bundle/BundleExportModal";
 import { BundleImportModal } from "../../settings/bundle/BundleImportModal";
 import { WorkflowEditor, type WorkflowEditing } from "../../settings/workflows/WorkflowEditor";
 import { starterWorkflow } from "../../settings/workflows/workflowModel";
+import { PanelHeader } from "../../shared/PanelHeader";
 import { Button, Icon, LoadingLabel } from "../../ui";
 import { rowsOf, titleOf, localized, rawDefinition } from "./pageModel";
 import { useWorkflowData } from "./useWorkflowData";
@@ -22,6 +23,8 @@ import {
   newEditing,
 } from "./workflowActions";
 import styles from "./Workflows.module.css";
+
+const NEW_BUTTON = '[data-field="new"]';
 
 /** The Workflows page: the list, one workflow, or the editor. */
 export function WorkflowsPage() {
@@ -50,7 +53,7 @@ export function WorkflowsPage() {
   const [editing, setEditing] = useState<WorkflowEditing | null>(null);
   const [exportInitial, setExportInitial] = useState<ExportSelection | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  /** The row to put focus back on once the list shows again. */
+  /** What to put focus back on once the list shows again: a row, or New. */
   const returnTo = useRef<string | null>(null);
   const page = useRef<HTMLDivElement>(null);
 
@@ -63,7 +66,7 @@ export function WorkflowsPage() {
 
   useEffect(() => {
     if (selected !== null || editing || !returnTo.current) return;
-    const target = page.current?.querySelector<HTMLElement>(`[data-open="${CSS.escape(returnTo.current)}"]`);
+    const target = page.current?.querySelector<HTMLElement>(returnTo.current);
     if (!target) return;
     target.focus();
     returnTo.current = null;
@@ -76,7 +79,7 @@ export function WorkflowsPage() {
   const exportRows = (chosen: ListedWorkflow[]) => setExportInitial(exportSelection(chosen, repositoryId));
   const openRow = (key: string) => {
     setStatus("");
-    returnTo.current = key;
+    returnTo.current = `[data-open="${CSS.escape(key)}"]`;
     select(key);
   };
   const remove = async (listed: ListedWorkflow) => {
@@ -88,14 +91,30 @@ export function WorkflowsPage() {
       setError(factoryErrorMessage(err));
       return;
     }
-    returnTo.current = null;
+    returnTo.current = NEW_BUTTON;
     select(null);
     await reload();
     setStatus(t("deleted", { name: titleOf(rawDefinition(listed), listed) }));
   };
 
+  // The list's heading is the panel header's; a workflow's page has its own.
+  const frame = (body: ReactNode) => (
+    <div className={styles.frame}>
+      <PanelHeader
+        left={
+          open || editing ? (
+            <span className={styles.headerTitle}>{t("title")}</span>
+          ) : (
+            <h1 className={styles.headerTitle}>{t("title")}</h1>
+          )
+        }
+      />
+      <div className={styles.scroll}>{body}</div>
+    </div>
+  );
+
   if (editing) {
-    return (
+    return frame(
       <div className={styles.page}>
         <WorkflowEditor
           editing={editing}
@@ -108,7 +127,7 @@ export function WorkflowsPage() {
           }}
           onCancel={() => setEditing(null)}
         />
-      </div>
+      </div>,
     );
   }
 
@@ -124,12 +143,11 @@ export function WorkflowsPage() {
     onDelete: (listed: ListedWorkflow) => void remove(listed),
   };
 
-  return (
+  return frame(
     <div ref={page} className={styles.page} data-testid="workflows-page">
       {!open && (
         <header className={styles.header}>
           <div className={styles.headerText}>
-            <h1 className={styles.title}>{t("title")}</h1>
             <p className={styles.lead}>{t("intro")}</p>
           </div>
           <div className={styles.actions}>
@@ -156,7 +174,10 @@ export function WorkflowsPage() {
               variant="primary"
               data-field="new"
               disabled={!list}
-              onClick={() => startEditing(newEditing(starterWorkflow((list?.workflows ?? []).map((w) => w.id))))}
+              onClick={() => {
+                returnTo.current = NEW_BUTTON;
+                startEditing(newEditing(starterWorkflow((list?.workflows ?? []).map((w) => w.id))));
+              }}
             >
               <Icon name="add" size={14} />
               <span>{t("new")}</span>
@@ -225,6 +246,6 @@ export function WorkflowsPage() {
           }}
         />
       )}
-    </div>
+    </div>,
   );
 }

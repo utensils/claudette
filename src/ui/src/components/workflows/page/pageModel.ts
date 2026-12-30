@@ -82,7 +82,9 @@ export interface Summary {
   steps: number;
   /** Times the usual path stops for the owner. */
   asks: number;
-  editsFiles: boolean;
+  /** Only agent steps say whether they write: a command or a system step is
+   *  never claimed to leave files alone. */
+  neverEdits: boolean;
 }
 
 export function summaryOf(model: WorkflowModel): Summary {
@@ -90,7 +92,7 @@ export function summaryOf(model: WorkflowModel): Summary {
   return {
     steps: steps.filter((s) => s.kind !== "end").length,
     asks: topology(model).main.filter((n) => n.step?.kind === "gate").length,
-    editsFiles: steps.some((s) => s.writes),
+    neverEdits: steps.every((s) => !s.writes && s.kind !== "command" && s.kind !== "scm"),
   };
 }
 

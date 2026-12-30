@@ -1,8 +1,28 @@
 .view {
   height: 100%;
   min-height: 0;
+}
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: none;
+}
+
+.headerTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
 }
 
 .viewHidden {
@@ -66,8 +86,9 @@
   gap: var(--space-2);
 }
 
+/* Out of the layout while empty, but still there to be announced into. */
 .status:empty {
-  display: none;
+  position: absolute;
 }
 
 .status,
@@ -291,6 +312,7 @@
 }
 
 .split {
+  container: workflow-split / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -413,9 +435,26 @@
   user-select: text;
 }
 
-/* A narrow page has no room for the panel beside the map. */
-@media (max-width: 900px) {
-  .panel {
+/* Under this the map (about 790px) does not fit beside the panel. The panel
+   goes below it, held at the bottom of the view so a chosen step still shows. */
+@container workflow-split (max-width: 1099px) {
+  .map {
     flex-basis: 100%;
+  }
+
+  .panel {
+    position: sticky;
+    bottom: 0;
+    flex-basis: 100%;
+    max-width: 560px;
+    max-height: 40vh;
+    overflow-y: auto;
+    border-color: var(--divider);
+    box-shadow: var(--shadow-md);
+  }
+
+  /* A step reached by keyboard must not end up under the panel. */
+  .map button {
+    scroll-margin-bottom: 40vh;
   }
 }

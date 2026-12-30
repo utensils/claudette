@@ -149,7 +149,7 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: ListedBot[] | null
               {[
                 t("summary.steps", { count: summary.steps }),
                 summary.asks > 0 ? t("summary.asks", { count: summary.asks }) : t("summary.never_asks"),
-                summary.editsFiles ? null : t("summary.read_only"),
+                summary.neverEdits ? t("summary.read_only") : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}

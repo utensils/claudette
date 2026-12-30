@@ -68,7 +68,7 @@ describe("rows and summaries", () => {
   });
 
   it("counts the steps and the questions on the usual path", () => {
-    expect(summaryOf(readWorkflow(planToPr))).toEqual({ steps: 9, asks: 2, editsFiles: true });
+    expect(summaryOf(readWorkflow(planToPr))).toEqual({ steps: 9, asks: 2, neverEdits: false });
   });
 });
 
