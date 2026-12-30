@@ -40,6 +40,7 @@ struct DeleteCleanupPlan {
     repo_path: Option<String>,
     worktree_path: Option<String>,
     branch_name: String,
+    created_branch: Option<String>,
     was_last_workspace: bool,
     owed_housekeeping: PostDeleteHousekeeping,
 }
@@ -71,6 +72,8 @@ fn commit_delete_in_db(
     let repo_id = ws.repository_id.clone();
     let worktree_path = ws.worktree_path.clone();
     let branch_name = ws.branch_name.clone();
+    // Read before the row goes: the background cleanup needs it.
+    let created_branch = db.workspace_created_branch(id).map_err(|e| e.to_string())?;
 
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
     let repo_path = repos
@@ -96,6 +99,7 @@ fn commit_delete_in_db(
         repo_path,
         worktree_path,
         branch_name,
+        created_branch,
         was_last_workspace,
         owed_housekeeping,
     }))
@@ -169,12 +173,13 @@ async fn run_background_cleanup(app: AppHandle, plan: DeleteCleanupPlan) {
     }
 
     // 4. Remove worktree (atomically staged out of the way when inside
-    //    `worktree_base_dir`) and force-delete the branch.
+    //    `worktree_base_dir`) and force-delete the branch if Claudette made it.
     if let Some(ref repo_path) = plan.repo_path {
         let worktree_base = state.worktree_base_dir.read().await.clone();
         claudette::git::remove_worktree_and_branch_fast(
             repo_path,
             plan.worktree_path.as_deref(),
+            plan.created_branch.as_deref(),
             &plan.branch_name,
             Some(&worktree_base),
         )
@@ -279,6 +284,7 @@ pub(crate) mod tests {
         assert_eq!(plan.repo_path.as_deref(), Some("/tmp/repo"));
         assert_eq!(plan.worktree_path.as_deref(), Some("/tmp/wt/a"));
         assert_eq!(plan.branch_name, "claudette/feat-a");
+        assert_eq!(plan.created_branch.as_deref(), Some("claudette/feat-a"));
         assert!(plan.was_last_workspace);
         assert!(!plan.owed_housekeeping.is_empty());
 

@@ -1,6 +1,6 @@
 {
   "delete_workspace_title": "Eliminar espacio de trabajo",
-  "delete_workspace_warning": "¿Seguro que quieres eliminar <strong>{{name}}</strong>? La rama y los commits sin fusionar se eliminarán permanentemente.",
+  "delete_workspace_warning": "¿Seguro que quieres eliminar <strong>{{name}}</strong>? La rama que Claudette creó para él y los commits sin fusionar de esa rama se eliminarán permanentemente.",
   "delete_workspace_deleting": "Eliminando...",
   "delete_workspace_confirm": "Eliminar",
   "delete_workspace_failed": "No se pudo eliminar el espacio de trabajo: {{error}}",

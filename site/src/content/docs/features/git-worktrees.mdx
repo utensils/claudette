@@ -42,6 +42,8 @@ You can configure branch naming behavior in [Settings > Git](/claudette/features
 
 When archiving a workspace, Claudette can also delete its local branch (**Settings › Git › Delete branch on archive**). With this on, archiving can't be undone: the branch is deleted even if it has commits that aren't merged anywhere, and the workspace is removed rather than kept as archived, so there is nothing to restore. The sidebar menu says so: **Archive** becomes **Archive and delete branch**, shown in red.
 
+Claudette only ever deletes a branch it created. That holds for this setting, for deleting a workspace, and for bulk cleanup. A branch you or an agent checked out or created inside the workspace is kept, and so is the branch of an imported worktree. Renaming the workspace's branch with `git branch -m` doesn't change this: it's still the branch Claudette created.
+
 ## Bulk Cleanup of Archived Workspaces
 
 Archived workspaces still occupy disk space in the database (chat history, terminal tab state, SCM cache). To purge them in batches:

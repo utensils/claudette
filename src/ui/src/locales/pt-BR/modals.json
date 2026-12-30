@@ -1,6 +1,6 @@
 {
   "delete_workspace_title": "Excluir workspace",
-  "delete_workspace_warning": "Tem certeza de que deseja excluir <strong>{{name}}</strong>? A branch e quaisquer commits não mesclados serão excluídos permanentemente.",
+  "delete_workspace_warning": "Tem certeza de que deseja excluir <strong>{{name}}</strong>? A branch que o Claudette criou para ele e quaisquer commits não mesclados nessa branch serão excluídos permanentemente.",
   "delete_workspace_deleting": "Excluindo...",
   "delete_workspace_confirm": "Excluir",
   "delete_workspace_failed": "Não foi possível excluir o workspace: {{error}}",

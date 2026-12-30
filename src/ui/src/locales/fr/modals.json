@@ -1,6 +1,6 @@
 {
   "delete_workspace_title": "Supprimer l'espace de travail",
-  "delete_workspace_warning": "Voulez-vous vraiment supprimer <strong>{{name}}</strong> ? La branche et tous les commits non fusionnés seront définitivement supprimés.",
+  "delete_workspace_warning": "Voulez-vous vraiment supprimer <strong>{{name}}</strong> ? La branche créée par Claudette pour cet espace et tous ses commits non fusionnés seront définitivement supprimés.",
   "delete_workspace_deleting": "Suppression...",
   "delete_workspace_confirm": "Supprimer",
   "delete_workspace_failed": "Impossible de supprimer l'espace de travail : {{error}}",

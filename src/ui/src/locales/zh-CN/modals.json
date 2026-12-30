@@ -1,6 +1,6 @@
 {
   "delete_workspace_title": "删除工作区",
-  "delete_workspace_warning": "确定要删除 <strong>{{name}}</strong> 吗？分支以及所有未合并的提交将被永久删除。",
+  "delete_workspace_warning": "确定要删除 <strong>{{name}}</strong> 吗？Claudette 为其创建的分支以及该分支上所有未合并的提交将被永久删除。",
   "delete_workspace_deleting": "正在删除...",
   "delete_workspace_confirm": "删除",
   "delete_workspace_failed": "无法删除工作区：{{error}}",

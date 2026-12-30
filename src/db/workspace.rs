@@ -38,9 +38,12 @@ pub(super) fn insert_workspace_in(
         params![ws.repository_id],
         |row| row.get(0),
     )?;
+    // Every caller has just created `ws.branch_name`, so it is Claudette's to
+    // delete. Imported worktrees go through `insert_workspaces_batch`, which
+    // leaves `created_branch` NULL.
     tx.execute(
-        "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order, code_trust)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order, code_trust, created_branch)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?4)",
         params![
             ws.id,
             ws.repository_id,
@@ -841,7 +844,10 @@ impl Database {
         new_branch_name: &str,
     ) -> Result<(), rusqlite::Error> {
         let rows_affected = self.conn.execute(
-            "UPDATE workspaces SET name = ?1, branch_name = ?2 WHERE id = ?3",
+            "UPDATE workspaces SET name = ?1, branch_name = ?2,
+                created_branch = CASE WHEN created_branch = branch_name
+                                      THEN ?2 ELSE created_branch END
+             WHERE id = ?3",
             params![new_name, new_branch_name, id],
         )?;
         if rows_affected != 1 {
@@ -883,6 +889,17 @@ impl Database {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// The branch Claudette created for this workspace, or `None` if it created
+    /// none. Unlike `branch_name`, it does not follow what is checked out.
+    pub fn workspace_created_branch(&self, id: &str) -> Result<Option<String>, rusqlite::Error> {
+        let row = self.conn.query_row(
+            "SELECT created_branch FROM workspaces WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        );
+        Ok(row.optional()?.flatten())
     }
 
     /// Reconcile the stored branch name with the worktree's actual branch.
@@ -1091,6 +1108,66 @@ mod tests {
         let workspaces = db.list_workspaces().unwrap();
         assert_eq!(workspaces[0].name, "friendly-name");
         assert_eq!(workspaces[0].branch_name, "eben/renamed-branch");
+    }
+
+    #[test]
+    fn created_branch_ignores_checkouts_and_follows_our_renames() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+            .unwrap();
+        let ws = make_workspace("w1", "r1", "old");
+        db.insert_workspace(&ws).unwrap();
+        let created = || db.workspace_created_branch("w1").unwrap();
+        assert_eq!(created().as_deref(), Some(ws.branch_name.as_str()));
+
+        db.rename_workspace("w1", "new", "claudette/new").unwrap();
+        assert_eq!(created().as_deref(), Some("claudette/new"));
+
+        db.update_workspace_branch_name("w1", "feature").unwrap();
+        assert_eq!(created().as_deref(), Some("claudette/new"));
+        db.rename_workspace("w1", "newer", "claudette/newer")
+            .unwrap();
+        assert_eq!(created().as_deref(), Some("claudette/new"));
+
+        let imported = make_workspace("w2", "r1", "imported");
+        db.insert_workspaces_batch(&[imported]).unwrap();
+        assert_eq!(db.workspace_created_branch("w2").unwrap(), None);
+        assert_eq!(db.workspace_created_branch("nope").unwrap(), None);
+    }
+
+    #[test]
+    fn created_branch_backfill_claims_only_names_claudette_gives() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+            .unwrap();
+        let ours = |leaf: &str| Some(format!("/base/repo1/{leaf}"));
+        let rows = [
+            ("a", "sean/a", ours("a"), true),
+            ("b", "b", ours("b"), true),
+            ("c", "main", ours("c"), false),
+            ("d", "sean/feature-d", ours("d"), false),
+            // Auto-renamed: the directory keeps the first name.
+            ("e", "sean/e", ours("quiet-fern"), true),
+            ("f", "sean/f", Some(r"C:\base\repo1\f".into()), true),
+            // Imported from elsewhere.
+            ("g", "feature/g", Some("/code/repo1-g".into()), false),
+            ("h", "h", Some("/code/other/h".into()), false),
+            // Archived.
+            ("i", "sean/i", None, true),
+        ];
+        for (name, branch, path, _) in &rows {
+            let mut ws = make_workspace(name, "r1", name);
+            ws.branch_name = branch.to_string();
+            ws.worktree_path = path.clone();
+            db.insert_workspaces_batch(&[ws]).unwrap();
+        }
+        let sql = include_str!("../migrations/20261230021056_workspace_created_branch.sql");
+        let backfill = &sql[sql.find("UPDATE").unwrap()..];
+        db.conn.execute_batch(backfill).unwrap();
+        for (name, branch, _, claimed) in &rows {
+            let created = db.workspace_created_branch(name).unwrap();
+            assert_eq!(created.as_deref(), claimed.then_some(*branch), "{name}");
+        }
     }
 
     #[test]
