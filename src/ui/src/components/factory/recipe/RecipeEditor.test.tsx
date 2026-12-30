@@ -551,6 +551,16 @@ describe("RecipeEditor", () => {
       expect(container.querySelector('[data-role="implement-routine"]')!.textContent).not.toContain("timeout of 0");
     });
 
+    it("says why a recipe whose Lua policy sets something it does not use can't be saved", async () => {
+      mocks.validateFactoryRecipe.mockResolvedValue([
+        { issue: "workflow_lua_unused", fields: ["guidance"] },
+      ]);
+      await mount(makeRecipe());
+      expect(seen.live?.ok).toBe(false);
+      const alert = container.querySelector('[data-testid="recipe-editor"] > [role="alert"]');
+      expect(alert?.textContent).toContain("The Lua policy sets guidance, but this recipe's own are different");
+    });
+
     it("shows an unknown skill or command the backend names at the prompt, or at the merge prompt", async () => {
       const problems: PromptProblem[] = [
         { role: "fix", field: "prompt", issue: "unknown_skill", name: "ghost" },

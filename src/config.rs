@@ -2,6 +2,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::factory::lua_settings;
 use crate::model::{DeliveryMode, Recipe};
 
 const CONFIG_FILE_NAME: &str = ".claudette.json";
@@ -278,19 +279,22 @@ fn resolve_factory_workflow(
     match crate::factory::lua_workflow::validate_lua_workflow(&lua_source, factory.recipe.as_ref())
     {
         Ok(summary) => {
-            factory.workflow_lua = Some(lua_source.clone());
-            if let Some(mut lua_recipe) = summary.recipe {
-                if factory.recipe.is_none() {
-                    if let Some(patch) = review_patch.take() {
-                        crate::factory::review_loop::apply_patch(&mut lua_recipe, &patch);
-                    }
-                    factory.recipe = Some(lua_recipe);
-                } else if let Some(existing) = factory.recipe.as_mut() {
-                    existing.workflow_lua = Some(lua_source);
+            if let Some(existing) = factory.recipe.as_mut() {
+                match lua_settings::attach_under(existing, &lua_source) {
+                    Ok(unused) if unused.is_empty() => {}
+                    Ok(unused) => warnings.push(format!(
+                        "In {source_label}: {}",
+                        lua_settings::unused_message(&unused)
+                    )),
+                    Err(err) => warnings.push(format!("Ignoring {source_label}: {err}")),
                 }
-            } else if let Some(existing) = factory.recipe.as_mut() {
-                existing.workflow_lua = Some(lua_source);
+            } else if let Some(mut lua_recipe) = summary.recipe {
+                if let Some(patch) = review_patch.take() {
+                    crate::factory::review_loop::apply_patch(&mut lua_recipe, &patch);
+                }
+                factory.recipe = Some(lua_recipe);
             }
+            factory.workflow_lua = Some(lua_source);
         }
         Err(err) => {
             warnings.push(format!("Ignoring {source_label}: {err}"));

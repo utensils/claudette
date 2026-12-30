@@ -29,6 +29,15 @@ A workflow script must return a Lua table containing any combination of these fi
 
 A script can define static `roles`, pure policy hooks only (layered on top of an existing base recipe), or both.
 
+### Guidance and roles
+
+A factory runs with its recipe's guidance and roles. The script's `guidance` and `roles` count once they are in that recipe:
+
+- **Repository workflow without `factory.recipe`:** the script's guidance and roles go into the recipe a new factory starts from. A script without `roles` is added to your first recipe template, or to the built-in recipe.
+- **Repository workflow with `factory.recipe`:** the recipe in `.claudette.json` wins. The script's guidance is used when the recipe has none. Anything else the script sets differently is ignored, with a warning in the log.
+- **Factory proposal from Claudette Chat:** the script's guidance and roles replace those of the recipe it is attached to.
+- **Recipe editor:** the recipe you see is what runs. When the script sets guidance or roles that differ from it, the recipe can't be saved until you select **Apply … to the recipe** or remove them from the script. **Insert starter policy** adds hooks only.
+
 ## Example workflow
 
 ```lua

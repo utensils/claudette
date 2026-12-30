@@ -264,7 +264,8 @@
     "error_no_project": "プロジェクトを選択してください。",
     "submit": "ファクトリーを作成",
     "creating": "作成中…",
-    "issue_lead_permission_not_full": "ロール {{role}}: リードは常にフルアクセスで実行されます。"
+    "issue_lead_permission_not_full": "ロール {{role}}: リードは常にフルアクセスで実行されます。",
+    "issue_workflow_lua_unused": "Lua ポリシーは {{fields}} を設定していますが、このレシピ自体の値と異なり、使われるのはレシピの値です。ポリシーの値をレシピに適用するか、スクリプトから削除してください。"
   },
   "duration": {
     "h_m": "{{h}}時間{{m}}分",

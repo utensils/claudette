@@ -333,7 +333,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "workflow_lua": {
                         "type": "string",
-                        "description": "Optional validated Lua workflow policy script."
+                        "description": "Optional validated Lua workflow policy script. If it returns `guidance` or `roles`, they must match the recipe's own; guidance the recipe leaves empty is filled in from the script."
                     }
                 },
                 "required": ["name", "recipe"]

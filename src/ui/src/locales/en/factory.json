@@ -264,7 +264,8 @@
     "error_no_project": "Pick a project.",
     "submit": "Create factory",
     "creating": "Creating…",
-    "issue_lead_permission_not_full": "Role {{role}} is the lead, which always runs with full access."
+    "issue_lead_permission_not_full": "Role {{role}} is the lead, which always runs with full access.",
+    "issue_workflow_lua_unused": "The Lua policy sets {{fields}}, but this recipe's own are different, and those are the ones used. Apply the policy's to the recipe, or remove them from the script."
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

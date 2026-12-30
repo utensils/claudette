@@ -550,7 +550,9 @@ export type RecipeIssue =
   /** Warning: a reviewer (`reviewer`, 0-based) or the merge run (no
    * `reviewer`) is sent a slash command its agent's harness cannot run. */
   | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string }
-  | { issue: "invalid_workflow_lua"; message: string };
+  | { issue: "invalid_workflow_lua"; message: string }
+  /** The Lua policy sets these, but the recipe's own differ and are the ones used. */
+  | { issue: "workflow_lua_unused"; fields: string[] };
 
 export type RecipeSource = "repo" | "template" | "default";
 

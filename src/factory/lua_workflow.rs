@@ -153,6 +153,14 @@ pub struct LuaWorkflowSummary {
     /// when `has_static_roles` is `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipe: Option<Recipe>,
+    /// The script's `guidance`, whether or not it returned `roles`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<String>,
+    /// From [`validate_lua_workflow`] with a base recipe: which of `guidance`
+    /// and `roles` that recipe has differently, so that the script's do
+    /// nothing (`super::lua_settings`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unused: Vec<String>,
 }
 
 /// Factory metadata exposed as `ctx.factory` to Lua hooks.
@@ -385,7 +393,7 @@ pub fn validate_lua_workflow(
     source: &str,
     base_recipe: Option<&Recipe>,
 ) -> Result<LuaWorkflowSummary, LuaWorkflowError> {
-    let summary = parse_lua_workflow(source)?;
+    let mut summary = parse_lua_workflow(source)?;
     if let Some(ref recipe) = summary.recipe {
         let issues: Vec<_> = crate::factory::recipe::validate_recipe_roles(recipe)
             .into_iter()
@@ -399,9 +407,12 @@ pub fn validate_lua_workflow(
                 .join("; ");
             return Err(LuaWorkflowError::validation(list));
         }
-    } else if let Some(_base) = base_recipe {
-        // Hook-only workflow attached to an existing recipe: the base recipe's
-        // own role issues are validated separately by `validate_recipe`.
+    }
+    // The base recipe's own role issues are validated separately by
+    // `validate_recipe`.
+    if let Some(base) = base_recipe {
+        let unused = super::lua_settings::unused(&summary, base);
+        summary.unused = unused.into_iter().map(str::to_string).collect();
     }
     Ok(summary)
 }
@@ -859,7 +870,7 @@ fn inspect_workflow_table(
     source: &str,
 ) -> Result<LuaWorkflowSummary, LuaWorkflowError> {
     let mut found_hooks = std::collections::BTreeSet::new();
-    let mut guidance = String::new();
+    let mut guidance: Option<String> = None;
     let mut static_roles: Option<Vec<RecipeRole>> = None;
 
     for pair in table.pairs::<LuaValue, LuaValue>() {
@@ -899,12 +910,10 @@ fn inspect_workflow_table(
                         lua_type_name(&v)
                     )));
                 };
-                guidance = s
-                    .to_str()
-                    .map_err(|e| {
-                        LuaWorkflowError::invalid_field(format!("invalid UTF-8 in guidance: {e}"))
-                    })?
-                    .to_string();
+                let text = s.to_str().map_err(|e| {
+                    LuaWorkflowError::invalid_field(format!("invalid UTF-8 in guidance: {e}"))
+                })?;
+                guidance = Some(text.to_string());
             }
             "roles" => {
                 let LuaValue::Table(roles_table) = v else {
@@ -928,7 +937,7 @@ fn inspect_workflow_table(
     let has_static_roles = static_roles.is_some();
     let recipe = static_roles.map(|roles| Recipe {
         roles,
-        guidance,
+        guidance: guidance.clone().unwrap_or_default(),
         workflow_lua: Some(source.to_string()),
     });
 
@@ -936,6 +945,8 @@ fn inspect_workflow_table(
         hooks,
         has_static_roles,
         recipe,
+        guidance,
+        unused: Vec::new(),
     })
 }
 

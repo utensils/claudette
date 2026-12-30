@@ -17,6 +17,7 @@ use claudette::db::Database;
 use claudette::factory::FactoryError;
 use claudette::factory::briefs::BUILTIN_BRIEF_NAMES;
 use claudette::factory::command_prompts;
+use claudette::factory::lua_settings;
 use claudette::factory::recipe::{
     self, PromptVars, RecipeError, RecipeIssue, RecipeTemplate, describe_standing_permissions_for,
 };
@@ -235,13 +236,19 @@ fn lacks_commands(db: &Database) -> impl Fn(&claudette::model::RecipeAgent) -> b
 }
 
 /// `recipe::validate_recipe`, plus the warning for a slash-command prompt
-/// whose agent resolves to a harness that cannot run slash commands.
+/// whose agent resolves to a harness that cannot run slash commands, and the
+/// settings of its Lua policy that do nothing.
 pub(crate) fn validate_recipe_in(db: &Database, recipe: &Recipe) -> CmdResult<Vec<RecipeIssue>> {
     let mut issues = recipe::validate_recipe(recipe);
     issues.extend(command_prompts::check_command_prompts_native(
         recipe,
         &lacks_commands(db),
     ));
+    let unused = lua_settings::unused_in(recipe);
+    if !unused.is_empty() {
+        let fields = unused.into_iter().map(str::to_string).collect();
+        issues.push(RecipeIssue::WorkflowLuaUnused { fields });
+    }
     Ok(issues)
 }
 
@@ -641,6 +648,22 @@ mod tests {
         let got = describe_review_loop_in(&db, text, None, Some("repo-1")).unwrap();
         assert!(got.patch.is_some(), "{got:?}");
         assert!(got.described.issues.iter().any(native), "{got:?}");
+    }
+
+    /// Someone editing a recipe is told what in its Lua policy does nothing,
+    /// and cannot save it so; a recipe that has it still runs.
+    #[test]
+    fn lua_settings_the_recipe_does_not_use_are_an_issue_only_while_editing() {
+        let (_dir, db) = db();
+        let mut recipe = recipe::default_recipe();
+        recipe.workflow_lua = Some(r#"return { guidance = "From Lua" }"#.into());
+        let issues = validate_recipe_in(&db, &recipe).unwrap();
+        let fields = vec!["guidance".to_string()];
+        assert_eq!(issues, [RecipeIssue::WorkflowLuaUnused { fields }]);
+        assert!(!issues[0].is_warning());
+        assert_eq!(recipe::validate_recipe(&recipe), []);
+        recipe.guidance = "From Lua".into();
+        assert_eq!(validate_recipe_in(&db, &recipe).unwrap(), []);
     }
 
     #[test]

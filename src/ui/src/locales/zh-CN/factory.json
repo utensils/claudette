@@ -264,7 +264,8 @@
     "error_no_project": "请选择一个项目。",
     "submit": "创建工厂",
     "creating": "正在创建…",
-    "issue_lead_permission_not_full": "角色 {{role}}:负责人始终以完全访问权限运行。"
+    "issue_lead_permission_not_full": "角色 {{role}}:负责人始终以完全访问权限运行。",
+    "issue_workflow_lua_unused": "Lua 策略设置了 {{fields}}，但此配方自身的值不同，实际使用的是配方的值。请将策略的值应用到配方，或从脚本中删除它们。"
   },
   "duration": {
     "h_m": "{{h}} 小时 {{m}} 分钟",

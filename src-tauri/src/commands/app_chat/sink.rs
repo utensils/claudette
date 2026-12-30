@@ -26,6 +26,7 @@ use claudette::app_chat::{
     },
 };
 use claudette::db::Database;
+use claudette::factory::lua_settings;
 use claudette::factory::lua_workflow::{
     self, WorkflowSimulationInput, simulate_lua_workflow, validate_lua_workflow,
 };
@@ -1192,7 +1193,9 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
             if let Err(err) = validate_lua_workflow(src, Some(&recipe)) {
                 return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
             }
-            recipe.workflow_lua = Some(src.to_string());
+            if let Err(err) = lua_settings::attach_under(&mut recipe, src) {
+                return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
+            }
         }
         (args.name, recipe)
     } else {
@@ -1221,7 +1224,9 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
             Err(err) => return BridgeResponse::err(format!("workflow_lua is invalid: {err}")),
         };
         let mut recipe = summary.recipe.unwrap_or_else(recipe::default_recipe);
-        recipe.workflow_lua = Some(src);
+        if let Err(err) = lua_settings::attach(&mut recipe, &src) {
+            return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
+        }
         (name, recipe)
     };
 
@@ -1233,6 +1238,10 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
         && let Err(err) = lua_workflow::validate_lua_workflow(src, Some(&recipe))
     {
         return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
+    }
+    let unused = lua_settings::unused_in(&recipe);
+    if !unused.is_empty() {
+        return BridgeResponse::err(lua_settings::unused_message(&unused));
     }
 
     let has_workflow_lua = recipe
@@ -1627,6 +1636,36 @@ return {
                 .iter()
                 .any(|r| r["name"] == "Risk-Aware" && r["has_workflow_lua"] == true)
         );
+    }
+
+    /// A template keeps the guidance and roles its script sets, or is refused.
+    #[tokio::test]
+    async fn a_saved_template_uses_what_its_lua_policy_sets() {
+        let (_dir, db_path, app_chat) = setup_fixture();
+        let save = |arguments: Value| {
+            dispatch_app_chat_tool(
+                None,
+                &db_path,
+                &app_chat,
+                tools::SAVE_RECIPE_TEMPLATE,
+                arguments,
+            )
+        };
+        let lua = r#"return { guidance = "From Lua", select_worker = function() end }"#;
+        let mut recipe = recipe::default_recipe();
+        recipe.guidance = "Mine".into();
+        let differs = save(json!({ "name": "A", "recipe": recipe, "workflow_lua": lua })).await;
+        assert!(differs.error.unwrap().contains("sets guidance"));
+        recipe.guidance = String::new();
+        let filled = save(json!({ "name": "B", "recipe": recipe, "workflow_lua": lua })).await;
+        assert!(filled.ok, "{:?}", filled.error);
+        let script_only = save(json!({ "name": "C", "workflow_lua": lua })).await;
+        assert!(script_only.ok, "{:?}", script_only.error);
+
+        let db = Database::open(&db_path).unwrap();
+        for saved in recipe::load_recipe_templates(&db).unwrap() {
+            assert_eq!(saved.recipe.guidance, "From Lua", "{}", saved.name);
+        }
     }
 
     #[tokio::test]

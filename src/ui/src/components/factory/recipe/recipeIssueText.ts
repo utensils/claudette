@@ -68,6 +68,8 @@ function textFor(issue: RecipeIssue, t: TFunction<"factory">, tLoop: TFunction<"
       return t("create.issue_zero_timeout", { role: issue.role });
     case "invalid_workflow_lua":
       return issue.message;
+    case "workflow_lua_unused":
+      return t("create.issue_workflow_lua_unused", { fields: issue.fields.join(", ") });
     case "review_loop_on_non_review_role":
       return tLoop("issue.review_loop_on_non_review_role", { role: issue.role });
     case "auto_rounds_out_of_range":
