@@ -1,6 +1,6 @@
 {
   "delete_workspace_title": "Workspace löschen",
-  "delete_workspace_warning": "Willst du <strong>{{name}}</strong> wirklich löschen? Der Branch und nicht-gemergede Commits gehen dauerhaft verloren.",
+  "delete_workspace_warning": "Willst du <strong>{{name}}</strong> wirklich löschen? Der von Claudette dafür erstellte Branch und nicht-gemergede Commits darauf gehen dauerhaft verloren.",
   "delete_workspace_deleting": "Lösche…",
   "delete_workspace_confirm": "Löschen",
   "delete_workspace_failed": "Workspace konnte nicht gelöscht werden: {{error}}",

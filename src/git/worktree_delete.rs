@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{branch_delete, prune_worktrees, remove_worktree};
+use super::{delete_created_branch, prune_worktrees, remove_worktree};
 
 /// Hidden staging directory under `worktree_base_dir` holding worktrees that
 /// have been atomically moved aside for background deletion.
@@ -97,7 +97,8 @@ fn remove_dir_best_effort(path: &Path) {
     }
 }
 
-/// Remove a workspace's worktree (if present) and force-delete its branch.
+/// Remove a workspace's worktree (if present) and force-delete its branch, if
+/// that is `created_branch`, the one Claudette made (see [`delete_created_branch`]).
 ///
 /// Stages worktrees located under `worktree_base_dir` out of the way first so
 /// `git worktree prune` and `git branch -D` complete immediately, then unlinks
@@ -106,6 +107,7 @@ fn remove_dir_best_effort(path: &Path) {
 pub async fn remove_worktree_and_branch_fast(
     repo_path: &str,
     worktree_path: Option<&str>,
+    created_branch: Option<&str>,
     branch_name: &str,
     worktree_base_dir: Option<&Path>,
 ) {
@@ -126,7 +128,7 @@ pub async fn remove_worktree_and_branch_fast(
 
     if let Some(staged_path) = staged {
         let _ = prune_worktrees(repo_path).await;
-        let _ = branch_delete(repo_path, branch_name).await;
+        let _ = delete_created_branch(repo_path, created_branch, branch_name).await;
         if let Err(e) =
             tokio::task::spawn_blocking(move || remove_dir_best_effort(&staged_path)).await
         {
@@ -142,7 +144,7 @@ pub async fn remove_worktree_and_branch_fast(
     if let Some(wt) = worktree_path {
         let _ = remove_worktree(repo_path, wt, true).await;
     }
-    let _ = branch_delete(repo_path, branch_name).await;
+    let _ = delete_created_branch(repo_path, created_branch, branch_name).await;
 }
 
 /// Remove any leftover directories inside `<worktree_base_dir>/.claudette-trash`
@@ -231,6 +233,7 @@ mod tests {
         remove_worktree_and_branch_fast(
             repo_path,
             Some(&wt_path),
+            Some("claudette/feature-a"),
             "claudette/feature-a",
             Some(base.path()),
         )
@@ -288,6 +291,7 @@ mod tests {
         remove_worktree_and_branch_fast(
             repo_path,
             Some(&wt_path),
+            Some("claudette/ext"),
             "claudette/ext",
             Some(base.path()),
         )

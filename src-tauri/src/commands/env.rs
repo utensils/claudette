@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use claudette::agent::background::{append_terminal_output_sync, workspace_terminal_output_path};
 use claudette::db::Database;
-use claudette::env_provider::EnvWatcher;
+use claudette::env_provider::{EnvWatcher, evict_if_changed};
 use claudette::plugin_runtime::host_api::{OutputStream, StreamingSink, WorkspaceInfo};
 use claudette::plugin_runtime::manifest::PluginKind;
 use claudette::process::command;
@@ -1626,58 +1626,53 @@ pub fn setup_env_watcher(app: AppHandle) {
             );
             return;
         }
-        cache.invalidate(worktree, Some(plugin));
-        // A watcher event means *some* watched path was touched, but
-        // `touch`, `git checkout`, save-on-noop editors, and
-        // nix-direnv re-evaluation all fire events without changing
-        // bytes. `invalidate_if_stale` re-checks content and evicts
-        // only on a real change (issue #888) — when it keeps the
-        // entry there is nothing for the UI to refetch and no trust
-        // state to re-probe, so skip both the event and the probe.
-        if !cache.invalidate_if_stale(worktree, plugin) {
-            return;
-        }
-        let worktree_path = worktree.to_string_lossy().into_owned();
-        let plugin_name = plugin.to_string();
-        let _ = app_for_cb.emit(
-            "env-cache-invalidated",
-            EnvCacheInvalidatedPayload {
-                worktree_path: worktree_path.clone(),
-                plugin_name: plugin_name.clone(),
-            },
-        );
-        if !should_probe_trust_after_invalidation(&plugin_name) {
-            return;
-        }
-        let key = (worktree_path.clone(), plugin_name.clone());
-        let scheduled_version = {
-            let mut versions = trust_probe_versions.lock().unwrap();
-            let next = versions
-                .get(&key)
-                .copied()
-                .unwrap_or_default()
-                .wrapping_add(1);
-            versions.insert(key.clone(), next);
-            next
-        };
-        let app_for_check = app_for_cb.clone();
-        let versions_for_check = Arc::clone(&trust_probe_versions);
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(TRUST_PROBE_DEBOUNCE_MS)).await;
-            let should_run = {
-                let mut versions = versions_for_check.lock().unwrap();
-                if versions.get(&key).copied() == Some(scheduled_version) {
-                    versions.remove(&key);
-                    true
-                } else {
-                    false
-                }
-            };
-            if !should_run {
+        // `touch`, `git checkout`, save-on-noop editors and nix-direnv
+        // re-evaluation all fire events without changing bytes. When the
+        // entry is kept there is nothing for the UI to refetch and no trust
+        // state to re-probe (issue #888).
+        evict_if_changed(&cache, worktree, plugin, || {
+            let worktree_path = worktree.to_string_lossy().into_owned();
+            let plugin_name = plugin.to_string();
+            let _ = app_for_cb.emit(
+                "env-cache-invalidated",
+                EnvCacheInvalidatedPayload {
+                    worktree_path: worktree_path.clone(),
+                    plugin_name: plugin_name.clone(),
+                },
+            );
+            if !should_probe_trust_after_invalidation(&plugin_name) {
                 return;
             }
-            maybe_emit_trust_needed_for_changed_env(app_for_check, worktree_path, plugin_name)
-                .await;
+            let key = (worktree_path.clone(), plugin_name.clone());
+            let scheduled_version = {
+                let mut versions = trust_probe_versions.lock().unwrap();
+                let next = versions
+                    .get(&key)
+                    .copied()
+                    .unwrap_or_default()
+                    .wrapping_add(1);
+                versions.insert(key.clone(), next);
+                next
+            };
+            let app_for_check = app_for_cb.clone();
+            let versions_for_check = Arc::clone(&trust_probe_versions);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(TRUST_PROBE_DEBOUNCE_MS)).await;
+                let should_run = {
+                    let mut versions = versions_for_check.lock().unwrap();
+                    if versions.get(&key).copied() == Some(scheduled_version) {
+                        versions.remove(&key);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if !should_run {
+                    return;
+                }
+                maybe_emit_trust_needed_for_changed_env(app_for_check, worktree_path, plugin_name)
+                    .await;
+            });
         });
     })) {
         Ok(w) => Arc::new(w),

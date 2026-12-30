@@ -1,6 +1,6 @@
 {
   "delete_workspace_title": "ワークスペースを削除",
-  "delete_workspace_warning": "ワークスペース「<strong>{{name}}</strong>」を削除してもよろしいですか？ブランチと未マージのコミットは完全に削除されます。",
+  "delete_workspace_warning": "ワークスペース「<strong>{{name}}</strong>」を削除してもよろしいですか？Claudette が作成したブランチと、そのブランチの未マージのコミットは完全に削除されます。",
   "delete_workspace_deleting": "削除中...",
   "delete_workspace_confirm": "削除",
   "delete_workspace_failed": "ワークスペースを削除できませんでした: {{error}}",

@@ -2269,6 +2269,7 @@ async fn auto_archive_workspace(
         ws_name: String,
         repo_id: String,
         branch_name: String,
+        created_branch: Option<String>,
         worktree_path: Option<String>,
         repo_path: Option<String>,
         delete_record: bool,
@@ -2318,6 +2319,7 @@ async fn auto_archive_workspace(
             ws_name: ws.name.clone(),
             repo_id: ws.repository_id.clone(),
             branch_name: ws.branch_name.clone(),
+            created_branch: db.workspace_created_branch(&ws.id).ok().flatten(),
             worktree_path: ws.worktree_path.clone(),
             repo_path,
             delete_record,
@@ -2330,6 +2332,7 @@ async fn auto_archive_workspace(
         ws_name,
         repo_id,
         branch_name,
+        created_branch,
         worktree_path: wt_path,
         repo_path,
         delete_record,
@@ -2354,9 +2357,14 @@ async fn auto_archive_workspace(
         let _ = claudette::git::remove_worktree(repo_path, wt_path, false).await;
     }
 
-    // Delete the local branch when the setting is enabled.
+    // Delete the local branch when the setting is enabled and Claudette made it.
     if delete_record && let Some(repo_path) = &repo_path {
-        let _ = claudette::git::branch_delete(repo_path, &branch_name).await;
+        let _ = claudette::git::delete_created_branch(
+            repo_path,
+            created_branch.as_deref(),
+            &branch_name,
+        )
+        .await;
     }
 
     // Stop any running agents for sessions belonging to this workspace.

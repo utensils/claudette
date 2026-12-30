@@ -156,7 +156,7 @@ Native agent wakeups and routines are managed by the scheduler described in [Age
 |---------|-------------|---------|
 | Branch prefix mode | How branches are prefixed: `username`, `custom`, or `none` | Username |
 | Custom branch prefix | Prefix string when mode is `custom` | — |
-| Auto-delete branch on archive | Delete local branch when archiving a workspace | — |
+| Auto-delete branch on archive | Delete the local branch Claudette created when archiving a workspace | — |
 | Auto-fix CI failures | Create a new agent session when a workspace's CI transitions from passing/running to failed. The session prompt includes failed checks and, when supported by the SCM provider, failed log output. | Off |
 | CI auto-fix model | Model used for auto-fix sessions. Leave unset to use the global default model. | Use default model |
 | CI auto-fix prompt template | Prompt template for the created session. Supports `{{failed_checks}}`, `{{failure_logs}}`, `{{branch}}`, `{{pr_title}}`, `{{pr_url}}`, `{{pr_number}}`, and `{{all_checks}}`. | Built-in template |
@@ -171,7 +171,7 @@ Native agent wakeups and routines are managed by the scheduler described in [Age
 
 #### Auto-Delete on Archive
 
-When enabled, archiving a workspace deletes its local branch, including commits that aren't merged anywhere, and removes the workspace instead of keeping it as archived, so it can't be restored. The sidebar menu shows **Archive and delete branch** in red while this is on.
+When enabled, archiving a workspace deletes its local branch, including commits that aren't merged anywhere, and removes the workspace instead of keeping it as archived, so it can't be restored. A branch Claudette didn't create is kept, but the workspace is still removed. The sidebar menu shows **Archive and delete branch** in red while this is on.
 
 #### CI Auto-Fix
 

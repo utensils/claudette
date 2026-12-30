@@ -995,6 +995,7 @@ pub async fn archive(
     let repository_id = ws.repository_id.clone();
     let worktree_path = ws.worktree_path.clone();
     let branch_name = ws.branch_name.clone();
+    let created_branch = db.workspace_created_branch(&ws.id)?;
     let workspace_id = ws.id.clone();
     let repo_path = repo.path.clone();
 
@@ -1020,13 +1021,16 @@ pub async fn archive(
     }
 
     let branch_deleted = if params.delete_branch {
-        git::branch_delete(&repo_path, &branch_name).await.is_ok()
+        git::delete_created_branch(&repo_path, created_branch.as_deref(), &branch_name)
+            .await
+            .unwrap_or(false)
     } else {
         false
     };
 
     if params.delete_branch {
-        // Branch is gone — nothing left to restore. Hard-delete via
+        // Hard-delete even when the branch was kept because Claudette did not
+        // create it: the caller asked for the workspace to go. Use
         // `delete_workspace_with_summary` so lifetime stats survive
         // in `deleted_workspace_summaries`.
         db.delete_workspace_with_summary(&workspace_id)?;
@@ -1896,6 +1900,51 @@ mod tests {
             vec![WorkspaceChangeKind::Created, WorkspaceChangeKind::Deleted],
             "delete_branch=true must emit Deleted (not Archived)"
         );
+    }
+
+    /// Checking out one's own branch in a workspace must not hand it to
+    /// Claudette to force-delete, unpushed commits and all.
+    #[tokio::test]
+    async fn archive_keeps_a_branch_claudette_did_not_create() {
+        let (_repo_dir, db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let created = create(
+            &mut db,
+            &crate::ops::NoopHooks,
+            worktree_base.path(),
+            CreateParams {
+                repo_id: &repo.id,
+                name: "feature",
+                branch_prefix: "test/",
+                input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
+            },
+        )
+        .await
+        .unwrap();
+        let ws_id = created.workspace.id.clone();
+        git::move_worktree(&created.worktree_path, Some("mine"), "HEAD")
+            .await
+            .unwrap();
+        db.update_workspace_branch_name(&ws_id, "mine").unwrap();
+
+        let out = archive(
+            &mut db,
+            &crate::ops::NoopHooks,
+            ArchiveParams {
+                workspace_id: &ws_id,
+                delete_branch: true,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(!out.branch_deleted);
+        assert!(git::local_branch_exists(&repo.path, "mine").await.unwrap());
+        assert!(db.list_workspaces().unwrap().is_empty());
+        drop(db_dir);
     }
 
     /// Standard archive (delete_branch=false) keeps the row in the DB

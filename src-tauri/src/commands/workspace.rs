@@ -1410,6 +1410,7 @@ async fn delete_workspaces_bulk_body(
         // (orphan-blob GC + incremental vacuum) is deferred and accumulated
         // into `owed_housekeeping`, then run once after the loop — see
         // `try_delete_archived_workspace_deferring_housekeeping`.
+        let created_branch = db.workspace_created_branch(id).ok().flatten();
         match db.try_delete_archived_workspace_deferring_housekeeping(id) {
             Ok(Some(work)) => owed_housekeeping.merge(work), // fall through to cleanup
             Ok(None) => {
@@ -1468,7 +1469,12 @@ async fn delete_workspaces_bulk_body(
                     let _ = git::remove_worktree(repo_path, wt_path, true).await;
                     env_cleanup_paths.push(wt_path.clone());
                 }
-                let _ = git::branch_delete(repo_path, &meta.branch_name).await;
+                let _ = git::delete_created_branch(
+                    repo_path,
+                    created_branch.as_deref(),
+                    &meta.branch_name,
+                )
+                .await;
             }
         }
 
