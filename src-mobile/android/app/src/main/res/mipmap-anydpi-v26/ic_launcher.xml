@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Replaces the adaptive icon `tauri icon` writes, which uses the logo edge to
+  edge as the foreground. A launcher shows only the middle of an adaptive
+  icon (a circle or rounded square about two thirds of its width) and crops
+  the rest, which cut the logo off. The inset draws the same foreground at
+  56% of the canvas, inside that area for every mask shape, on the app
+  background (@color/ic_launcher_background, also written by `tauri icon`).
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground>
+        <inset
+            android:drawable="@mipmap/ic_launcher_foreground"
+            android:inset="22%" />
+    </foreground>
+</adaptive-icon>
