@@ -44,14 +44,16 @@ impl Database {
     }
 
     /// Save a user message the app sent by itself, so that it is never taken
-    /// for the owner's ([`Self::app_sent_message_ids`]).
+    /// for the owner's conversation ([`Self::app_sent_message_ids`]).
     pub fn insert_app_sent_message(&self, msg: &ChatMessage) -> Result<(), rusqlite::Error> {
         self.insert_message(msg, true)
     }
 
     /// The messages of a chat that the app sent by itself: a scheduled task,
     /// a review note, a Monitor event, a factory brief, a teammate's prompt, a
-    /// CI auto-fix, or a send from an agent's shell.
+    /// CI auto-fix, or a send from an agent's shell. In a fork also the
+    /// agent's messages that answer someone else
+    /// ([`crate::attribution::carry_over`]).
     pub fn app_sent_message_ids(
         &self,
         chat_session_id: &str,

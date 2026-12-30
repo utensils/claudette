@@ -868,3 +868,27 @@ async fn a_stop_that_keeps_failing_is_tried_less_often() {
     assert!((9..=11).contains(&later), "{later}");
     running.abort();
 }
+
+/// A message whose file is not what it says is refused before anything is
+/// recorded: it makes the chat nobody's, neither Kim's nor the owner's.
+#[tokio::test]
+async fn a_message_with_a_refused_file_changes_nobodys_work() {
+    let w = world().await;
+    let send = |by: CallerContext, chat: &'static str| {
+        let w = &w;
+        async move {
+            let file = json!({"filename": "a.png", "media_type": "image/png",
+                "data_base64": "bm90IGEgcGljdHVyZQ=="});
+            let params = json!({"chat_session_id": chat, "content": "hi", "attachments": [file]});
+            w.call(&by, "send_chat_message", params).await.unwrap_err();
+        }
+    };
+    send(kim(), CHATS[0]).await;
+    assert!(w.db().chat_rows(CHATS[0]).unwrap().is_empty());
+    w.prompt(&kim(), CHATS[1]).await.unwrap();
+    send(own_phone(), CHATS[1]).await;
+    assert_eq!(w.count("send_chat_message"), 1);
+    w.remove_kim();
+    w.remover().pass(true).await;
+    assert_eq!(w.stopped(), ["chat-2"]);
+}

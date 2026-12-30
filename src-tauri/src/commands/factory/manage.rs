@@ -1526,9 +1526,10 @@ pub async fn get_recipe_for_new_factory(
 #[tauri::command]
 pub async fn validate_factory_recipe(
     recipe: Recipe,
+    script_edited: bool,
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<RecipeIssue>> {
-    super::recipes::validate_recipe_in(&open_db(&state.db_path)?, &recipe)
+    super::recipes::validate_recipe_in(&open_db(&state.db_path)?, &recipe, script_edited)
 }
 
 #[tauri::command]

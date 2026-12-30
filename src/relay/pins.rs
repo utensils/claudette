@@ -387,9 +387,34 @@ impl PinStore {
         self.db(|db| db.relay_known_teams_add(self.origin.as_str(), &ids))
     }
 
-    /// Forget a known team: the user left it.
+    /// Forget a known team, and its unconfirmed leave: the user left it.
     pub fn forget_known_team(&self, team_id: Uuid) -> Result<(), RelayError> {
         self.db(|db| db.relay_known_team_remove(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    /// The user asked to leave `team_id`; the relay has not confirmed it.
+    pub fn record_leave(&self, team_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| db.relay_unconfirmed_leave_add(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    /// That leave is over without the account having left.
+    pub fn clear_leave(&self, team_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| db.relay_unconfirmed_leave_remove(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    /// No unconfirmed leave counts any more.
+    pub fn clear_leaves(&self) -> Result<(), RelayError> {
+        self.db(|db| db.relay_unconfirmed_leaves_clear(self.origin.as_str()))
+    }
+
+    /// The leaves the relay never confirmed, from this run or an earlier
+    /// one.
+    pub fn unconfirmed_leaves(&self) -> Result<std::collections::HashSet<Uuid>, RelayError> {
+        Ok(self
+            .db(|db| db.relay_unconfirmed_leaves_list(self.origin.as_str()))?
+            .iter()
+            .filter_map(|t| Uuid::parse_str(t).ok())
+            .collect())
     }
 
     /// The teams this account was seen in, minus those it left or that

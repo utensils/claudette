@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentApproval } from "../../stores/useAppStore";
+import { agentOptionName, lastingOptionLabel } from "../../utils/agentOptionName";
 import styles from "./PlanApprovalCard.module.css";
 
 interface AgentApprovalCardProps {
   approval: AgentApproval;
   onRespond: (approved: boolean, reason?: string, optionId?: string) => void;
 }
+
+const REJECT_KINDS = new Set(["reject_once", "reject_always"]);
 
 export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProps) {
   const { t } = useTranslation("chat");
@@ -20,6 +23,20 @@ export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProp
   const description = t(`agent_approval_${approval.kind}_description`, { agent });
   const allowOnceOption = approval.options?.find((opt) => opt.kind === "allow_once");
   const allowAlwaysOption = approval.options?.find((opt) => opt.kind === "allow_always");
+  // Nothing allows this just once: a plain Approve is refused by the host
+  // (D103), so the agent's own options are offered by name instead.
+  // `options` is empty when the agent offered none: only Deny works then.
+  const mustChoose = !allowOnceOption && approval.options !== undefined;
+  const lastingOptions = mustChoose
+    ? (approval.options ?? []).filter((opt) => !REJECT_KINDS.has(opt.kind))
+    : [];
+  // What it grants comes first, in our words: the name is the agent's, and may
+  // say less than it does.
+  const lastingLabel = (opt: { kind: string; label: string }) =>
+    lastingOptionLabel(
+      t(opt.kind === "allow_always" ? "agent_approval_always" : "agent_approval_lasting"),
+      opt.label,
+    );
   const deny = () => {
     const reason = supportsDenyReason ? feedback.trim() : "";
     onRespond(false, reason || undefined);
@@ -60,25 +77,49 @@ export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProp
         </div>
       )}
 
-      {allowAlwaysOption && allowOnceOption ? (
+      {mustChoose ? (
+        <>
+          <div className={styles.description}>
+            {t(lastingOptions.length > 0 ? "agent_approval_not_once" : "agent_approval_none")}
+          </div>
+          <div className={styles.approveRow}>
+            {lastingOptions.map((opt, index) => (
+              <button
+                key={`${index}:${opt.optionId}`}
+                type="button"
+                className={styles.approveSecondaryBtn}
+                onClick={() => onRespond(true, undefined, opt.optionId)}
+              >
+                {lastingLabel(opt)}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : allowAlwaysOption && allowOnceOption ? (
         <div className={styles.approveRow}>
           <button
             type="button"
             className={styles.approveBtn}
             onClick={() => onRespond(true, undefined, allowOnceOption.optionId)}
           >
-            {allowOnceOption.label || t("agent_approval_approve")}
+            {agentOptionName(allowOnceOption.label) || t("agent_approval_approve")}
           </button>
           <button
             type="button"
             className={styles.approveSecondaryBtn}
             onClick={() => onRespond(true, undefined, allowAlwaysOption.optionId)}
           >
-            {allowAlwaysOption.label}
+            {lastingLabel(allowAlwaysOption)}
           </button>
         </div>
       ) : (
-        <button type="button" className={styles.approveBtn} onClick={() => onRespond(true)}>
+        <button
+          type="button"
+          className={styles.approveBtn}
+          onClick={() =>
+            allowOnceOption ? onRespond(true, undefined, allowOnceOption.optionId) : onRespond(true)
+          }
+        >
           {t("agent_approval_approve")}
         </button>
       )}

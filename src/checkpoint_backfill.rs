@@ -542,7 +542,7 @@ mod tests {
             conn.execute_batch(
                 "PRAGMA auto_vacuum=NONE;
                  CREATE TABLE preexisting_table (id INTEGER PRIMARY KEY, payload BLOB);
-                 INSERT INTO preexisting_table (payload) VALUES (zeroblob(4194304));
+                 INSERT INTO preexisting_table (payload) VALUES (zeroblob(8388608));
                  DELETE FROM preexisting_table;",
             )
             .unwrap();
@@ -553,9 +553,10 @@ mod tests {
                 db.auto_vacuum_mode().unwrap(),
                 SQLITE_AUTO_VACUUM_INCREMENTAL
             );
-            // The migrations build their tables from the freed pages. Without
-            // any left there is nothing to reclaim, and nothing is converted.
-            assert!(db.freelist_page_count().unwrap() > 0);
+            assert!(
+                db.freelist_page_count().unwrap() > 0,
+                "the schema used up the freed pages, so there is nothing to reclaim"
+            );
             db.set_app_setting(BACKFILL_DONE_KEY, "true").unwrap();
         }
 

@@ -555,6 +555,39 @@ fn an_acp_permission_item_carries_only_id_and_kind_of_each_option() {
     );
 }
 
+/// D103: with nothing that allows the request once, the phone has to offer
+/// the agent's own options, so their names come along, and an option without a
+/// kind does too. The phone decodes this same literal.
+#[test]
+fn options_the_user_must_choose_from_carry_their_names() {
+    let mut input = acp_permission_input();
+    input["acpOptions"] = json!([
+        {"optionId": "always-1", "name": "Always allow git push", "kind": "Allow_Always"},
+        {"optionId": "bare-1", "name": "Go on"},
+        {"optionId": "reject-1", "name": "Reject", "kind": "reject_once"}
+    ]);
+    assert_eq!(
+        one_item("CodexCommandApproval", input)["permission_options"],
+        json!([
+            {"option_id": "always-1", "kind": "Allow_Always", "name": "Always allow git push"},
+            {"option_id": "bare-1", "kind": "", "name": "Go on"},
+            {"option_id": "reject-1", "kind": "reject_once"}
+        ])
+    );
+}
+
+/// An ACP agent that offers nothing to choose can only be denied, and the phone
+/// is told so with an empty list.
+#[test]
+fn an_acp_item_without_options_says_so() {
+    let mut input = acp_permission_input();
+    for options in [json!([]), json!([{"optionId": " "}]), Value::Null] {
+        input["acpOptions"] = options;
+        let item = one_item("CodexCommandApproval", input.clone());
+        assert_eq!(item["permission_options"], json!([]));
+    }
+}
+
 /// Every other agent's permission item is unchanged on the wire: no
 /// `permission_options` key at all. So are questions and plans that carry
 /// `acpOptions` (formless `interaction_*` questions do): only permission
@@ -648,6 +681,6 @@ fn an_item_from_an_older_host_reads_with_defaults() {
         "tool_use_id": "t", "questions": [{"question": "Q?", "options": []}]
     }))
     .unwrap();
-    assert!(item.permission_options.is_empty());
+    assert!(item.permission_options.is_none());
     assert!(!item.questions.unwrap()[0].optional);
 }

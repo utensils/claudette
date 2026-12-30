@@ -1,6 +1,7 @@
 //! Checks a definition and wraps it as a [`Workflow`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,10 +11,14 @@ use super::format::{
     APPROVE, ASK_OWNER, AgentsStep, Combine, Definition, FORMAT_VERSION, GateStep, LUA_PREFIX,
     Report, Step,
 };
+use super::text::{self, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS};
 use crate::model::factory_review_loop::MAX_AUTO_ROUNDS;
 
 /// Highest `max_rounds` and `retry`: the same bound factory review loops have.
 pub const MAX_ROUNDS: u32 = MAX_AUTO_ROUNDS;
+
+/// Highest `timeout_minutes` of a command step: four hours.
+pub const MAX_COMMAND_MINUTES: u32 = 240;
 
 const STEP_TYPES: [&str; 5] = ["agents", "gate", "command", "scm", "end"];
 
@@ -117,6 +122,8 @@ pub fn validate(def: &Definition) -> Vec<DefinitionError> {
         }];
     }
     let mut errors = Vec::new();
+    check_text(None, "title", def.title.as_deref(), &mut errors);
+    check_text(None, "description", def.description.as_deref(), &mut errors);
     if !def.steps.contains_key(&def.start) {
         errors.push(DefinitionError::MissingStart {
             start: def.start.clone(),
@@ -133,7 +140,7 @@ pub fn validate(def: &Definition) -> Vec<DefinitionError> {
         "defaults",
         "retry",
         def.defaults.failed.retry,
-        0,
+        0..=MAX_ROUNDS,
         &mut errors,
     );
     for (name, step) in &def.steps {
@@ -172,14 +179,40 @@ fn check_target(
     }
 }
 
-fn check_range(step: &str, field: &str, value: u32, min: u32, errors: &mut Vec<DefinitionError>) {
-    if !(min..=MAX_ROUNDS).contains(&value) {
+fn check_text(
+    step: Option<&str>,
+    field: &str,
+    value: Option<&str>,
+    errors: &mut Vec<DefinitionError>,
+) {
+    let max = match field {
+        "description" => MAX_DESCRIPTION_CHARS,
+        _ => MAX_TITLE_CHARS,
+    };
+    if let Some(problem) = value.and_then(|value| text::problem(value, max)) {
+        errors.push(DefinitionError::BadText {
+            step: step.map(str::to_string),
+            field: field.into(),
+            problem,
+            max,
+        });
+    }
+}
+
+fn check_range(
+    step: &str,
+    field: &str,
+    value: u32,
+    allowed: RangeInclusive<u32>,
+    errors: &mut Vec<DefinitionError>,
+) {
+    if !allowed.contains(&value) {
         errors.push(DefinitionError::LimitOutOfRange {
             step: step.into(),
             field: field.into(),
             value,
-            min,
-            max: MAX_ROUNDS,
+            min: *allowed.start(),
+            max: *allowed.end(),
         });
     }
 }
@@ -188,6 +221,7 @@ fn check_step(def: &Definition, name: &str, step: &Step, errors: &mut Vec<Defini
     if name == ASK_OWNER {
         errors.push(DefinitionError::ReservedName { step: name.into() });
     }
+    check_text(Some(name), "title", step.title(), errors);
     for (outcome, target) in step.on() {
         check_target(def, name, outcome, target, errors);
         if step
@@ -209,7 +243,13 @@ fn check_step(def: &Definition, name: &str, step: &Step, errors: &mut Vec<Defini
             check_gate(def, name, gate, errors);
             false
         }
-        Step::Command(command) => command.run.first().is_none_or(|p| p.trim().is_empty()),
+        Step::Command(command) => {
+            if let Some(minutes) = command.timeout_minutes {
+                let allowed = 1..=MAX_COMMAND_MINUTES;
+                check_range(name, "timeout_minutes", minutes, allowed, errors);
+            }
+            command.run.first().is_none_or(|p| p.trim().is_empty())
+        }
         Step::Scm(scm) => scm.action.trim().is_empty(),
         Step::End(_) => false,
     };
@@ -254,7 +294,7 @@ fn check_agents(
         });
     }
     if let Some(max) = step.max_rounds {
-        check_range(name, "max_rounds", max, 1, errors);
+        check_range(name, "max_rounds", max, 1..=MAX_ROUNDS, errors);
     }
     if let Some(exhausted) = &step.exhausted {
         check_target(def, name, "exhausted", exhausted, errors);

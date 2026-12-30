@@ -203,6 +203,13 @@
   overflow-y: auto;
 }
 
+.menuStart {
+  right: auto;
+  left: 0;
+  width: max-content;
+  max-width: 320px;
+}
+
 .body {
   position: relative;
   display: flex;

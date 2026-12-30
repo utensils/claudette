@@ -13,6 +13,8 @@ Claudette resolves a repository's Lua workflow in the following order:
 2. **Referenced file in `.claudette.json`:** `factory.workflow` set to a repo-relative path (for example `".claudette/workflow.lua"`). Paths must stay inside the repository root; traversal or escaping symlinks are rejected.
 3. **Default convention:** `.claudette/workflow.lua` at the repository root (loaded automatically when no explicit `factory.recipe` is configured in `.claudette.json`).
 
+A repository's script can be at most 256 KiB. Claudette uses only the first place that is set. If the script there can't be read or isn't valid, new factories get no Lua workflow: the default file doesn't take its place. The [Workflows page](/claudette/features/workflows-page/) shows the script that is in effect, or the error, under **From this repository**.
+
 A Lua workflow can also be attached directly to a saved recipe template or a factory proposal created via [Claudette Chat](/claudette/features/claudette-chat/).
 
 ## Script structure
@@ -28,6 +30,15 @@ A workflow script must return a Lua table containing any combination of these fi
 | `after_review(ctx)` | function | Decides whether to `approve`, `fix`, `ask_owner`, or fall back to `default` after a review round settles. |
 
 A script can define static `roles`, pure policy hooks only (layered on top of an existing base recipe), or both.
+
+### Guidance and roles
+
+A factory runs with its recipe's guidance and roles. The script's `guidance` and `roles` count once they are in that recipe:
+
+- **Repository workflow without `factory.recipe`:** the script's guidance and roles go into the recipe a new factory starts from. A script without `roles` is added to your first recipe template, or to the built-in recipe.
+- **Repository workflow with `factory.recipe`:** the recipe in `.claudette.json` wins. The script's guidance is used when the recipe has none. Anything else the script sets differently is ignored, with a warning in the log.
+- **Factory proposal from Claudette Chat:** the script's guidance and roles replace those of the recipe it is attached to.
+- **Recipe editor:** the recipe you see is what runs. When the script sets guidance or roles that differ from it, the editor says that they do nothing. You can still save a recipe that came with its script, for example after you change one role's model. Once you edit the script itself, the recipe can't be saved until you select **Apply … to the recipe** or remove those settings from the script. **Insert starter policy** adds hooks only.
 
 ## Example workflow
 
@@ -127,5 +138,5 @@ You can ask [Claudette Chat](/claudette/features/claudette-chat/) to write, vali
 ## Managing, editing, and sharing in the UI
 
 - **Factory recipe editor:** Open **Settings → Factories** or click the recipe button in any factory's header and expand **Lua workflow policy** to view, edit, validate, or dry-run simulate a recipe's attached Luau script directly.
-- **Workflows settings:** Open **Settings → Workflows** (or run **Open Workflows** from the Command Palette) to inspect a repository's `.claudette/workflow.lua` policy alongside app, built-in, and `.claudette/workflows/*.json` multi-step workflows.
-- **Export & import:** Use **Export** and **Import** in **Settings → Bots**, **Settings → Workflows**, **Settings → Factories**, a factory's header, or the Command Palette (**Export / Import Bots, Workflows & Factories**) to share portable `.json` bundles. Imported factory blueprints open in Factory Setup so you can choose a repository and review permissions before creating or starting them.
+- **Workflows page:** Open **Workflows** in the sidebar (or run **Open Workflows** from the Command Palette) to inspect a repository's `.claudette/workflow.lua` policy under **From this repository**. The [multi-step workflows](/claudette/features/workflows-page/) listed there are a different thing from this policy.
+- **Export & import:** Use **Export** and **Import** in **Settings → Bots**, the **Workflows** page, **Settings → Factories**, a factory's header, or the Command Palette (**Export / Import Bots, Workflows & Factories**) to share portable `.json` bundles. Imported factory blueprints open in Factory Setup so you can choose a repository and review permissions before creating or starting them.

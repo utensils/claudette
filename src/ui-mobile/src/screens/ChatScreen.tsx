@@ -30,7 +30,7 @@ import {
 } from "../chat/turnSettings";
 import { asRecord, str } from "../client/decode";
 import { TimelineList } from "../chat/ChatParts";
-import { allowOnceOptionId, pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, requestOf, type PendingControl } from "../chat/pending";
+import { acpOptionsOf, allowOnceOptionId, lastingOptions, pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, requestOf, type PendingControl } from "../chat/pending";
 import { applyStreamEvent, EMPTY_TURN, type LiveTurn } from "../chat/stream";
 import { buildTimeline, liveItems, persistedToolIds } from "../chat/timeline";
 import { ChoiceList } from "../components/ChoiceList";
@@ -69,9 +69,9 @@ const MINUS = "−";
 /** Taps on Stop this soon after it replaced Send are ignored. */
 const STOP_GUARD_MS = 600;
 
-/** `option_id` for Allow once, when the host offers allow-once and allow-always (see `allowOnceOptionId`). */
-function optionIdParam(input: Parameters<typeof allowOnceOptionId>[0]): { option_id?: string } {
-  const id = allowOnceOptionId(input);
+/** `option_id` for the option chosen by name, or for Allow once (see `allowOnceOptionId`). */
+function optionIdParam(input: PendingControl["input"], chosen: string | undefined): { option_id?: string } {
+  const id = chosen ?? allowOnceOptionId(acpOptionsOf(input));
   return id === null ? {} : { option_id: id };
 }
 
@@ -405,6 +405,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     isCommand: c.kind === "permission" && c.toolName === "Bash",
     stepCount: c.kind === "plan" ? (planOf(c.input).match(/^\s{0,3}\d+[.)]\s/gm)?.length ?? null) : null,
     waitingSince: null,
+    lasting: c.kind === "permission" ? lastingOptions(acpOptionsOf(c.input)) : null,
   });
 
   let body;
@@ -471,13 +472,13 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
                 session.rpc.call("submit_agent_approval", { ...ids, tool_use_id: c.toolUseId, approved: false }),
               )
             }
-            onAllow={() =>
+            onAllow={(optionId) =>
               void respond(c, () =>
                 session.rpc.call("submit_agent_approval", {
                   ...ids,
                   tool_use_id: c.toolUseId,
                   approved: true,
-                  ...optionIdParam(c.input),
+                  ...optionIdParam(c.input, optionId),
                 }),
               )
             }

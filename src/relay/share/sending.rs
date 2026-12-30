@@ -31,7 +31,7 @@ use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
 use crate::relay::mailbox::{DocumentBody, Recipient, SealRequest, SealedItem, seal_item};
 use crate::relay::pins::{PinCheck, VerifiedBy};
-use crate::relay::teams::TeamList;
+use crate::relay::teams::{TeamList, WithheldTeams};
 
 /// The client's default expiry: 7 days (D81).
 pub const DEFAULT_EXPIRY_SECONDS: u64 = 7 * 24 * 60 * 60;
@@ -182,24 +182,13 @@ async fn team_list(client: &RelayClient) -> Result<Option<TeamList>, RelayError>
     TeamList::parse(&r).map(Some)
 }
 
-/// Whether `account` is known only through quarantined teams: every team
-/// the relay lists it in is quarantined (D71, D78).
-fn only_in_quarantined(list: &TeamList, quarantined: &HashSet<Uuid>, account: Uuid) -> bool {
-    let mut teams = list
-        .teams
-        .iter()
-        .filter(|t| t.members.iter().any(|m| m.account_id == account))
-        .peekable();
-    teams.peek().is_some() && teams.all(|t| quarantined.contains(&t.team_id))
-}
-
 /// The accounts a target names, other than through trust: the own account
 /// for own devices, the person, or the team's other members now.
 fn candidates(
     own: Uuid,
     target: &ShareTarget,
     list: Option<&TeamList>,
-    quarantined: &HashSet<Uuid>,
+    withheld: &WithheldTeams,
 ) -> Result<Vec<Uuid>, ShareError> {
     match target {
         ShareTarget::OwnDevices => Ok(vec![own]),
@@ -211,7 +200,7 @@ fn candidates(
             let Some(list) = list else {
                 return Err(ShareError::Relay(RelayError::FeatureDisabled("teams")));
             };
-            if quarantined.contains(team_id) {
+            if withheld.contains(team_id) {
                 return Err(ShareError::InvalidTarget(
                     "this team is quarantined after a failed invite",
                 ));
@@ -240,8 +229,8 @@ async fn resolve(
     let inner = &client.inner;
     let me = inner.identity.public_identity().ed25519_public;
     let list = team_list(client).await.map_err(ShareError::Relay)?;
-    let quarantined = inner.pins.quarantined().map_err(ShareError::Relay)?;
-    let accounts = candidates(own, target, list.as_ref(), &quarantined)?;
+    let withheld = inner.withheld_teams().map_err(ShareError::Relay)?;
+    let accounts = candidates(own, target, list.as_ref(), &withheld)?;
     let mut out = Vec::new();
     let mut missed = Vec::new();
     let mut seen_devices = HashSet::new();
@@ -253,7 +242,7 @@ async fn resolve(
                 continue;
             }
             if let Some(list) = &list
-                && only_in_quarantined(list, &quarantined, account)
+                && withheld.only_through(list, account)
             {
                 missed.push(missed_account(account, "quarantined"));
                 continue;

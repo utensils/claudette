@@ -205,7 +205,7 @@ pub(crate) fn stop(app: &AppHandle) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::commands::chat::interaction::submit_approval_response_core;
     use crate::ipc::tests::fresh_agent_state;
@@ -224,7 +224,7 @@ mod tests {
     }
 
     /// An app state over a database holding workspace `w1` and one chat.
-    fn app_state(dir: &tempfile::TempDir) -> (Arc<AppState>, String) {
+    pub(crate) fn app_state(dir: &tempfile::TempDir) -> (Arc<AppState>, String) {
         let db_path = dir.path().join("t.db");
         let chat_id = {
             let db = Database::open(&db_path).unwrap();

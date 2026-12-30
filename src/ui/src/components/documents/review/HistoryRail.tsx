@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Icon } from "../../ui";
+import { Button } from "../../ui";
 import { formatTimeAgo } from "../../project/timeAgo";
 import { harnessLabel } from "../library/libraryModel";
 import type { DocumentVersion } from "../../../types/documents";
@@ -17,9 +17,13 @@ export interface HistoryRailProps {
   onShow: (n: number) => void;
   /** Add or drop this version in the comparison (Space, Shift-click). */
   onToggleCompare: (n: number) => void;
+  /** The version Restore would copy, or `null` for the current version. */
+  restoreFrom: number | null;
+  restoring: boolean;
+  onRestore: () => void;
 }
 
-/** The version history, newest first. A listbox: arrows move focus, Enter
+/** The History tab: every version, newest first, and Restore. A listbox: arrows move focus, Enter
  *  shows a version, Space (or Shift/Ctrl/Cmd-click) picks a second one to
  *  compare. Everything read from a version (summary, names) is text. */
 export function HistoryRail({
@@ -28,8 +32,12 @@ export function HistoryRail({
   selection,
   onShow,
   onToggleCompare,
+  restoreFrom,
+  restoring,
+  onRestore,
 }: HistoryRailProps) {
   const { t } = useTranslation("documents");
+  const keysId = useId();
   const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   // The tab stop is the selected version (the newest only when it is), until
@@ -37,11 +45,11 @@ export function HistoryRail({
   const selectedIndex = Math.max(0, versions.findIndex((v) => v.number === selection.to));
   const active = Math.min(focusIndex ?? selectedIndex, Math.max(0, versions.length - 1));
 
-  // Entering the review puts focus on the selected version.
-  const enteredAt = useRef(selectedIndex);
+  // A version chosen elsewhere (the header menu) moves the tab stop to it.
+  const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
-    itemRefs.current[enteredAt.current]?.focus();
-  }, []);
+    if (!listRef.current?.contains(document.activeElement)) setFocusIndex(null);
+  }, [selection.to]);
 
   const isSelected = (n: number) => n === selection.to || n === selection.from;
 
@@ -81,17 +89,22 @@ export function HistoryRail({
   };
 
   return (
-    <aside className={styles.rail} aria-label={t("review.history")}>
+    <div className={styles.rail}>
       <div className={styles.railHeader}>
-        <Icon name="history" size={14} />
-        <h3 className={styles.railTitle}>{t("review.history")}</h3>
         <span className={styles.railCount}>{t("review.versions", { count: versions.length })}</span>
+        <span>{t("review.history_hint")}</span>
       </div>
+      {/* Every key, for screen readers; the line above is the short form. */}
+      <p id={keysId} className={styles.srOnly}>
+        {t("review.rail_hint")}
+      </p>
       <ul
+        ref={listRef}
         className={styles.railList}
         role="listbox"
         aria-multiselectable="true"
         aria-label={t("review.rail_label")}
+        aria-describedby={keysId}
         data-testid="review-rail"
       >
         {versions.map((v, index) => (
@@ -114,7 +127,6 @@ export function HistoryRail({
           >
             <span className={styles.railTop}>
               <span className={styles.railNumber}>{t("review.version", { n: v.number })}</span>
-              <span className={styles.railSummary}>{summaryFor(v, t)}</span>
               {v.number === current && (
                 <span className={styles.badge}>{t("review.current_badge")}</span>
               )}
@@ -124,6 +136,7 @@ export function HistoryRail({
                 </span>
               )}
             </span>
+            <span className={styles.railSummary}>{summaryFor(v, t)}</span>
             <span className={styles.railMeta}>
               {authorLine(v, t)}
               <span aria-hidden="true"> · </span>
@@ -132,8 +145,17 @@ export function HistoryRail({
           </li>
         ))}
       </ul>
-      <p className={styles.note}>{t("review.rail_hint")}</p>
-    </aside>
+      <div className={styles.railFooter}>
+        <Button size="sm" disabled={restoreFrom === null || restoring} onClick={onRestore}>
+          {t("review.restore", { from: restoreFrom ?? selection.to, to: current + 1 })}
+        </Button>
+        <p className={styles.note}>
+          {restoreFrom === null
+            ? t("review.restore_is_current", { n: selection.to })
+            : t("review.restore_note", { n: current })}
+        </p>
+      </div>
+    </div>
   );
 }
 

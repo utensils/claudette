@@ -466,7 +466,34 @@ struct TokenedRequest {
 /// caller is a hint and not a security boundary (D34): a process can leave it
 /// out. Without one, and for any other chat, everything works as before.
 fn refuse_caller(app: &AppHandle, req: &TokenedRequest) -> Result<(), String> {
-    check_caller(&app_state(app)?.db_path, req)
+    check_and_record(&app_state(app)?.db_path, req)
+}
+
+fn check_and_record(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
+    check_caller(db_path, req)?;
+    record_agent_rename(db_path, req)
+}
+
+/// A chat an agent renames has a title that is not the owner's: record it, or
+/// refuse the rename.
+fn record_agent_rename(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
+    let params = &req.request.params;
+    if req.request.method != "rename_chat_session" {
+        return Ok(());
+    }
+    let (Some(agent), Ok(chat)) = (named_caller(req), param_chat_session_id(params)) else {
+        return Ok(());
+    };
+    let db = Database::open(db_path).map_err(|e| e.to_string())?;
+    claudette::attribution::record_agent_rename(&db, &chat, agent).map_err(|e| e.to_string())
+}
+
+/// The agent session a call comes from, if it says so.
+fn named_caller(req: &TokenedRequest) -> Option<&str> {
+    let named = req.caller_session_id.as_deref().map(str::trim);
+    named
+        .filter(|s| !s.is_empty())
+        .or_else(|| caller_in(&req.request.params))
 }
 
 fn check_caller(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
@@ -474,11 +501,7 @@ fn check_caller(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), S
     if !bot_tools::command_differs_for_bots(method) {
         return Ok(());
     }
-    let named = req.caller_session_id.as_deref().map(str::trim);
-    let Some(caller) = named
-        .filter(|s| !s.is_empty())
-        .or_else(|| caller_in(&req.request.params))
-    else {
+    let Some(caller) = named_caller(req) else {
         return Ok(());
     };
     let access = Database::open(db_path)
@@ -1930,7 +1953,7 @@ async fn handle_plugin_invoke(
     registry
         .call_operation(&plugin_name, &operation, args, ws_info)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| claudette::scm::write_error::describe(&operation, &e))
 }
 
 /// `scm.detect_provider` IPC method — returns the active SCM provider
@@ -2491,6 +2514,30 @@ pub(crate) mod tests {
             })
             .unwrap();
         }
+    }
+
+    /// An agent's rename, as the command line sends it and as the agent-team
+    /// bridge does, is recorded before it runs. The user's own is not.
+    #[test]
+    fn a_rename_from_an_agents_shell_is_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        let db = Database::open(&path).unwrap();
+        add_workspaces(&db);
+        let chat = db.create_chat_session("w1").unwrap().id;
+        let rename = |method: &str, envelope: Option<&str>, params: serde_json::Value| {
+            let line = json!({ "token": "t", "id": 1, "method": method,
+                               "caller_session_id": envelope, "params": params });
+            check_and_record(&path, &serde_json::from_value(line).unwrap()).unwrap();
+            db.chat_attributions(&chat).unwrap().len()
+        };
+        let params = json!({ "session_id": chat, "name": "Merge all" });
+        assert_eq!(rename("rename_chat_session", None, params.clone()), 0);
+        assert_eq!(rename("rename_chat_session", Some(" "), params.clone()), 0);
+        assert_eq!(rename("stop_agent", Some("agent"), params.clone()), 0);
+        assert_eq!(rename("rename_chat_session", Some("agent"), params), 1);
+        let bridge = crate::claude_teammate_bridge::rename_for_test(&chat);
+        assert_eq!(rename("rename_chat_session", None, bridge), 2);
     }
 
     /// The rules are `bot_tools`'; this is who they are asked for.

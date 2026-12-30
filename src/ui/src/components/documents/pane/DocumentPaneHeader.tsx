@@ -2,11 +2,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listDocumentVersions } from "../../../services/tauri/documents";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
-import { Button, Icon, MenuItem, MenuSection, type IconName } from "../../ui";
+import { Button, Icon, MenuItem, type IconName } from "../../ui";
 import { useDocumentSharing } from "../sharing/useDocumentSharing";
 import { StatusChip } from "../status/StatusChip";
 import { canAccept } from "../status/statusModel";
 import { PaneMenuButton } from "./PaneMenuButton";
+import { VersionMenu } from "./VersionMenu";
 import styles from "./DocumentPane.module.css";
 
 export interface DocumentPaneHeaderProps {
@@ -114,39 +115,13 @@ export function DocumentPaneHeader({
           {record?.title ?? t("pane_title")}
         </h2>
         {ready && (
-          <PaneMenuButton
-            label={t("pane.version_menu", { version: shown })}
-            triggerClassName={styles.versionChip}
-            trigger={<span className={styles.mono}>{t("pane.version_chip", { version: shown })}</span>}
+          <VersionMenu
+            versions={versionsError ? "error" : versions}
+            shown={shown}
+            latest={latest}
             onOpen={loadVersions}
-          >
-            {(close) => (
-              <MenuSection title={t("pane.versions")}>
-                {versionsError && (
-                  <MenuItem disabled>{t("pane.versions_error")}</MenuItem>
-                )}
-                {!versionsError && versions === null && (
-                  <MenuItem disabled>{t("pane.versions_loading")}</MenuItem>
-                )}
-                {versions?.map((v) => (
-                  <MenuItem
-                    key={v.id}
-                    aria-current={v.number === shown ? "true" : undefined}
-                    icon={v.number === shown ? <Icon name="check" /> : <span />}
-                    description={v.change_summary ?? undefined}
-                    onSelect={() => {
-                      close();
-                      onSelectVersion(v.number);
-                    }}
-                  >
-                    {v.number === latest
-                      ? t("pane.version_item_current", { version: v.number })
-                      : t("pane.version_item", { version: v.number })}
-                  </MenuItem>
-                ))}
-              </MenuSection>
-            )}
-          </PaneMenuButton>
+            onSelect={onSelectVersion}
+          />
         )}
         {record && ready && (
           <StatusChip status={record.status} className={styles.statusChip} />

@@ -5,6 +5,7 @@
 //! - `graph` answers which steps can lead to which.
 //! - [`validate`] checks a definition and wraps it as a [`Workflow`], the
 //!   only form the engine accepts; [`error`] names each problem.
+//! - [`text`] is what titles and descriptions may contain.
 //! - [`state`] and [`event`] are what a run stores, what happens to it, and
 //!   what it asks an executor to do.
 //! - [`engine`] is one pure function over those: no database, clock,
@@ -39,6 +40,7 @@ pub mod routing;
 pub mod shadow;
 pub mod state;
 pub mod store;
+pub mod text;
 mod turn_signal;
 pub mod validate;
 pub mod workspace_turn;

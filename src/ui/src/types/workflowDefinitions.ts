@@ -23,6 +23,7 @@ export type WorkflowOutcomes = Record<string, string>;
 
 export interface AgentsWorkflowStep {
   type: "agents";
+  title?: string | null;
   stage: TaskStage;
   use?: string[];
   choose?: string | null;
@@ -38,6 +39,7 @@ export interface AgentsWorkflowStep {
 
 export interface GateWorkflowStep {
   type: "gate";
+  title?: string | null;
   stage: TaskStage;
   requires?: string[] | null;
   on: WorkflowOutcomes;
@@ -45,14 +47,17 @@ export interface GateWorkflowStep {
 
 export interface CommandWorkflowStep {
   type: "command";
+  title?: string | null;
   stage: TaskStage;
   run: string[];
   needs_approval?: boolean;
+  timeout_minutes?: number | null;
   on: WorkflowOutcomes;
 }
 
 export interface ScmWorkflowStep {
   type: "scm";
+  title?: string | null;
   stage: TaskStage;
   action: string;
   needs_approval?: boolean;
@@ -61,6 +66,7 @@ export interface ScmWorkflowStep {
 
 export interface EndWorkflowStep {
   type: "end";
+  title?: string | null;
   stage: TaskStage;
 }
 
@@ -74,6 +80,9 @@ export type WorkflowStep =
 export interface WorkflowDefinition {
   version: number;
   id: string;
+  /** Left out, not empty, when there is none. `utils/readableName` has what to show then. */
+  title?: string | null;
+  description?: string | null;
   start: string;
   defaults: WorkflowDefaults;
   steps: Record<string, WorkflowStep>;
@@ -92,11 +101,13 @@ export type WorkflowDefinitionError = {
   agent?: string;
   choose?: string;
   session?: string;
+  gate?: string;
   field?: string;
   value?: number;
   min?: number;
   max?: number;
   requires?: string;
+  problem?: "blank" | "too_long" | "not_plain";
 };
 
 export type WorkflowSource = "app" | "builtin" | "repository";
@@ -109,6 +120,8 @@ export interface ListedWorkflow {
   issues: WorkflowDefinitionError[];
   shadowed_by: WorkflowSource | null;
   origin_path: string | null;
+  /** Names the stored version of an app workflow, to pass back when saving over it. */
+  revision?: string | null;
 }
 
 export interface RepoLuaWorkflowInfo {

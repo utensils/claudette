@@ -46,6 +46,7 @@ const app = (bot: Bot, over: Partial<ListedBot> = {}): ListedBot => ({
   bot,
   issues: [],
   shadowed_by: null,
+  unavailable: null,
   approval: "not_needed",
   access: bot.permission,
   fingerprint: null,
@@ -199,6 +200,34 @@ it("opens the row that was clicked when two bots share a handle", async () => {
   expect(field("approve")).toBeNull();
 });
 
+describe("a built-in the repository's own bot stands before", () => {
+  const implementer = (unavailable: ListedBot["unavailable"]): ListedBot => ({
+    ...builtin(makeBot("implementer")),
+    access: null,
+    unavailable,
+  });
+
+  it("offers to withdraw the approval that is left of a bot that is gone", async () => {
+    stored = [implementer("approval_left")];
+    await mount();
+    expect(rowOf("builtin:implementer").textContent).toContain("can't be found now");
+    stored = [builtin(makeBot("implementer"))];
+    await click(mustField("revoke", rowOf("builtin:implementer")));
+    await flush();
+    expect(mocks.revokeRepositoryBotApproval).toHaveBeenCalledWith("r1", "implementer");
+    expect(text()).toContain("Withdrew the approval of IMPLEMENTER.");
+    expect(field("revoke")).toBeNull();
+  });
+
+  it("says it is not available while the repository's bots cannot be read", async () => {
+    stored = [implementer("repository_unreadable")];
+    mocks.listBots.mockResolvedValue({ bots: stored, repository_problem: "bad json" });
+    await mount();
+    expect(rowOf("builtin:implementer").textContent).toContain("its bots can't be read");
+    expect(field("revoke")).toBeNull();
+  });
+});
+
 describe("when the bots cannot be read after an action", () => {
   it.each<[string, () => Promise<void>, string]>([
     [
@@ -242,6 +271,35 @@ describe("the form", () => {
     expect(document.querySelector('[aria-label="shield"]')).toBeNull();
     expect(document.activeElement).toBe(choose);
     expect(choose.textContent).toContain("shield");
+  });
+
+  it("opens a new bot with the handle the Workflows page asked for", async () => {
+    useAppStore.setState({ newBotRequest: { handle: "security-reviewer", edits: false } });
+    await mount();
+    await flush();
+    expect(mustField<HTMLInputElement>("handle").value).toBe("security-reviewer");
+    expect(mustField<HTMLInputElement>("name").value).toBe("Security reviewer");
+    expect(useAppStore.getState().newBotRequest).toBeNull();
+    expect(radio("review").checked).toBe(true);
+  });
+
+  it("starts a bot for a step that edits with that access", async () => {
+    useAppStore.setState({ newBotRequest: { handle: "implementer", edits: true } });
+    await mount();
+    await flush();
+    expect(radio("standard").checked).toBe(true);
+  });
+
+  it("says why a second bot did not open over a draft", async () => {
+    useAppStore.setState({ newBotRequest: null });
+    await mount();
+    await click(mustField("new"));
+    await flush();
+    await act(async () => useAppStore.setState({ newBotRequest: { handle: "implementer", edits: true } }));
+    await flush();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("then create @implementer");
+    expect(mustField<HTMLInputElement>("handle").value).toBe("");
+    expect(useAppStore.getState().newBotRequest).toBeNull();
   });
 
   it("creates a bot from every field", async () => {

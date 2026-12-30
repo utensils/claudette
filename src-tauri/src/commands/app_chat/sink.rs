@@ -26,6 +26,7 @@ use claudette::app_chat::{
     },
 };
 use claudette::db::Database;
+use claudette::factory::lua_settings;
 use claudette::factory::lua_workflow::{
     self, WorkflowSimulationInput, simulate_lua_workflow, validate_lua_workflow,
 };
@@ -35,6 +36,7 @@ use claudette::factory::templates;
 use claudette::model::factory_proposal::ProposalPayload;
 use claudette::model::{FactoryStatus, Recipe, Repository, RepositoryInputField, WorkspaceStatus};
 use claudette::scheduling::{ScheduleTarget, cron_to_human, resume_fire_time};
+use claudette::workflow::catalog::{Expected, WorkflowCatalogError};
 
 use super::{
     AppChatPendingPermission, AppChatPendingQuestion, AppChatState, emit_state_updated, now_rfc3339,
@@ -1192,7 +1194,9 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
             if let Err(err) = validate_lua_workflow(src, Some(&recipe)) {
                 return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
             }
-            recipe.workflow_lua = Some(src.to_string());
+            if let Err(err) = lua_settings::attach_under(&mut recipe, src) {
+                return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
+            }
         }
         (args.name, recipe)
     } else {
@@ -1221,7 +1225,9 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
             Err(err) => return BridgeResponse::err(format!("workflow_lua is invalid: {err}")),
         };
         let mut recipe = summary.recipe.unwrap_or_else(recipe::default_recipe);
-        recipe.workflow_lua = Some(src);
+        if let Err(err) = lua_settings::attach(&mut recipe, &src) {
+            return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
+        }
         (name, recipe)
     };
 
@@ -1233,6 +1239,10 @@ fn tool_save_recipe_template(db_path: &Path, arguments: Value) -> BridgeResponse
         && let Err(err) = lua_workflow::validate_lua_workflow(src, Some(&recipe))
     {
         return BridgeResponse::err(format!("workflow_lua is invalid: {err}"));
+    }
+    let unused = lua_settings::unused_in(&recipe);
+    if !unused.is_empty() {
+        return BridgeResponse::err(lua_settings::unused_message(&unused));
     }
 
     let has_workflow_lua = recipe
@@ -1295,18 +1305,35 @@ fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
         return BridgeResponse::err(format!("workflow failed validation: {}", msgs.join("; ")));
     }
     let step_count = def.steps.len();
-    match claudette::workflow::catalog::upsert(&db, def) {
-        Ok(saved) => BridgeResponse::data(
+    // An empty one is a model's way to leave it out.
+    let base_revision = arguments
+        .get("base_revision")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let expected = match base_revision {
+        Some(revision) => Expected::Revision(revision),
+        None => Expected::Nothing,
+    };
+    match claudette::workflow::catalog::save(&db, &def.id, expected, &def) {
+        Ok(revision) => BridgeResponse::data(
             format!(
-                "Saved workflow {:?} ({step_count} steps). View or edit it in Settings → Workflows.",
-                saved.id
+                "Saved workflow {:?} ({step_count} steps). View or edit it on the Workflows page (in the sidebar).",
+                def.id
             ),
             json!({
                 "saved": true,
-                "id": saved.id,
+                "id": def.id,
                 "step_count": step_count,
+                "revision": revision,
             }),
         ),
+        Err(WorkflowCatalogError::Changed(id)) => BridgeResponse::err(format!(
+            "not saved: your workflow {id:?} is not the version base_revision names, or \
+             base_revision is missing. Read it with {}, keep its changes, and save again with its \
+             revision",
+            tools::LIST_WORKFLOWS
+        )),
         Err(err) => BridgeResponse::err(err.to_string()),
     }
 }
@@ -1629,6 +1656,66 @@ return {
         );
     }
 
+    /// Chat replaces a workflow only in the version it read.
+    #[tokio::test]
+    async fn save_workflow_never_replaces_a_version_it_did_not_read() {
+        let (_dir, db_path, app_chat) = setup_fixture();
+        let db = Database::open(&db_path).unwrap();
+        let mut def = claudette::workflow::catalog::builtin_workflows().remove(0);
+        def.id = "mine".into();
+        let save = |retry: u32, base: Option<&Value>| {
+            let mut definition = def.clone();
+            definition.defaults.failed.retry = retry;
+            let args = json!({ "definition": definition, "base_revision": base });
+            dispatch_app_chat_tool(None, &db_path, &app_chat, tools::SAVE_WORKFLOW, args)
+        };
+        let retries = || {
+            let listed = claudette::workflow::catalog::get(&db, None, "mine").unwrap();
+            listed.definition.unwrap().defaults.failed.retry
+        };
+        // An empty revision is none: it creates, but replaces nothing.
+        let empty = json!(" ");
+        let first = save(1, Some(&empty)).await.data.unwrap();
+        for none in [None, Some(&empty)] {
+            let refused = save(9, none).await.error.unwrap();
+            assert!(refused.contains("base_revision"), "{refused}");
+        }
+        // The revision of a version replaced since.
+        assert!(save(2, Some(&first["revision"])).await.ok);
+        assert!(!save(9, Some(&first["revision"])).await.ok);
+        assert_eq!(retries(), 2);
+    }
+
+    /// A template keeps the guidance and roles its script sets, or is refused.
+    #[tokio::test]
+    async fn a_saved_template_uses_what_its_lua_policy_sets() {
+        let (_dir, db_path, app_chat) = setup_fixture();
+        let save = |arguments: Value| {
+            dispatch_app_chat_tool(
+                None,
+                &db_path,
+                &app_chat,
+                tools::SAVE_RECIPE_TEMPLATE,
+                arguments,
+            )
+        };
+        let lua = r#"return { guidance = "From Lua", select_worker = function() end }"#;
+        let mut recipe = recipe::default_recipe();
+        recipe.guidance = "Mine".into();
+        let differs = save(json!({ "name": "A", "recipe": recipe, "workflow_lua": lua })).await;
+        assert!(differs.error.unwrap().contains("sets guidance"));
+        recipe.guidance = String::new();
+        let filled = save(json!({ "name": "B", "recipe": recipe, "workflow_lua": lua })).await;
+        assert!(filled.ok, "{:?}", filled.error);
+        let script_only = save(json!({ "name": "C", "workflow_lua": lua })).await;
+        assert!(script_only.ok, "{:?}", script_only.error);
+
+        let db = Database::open(&db_path).unwrap();
+        for saved in recipe::load_recipe_templates(&db).unwrap() {
+            assert_eq!(saved.recipe.guidance, "From Lua", "{}", saved.name);
+        }
+    }
+
     #[tokio::test]
     async fn propose_factory_stores_open_proposal_and_rejects_bad_inputs() {
         let (_dir, db_path, app_chat) = setup_fixture();
@@ -1699,5 +1786,35 @@ return {
                 .as_deref()
                 .is_some_and(|e| e.contains("Claudette Chat"))
         );
+    }
+
+    #[tokio::test]
+    async fn save_workflow_keeps_titles_and_refuses_bad_ones() {
+        let (_dir, db_path, app_chat) = setup_fixture();
+        let save = |title: &'static str| {
+            let definition = json!({
+                "version": 1, "id": "mine", "title": title, "description": "Runs the tests.",
+                "start": "checks",
+                "steps": {
+                    "checks": { "type": "command", "title": "Run the tests", "stage": "in_flight",
+                        "run": ["make", "test"], "timeout_minutes": 30, "needs_approval": false,
+                        "on": { "passed": "done", "failed": "done" } },
+                    "done": { "type": "end", "stage": "done" }
+                }
+            });
+            let args = json!({ "definition": definition });
+            dispatch_app_chat_tool(None, &db_path, &app_chat, tools::SAVE_WORKFLOW, args)
+        };
+        let saved = save("Test it").await;
+        assert!(saved.ok, "{:?}", saved.error);
+        let refused = save("Test\nit").await;
+        assert!(refused.error.unwrap().contains("one line of plain text"));
+
+        let db = Database::open(&db_path).unwrap();
+        let listed = claudette::workflow::catalog::get(&db, None, "mine").unwrap();
+        let stored = serde_json::to_value(listed.definition.unwrap()).unwrap();
+        assert_eq!(stored["title"], "Test it");
+        assert_eq!(stored["steps"]["checks"]["title"], "Run the tests");
+        assert_eq!(stored["steps"]["checks"]["timeout_minutes"], 30);
     }
 }

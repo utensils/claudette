@@ -34,7 +34,7 @@ let extraIssues: RecipeIssue[] = [];
 
 function Harness({ initial }: { initial: Recipe }) {
   const [recipe, setRecipe] = useState(initial);
-  const live = useRecipeIssues(recipe, "repo-1");
+  const live = useRecipeIssues(recipe, "repo-1", initial.workflow_lua);
   seen.recipe = recipe;
   seen.live = live;
   return (

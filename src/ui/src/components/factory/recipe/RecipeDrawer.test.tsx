@@ -38,6 +38,7 @@ import {
   flush,
   makeRecipe,
   mustField,
+  ROLES_LUA,
   roleOf,
   setSelect,
   setText,
@@ -77,7 +78,7 @@ describe("RecipeDrawer", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     for (const fn of Object.values(mocks)) fn.mockReset();
-    mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe) => fakeValidate(r));
+    mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe, scriptEdited: boolean) => fakeValidate(r, scriptEdited));
     mocks.checkFactoryRecipePrompts.mockResolvedValue([]);
     mocks.listFactoryBuiltinBriefs.mockResolvedValue(["lead", "worker"]);
     mocks.listSlashCommands.mockResolvedValue([]);
@@ -121,6 +122,43 @@ describe("RecipeDrawer", () => {
     mocks.getRecipeForNewFactory.mockResolvedValue({ recipe: { roles: [], guidance: "" }, source: "default", issues: [], max_workers: null });
     await mount();
     expect(mustField("drawer.origin", document.body).textContent).toBe("Customized for this factory.");
+  });
+
+  describe("a Lua policy that sets roles", () => {
+    const withPolicy = () => ({ ...makeRecipe(), workflow_lua: ROLES_LUA });
+    const pickModel = () =>
+      setSelect(mustField<HTMLSelectElement>("lead.agents.0.model", document.body), "anthropic::opus");
+    const editPolicy = () =>
+      setText(mustField<HTMLTextAreaElement>("workflow_lua", document.body), `${ROLES_LUA} -- mine`);
+
+    it("does not block a model change, until the policy itself is edited", async () => {
+      await mount({ recipe: withPolicy() });
+      await pickModel();
+      await settle();
+      expect(save().disabled).toBe(false);
+      await editPolicy();
+      await settle();
+      expect(save().disabled).toBe(true);
+    });
+
+    it("remembers with a kept draft whether its policy came from a template or was edited", async () => {
+      mocks.listFactoryRecipeTemplates.mockResolvedValue([{ name: "Team", recipe: withPolicy() }]);
+      const reopen = async () => {
+        await act(async () => root.unmount());
+        root = createRoot(container);
+        await mount();
+      };
+      await mount();
+      await click(mustField("templates.apply", document.body));
+      await pickModel();
+      await settle();
+      expect(save().disabled).toBe(false);
+      await reopen();
+      expect(save().disabled).toBe(false);
+      await editPolicy();
+      await reopen();
+      expect(save().disabled).toBe(true);
+    });
   });
 
   describe("saving", () => {

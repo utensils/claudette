@@ -705,3 +705,42 @@ fn a_removal_racing_the_owners_prompt_never_asks_for_its_stop() {
 fn the_two_reasons_have_one_spelling() {
     assert_eq!(ROUTINE_STARTER_REMOVED, STARTER_REMOVED);
 }
+
+/// A fork copies who wrote what, but no agent runs in it. So it is nobody's
+/// work until somebody prompts it, and removing Kim leaves it alone.
+#[tokio::test]
+async fn a_fork_of_a_persons_chat_is_not_their_work() {
+    use crate::db::test_support::{make_chat_msg, make_workspace};
+    let fx = fx();
+    let source = fx.db.list_workspaces().unwrap()[0].clone();
+    let mut message = make_chat_msg(&fx.db, "m", &source.id, crate::model::ChatRole::User, "hi");
+    message.chat_session_id = fx.chat.clone();
+    fx.db.insert_chat_message(&message).unwrap();
+    fx.prompted_by(person("kim")).await;
+    let fork = make_workspace("fork", &source.repository_id, "fork");
+    fx.db.insert_workspace(&fork).unwrap();
+    let checkpoint = crate::model::ConversationCheckpoint {
+        id: "cp".into(),
+        workspace_id: source.id.clone(),
+        chat_session_id: fx.chat.clone(),
+        message_id: "m".into(),
+        commit_hash: None,
+        has_file_state: false,
+        turn_index: 0,
+        message_count: 1,
+        created_at: "2026-12-01 10:00:00".into(),
+    };
+    crate::fork::copy_history(&fx.db, &source.id, "fork", &checkpoint).unwrap();
+    let chat = fx
+        .db
+        .default_session_id_for_workspace("fork")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fx.db.list_chat_messages_for_session(&chat).unwrap().len(),
+        1
+    );
+    assert!(fx.db.chat_rows(&chat).unwrap().is_empty());
+    remove(&fx.db, "kim");
+    assert_eq!(fx.stops(), [Work::Chat(fx.chat.clone())]);
+}

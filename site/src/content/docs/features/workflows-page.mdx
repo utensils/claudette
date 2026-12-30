@@ -1,0 +1,74 @@
+---
+title: Workflows
+description: Browse, read, edit and share Claudette's multi-step workflows from the Workflows page.
+---
+
+A workflow is a repeatable job for your [bots](/claudette/features/bots/): named steps, what each one can lead to, and where it stops to ask you. **Workflows** at the top of the sidebar, between **Documents** and **Scheduled**, opens the page. **Open Workflows** in the Command Palette goes there too.
+
+The page is for reading, editing and sharing workflows. It cannot run one yet.
+
+These are Claudette's own workflows. Claude Code has a separate [Workflow tool](/claudette/features/workflows/), which an agent uses inside a chat.
+
+## The list
+
+| Group | What is in it |
+|-------|---------------|
+| Yours | Workflows you made or imported. You can change and delete them. |
+| From this repository | The `.claudette/workflows/*.json` files of one repository. The **Repository** menu picks which; it starts on the repository of the open workspace or project page, or your first one. Change these in the repository. |
+| Built in | Plan to PR, Review and fix, and Quick review. Duplicate one to change it. |
+
+Each row shows the title, description, how many steps it has, when it asks you, and a strip of icons for the usual path. Steps with the person icon wait for you.
+
+The count of times it asks is a minimum, shown as **Asks you at least once**: a result off the usual path, or a failure, can ask again.
+
+A row says **Runs without asking you** only when no step, result or failure can ask. It says **Never edits files** only when the workflow has no command or source control step, and every bot it names is known and has read-only access. A plugin that picks the bots rules that out.
+
+A row also says when:
+
+- the workflow **cannot be used** as it is, with every reason. It is still listed, so you can read it and, if it is yours, delete it.
+- another workflow with the same name **overrides** it. Yours come first, then built-in ones, then the repository's.
+- a step names a **bot** that does not exist, waits for your approval, or cannot run.
+
+If the repository has a [Lua workflow policy](/claudette/features/lua-workflows/), it appears under **From this repository** with its source and any error. It steers factories and is not one of the workflows.
+
+## One workflow
+
+Open a row to see its map. A step with a bot problem is marked on it. Select a step to read about it beside the map, or below the map when the window is too narrow for both. Where it is too narrow for the map itself, the steps are shown as a list with each result and where it leads.
+
+- **Who does it**: the bots and what each may do, or you, or the command. A warning shows where a bot's access and the step disagree, because the bot's access is what applies.
+- **What it can touch**: what the step is meant to do with files, the command it runs (each argument in quotes, as in the import preview), and whether it waits for your approval. A command can change anything your account can.
+- **What happens next**: every result, including the ones that come to you by default, and what happens when there is no answer.
+
+If a bot is missing, **Create** opens [Settings → Bots](/claudette/features/settings/#bots) with a new bot of that name, set to edit files if the step writes. Save or cancel a bot you are already editing first. A repository's bot also needs a trusted workspace. **Use another bot** puts a different one in the step and opens the editor, so nothing changes until you save. For a built-in or repository workflow you save a copy.
+
+## Actions
+
+| Action | What it does |
+|--------|--------------|
+| New workflow | Opens the [editor](#editing) on a starter workflow. |
+| Edit | Opens one of your own in the editor. |
+| Duplicate | Opens a copy in the editor, titled like the original with "copy" added, and a number if that title is taken. The steps of a built-in keep their names as written, in English. |
+| Delete | Deletes one of your own, after you confirm. |
+| Export / Import | Saves or reads a JSON bundle of bots, workflows, factory recipe templates and factory blueprints. **Export** at the top selects all your workflows; on one workflow it selects that one, also when another overrides it. An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. |
+| View JSON | Shows the definition as written, to read or copy. [Workflow files](/claudette/features/workflow-files/) describes the format. |
+| Design in Claudette Chat | Opens [Claudette Chat](/claudette/features/claudette-chat/) beside the page to write or change a workflow. |
+| Reload | Reads the workflows again, for example after you edit a repository file or the chat saves one. |
+
+## Editing
+
+The editor shows the same map, with one switch for **Map**, **List** and **JSON**. Where the map does not fit, only the list and JSON are offered. Built-in and repository workflows are never changed in place: **Duplicate** one and edit your copy.
+
+- **Change a step**: select it, then change it in the panel beside the map, or below it when the window is narrow. You can set its name, who does it (bots from a list, or a plugin that picks them), the command, what it may touch, how many times it may run at most (the first run counts), and where each result leads. Only results that kind of step can have are offered. A warning shows where a bot's access and the step disagree.
+- **Add a step**: press **+** on a line, or beside a result in the panel. The new step goes where the line went. When a line carries several results, you choose which one goes through the new step. **Workflow settings** has **Add a step at the start**.
+- **Delete a step**: **Delete step** in the panel. If the step led to exactly one other place, whatever led to it goes there instead. Otherwise those results are left pointing at nothing, and are listed as problems until you fix them.
+- **Workflow settings**: the name, the description, where it starts, and what happens when a step gives no answer. The workflow's id, step ids and a command's time limit are changed in **JSON**.
+- **Problems** are marked on their step and listed above the map. **Save** stays off until there are none. While a save runs, nothing can be changed.
+- **JSON** shows the whole definition, including what the panel does not show. Editing on the map leaves that alone. Text that cannot be read stays as you typed it, with the line or step at fault where that is known, and the map keeps the last version that could be read.
+- **Undo** and **Redo** cover every change, also ones typed as JSON. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z work too; inside a text field they undo your typing there.
+- **Ask Claudette** opens [Claudette Chat](/claudette/features/claudette-chat/). It works on the saved version, not on changes you have not saved.
+
+**Cancel**, or going back to the list, asks first if you would lose changes. So does reloading the window, where the system allows it. Closing the window or quitting Claudette does not ask.
+
+If a workflow was saved or deleted somewhere else while you were editing it, for example by Claudette Chat, saving is refused and your changes stay in the editor. You can load the latest version instead, or overwrite it with yours. A workflow that was saved somewhere else since you opened it isn't deleted either: the page shows the latest version, and you can delete that one.
+
+An edit you have not saved stays open while you look at another part of Claudette.

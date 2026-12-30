@@ -50,6 +50,7 @@ const onDashboard = {
   selectedRepositoryId: null,
   schedulerOpen: false,
   documentsOpen: false,
+  workflowsOpen: false,
   claudetteChatOpen: false,
   appChat: { ...INITIAL_APP_CHAT_STATE },
 };
@@ -87,7 +88,7 @@ describe("SidebarNav", () => {
     await cleanupUi();
   });
 
-  it("renders the four rows in order inside a labelled nav", async () => {
+  it("renders the five rows in order inside a labelled nav", async () => {
     await mount();
     const nav = container.querySelector("nav")!;
     expect(nav.getAttribute("aria-label")).toBe("Pages");
@@ -95,6 +96,7 @@ describe("SidebarNav", () => {
       "Dashboard",
       "Claudette Chat",
       "Documents",
+      "Workflows",
       "Scheduled",
     ]);
   });
@@ -106,6 +108,7 @@ describe("SidebarNav", () => {
       ["a workspace", { selectedWorkspaceId: "w1" }, []],
       ["Claudette Chat", { claudetteChatOpen: true }, ["Claudette Chat"]],
       ["Documents", { documentsOpen: true }, ["Documents"]],
+      ["Workflows", { workflowsOpen: true }, ["Workflows"]],
       ["Scheduled", { schedulerOpen: true }, ["Scheduled"]],
       ["Documents over a workspace", { selectedWorkspaceId: "w1", documentsOpen: true }, ["Documents"]],
     ])("on %s", async (_name, state, expected) => {

@@ -247,20 +247,12 @@ fn request_of(tool_name: &str, input: &Value) -> Request {
 /// execute and edit/delete/move is filed under the permissions tool name,
 /// so the kind is read from `codexApprovalKind`, not the name.
 fn acp_request(input: &Value) -> Request {
-    let has_allow_once = input
+    if input
         .get("acpOptions")
-        .and_then(Value::as_array)
-        .is_some_and(|options| {
-            options.iter().any(|o| {
-                o.get("kind").and_then(Value::as_str) == Some("allow_once")
-                    && o.get("optionId")
-                        .and_then(Value::as_str)
-                        .is_some_and(|id| !id.is_empty())
-            })
-        });
-    if !has_allow_once {
-        // Approving selects the first "allow" option there is: with no
-        // allow-once, that is an "always" grant.
+        .and_then(crate::agent::acp_allow_once_id)
+        .is_none()
+    {
+        // Approving it takes choosing another option, which may last.
         return Request::Grant("approving it would allow it always, not once");
     }
     match input.get("codexApprovalKind").and_then(Value::as_str) {

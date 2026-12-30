@@ -1254,3 +1254,105 @@ mod scoping {
         ));
     }
 }
+
+/// D104: every remote method whose handler reads `attachments` has them
+/// checked first. Found in the handlers' text: the functions that name the
+/// key, those that call them, and the methods whose match arm calls one.
+#[test]
+fn every_method_that_reads_attachments_is_checked() {
+    use super::ATTACHMENT_METHODS;
+    use std::collections::BTreeSet;
+
+    let mut functions: Vec<(String, String)> = Vec::new();
+    let mut structs: BTreeSet<String> = BTreeSet::new();
+    let mut hosts = String::new();
+    for dir in ["src-tauri/src", "src-server/src"] {
+        for (_, text) in crate::attribution::tests::sources(dir) {
+            let text = text.split("mod tests {").next().unwrap();
+            for part in text.split("struct ").skip(1) {
+                if part.split("\n}").next().unwrap().contains(" attachments:") {
+                    structs.insert(word(part).to_string());
+                }
+            }
+            for part in text.split("fn ").skip(1) {
+                functions.push((word(part).to_string(), part.to_string()));
+            }
+            hosts.push_str(text);
+        }
+    }
+    fn word(text: &str) -> &str {
+        let end = text.find(|c: char| !c.is_alphanumeric() && c != '_');
+        &text[..end.unwrap_or(text.len())]
+    }
+    let calls = |body: &str, names: &BTreeSet<String>| {
+        names.iter().any(|name| {
+            body.match_indices(&format!("{name}("))
+                .any(|(at, _)| !body[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        })
+    };
+    let methods = super::methods::all_remote_methods();
+    let routes = |body: &str| {
+        let arm = |method: &str| body.contains(&format!("\"{method}\" =>"));
+        methods.iter().any(|(method, _)| arm(method))
+    };
+    let mut readers: BTreeSet<String> = functions
+        .iter()
+        .filter(|(_, body)| body.contains("\"attachments\""))
+        .map(|(name, _)| name.clone())
+        .collect();
+    // A new one is found here whatever it is called from: say below which
+    // methods it serves, and check those.
+    let direct: Vec<&str> = readers.iter().map(String::as_str).collect();
+    let known = [
+        "handle_steer_queued_chat_message",
+        "parse_photo_send",
+        "parse_send_chat_params",
+    ];
+    assert_eq!(direct, known);
+    // Nor may a method's parameters be read as a whole with the files among
+    // them. These are one parser's result and the replies.
+    let structs: Vec<&str> = structs.iter().map(String::as_str).collect();
+    assert_eq!(
+        structs,
+        ["ChatHistoryPage", "ChatSnapshot", "SendChatParams"]
+    );
+    // Their callers, and those of these: enough for every method there is.
+    for _ in 0..2 {
+        let more: Vec<_> = functions
+            .iter()
+            .filter(|(_, body)| !routes(body) && calls(body, &readers))
+            .map(|(name, _)| name.clone())
+            .collect();
+        readers.extend(more);
+    }
+    let found: BTreeSet<&str> = methods
+        .iter()
+        .map(|(method, _)| *method)
+        .filter(|method| {
+            hosts.split(&format!("\"{method}\" =>")).skip(1).any(|arm| {
+                let arm = arm.split("\" =>").next().unwrap();
+                calls(arm.split("fn ").next().unwrap(), &readers)
+            })
+        })
+        .collect();
+    let mut checked: BTreeSet<&str> = ATTACHMENT_METHODS.iter().copied().collect();
+    checked.insert("send_chat_photos");
+    assert_eq!(found, checked, "{readers:?}");
+}
+
+/// A role that may not prompt is refused before its files are looked at, and
+/// files on any other method are not looked at.
+#[test]
+fn only_methods_that_take_files_have_them_checked() {
+    let bad = json!({ "chat_session_id": "c", "attachments": ["not a file"] });
+    let viewer = caller(Role::Viewer);
+    for method in super::ATTACHMENT_METHODS {
+        assert!(authorize(&viewer, method, bad.clone()).is_err(), "{method}");
+        let owner = caller(Role::Owner);
+        let call = authorize(&owner, method, bad.clone()).unwrap();
+        assert!(super::check_attachments(call).is_err(), "{method}");
+    }
+    let call = authorize(&viewer, "load_chat_history", bad.clone()).unwrap();
+    let call = super::check_attachments(call).unwrap();
+    assert_eq!(call.params(), &bad);
+}

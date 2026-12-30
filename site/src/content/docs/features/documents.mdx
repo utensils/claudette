@@ -111,8 +111,8 @@ Previews on cards and in the library are the document itself, shown small and no
 The pane header wraps onto a second line when the pane is narrow. It has:
 
 - the title, a version chip (choose a version from it to look at an older one) and a status chip: a dot and the word **Draft**, **In review**, **Accepted** or **Superseded**.
-- **Mark accepted**, the only place a document becomes Accepted. It is offered only for the current version of a **Draft** or **In review** document, and it accepts the version you are looking at. If a newer version was saved meanwhile, nothing is accepted: you are told, and the pane shows the newer version.
-- **History**, which opens the document's [review view](#reviewing-versions).
+- **Mark accepted**, which with the same button in the [review view](#reviewing-versions) is the only way a document becomes Accepted. It is offered only for the current version of a **Draft** or **In review** document, and it accepts the version you are looking at. If a newer version was saved meanwhile, nothing is accepted: you are told, and the pane shows the newer version.
+- **History**, which opens the document's [review view](#reviewing-versions) with its history showing.
 - **View source**, which shows the stored HTML as plain text.
 - **Open in browser**.
 - **More actions**: **Export HTML…**, **Pin** or **Unpin**, **Archive** or **Unarchive**.
@@ -132,9 +132,9 @@ Clicking a link in a document never opens it straight away. A dialog titled **Op
 
 ### Ask about this and @-mentions
 
-Select text in the document and a bar appears along the bottom of the pane with **Ask about this** and **Copy**.
+Select text in the document, in the pane or in the [review view](#reviewing-versions), and a bar appears along the bottom of the document with **Ask about this** and **Copy**.
 
-- **Ask about this** adds a pill to the composer of the chat session selected in that workspace and moves focus there. The pill shows the document title, version and the quote. Ask about several passages and each gets its own pill. **Copy** puts the selected text on the clipboard.
+- **Ask about this** adds a pill to the composer of the chat session selected in that workspace and moves focus there. In the review view it goes to the chat that wrote the version on screen, and opens that chat with the document beside it. If that chat is gone, only **Copy** is offered. The pill shows the document title, version and the quote. Ask about several passages and each gets its own pill. **Copy** puts the selected text on the clipboard.
 - The bar appears only while text is selected in the version on screen, and goes away when the selection clears or you switch version.
 - Each pill has a remove button. Click a pill to open its document. Pills stay with their chat session when you switch sessions or workspaces.
 - When you send, the agent receives the document id, version and quote. The transcript shows the pills and what you typed, not the raw text the agent receives. Pills also show on messages waiting in the queue (as a count of document references), and recalling an earlier message with Shift+Up brings its pills back with its text.
@@ -171,14 +171,31 @@ Names in the library and the review view come from what was recorded when each v
 
 ## Reviewing versions
 
-Opening a document from the library, **Versions** on a card, or **History** in the pane opens the review view: a version history on the left, the document in the middle, and details on the right.
+Opening a document from the library, **Versions** or **Compare** on a card, or **History** in the pane opens the review view. The document takes the full width, under one row with:
 
-- **History** lists versions newest first, with the number, change summary, author and time. A version made by a restore reads **Restored v1** and shows **You** as the author. Press Enter on a version to show it. Press Space, or Shift-click, on a second version to compare the two.
+- the back button, the title, a version menu and the status.
+- **Mark accepted**, offered as in [the pane](#reading-beside-the-chat): only for the current version of a **Draft** or **In review** document. If a newer version was saved meanwhile, nothing is accepted and the newer version is shown.
+- **History and details**, which opens and closes the side panel.
+- **More actions**: **Export HTML** saves the version shown to a file, **Open in browser** opens a copy in your default browser, and **Archive** and **Unarchive** work as in the library. **Share…** and **Public page or private link…** are here too when [sharing](/claudette/features/sharing-documents/) is set up.
+
+A second, slim bar appears only while you look at an older version, with a button to show the current one, or while you compare two.
+
+### The side panel
+
+The panel has two tabs, **History** and **Details**. It is closed when you open a document from the library, and opens on **History** from a card or the pane. Press Escape inside it, or use its close button, to close it. In a narrow view it lies over the document instead of beside it. Claudette remembers whether it is open, and on which tab, only until you quit.
+
+**History**
+
+- Versions are listed newest first, with the number, change summary, author and time. A version made by a restore reads **Restored v1** and shows **You** as the author. Click a version, or press Enter on it, to show it. Press Space, or Shift-click, on a second version to compare the two.
 - **Comparing** shows the line changes as `+N −M` in one of three modes: **Visible text** (the default), **HTML** or **Side by side**. Unchanged lines are collapsed. A very large comparison shows only the counts, and you can export both versions to compare them elsewhere.
 - **Restore** adds a new version with the content of the one you chose. Nothing is overwritten: the version that was current stays in the history. In a comparison, **Restore** targets the newer version.
+
+**Details**
+
 - **Made in** shows the repository, workspace and chat session the version came from. **Open chat** goes there, and is disabled with the reason when the workspace or session no longer exists, was archived, or the version came from the CLI or a restore.
-- **Tags** can be added and removed here. **Loads** lists the hosts the document loads from, and **Size** shows bytes and words.
-- **Export HTML** saves the version shown to a file. **Open in browser** opens a copy in your default browser. **Archive** and **Unarchive** work as in the library.
+- **Tags** can be added and removed here.
+- **Written by**, **For**, **Reviewed by**, **Links**, and the document it **Replaces** or was **Replaced by** come from the document's metadata, as in the pane. A document link opens that document in the review view. Accepted documents also show the version that was accepted.
+- **Loads** lists the hosts the document loads from, and **Size** shows bytes and words.
 
 ### Export and Open in browser
 

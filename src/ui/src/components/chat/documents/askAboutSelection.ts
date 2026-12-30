@@ -39,14 +39,15 @@ export function askTargetSession(state: AppState): string | null {
   return state.selectedSessionIdByWorkspaceId[workspaceId] ?? null;
 }
 
-/** Adds the selection as a quoted pill to the target session's composer. */
+/** Adds the selection as a quoted pill to a session's composer: the pane's
+ *  target unless the caller names one. */
 export function askAboutSelection(
   state: AppState,
   selection: DocumentSelection,
   shown: ShownDocument,
+  sessionId: string | null = askTargetSession(state),
 ): AddComposerDocRefResult | "no_session" | "mismatch" {
   if (!selectionMatchesShown(selection, shown)) return "mismatch";
-  const sessionId = askTargetSession(state);
   if (!sessionId) return "no_session";
   return state.addComposerDocRef(sessionId, {
     documentId: selection.documentId,

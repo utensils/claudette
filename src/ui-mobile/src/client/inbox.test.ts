@@ -283,7 +283,7 @@ type WireOption = { option_id: string; kind: string };
 const [ALWAYS, ONCE, REJECT] = ACP_PERMISSION_ITEM.permission_options;
 
 /** Answer `item` through the real source and return what it sent. */
-async function sent(item: Record<string, unknown>, approved: boolean): Promise<Record<string, unknown>> {
+async function sent(item: Record<string, unknown>, approved: boolean, optionId?: string): Promise<Record<string, unknown>> {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const rpc = {
     connectionId: "c1",
@@ -294,7 +294,7 @@ async function sent(item: Record<string, unknown>, approved: boolean): Promise<R
   } as unknown as RpcClient;
   const decoded = decodeInboxFeed({ needs_you: [item], running: [] })?.needsYou[0];
   if (!decoded) throw new Error("not decoded");
-  await rpcInboxSource(rpc).answer(decoded, { kind: "permission", approved });
+  await rpcInboxSource(rpc).answer(decoded, { kind: "permission", approved, optionId });
   expect(calls.map((c) => c.method)).toEqual(["submit_agent_approval"]);
   return calls[0].params;
 }
@@ -308,23 +308,34 @@ describe("permission options in the Inbox", () => {
   it("decodes the host's literal item: each option's id and kind, unknown kinds kept", () => {
     const item = decodeInboxFeed({ needs_you: [ACP_PERMISSION_ITEM], running: [] })?.needsYou[0];
     expect(item?.kind === "permission" ? item.permissionOptions : null).toEqual([
-      { optionId: "always-1", kind: "allow_always" },
-      { optionId: "once-1", kind: "allow_once" },
-      { optionId: "reject-1", kind: "reject_once" },
-      { optionId: "odd-1", kind: "something_new" },
+      { optionId: "always-1", kind: "allow_always", name: null },
+      { optionId: "once-1", kind: "allow_once", name: null },
+      { optionId: "reject-1", kind: "reject_once", name: null },
+      { optionId: "odd-1", kind: "something_new", name: null },
     ]);
   });
 
-  it("skips malformed options and reads a missing or odd list as none", () => {
+  it("skips malformed options and reads a missing or odd list as no ACP agent's", () => {
     const decode = (permission_options: unknown) => {
       const item = decodeInboxFeed({ needs_you: [{ ...ACP_PERMISSION_ITEM, permission_options }], running: [] })?.needsYou[0];
       return item?.kind === "permission" ? item.permissionOptions : null;
     };
     expect(decode([{ option_id: "x" }, { kind: "allow_once" }, { option_id: 3, kind: "allow_once" }, "x", { option_id: "y", kind: "allow_once" }])).toEqual([
-      { optionId: "y", kind: "allow_once" },
+      { optionId: "y", kind: "allow_once", name: null },
     ]);
-    expect(decode("nope")).toEqual([]);
-    expect(decode(undefined)).toEqual([]);
+    // The host's literal for a request nothing allows once.
+    expect(
+      decode([
+        { option_id: "always-1", kind: "Allow_Always", name: "Always allow git push" },
+        { option_id: "bare-1", kind: "", name: "Go on" },
+      ]),
+    ).toEqual([
+      { optionId: "always-1", kind: "Allow_Always", name: "Always allow git push" },
+      { optionId: "bare-1", kind: "", name: "Go on" },
+    ]);
+    expect(decode([])).toEqual([]);
+    expect(decode("nope")).toBeNull();
+    expect(decode(undefined)).toBeNull();
   });
 
   it("Allow sends the allow-once id, never the allow-always one listed before it", async () => {
@@ -347,8 +358,17 @@ describe("permission options in the Inbox", () => {
     expect("option_id" in (await sent(withOptions([ALWAYS, REJECT]), true))).toBe(false);
   });
 
-  it("Allow sends no option id when a kind differs in case", async () => {
-    expect("option_id" in (await sent(withOptions([ALWAYS, { ...ONCE, kind: "Allow_Once" }]), true))).toBe(false);
+  it("Allow sends the allow-once id when its kind differs in case", async () => {
+    expect((await sent(withOptions([ALWAYS, { ...ONCE, kind: "Allow_Once" }]), true)).option_id).toBe("once-1");
+    expect((await sent(withOptions([{ ...ONCE, kind: "Allow_Once" }]), true)).option_id).toBe("once-1");
+  });
+
+  it("Allow sends the allow-once id beside an option of an unknown kind, which an older host could pick", async () => {
+    expect((await sent(withOptions([{ option_id: "odd-1", kind: "something_new" }, ONCE]), true)).option_id).toBe("once-1");
+  });
+
+  it("Allow sends the option the user chose by name", async () => {
+    expect((await sent(withOptions([ALWAYS, REJECT]), true, "always-1")).option_id).toBe("always-1");
   });
 
   it("Deny never sends an option id", async () => {

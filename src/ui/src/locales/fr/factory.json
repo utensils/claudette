@@ -265,7 +265,8 @@
     "error_no_project": "Choisissez un projet.",
     "submit": "Créer la fabrique",
     "creating": "Création…",
-    "issue_lead_permission_not_full": "Rôle {{role}} : le lead s'exécute toujours avec un accès complet."
+    "issue_lead_permission_not_full": "Rôle {{role}} : le lead s'exécute toujours avec un accès complet.",
+    "issue_workflow_lua_unused": "La politique Lua définit {{fields}}, mais les valeurs de cette recette sont différentes et ce sont elles qui servent. Appliquez celles de la politique à la recette ou retirez-les du script."
   },
   "duration": {
     "h_m": "{{h}} h {{m}} min",

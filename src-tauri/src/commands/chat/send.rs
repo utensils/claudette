@@ -24,6 +24,7 @@ use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{ChatMessage, ChatRole};
+use claudette::ops::attachments;
 use claudette::permissions::tools_for_level;
 use claudette::tool_requests::{self, ToolRequestContext, ToolRequestDecision};
 
@@ -43,6 +44,8 @@ use super::{
 
 #[cfg(test)]
 mod app_sent_tests;
+#[cfg(test)]
+mod attachment_tests;
 mod auth_reset;
 pub(super) mod background_tasks;
 pub(super) mod detached_turns;
@@ -835,36 +838,8 @@ struct PreparedUserSend {
     app_sent: bool,
 }
 
-// Mirrors the agent-side allow-list in
-// `src/agent_mcp/tools/send_to_user.rs::policy`. Keep the two in sync —
-// outbound (agent → user) symmetry with inbound (user → agent) is the
-// documented invariant.
-const ALLOWED_ATTACHMENT_MIME: &[&str] = &[
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "image/svg+xml",
-    "application/pdf",
-    "text/plain",
-    "text/csv",
-    "text/markdown",
-    "application/json",
-];
-const MAX_IMAGE_BYTES: usize = 3_932_160; // 3.75 MB
-const MAX_PDF_BYTES: usize = 20 * 1024 * 1024; // 20 MB
-const MAX_TEXT_BYTES: usize = 1024 * 1024; // 1 MB
-const MAX_CSV_BYTES: usize = 2 * 1024 * 1024; // 2 MB
-const MAX_MARKDOWN_BYTES: usize = 1024 * 1024; // 1 MB
-const MAX_JSON_BYTES: usize = 1024 * 1024; // 1 MB
-
-fn is_text_attachment_kind(media_type: &str) -> bool {
-    matches!(
-        media_type,
-        "text/plain" | "text/csv" | "text/markdown" | "application/json"
-    )
-}
-
+/// The types and caps are the same as for another device's attachments, which
+/// were checked further before they got here (`ops::attachments`).
 fn prepare_user_send(
     workspace_id: &str,
     chat_session_id: &str,
@@ -896,18 +871,9 @@ fn prepare_user_send(
 
     if let Some(inputs) = attachments {
         for input in inputs {
-            if !ALLOWED_ATTACHMENT_MIME.contains(&input.media_type.as_str()) {
-                return Err(format!("Unsupported attachment type: {}", input.media_type));
-            }
+            let max = attachments::max_bytes(&input.media_type)
+                .ok_or_else(|| format!("Unsupported attachment type: {}", input.media_type))?;
             let data = base64_decode(&input.data_base64).map_err(|e| format!("Bad base64: {e}"))?;
-            let max = match input.media_type.as_str() {
-                "application/pdf" => MAX_PDF_BYTES,
-                "text/plain" => MAX_TEXT_BYTES,
-                "text/csv" => MAX_CSV_BYTES,
-                "text/markdown" => MAX_MARKDOWN_BYTES,
-                "application/json" => MAX_JSON_BYTES,
-                _ => MAX_IMAGE_BYTES,
-            };
             if data.len() > max {
                 return Err(format!(
                     "Attachment too large: {} bytes (max {})",
@@ -918,7 +884,7 @@ fn prepare_user_send(
             if input.media_type == "application/pdf" && !data.starts_with(b"%PDF-") {
                 return Err("Invalid PDF: missing %PDF- header".to_string());
             }
-            let text_content = if is_text_attachment_kind(&input.media_type) {
+            let text_content = if attachments::is_text(&input.media_type) {
                 let check_len = data.len().min(8192);
                 if data[..check_len].contains(&0) {
                     return Err(format!(

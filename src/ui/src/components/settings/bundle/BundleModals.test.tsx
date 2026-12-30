@@ -85,8 +85,10 @@ describe("BundleImportModal", () => {
           blueprint,
         },
       ],
+      unreadable: [],
       total_items: 1,
       has_errors: false,
+      unreadable_repositories: [],
     });
     mocks.applyClaudetteBundleImport.mockResolvedValue({
       imported_bots: [],
@@ -144,6 +146,49 @@ describe("BundleImportModal", () => {
     expect(useAppStore.getState().activeModal).toBe("createFactory");
     expect(useAppStore.getState().modalData.name).toBe("Auth Migration");
 
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("names what cannot be read before importing, and imports nothing when that is all", async () => {
+    mocks.previewClaudetteBundleImport.mockResolvedValue({
+      bots: [],
+      workflows: [],
+      recipe_templates: [],
+      factories: [],
+      unreadable: [
+        { kind: "workflow", name: "newer-flow", position: 1, issues: ["unknown field `loop`"] },
+        { kind: "bot", name: null, position: 2, issues: ["it is not valid"] },
+      ],
+      total_items: 0,
+      has_errors: true,
+      unreadable_repositories: [],
+    });
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<BundleImportModal onClose={vi.fn()} />);
+    });
+    const textarea = document.body.querySelector<HTMLTextAreaElement>(
+      '[data-field="bundle-import.json"]',
+    );
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        textarea,
+        "{}",
+      );
+      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await flush();
+
+    const group = document.body.querySelector('[data-testid="bundle-import-unreadable"]');
+    expect(group?.textContent).toContain("will be skipped (2)");
+    expect(group?.textContent).toContain("newer-flow");
+    expect(group?.textContent).toContain("unknown field `loop`");
+    expect(group?.textContent).toContain("Item 2");
+    expect(
+      document.body.querySelector<HTMLButtonElement>('[data-field="bundle-import.apply"]')?.disabled,
+    ).toBe(true);
     await act(async () => {
       root.unmount();
     });

@@ -29,6 +29,7 @@ export function listed(handle: string, name: string, over: Partial<ListedBot> = 
     bot: bot(handle, name),
     issues: [],
     shadowed_by: null,
+    unavailable: null,
     approval: "not_needed",
     access: "readonly",
     fingerprint: null,
