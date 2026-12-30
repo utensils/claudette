@@ -104,6 +104,8 @@ describe("while a save runs", () => {
     }
     await editor.click("workflow.undo");
     expect(editor.$('[data-field="step.add"]')).toBeNull();
+    // Even where the disabled form is got around.
+    await editor.put('[data-field="step.title"]', "During");
     expect(editor.field<HTMLInputElement>("step.title").value).toBe("Before");
     await press(radio("JSON"));
     const text = editor.field<HTMLTextAreaElement>("workflow.json");
@@ -242,15 +244,6 @@ describe("problems and the text on screen", () => {
     await editor.put('[data-field="workflow.json"]', "{");
     expect(editor.host.querySelectorAll('[data-field="problem"]')).toHaveLength(0);
     expect(editor.$('[role="status"]')!.textContent).toBe("1 thing to fix before you can save");
-  });
-
-  it("drops what was said of the text before this one", async () => {
-    mocks.validateWorkflowDefinition.mockResolvedValue([{ code: "no_agents", step: "plan" }]);
-    await open();
-    await press(radio("JSON"));
-    const text = editor.field<HTMLTextAreaElement>("workflow.json").value;
-    await editor.put('[data-field="workflow.json"]', text.replace('"Build"', '"Built"'));
-    expect(editor.host.querySelectorAll('[data-field="problem"]')).toHaveLength(0);
   });
 
   it("leaves Tauri's names out of the detail", async () => {

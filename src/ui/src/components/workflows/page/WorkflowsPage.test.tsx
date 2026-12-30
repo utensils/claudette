@@ -355,6 +355,11 @@ describe("WorkflowsPage", () => {
       pick.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await new Promise((r) => setTimeout(r, 250));
+    // The swap is not saved yet, so leaving asks.
+    await click('[data-field="workflow.cancel"]');
+    const keep = document.body.querySelector<HTMLElement>('[data-field="leave.keep"]');
+    expect(keep).toBeTruthy();
+    await act(async () => keep!.click());
     await click('[data-field="workflow.save"]');
     expect(mocks.updateWorkflowDefinition.mock.calls[0][2]).toEqual({ baseRevision: "r1" });
   });

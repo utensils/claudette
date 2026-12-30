@@ -267,10 +267,8 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
   };
 
   const nameFor = (id: string) => labelOf(definition, id);
-  // Only what is about the text on screen: nothing while it cannot be read,
-  // and in the JSON view nothing about an earlier version of it.
-  const applies = !problem && (mode !== "json" || current);
-  const problems = (applies ? issues : []).map((issue) => ({
+  // While the text cannot be read, what was said of an earlier one does not apply.
+  const problems = (problem ? [] : issues).map((issue) => ({
     /** The file could not be read, and nothing says where. */
     whole: issue.code === "malformed" && !issue.step,
     steps: stepsOfIssue(definition, issue),
