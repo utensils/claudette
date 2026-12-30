@@ -39,6 +39,13 @@ const PDF: &str = "application/pdf";
 /// systems hold.
 const MAX_FILENAME_BYTES: usize = 255;
 
+/// Most files on one message from another device. The desktop's composer
+/// allows five (`MAX_ATTACHMENTS` in `attachmentValidation.ts`). The bytes of
+/// one call are bounded where it arrives: 16 MiB over the relay
+/// (`relay::session::frame::MAX_MESSAGE`), and 64 MiB on a direct connection
+/// (the WebSocket library's default).
+const MAX_FILES: usize = 20;
+
 /// The largest size of an attachment of this type, or `None` when the type
 /// cannot be attached.
 pub fn max_bytes(media_type: &str) -> Option<usize> {
@@ -67,6 +74,12 @@ pub fn check_remote(params: &mut Value) -> Result<(), String> {
         Some(Value::Array(list)) => list,
         Some(_) => return Err("attachments must be a list".into()),
     };
+    if list.len() > MAX_FILES {
+        return Err(format!(
+            "too many attachments: {} (at most {MAX_FILES} per message)",
+            list.len()
+        ));
+    }
     for (i, attachment) in list.iter_mut().enumerate() {
         check_one(attachment).map_err(|why| format!("Attachment {}: {why}", i + 1))?;
     }
@@ -139,24 +152,26 @@ fn text_of(bytes: &[u8]) -> Option<&str> {
 }
 
 /// Whether the first element is `<svg>`, after what XML allows before it: a
-/// byte order mark, a declaration, comments and a document type.
+/// byte order mark, a declaration, comments and one document type. Reads each
+/// part of the text once, since anyone who may prompt chooses it.
 fn is_svg(text: &str) -> bool {
     let mut rest = text.trim_start_matches('\u{FEFF}').trim_start();
+    let mut doctype = false;
     loop {
-        let end = if rest.starts_with("<!--") {
-            "-->"
-        } else if rest.starts_with("<?") {
-            "?>"
-        } else if rest.starts_with("<!DOCTYPE") {
-            // One with declarations of its own ends after their bracket.
-            match (rest.find('['), rest.find('>')) {
-                (Some(open), Some(close)) if open < close => "]>",
-                _ => ">",
+        let after = if let Some(comment) = rest.strip_prefix("<!--") {
+            comment.split_once("-->").map(|(_, after)| after)
+        } else if let Some(instruction) = rest.strip_prefix("<?") {
+            instruction.split_once("?>").map(|(_, after)| after)
+        } else if let Some(declared) = rest.strip_prefix("<!DOCTYPE") {
+            if doctype {
+                return false;
             }
+            doctype = true;
+            after_doctype(declared)
         } else {
             break;
         };
-        let Some((_, after)) = rest.split_once(end) else {
+        let Some(after) = after else {
             return false;
         };
         rest = after.trim_start();
@@ -169,6 +184,23 @@ fn is_svg(text: &str) -> bool {
         .next()
         .unwrap_or_default();
     name == "svg" || name.ends_with(":svg")
+}
+
+/// What follows a document type, given what follows its `<!DOCTYPE`. One with
+/// declarations of its own, `[...]`, ends at the first `>` after a `]`.
+fn after_doctype(declared: &str) -> Option<&str> {
+    let (head, after) = declared.split_once('>')?;
+    let Some(open) = head.find('[') else {
+        return Some(after);
+    };
+    let mut inside = &declared[open + 1..];
+    loop {
+        let (_, after) = inside.split_once(']')?;
+        if let Some(after) = after.trim_start().strip_prefix('>') {
+            return Some(after);
+        }
+        inside = after;
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +278,8 @@ mod tests {
             "\u{FEFF}<?xml version=\"1.0\"?>\n<!-- a > b -->\n<svg></svg>",
             "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"u\">\n<svg\nwidth='1'/>",
             "<!DOCTYPE svg [<!ENTITY ns \"u\">]><svg:svg/>",
+            "<!DOCTYPE svg [<!ENTITY a \"]\">\n] >\n<svg/>",
+            "<!DOCTYPE svg><!-- [ --><svg/>",
         ] {
             assert_eq!(check("a.svg", SVG, svg.as_bytes()), Ok(()), "{svg}");
         }
@@ -256,9 +290,31 @@ mod tests {
             "<svgx/>",
             "svg",
             "<!DOCTYPE html><html/>",
+            "<!DOCTYPE svg><!DOCTYPE svg><svg/>",
+            "<!DOCTYPE svg [ ] <svg/>",
         ] {
             assert!(check("a.svg", SVG, other.as_bytes()).is_err(), "{other}");
         }
+    }
+
+    /// A file near the cap made of document types is refused at the second one,
+    /// not read once for each.
+    #[test]
+    fn repeated_doctypes_are_refused_at_the_second() {
+        let unit = "<!DOCTYPE>";
+        let many = unit.repeat(max_bytes(SVG).unwrap() / unit.len() - 1) + "<svg/>";
+        assert!(check("a.svg", SVG, many.as_bytes()).is_err());
+        assert_eq!(check("a.svg", SVG, b"<!DOCTYPE><svg/>"), Ok(()));
+        // Nothing after the first `>` is searched for the `[` of the first.
+        assert_eq!(after_doctype("><!DOCTYPE [ ]>"), Some("<!DOCTYPE [ ]>"));
+    }
+
+    #[test]
+    fn a_message_carries_only_so_many_files() {
+        let file = json!({ "filename": "a", "media_type": "text/plain", "data_base64": "" });
+        let send = |n: usize| check_remote(&mut json!({ "attachments": vec![file.clone(); n] }));
+        assert_eq!(send(MAX_FILES), Ok(()));
+        assert!(send(MAX_FILES + 1).unwrap_err().contains("too many"));
     }
 
     #[test]
