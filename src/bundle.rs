@@ -794,11 +794,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             }
             WorkflowImportPreview {
                 id: def.id.clone(),
-                step_count: def
-                    .steps
-                    .values()
-                    .filter(|step| !matches!(step, Step::End(_)))
-                    .count(),
+                step_count: def.step_count(),
                 conflict: !conflict_with.is_empty(),
                 conflict_with,
                 saved_as: Renames::default(),

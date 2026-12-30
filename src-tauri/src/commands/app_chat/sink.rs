@@ -1304,7 +1304,8 @@ fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
         let msgs: Vec<String> = issues.iter().map(ToString::to_string).collect();
         return BridgeResponse::err(format!("workflow failed validation: {}", msgs.join("; ")));
     }
-    let step_count = def.steps.len();
+    let step_count = def.step_count();
+    let steps = if step_count == 1 { "step" } else { "steps" };
     // An empty one is a model's way to leave it out.
     let base_revision = arguments
         .get("base_revision")
@@ -1318,7 +1319,7 @@ fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
     match claudette::workflow::catalog::save(&db, &def.id, expected, &def) {
         Ok(revision) => BridgeResponse::data(
             format!(
-                "Saved workflow {:?} ({step_count} steps). View or edit it on the Workflows page (in the sidebar).",
+                "Saved workflow {:?} ({step_count} {steps}). View or edit it on the Workflows page (in the sidebar).",
                 def.id
             ),
             json!({
@@ -1807,6 +1808,9 @@ return {
         };
         let saved = save("Test it").await;
         assert!(saved.ok, "{:?}", saved.error);
+        // The end step is not counted.
+        assert!(saved.message.unwrap().contains("(1 step)."));
+        assert_eq!(saved.data.unwrap()["step_count"], 1);
         let refused = save("Test\nit").await;
         assert!(refused.error.unwrap().contains("one line of plain text"));
 
