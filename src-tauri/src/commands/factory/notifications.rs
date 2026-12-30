@@ -290,6 +290,7 @@ mod tests {
             })
             .collect(),
             guidance: String::new(),
+            workflow_lua: None,
         }
     }
 
