@@ -2,15 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ExportSelection } from "../../../types/bundle";
-import type { ListedWorkflow } from "../../../types/workflowDefinitions";
+import type { ListedWorkflow, WorkflowDefinition } from "../../../types/workflowDefinitions";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import { currentRepositoryId } from "../../documents/library/decisionsModel";
 import { BundleExportModal } from "../../settings/bundle/BundleExportModal";
 import { BundleImportModal } from "../../settings/bundle/BundleImportModal";
-import { WorkflowEditor, editingOf, type WorkflowEditing } from "../../settings/workflows/WorkflowEditor";
-import { starterWorkflow } from "../../settings/workflows/workflowModel";
+import { starterWorkflow } from "../edit/create";
+import { WorkflowEditor, editingOf, type WorkflowEditing } from "../edit/WorkflowEditor";
 import { PanelHeader } from "../../shared/PanelHeader";
 import { Button, Icon, LoadingLabel } from "../../ui";
+import { readableName } from "../../../utils/readableName";
 import { revealHidden } from "../../../utils/revealInvisible";
 import { rowsOf, titleOf, localized, rawDefinition } from "./pageModel";
 import { useWorkflowData } from "./useWorkflowData";
@@ -92,6 +93,21 @@ export function WorkflowsPage() {
     setStatus("");
     setEditing(next);
   };
+  /** A copy to edit, called after what the original is called on screen. */
+  const copyOf = (listed: ListedWorkflow, definition: WorkflowDefinition) => {
+    const shown = listed.definition ? localized(t, listed.source, listed.definition) : definition;
+    return duplicateEditing(
+      list?.workflows ?? [],
+      definition,
+      shown.title || readableName(listed.id) || listed.id,
+      (title, n) => (n === 1 ? t("copy_title", { title }) : t("copy_title_numbered", { title, number: n })),
+    );
+  };
+  // Back from another view, such as after making a bot.
+  const shown = useAppStore((s) => s.workflowsOpen);
+  useEffect(() => {
+    if (shown && isEditing) void reload();
+  }, [shown, isEditing, reload]);
   const exportRows = (chosen: ListedWorkflow[]) =>
     setExportInitial(exportSelection(list?.workflows ?? [], chosen, repositoryId));
   const openRow = (key: string) => {
@@ -127,7 +143,7 @@ export function WorkflowsPage() {
       if (listed.definition) startEditing(editingOf(listed, listed.definition));
     },
     onDuplicate: (listed: ListedWorkflow) => {
-      if (listed.definition) startEditing(duplicateEditing(list?.workflows ?? [], listed.definition));
+      if (listed.definition) startEditing(copyOf(listed, listed.definition));
     },
     onExport: (listed: ListedWorkflow) => exportRows([listed]),
     onDelete: (listed: ListedWorkflow) => void remove(listed),
@@ -136,22 +152,24 @@ export function WorkflowsPage() {
   const content = () => {
     if (editing) {
       return (
-        <div className={styles.scroll}>
-          <div className={styles.page}>
-            <WorkflowEditor
-              editing={editing}
-              onSaved={(id) => {
-                setEditing(null);
-                setStatus(t("saved", { id }));
-                // Its page, when it was opened from one: the id may be new.
-                setSaving(true);
-                if (selected !== null) select(`app:${id}:`);
-                void reload().finally(() => setSaving(false));
-              }}
-              onCancel={() => setEditing(null)}
-            />
-          </div>
-        </div>
+        <WorkflowEditor
+          editing={editing}
+          bots={botView}
+          onSaved={(id) => {
+            setEditing(null);
+            setStatus(t("saved", { id }));
+            // Its page, when it was opened from one: the id may be new.
+            setSaving(true);
+            if (selected !== null) select(`app:${id}:`);
+            void reload().finally(() => setSaving(false));
+          }}
+          onCancel={() => {
+            setEditing(null);
+            // It may have been saved somewhere else while the editor was open.
+            setSaving(true);
+            void reload().finally(() => setSaving(false));
+          }}
+        />
       );
     }
     if (list && open) {
@@ -169,8 +187,8 @@ export function WorkflowsPage() {
           onSwapBot={(definition) =>
             startEditing(
               open.listed.source === "app"
-                ? editingOf(open.listed, definition)
-                : duplicateEditing(list.workflows, definition),
+                ? { ...editingOf(open.listed, definition), changed: true }
+                : { ...copyOf(open.listed, definition), changed: true },
             )
           }
           {...actions}
