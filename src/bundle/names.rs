@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use crate::bots::model::{MAX_HANDLE_CHARS, handle_key};
 use crate::factory::templates::MAX_TEMPLATE_NAME_CHARS;
 use crate::workflow::catalog::{MAX_WORKFLOW_ID_LEN, id_key};
+use crate::workflow::text::MAX_TITLE_CHARS;
 
 use super::ConflictResolution;
 
@@ -79,6 +80,26 @@ impl Naming {
             suffix: in_brackets,
         };
         Self::new(rules, policy, names.map(template_key).collect())
+    }
+
+    /// What bots are shown as. They have no length limit.
+    pub(super) fn bot_names<'a>(names: impl Iterator<Item = &'a str>) -> Self {
+        Self::shown(usize::MAX, names)
+    }
+
+    pub(super) fn workflow_titles<'a>(titles: impl Iterator<Item = &'a str>) -> Self {
+        Self::shown(MAX_TITLE_CHARS, titles)
+    }
+
+    /// Names people read, which only copies are made of.
+    fn shown<'a>(max_chars: usize, names: impl Iterator<Item = &'a str>) -> Self {
+        let rules = Rules {
+            max_chars,
+            key: template_key,
+            suffix: in_brackets,
+        };
+        let taken = names.map(template_key).collect();
+        Self::new(rules, ConflictResolution::Rename, taken)
     }
 
     /// The name to save `name` under, over what has it; `None` to skip it.
