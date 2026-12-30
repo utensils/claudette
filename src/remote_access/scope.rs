@@ -22,6 +22,7 @@
 //! granted workspace runs as the host user, and can reach outside its
 //! worktree like any process the host user starts.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -924,6 +925,25 @@ pub fn filter_result(scope: &Scope, db: &Database, method: &str, result: Value) 
         // A listing this function does not know how to filter: nothing.
         _ => Value::Null,
     }
+}
+
+/// The `{"event", "payload"}` envelope as a caller with `scope` receives it,
+/// once [`event_in_scope`] let it through: a workspace in it has the fields
+/// `list_workspaces` gives that caller, and no others.
+pub fn project_event<'e>(scope: &Scope, envelope: &'e Value) -> Cow<'e, Value> {
+    if scope.is_machine() || envelope.pointer("/payload/workspace").is_none() {
+        return Cow::Borrowed(envelope);
+    }
+    let mut out = envelope.clone();
+    if let Some(workspace) = out.pointer_mut("/payload/workspace") {
+        let row = Value::Array(vec![workspace.take()]);
+        // `null` (a deleted workspace) stays `null`.
+        *workspace = match project(row, WORKSPACE_FIELDS, &[]) {
+            Value::Array(mut rows) => rows.pop().unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+    }
+    Cow::Owned(out)
 }
 
 /// Whether a caller with `scope` may receive the `{"event", "payload"}`

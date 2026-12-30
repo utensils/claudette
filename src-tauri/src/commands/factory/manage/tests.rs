@@ -288,7 +288,7 @@ impl FactoryHost for TestHost {
                 .list_chat_sessions_for_workspace(workspace_id, false)
                 .unwrap()
                 .remove(0);
-            let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+            let refused = claudette::remote_access::closed_chats::check_factory_prompt(
                 &claudette::remote_access::CallerContext::paired_session(
                     "s",
                     "phone",
@@ -1280,7 +1280,7 @@ async fn a_remote_prompt_during_the_lead_workspaces_setup_is_refused() {
     // Still closed afterwards: the lead run names the chat now.
     let lead = lead_run(&fx.db(), &factory).chat_session_id.unwrap();
     assert!(
-        claudette::remote_access::factory_sessions::factory_closure(&fx.db(), &lead)
+        claudette::remote_access::closed_chats::factory_closure(&fx.db(), &lead)
             .unwrap()
             .is_some()
     );

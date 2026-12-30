@@ -936,6 +936,26 @@ mod scoping {
         assert_eq!(all, desktop_initial_data(&f));
     }
 
+    /// The event carries the whole row, and the listing leaves fields out.
+    #[test]
+    fn a_workspace_in_an_event_has_the_fields_of_the_listing() {
+        let row = json!({"id": "wa", "name": "alpha", "input_values": {"TOKEN": "SECRET"}});
+        let event = json!({"event": "workspaces-changed", "payload":
+            {"kind": "created", "workspace_id": "wa", "workspace": row}});
+        let guest = scope::project_event(&workspace_a(), &event);
+        let expected = json!({"event": "workspaces-changed", "payload": {"kind": "created",
+            "workspace_id": "wa", "workspace": {"id": "wa", "name": "alpha"}}});
+        assert_eq!(*guest, expected);
+        assert_eq!(*scope::project_event(&Scope::Machine, &event), event);
+        // A deleted workspace has no row, and other events none at all.
+        for event in [
+            json!({"event": "workspaces-changed", "payload": {"workspace_id": "wa", "workspace": null}}),
+            json!({"event": "agent-stream", "payload": {"workspace_id": "wa"}}),
+        ] {
+            assert_eq!(*scope::project_event(&workspace_a(), &event), event);
+        }
+    }
+
     #[test]
     fn events_reach_a_guest_only_from_its_workspace() {
         let f = fixture();

@@ -12,6 +12,8 @@ struct Inner {
     checks: AtomicU64,
     sent: Mutex<Vec<String>>,
     given_up: Mutex<Vec<String>>,
+    /// Messages whose sender may not prompt the chat any more.
+    refused: Mutex<Vec<&'static str>>,
     send_fails: bool,
     /// Set: a send says that it began, and waits to be told to go on.
     hold: Option<(tokio::sync::Notify, tokio::sync::Notify)>,
@@ -25,6 +27,13 @@ impl Chat for Fake {
 
     fn process(&self, _: &AgentSessionState) -> Option<Process> {
         *self.0.process.lock().unwrap()
+    }
+
+    fn may_send(&self, message: &QueuedMessage) -> Result<(), String> {
+        match self.0.refused.lock().unwrap().contains(&&*message.content) {
+            true => Err("a factory has it".into()),
+            false => Ok(()),
+        }
     }
 
     async fn send(&self, message: QueuedMessage) -> Result<(), String> {
@@ -100,6 +109,7 @@ async fn fx(turn: Turn, queued: &[&str], send_fails: bool) -> Fx {
         checks: AtomicU64::new(0),
         sent: Mutex::default(),
         given_up: Mutex::default(),
+        refused: Mutex::default(),
         send_fails,
         hold: None,
     }));
@@ -174,6 +184,109 @@ async fn without_a_bot_the_next_message_goes_out_at_once() {
     assert_eq!(f.fake.sent(), ["one", "two"]);
     f.end_turn().await;
     assert_eq!(f.fake.sent().len(), 2);
+}
+
+/// The chat became a factory's while these waited: the ones that may not go
+/// there any more are told, and the next one goes out in their place.
+#[tokio::test]
+async fn a_message_whose_sender_may_not_prompt_any_more_is_not_sent() {
+    let f = fx(Turn::Busy, &["one", "two", "three", "four"], false).await;
+    f.end_turn().await;
+    *f.fake.0.refused.lock().unwrap() = vec!["one", "two", "four"];
+    f.fake.set(Turn::Free);
+    f.until(|fake| !fake.sent().is_empty()).await;
+    assert_eq!(f.fake.sent(), ["three"]);
+    let told = ["one: a factory has it", "two: a factory has it"];
+    assert_eq!(f.fake.given_up(), told);
+    assert_eq!(
+        (f.session(|s| s.turn_count).await, f.queued().await),
+        (2, 1)
+    );
+    // Only refused ones are left: the session works on nothing.
+    f.session(|s| s.active_pid = Some(7)).await;
+    f.end_turn().await;
+    assert_eq!(f.fake.given_up().len(), 3);
+    assert_eq!(f.session(|s| (s.turn_count, s.active_pid)).await, (2, None));
+}
+
+/// Every way to give up on a queued message lets its sender use the id again,
+/// and none does while a repeat of theirs runs or for a stored message.
+#[tokio::test]
+async fn a_message_given_up_on_frees_its_id() {
+    use claudette::attribution::{Pending, claim};
+    use claudette::db::Database;
+    use claudette::remote_access::{CallerContext, Role};
+
+    let f = fx(Turn::Free, &[], false).await;
+    let path = f.state.db_path.clone();
+    Database::open(&path).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO repositories (id, path, name) VALUES ('r', '/r', 'r');
+             INSERT INTO workspaces (id, repository_id, name, branch_name)
+               VALUES ('w', 'r', 'w', 'b');
+             INSERT INTO chat_sessions (id, workspace_id, name) VALUES ('s', 'w', 's');",
+        )
+        .unwrap();
+    let phone = CallerContext::paired_session("pairing", "Phone", Role::Collaborator);
+    // A steer: a repeat of one is refused as long as its claim is there.
+    let steer = |id: &str| -> Result<Option<Pending>, String> {
+        let params = serde_json::json!({"chat_session_id": "s", "message_id": id});
+        claim(
+            &path,
+            &phone,
+            "steer_queued_chat_message",
+            &params,
+            Some("s"),
+        )
+        .map_err(|e| e.to_string())
+    };
+    let queued = |id: &str| QueuedMessage {
+        message_id: Some(id.into()),
+        ..message(id)
+    };
+    let fill = async |ids: &[&str]| {
+        for id in ids {
+            steer(id).unwrap().unwrap().finish(true);
+            assert!(steer(id).is_err());
+            f.session(|s| s.pending_message_queue.push_back(queued(id)))
+                .await;
+        }
+    };
+    let free = |ids: &[&str]| ids.iter().all(|id| steer(id).is_ok());
+
+    // Its sender may not prompt the chat any more.
+    fill(&["refused"]).await;
+    f.fake.0.refused.lock().unwrap().push("refused");
+    f.end_turn().await;
+    assert!(free(&["refused"]));
+    // A stop.
+    fill(&["stopped"]).await;
+    crate::handler::dispatch(
+        &f.state,
+        "stop_agent",
+        serde_json::json!({"chat_session_id": "s"}),
+    )
+    .await
+    .unwrap();
+    assert!(free(&["stopped"]));
+    // Another process, seen by the one that waits.
+    fill(&["waited"]).await;
+    f.fake.set(Turn::Busy);
+    f.end_turn().await;
+    *f.fake.0.process.lock().unwrap() = Some(2);
+    f.until(|fake| fake.given_up().len() == 2).await;
+    assert!(free(&["waited"]));
+    // A repeat that runs now keeps its claim, and so does a stored message.
+    let running = steer("running").unwrap().unwrap();
+    release(&f.state, &[queued("running")]);
+    running.finish(true);
+    assert!(steer("running").is_err());
+    // The process ended.
+    fill(&["ended"]).await;
+    process_ended(&f.state, "s").await;
+    assert!(free(&["ended"]));
 }
 
 #[tokio::test]
@@ -311,6 +424,13 @@ fn a_database_that_cannot_be_opened_is_no_free_workspace() {
     // A directory is no database file.
     let state = ServerState::new(dir.path().to_path_buf(), dir.path().join("w"));
     assert!(matches!(turn_of(&state, "s"), Turn::Unknown(_)));
+    // Nor does a message go out whose sender cannot be checked.
+    let chat = ServerChat {
+        state: Arc::new(state),
+        chat_session_id: "s".into(),
+        workspace_id: "w".into(),
+    };
+    chat.may_send(&message("one")).unwrap_err();
 }
 
 /// A new environment starts a new conversation, and what was queued for the old
@@ -449,6 +569,7 @@ async fn a_retry_of_a_message_on_its_way_out_of_the_queue_is_not_sent() {
             checks: AtomicU64::new(0),
             sent: Mutex::default(),
             given_up: Mutex::default(),
+            refused: Mutex::default(),
             send_fails,
             hold: Some(Default::default()),
         }));

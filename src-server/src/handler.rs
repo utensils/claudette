@@ -514,7 +514,7 @@ pub(crate) fn reset_for_new_env(
     session.session_resolved_env = Default::default();
     session.persistent_session = None;
     session.pending_permissions.clear();
-    let queued: Vec<_> = session.pending_message_queue.drain(..).collect();
+    let queued = crate::queued::take_all(state, session);
     let why = "the agent was restarted because the environment changed";
     crate::queued::tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
 }
@@ -1159,7 +1159,7 @@ async fn handle_send_chat_message(
             {
                 Ok(ps) => ps,
                 Err(e) => {
-                    agents.remove(&chat_session_id);
+                    crate::queued::drop_session(state, &mut agents, &chat_session_id);
                     return Err(e);
                 }
             };
@@ -1198,7 +1198,7 @@ async fn handle_send_chat_message(
         Ok(handle) => handle,
         Err(e) => {
             let mut agents = state.agents.write().await;
-            agents.remove(&chat_session_id);
+            crate::queued::drop_session(state, &mut agents, &chat_session_id);
             return Err(e);
         }
     };
@@ -1497,7 +1497,7 @@ async fn handle_stop_agent(
         if let Some(session) = agents.get_mut(&chat_session_id) {
             session.persistent_session = None;
             session.pending_permissions.clear();
-            session.pending_message_queue.clear();
+            crate::queued::take_all(state, session);
             session.active_pid.take()
         } else {
             None
