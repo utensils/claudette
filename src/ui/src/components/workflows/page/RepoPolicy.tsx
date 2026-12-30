@@ -25,16 +25,16 @@ export function RepoPolicy({ policy, onCopied }: { policy: RepoLuaWorkflowInfo; 
           <p className={styles.path}>{revealHidden([policy.origin, ...(policy.summary?.hooks ?? [])].join(" · "))}</p>
         </div>
         {policy.source && (
-        <div className={styles.actions}>
-          <Button size="sm" variant="ghost" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
-            <Icon name="code" size={14} />
-            <span>{shown ? t("policy.hide") : t("policy.view")}</span>
-          </Button>
-          <Button size="sm" variant="ghost" onClick={copy}>
-            <Icon name="copy" size={14} />
-            <span>{t("policy.copy")}</span>
-          </Button>
-        </div>
+          <div className={styles.actions}>
+            <Button size="sm" variant="ghost" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
+              <Icon name="code" size={14} />
+              <span>{shown ? t("policy.hide") : t("policy.view")}</span>
+            </Button>
+            <Button size="sm" variant="ghost" onClick={copy}>
+              <Icon name="copy" size={14} />
+              <span>{t("policy.copy")}</span>
+            </Button>
+          </div>
         )}
       </div>
       {policy.error && (
