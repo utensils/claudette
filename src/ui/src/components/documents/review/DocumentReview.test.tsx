@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   exportDocumentHtml: vi.fn(),
   getDocumentExportFileName: vi.fn(),
   getChatSession: vi.fn(),
+  acceptDocument: vi.fn(),
   save: vi.fn(),
   listeners: [] as Array<(event: { payload: unknown }) => void>,
 }));
@@ -39,6 +40,7 @@ vi.mock("../../../services/tauri/documents", async (importOriginal) => ({
   openDocumentInBrowser: mocks.openDocumentInBrowser,
   exportDocumentHtml: mocks.exportDocumentHtml,
   getDocumentExportFileName: mocks.getDocumentExportFileName,
+  acceptDocument: mocks.acceptDocument,
 }));
 vi.mock("../../../services/tauri/chatSessions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../services/tauri/chatSessions")>()),
@@ -53,16 +55,30 @@ vi.mock("@tauri-apps/api/event", () => ({
     });
   },
 }));
-// The frame is covered by DocumentFrame.test.tsx. Here it records what is mounted.
+// The frame is covered by DocumentFrame.test.tsx. Here it records what is
+// mounted, and lets a test report a selection.
+const frameMock = vi.hoisted(() => ({
+  select: null as null | ((quote: string) => void),
+}));
 vi.mock("../DocumentFrame", () => ({
-  DocumentFrame: ({ documentId, version }: { documentId: string; version: number }) => (
-    <iframe title="" data-testid="doc-frame" data-doc={documentId} data-version={version} />
-  ),
+  DocumentFrame: ({
+    documentId,
+    version,
+    onSelection,
+  }: {
+    documentId: string;
+    version: number;
+    onSelection?: (s: { documentId: string; version: number; quote: string }) => void;
+  }) => {
+    frameMock.select = (quote) => onSelection?.({ documentId, version, quote });
+    return <iframe title="" data-testid="doc-frame" data-doc={documentId} data-version={version} />;
+  },
 }));
 
 const { useAppStore } = await import("../../../stores/useAppStore");
 const { DocumentReview } = await import("./DocumentReview");
 const { DocumentsNavRow } = await import("../../sidebar/SidebarNav");
+const { DocumentsLibrary } = await import("../library/DocumentsLibrary");
 const { openDocumentHistory } = await import("../../chat/documents/docCardActions");
 const { MAX_LINE_CHARS, MAX_RENDER_ROWS } = await import("./reviewModel");
 const { rememberLibraryScroll, takeLibraryReturn } = await import("../library/libraryReturn");
@@ -201,12 +217,29 @@ async function settle() {
 
 const frames = () => [...document.querySelectorAll<HTMLElement>('[data-testid="doc-frame"]')];
 const byText = (selector: string, text: string) =>
-  [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.textContent?.trim() === text);
+  [...document.querySelectorAll<HTMLElement>(selector)].find(
+    (el) => (el.textContent?.trim() || el.getAttribute("aria-label")) === text,
+  );
 const button = (name: string) => {
   const b = byText("button", name);
   if (!b) throw new Error(`no button "${name}"`);
   return b as HTMLButtonElement;
 };
+/** Show a tab of the side panel. */
+const openPanel = async (tab: "history" | "details") => {
+  await actUi(() => useAppStore.getState().openDocumentReviewPanel(tab));
+  await settle();
+};
+const panel = () => document.querySelector<HTMLElement>('[data-testid="review-panel"]');
+const panelButton = () => button("History and details");
+/** Choose an item of the header's More actions menu. */
+const chooseMore = async (item: string) => {
+  await actUi(() => button("More actions").click());
+  await actUi(() => button(item).click());
+  await settle();
+};
+const press = (el: Element, key: string) =>
+  actUi(() => el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
 const rail = () => [...document.querySelectorAll<HTMLElement>('[data-testid="review-rail"] [role="option"]')];
 const emitChanged = async (kind: string, version: number) => {
   await actUi(() => {
@@ -232,6 +265,10 @@ beforeEach(() => {
     selectedWorkspaceId: null,
     selectedSessionIdByWorkspaceId: {},
     documentPane: null,
+    documentReviewPanel: { open: false, tab: "history" },
+    composerDocRefs: {},
+    toasts: [],
+    relayStatus: null,
   });
 });
 
@@ -248,6 +285,7 @@ describe("DocumentReview: history and selection", () => {
     mocks.getDocument.mockResolvedValue(record({ current_version: 4 }));
     show();
     await mount();
+    await openPanel("history");
     const items = rail();
     expect(items.map((el) => el.dataset.version)).toEqual(["4", "3", "2", "1"]);
     expect(items[0].textContent).toContain("You");
@@ -268,6 +306,7 @@ describe("DocumentReview: history and selection", () => {
   it("deep link: a stated version opens on that version", async () => {
     show(2);
     await mount();
+    await openPanel("history");
     expect(frames().map((f) => f.dataset.version)).toEqual(["2"]);
     expect(rail().find((el) => el.getAttribute("aria-selected") === "true")?.dataset.version).toBe("2");
   });
@@ -318,6 +357,7 @@ describe("DocumentReview: history and selection", () => {
   it("moves with the arrow keys; Enter shows a version; Space picks a second to compare", async () => {
     show();
     await mount();
+    await openPanel("history");
     const items = rail();
     await actUi(() => items[0].focus());
     await actUi(() => items[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
@@ -336,7 +376,7 @@ describe("DocumentReview: history and selection", () => {
   });
 
   it("on entering, focuses the selected version and makes it the rail's tab stop", async () => {
-    show(2);
+    openDocumentHistory(DOC, 2);
     await mount();
     const items = rail();
     expect(document.activeElement).toBe(items[1]);
@@ -355,6 +395,7 @@ describe("DocumentReview: history and selection", () => {
   it("Shift-click picks a second version", async () => {
     show(3);
     await mount();
+    await openPanel("history");
     await actUi(() => rail()[2].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
     expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC, version: 3, compareTo: 1 });
   });
@@ -570,6 +611,7 @@ describe("DocumentReview: comparison modes", () => {
     mocks.diffDocumentVersions.mockRejectedValue(new Error("boom"));
     show(3, 1);
     await mount();
+    await openPanel("history");
     expect(document.body.textContent).toContain("Could not compare these versions: boom");
     expect(rail()).toHaveLength(3);
   });
@@ -584,6 +626,7 @@ describe("DocumentReview: restore", () => {
     mocks.restoreDocumentVersion.mockResolvedValue({ version: { number: 4 } });
     show(1);
     await mount();
+    await openPanel("history");
     await actUi(() => restoreButton().click());
     expect(document.body.textContent).toContain("Restore v1 as v4?");
     expect(mocks.restoreDocumentVersion).not.toHaveBeenCalled();
@@ -609,6 +652,7 @@ describe("DocumentReview: restore", () => {
     mocks.restoreDocumentVersion.mockReturnValue(new Promise((r) => (resolve = r)));
     show(1);
     await mount();
+    await openPanel("history");
     await actUi(() => restoreButton().click());
     const confirm = confirmButton();
     await actUi(() => {
@@ -626,6 +670,7 @@ describe("DocumentReview: restore", () => {
   it("does not offer to restore the current version", async () => {
     show(3);
     await mount();
+    await openPanel("history");
     const b = [...document.querySelectorAll<HTMLButtonElement>("button")].find((x) =>
       x.textContent?.startsWith("Restore v"),
     )!;
@@ -641,6 +686,7 @@ describe("DocumentReview: restore", () => {
     mocks.listDocumentVersions.mockResolvedValue([version(4), ...VERSIONS]);
     show(3, 2);
     await mount();
+    await openPanel("history");
     expect(button("Restore v3 as v5")).toBeTruthy();
   });
 
@@ -650,6 +696,7 @@ describe("DocumentReview: restore", () => {
     );
     show(1);
     await mount();
+    await openPanel("history");
     await actUi(() => restoreButton().click());
     // Someone publishes v4 while the dialog is open.
     mocks.getDocument.mockResolvedValue(record({ current_version: 4 }));
@@ -666,6 +713,7 @@ describe("DocumentReview: restore", () => {
     );
     show(1);
     await mount();
+    await openPanel("history");
     const loadsBefore = mocks.getDocument.mock.calls.length;
     mocks.getDocument.mockResolvedValue(record({ current_version: 4 }));
     mocks.listDocumentVersions.mockResolvedValue([version(4), ...VERSIONS]);
@@ -689,6 +737,7 @@ describe("DocumentReview: open chat", () => {
     show(2); // v2 was written in session s1
     mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w1", status: "Active" });
     await mount();
+    await openPanel("details");
     expect(mocks.getChatSession).toHaveBeenCalledWith("s1");
     expect(openChat().disabled).toBe(false);
     await actUi(() => openChat().click());
@@ -706,6 +755,7 @@ describe("DocumentReview: open chat", () => {
     mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w1", status: "Active" });
     show(2);
     await mount();
+    await openPanel("details");
     await actUi(() => openChat().click());
     expect(clearActiveFileTab).toHaveBeenCalledExactlyOnceWith("w1");
   });
@@ -713,6 +763,7 @@ describe("DocumentReview: open chat", () => {
   it("uses the shown version's session, not the document's first", async () => {
     show(3); // v3 was written in session s2
     await mount();
+    await openPanel("details");
     expect(mocks.getChatSession).toHaveBeenCalledWith("s2");
     expect(mocks.getChatSession).not.toHaveBeenCalledWith("s1");
   });
@@ -721,6 +772,7 @@ describe("DocumentReview: open chat", () => {
     mocks.getChatSession.mockRejectedValue("Session not found");
     show(2);
     await mount();
+    await openPanel("details");
     expect(openChat().disabled).toBe(true);
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain(
       "chat session this was made in no longer exists",
@@ -733,6 +785,7 @@ describe("DocumentReview: open chat", () => {
     useAppStore.setState({ workspaces: [] });
     show(2);
     await mount();
+    await openPanel("details");
     expect(openChat().disabled).toBe(true);
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain(
       "workspace this was made in no longer exists",
@@ -746,17 +799,20 @@ describe("DocumentReview: open chat", () => {
     show(2);
     useAppStore.setState({ workspaces: [workspace({ status: "Archived" })] });
     await mount();
+    await openPanel("details");
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain("is archived");
     await cleanupUi();
 
     useAppStore.setState({ workspaces: [workspace()] });
     mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w1", status: "Archived" });
     await mount();
+    await openPanel("details");
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain("was archived");
     await cleanupUi();
 
     mocks.getChatSession.mockRejectedValue(new Error("network down"));
     await mount();
+    await openPanel("details");
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain("Could not check");
   });
 
@@ -764,6 +820,7 @@ describe("DocumentReview: open chat", () => {
     mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w-other", status: "Active" });
     show(2);
     await mount();
+    await openPanel("details");
     expect(openChat().disabled).toBe(true);
     expect(document.querySelector('[data-testid="review-chat-reason"]')!.textContent).toContain(
       "belongs to a different workspace",
@@ -780,6 +837,7 @@ describe("DocumentReview: open chat", () => {
     ]);
     show(4);
     await mount();
+    await openPanel("details");
     expect(openChat().disabled).toBe(true);
     expect(document.body.textContent).toContain("Restored by you from v1");
     expect(mocks.getChatSession).not.toHaveBeenCalled();
@@ -800,6 +858,7 @@ describe("DocumentReview: tags, actions and events", () => {
     mocks.updateDocumentMeta.mockResolvedValue({ document: record({ tags: ["perf", "ci"] }), warnings: [] });
     show();
     await mount();
+    await openPanel("details");
     await type("ci");
     await actUi(() => button("Add").click());
     await settle();
@@ -811,6 +870,7 @@ describe("DocumentReview: tags, actions and events", () => {
     mocks.updateDocumentMeta.mockResolvedValue({ document: record(), warnings: [] });
     show();
     await mount();
+    await openPanel("details");
     const remove = (tag: string) =>
       document.querySelector<HTMLButtonElement>(`button[aria-label="Remove tag ${tag}"]`)!;
     let release!: (r: DocumentRecord) => void;
@@ -834,6 +894,7 @@ describe("DocumentReview: tags, actions and events", () => {
     mocks.updateDocumentMeta.mockResolvedValue({ document: record({ tags: [] }), warnings: [] });
     show();
     await mount();
+    await openPanel("details");
     await actUi(() => document.querySelector<HTMLButtonElement>('button[aria-label="Remove tag perf"]')!.click());
     expect(mocks.updateDocumentMeta).toHaveBeenCalledExactlyOnceWith(DOC, { tags: [] });
   });
@@ -841,6 +902,7 @@ describe("DocumentReview: tags, actions and events", () => {
   it("refuses a duplicate (case-insensitively) and an over-long tag inline, without asking the core", async () => {
     show();
     await mount();
+    await openPanel("details");
     await type("PERF");
     await actUi(() => button("Add").click());
     expect(document.body.textContent).toContain("already has the tag");
@@ -854,6 +916,7 @@ describe("DocumentReview: tags, actions and events", () => {
     mocks.updateDocumentMeta.mockRejectedValue(new Error("tags: too many"));
     show();
     await mount();
+    await openPanel("details");
     await type("new");
     await actUi(() => button("Add").click());
     await settle();
@@ -865,12 +928,10 @@ describe("DocumentReview: tags, actions and events", () => {
     mocks.save.mockResolvedValueOnce("/tmp/out.html").mockResolvedValueOnce(null);
     show(2);
     await mount();
-    await actUi(() => button("Export HTML").click());
-    await settle();
+    await chooseMore("Export HTML");
     expect(mocks.getDocumentExportFileName).toHaveBeenCalledWith(DOC, 2);
     expect(mocks.exportDocumentHtml).toHaveBeenCalledExactlyOnceWith(DOC, 2, "/tmp/out.html");
-    await actUi(() => button("Export HTML").click());
-    await settle();
+    await chooseMore("Export HTML");
     expect(mocks.exportDocumentHtml).toHaveBeenCalledTimes(1);
   });
 
@@ -879,9 +940,9 @@ describe("DocumentReview: tags, actions and events", () => {
     mocks.setDocumentArchived.mockResolvedValue({});
     show(2);
     await mount();
-    await actUi(() => button("Open in browser").click());
+    await chooseMore("Open in browser");
     expect(mocks.openDocumentInBrowser).toHaveBeenCalledWith(DOC, 2);
-    await actUi(() => button("Archive").click());
+    await chooseMore("Archive");
     expect(mocks.setDocumentArchived).toHaveBeenCalledWith(DOC, true);
   });
 
@@ -919,5 +980,385 @@ describe("DocumentReview: tags, actions and events", () => {
     await mount();
     await actUi(() => button("Back to documents").click());
     expect(useAppStore.getState().openDocument).toBeNull();
+  });
+});
+
+describe("DocumentReview: side panel", () => {
+  it("is closed when a document is opened from the library, even if it was open before", async () => {
+    useAppStore.setState({
+      documentReviewPanel: { open: true, tab: "details" },
+      documentsLibraryTab: "documents",
+      documentsLibrarySource: "mine",
+      documentsAvailability: { available: false, reason: null },
+      documentsList: [{ document: record(), snippet: null, current: author() }],
+      documentsCount: 1,
+    });
+    await renderUi(<DocumentsLibrary />);
+    await settle();
+    await actUi(() => document.querySelector<HTMLElement>("[data-doc-id]")!.click());
+    await settle();
+    expect(useAppStore.getState().openDocument?.documentId).toBe(DOC);
+    expect(frames()).toHaveLength(1);
+    expect(panel()).toBeNull();
+    expect(panelButton().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens on History from a card's Versions and Compare", async () => {
+    useAppStore.setState({ documentReviewPanel: { open: false, tab: "details" } });
+    openDocumentHistory(DOC, 2);
+    await mount();
+    expect(rail()).toHaveLength(3);
+    await cleanupUi();
+    useAppStore.setState({ documentReviewPanel: { open: false, tab: "details" } });
+    openDocumentHistory(DOC, 3, 2);
+    await mount();
+    expect(rail()).toHaveLength(3);
+  });
+
+  it("the header button opens and closes it and reopens the tab last shown", async () => {
+    show();
+    await mount();
+    expect(panel()).toBeNull();
+    await actUi(() => panelButton().click());
+    expect(rail()).toHaveLength(3);
+    expect(document.activeElement).toBe(rail()[0]);
+    await actUi(() => byText('[role="tab"]', "Details")!.click());
+    expect(rail()).toHaveLength(0);
+    expect(document.body.textContent).toContain("Made in");
+    await actUi(() => panelButton().click());
+    expect(panel()).toBeNull();
+    await actUi(() => panelButton().click());
+    expect(byText('[role="tab"]', "Details")!.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(byText('[role="tab"]', "Details"));
+  });
+
+  it("switches tabs with the arrow keys and keeps focus on the tab", async () => {
+    show();
+    await mount();
+    await openPanel("details");
+    const tab = (name: string) => byText('[role="tab"]', name)!;
+    await actUi(() => tab("Details").focus());
+    await press(tab("Details"), "ArrowLeft");
+    expect(tab("History").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("History"));
+    expect(rail()).toHaveLength(3);
+    expect([tab("History").tabIndex, tab("Details").tabIndex]).toEqual([0, -1]);
+  });
+
+  it("Escape inside it closes it, returns focus to the button and goes no further", async () => {
+    const outside = vi.fn();
+    window.addEventListener("keydown", outside);
+    try {
+      show();
+      await mount();
+      await openPanel("history");
+      await press(rail()[1], "Escape");
+      expect(panel()).toBeNull();
+      expect(document.activeElement).toBe(panelButton());
+      expect(outside).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", outside);
+    }
+  });
+
+  it("keeps focus inside after a click on plain content or a tab, so Escape still reaches it", async () => {
+    show();
+    await mount();
+    await openPanel("history");
+    // A click on plain content focuses the nearest focusable ancestor.
+    const line = document.querySelector('[role="tabpanel"] span')!;
+    expect(line.closest("[tabindex]")).toBe(panel());
+    // WebKit leaves focus alone when a button is clicked, so the tab takes it.
+    await actUi(() => (document.activeElement as HTMLElement).blur());
+    await actUi(() => byText('[role="tab"]', "Details")!.click());
+    expect(document.activeElement).toBe(byText('[role="tab"]', "Details"));
+    await press(document.activeElement!, "Escape");
+    expect(panel()).toBeNull();
+  });
+
+  it("keeps focus inside after a tag is saved or removed", async () => {
+    mocks.updateDocumentMeta.mockResolvedValue({ document: record(), warnings: [] });
+    show();
+    await mount();
+    await openPanel("details");
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Add a tag"]')!;
+    const remove = document.querySelector<HTMLButtonElement>('button[aria-label="Remove tag perf"]')!;
+    remove.focus();
+    mocks.getDocument.mockResolvedValue(record({ tags: [] }));
+    await actUi(() => remove.click());
+    await settle();
+    expect(remove.isConnected).toBe(false);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("keeps the tag field focusable while a tag is being saved", async () => {
+    let finish: (value: unknown) => void = () => {};
+    mocks.updateDocumentMeta.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    show();
+    await mount();
+    await openPanel("details");
+    await actUi(() => document.querySelector<HTMLButtonElement>('button[aria-label="Remove tag perf"]')!.click());
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Add a tag"]')!;
+    // jsdom keeps focus on a disabled field, so the attribute is what counts.
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(true);
+    await actUi(() => finish({ document: record({ tags: [] }), warnings: [] }));
+    await settle();
+    expect(input.readOnly).toBe(false);
+  });
+
+  it("puts focus back in the panel when the restore or link dialog closes", async () => {
+    mocks.getDocument.mockResolvedValue(
+      record({ links: [{ kind: "url", target: "https://example.com/spec", label: "Spec" }] }),
+    );
+    show(1);
+    await mount();
+    await openPanel("history");
+    await actUi(() => button("Restore v1 as v4").click());
+    expect(panel()!.contains(document.activeElement)).toBe(false);
+    await actUi(() => button("Cancel").click());
+    expect(document.activeElement).toBe(panel());
+    await openPanel("details");
+    await actUi(() => button("Spec").click());
+    await actUi(() => button("Cancel").click());
+    expect(document.activeElement).toBe(button("Spec"));
+  });
+
+  it("moves the history's tab stop to a version chosen from the header", async () => {
+    show(3);
+    await mount();
+    await openPanel("history");
+    await actUi(() => button("v3").click());
+    await actUi(() => document.querySelectorAll<HTMLElement>('[role="menuitem"]')[2].click());
+    await settle();
+    expect(rail().map((el) => el.tabIndex)).toEqual([-1, -1, 0]);
+  });
+
+  it("lies over the page only while open in a narrow view", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(700);
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+    try {
+      show();
+      await mount();
+      expect(document.querySelector('[data-panel="closed"]')).not.toBeNull();
+      await openPanel("history");
+      expect(document.querySelector('[data-panel="overlay"]')).not.toBeNull();
+    } finally {
+      width.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("its Close button closes it and returns focus to the header button", async () => {
+    show();
+    await mount();
+    await openPanel("details");
+    await actUi(() => button("Close panel").click());
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(panelButton());
+  });
+
+  it("stays open across version switches, and never remounts the document", async () => {
+    show();
+    await mount();
+    const frame = frames()[0];
+    await openPanel("history");
+    expect(frames()[0]).toBe(frame);
+    await actUi(() => rail()[1].click());
+    await settle();
+    expect(rail()).toHaveLength(3);
+    expect(frames()[0]).toBe(frame);
+    await actUi(() => panelButton().click());
+    expect(frames()[0]).toBe(frame);
+  });
+
+  it("gives screen readers the full keys and shows a short line", async () => {
+    show();
+    await mount();
+    await openPanel("history");
+    const list = document.querySelector('[data-testid="review-rail"]')!;
+    const help = document.getElementById(list.getAttribute("aria-describedby")!)!;
+    expect(help.textContent).toContain("Space, or Shift-click, picks a second version to compare");
+    expect(help.className).toContain("srOnly");
+  });
+
+  it("Details shows the document's metadata, and a document link opens in the review view", async () => {
+    const OTHER = "11111111-2222-4333-8444-555555555555";
+    const reviewers = ["Ana", "Ben", "Cy", "Di", "Eve"];
+    mocks.getDocument.mockImplementation(async (id: string) =>
+      id === OTHER
+        ? record({ id: OTHER, title: "The older plan" })
+        : record({
+            author: "Sam",
+            for: "Platform team",
+            reviewers,
+            supersedes: OTHER,
+            proposed_status: "accepted",
+            links: [{ kind: "workspace", target: "docs/plan.md", label: "Plan file" }],
+          }),
+    );
+    show();
+    await mount();
+    await openPanel("details");
+    const value = (key: string) =>
+      document.querySelector(`[data-meta="${key}"]`)?.lastElementChild?.textContent;
+    expect(value("author")).toBe("Sam");
+    expect(value("for")).toBe("Platform team");
+    expect(value("reviewers")).toBe("Ana, Ben, Cy, Di, Eve");
+    expect(value("proposed")).toBe("Acceptance requested");
+    expect(value("supersedes")).toBe("The older plan");
+    expect(value("links")).toBe("Plan file");
+    expect(document.body.textContent).toContain("cdn.jsdelivr.net");
+    expect(document.body.textContent).toContain("38 KB · 412 words");
+    await actUi(() => button("The older plan").click());
+    expect(useAppStore.getState().openDocument?.documentId).toBe(OTHER);
+    expect(useAppStore.getState().documentPane).toBeNull();
+  });
+});
+
+describe("DocumentReview: header", () => {
+  const bar = () => document.querySelector('[data-testid="review-bar"]');
+  const acceptButton = () => document.querySelector<HTMLButtonElement>('[data-testid="document-accept"]');
+  const toasts = () => useAppStore.getState().toasts.map((x) => x.message);
+
+  it("shows the slim bar only for an older version or a comparison", async () => {
+    show();
+    await mount();
+    expect(bar()).toBeNull();
+    expect(document.body.textContent).not.toContain("Showing v");
+    await actUi(() => show(2));
+    await settle();
+    expect(bar()!.textContent).toContain("Showing v2. The current version is v3.");
+    await actUi(() => button("Show v3").click());
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC, version: null, compareTo: null });
+    expect(bar()).toBeNull();
+    await actUi(() => show(3, 1));
+    await settle();
+    expect(bar()!.textContent).toContain("Comparing v1 → v3");
+    await actUi(() => button("Stop comparing").click());
+    expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC, version: 3, compareTo: null });
+    // The button is gone; focus stays in the view.
+    expect(document.activeElement).toBe(document.querySelector('[data-testid="document-review"]'));
+  });
+
+  it("chooses a version from the header menu", async () => {
+    show();
+    await mount();
+    await actUi(() => button("v3").click());
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map((i) => i.textContent)).toEqual(["v3 (latest)Change 3", "v2Change 2", "v1Change 1"]);
+    await actUi(() => items[1].click());
+    expect(frames().map((f) => f.dataset.version)).toEqual(["2"]);
+  });
+
+  it("accepts the version on screen, and offers it only for the current one of a draft or in-review document", async () => {
+    mocks.acceptDocument.mockResolvedValue(record({ status: "accepted" }));
+    show();
+    await mount();
+    await actUi(() => show(2));
+    await settle();
+    expect(acceptButton()).toBeNull();
+    await actUi(() => show());
+    await settle();
+    mocks.getDocument.mockResolvedValue(record({ status: "accepted", accepted_version: 3 }));
+    await actUi(() => acceptButton()!.click());
+    await settle();
+    expect(mocks.acceptDocument).toHaveBeenCalledExactlyOnceWith(DOC, 3);
+    expect(acceptButton()).toBeNull();
+    expect(document.querySelector('[data-testid="document-status"]')!.getAttribute("data-status")).toBe("accepted");
+  });
+
+  it("a newer version saved meanwhile refuses the accept, says so and shows it", async () => {
+    show(3);
+    await mount();
+    mocks.acceptDocument.mockImplementation(async () => {
+      mocks.getDocument.mockResolvedValue(record({ current_version: 4 }));
+      mocks.listDocumentVersions.mockResolvedValue([version(4), ...VERSIONS]);
+      throw new Error("moved on");
+    });
+    await actUi(() => acceptButton()!.click());
+    await settle();
+    expect(mocks.acceptDocument).toHaveBeenCalledExactlyOnceWith(DOC, 3);
+    expect(toasts()).toEqual(["A newer version exists. Showing it now; review it before accepting."]);
+    expect(frames().map((f) => f.dataset.version)).toEqual(["4"]);
+    // Nothing was accepted: the newer version is there to accept.
+    expect(acceptButton()).not.toBeNull();
+  });
+
+  it("does not reopen a document the user left while its accept was refused", async () => {
+    show(3);
+    await mount();
+    let fail!: (e: Error) => void;
+    mocks.acceptDocument.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    await actUi(() => acceptButton()!.click());
+    await actUi(() => useAppStore.getState().closeDocumentInLibrary());
+    mocks.getDocument.mockResolvedValue(record({ current_version: 4 }));
+    await actUi(() => fail(new Error("moved on")));
+    await settle();
+    expect(useAppStore.getState().openDocument).toBeNull();
+  });
+
+  it("reports a failed action while the panel is closed", async () => {
+    mocks.setDocumentArchived.mockRejectedValue(new Error("disk full"));
+    show();
+    await mount();
+    await chooseMore("Archive");
+    expect(toasts()).toEqual(["Could not complete that action: disk full"]);
+  });
+});
+
+describe("DocumentReview: selected text", () => {
+  const select = async (quote: string) => {
+    await actUi(() => frameMock.select!(quote));
+  };
+
+  it("asks the chat that wrote the version, and opens it with the document beside it", async () => {
+    mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w1", status: "Active" });
+    // Another chat is selected in that workspace; the writer's is asked.
+    useAppStore.setState({ selectedSessionIdByWorkspaceId: { w1: "s9" } });
+    show(2);
+    await mount();
+    await select("840 ms");
+    await actUi(() => button("Ask about this").click());
+    const s = useAppStore.getState();
+    expect(s.composerDocRefs.s1).toMatchObject([
+      { documentId: DOC, version: 2, title: "Checkout got slower", quote: "840 ms" },
+    ]);
+    expect(s.composerDocRefs.s9).toBeUndefined();
+    expect(s.selectedWorkspaceId).toBe("w1");
+    expect(s.selectedSessionIdByWorkspaceId.w1).toBe("s1");
+    expect(s.documentsOpen).toBe(false);
+    expect(s.documentPane).toEqual({ documentId: DOC, version: 2, compareTo: null });
+    expect(s.documentPaneWorkspaceId).toBe("w1");
+  });
+
+  it("offers only Copy when the chat is gone or its workspace is remote", async () => {
+    mocks.getChatSession.mockRejectedValue("Session not found");
+    show(2);
+    await mount();
+    await select("840 ms");
+    expect(button("Copy")).toBeTruthy();
+    expect(byText("button", "Ask about this")).toBeUndefined();
+    await cleanupUi();
+
+    mocks.getChatSession.mockResolvedValue({ id: "s1", workspace_id: "w1", status: "Active" });
+    useAppStore.setState({ workspaces: [workspace({ remote_connection_id: "conn-1" })] });
+    await mount();
+    await select("840 ms");
+    expect(button("Copy")).toBeTruthy();
+    expect(byText("button", "Ask about this")).toBeUndefined();
+  });
+
+  it("hides the bar when the selection clears or the version changes", async () => {
+    show(3);
+    await mount();
+    await select("840 ms");
+    expect(document.querySelector('[data-testid="review-selection-slot"]')).not.toBeNull();
+    await select("");
+    expect(document.querySelector('[data-testid="review-selection-slot"]')).toBeNull();
+    await select("840 ms");
+    await actUi(() => show(2));
+    await settle();
+    expect(document.querySelector('[data-testid="review-selection-slot"]')).toBeNull();
   });
 });
