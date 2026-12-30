@@ -558,9 +558,8 @@ smoke_pid() { adb shell pidof "$1" 2>/dev/null | tr -d '\r' || true; }
 # 1. the web view shows the bundled front end (the page's title and the
 #    pairing screen's scan button are on screen);
 # 2. the app stays up when the text size, display size or navigation mode
-#    changes. Android
-#    recreates an activity for a change it does not declare, and this Tauri
-#    version ends the process with its activity
+#    changes. Android recreates an activity for a change it does not declare,
+#    and this Tauri version ends the process with its activity
 #    (android/AndroidManifest.overlay.xml);
 # 3. tapping that button opens the camera (Android's camera service says this
 #    process connected to one) without the app dying. A release
