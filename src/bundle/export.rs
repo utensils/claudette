@@ -145,7 +145,7 @@ mod tests {
         for (source, expected) in [("builtin", &builtin), ("repository", &theirs)] {
             let row = serde_json::json!({ "source": source, "handle": IMPLEMENTER });
             let selection = serde_json::json!({ "bots": [row], "repository_id": "r1" });
-            assert_eq!(export(selection), [expected.clone()]);
+            assert_eq!(&export(selection), std::slice::from_ref(expected));
         }
         let effective = serde_json::json!({ "bot_handles": [IMPLEMENTER], "repository_id": "r1" });
         assert_eq!(export(effective), [theirs]);
