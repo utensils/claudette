@@ -304,10 +304,9 @@
 
 .panel {
   display: flex;
-  flex: 1 1 260px;
+  flex: 0 1 280px;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 340px;
   min-width: 0;
   padding: var(--space-4);
 }
@@ -418,6 +417,5 @@
 @media (max-width: 900px) {
   .panel {
     flex-basis: 100%;
-    max-width: none;
   }
 }

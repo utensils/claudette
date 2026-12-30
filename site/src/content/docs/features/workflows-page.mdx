@@ -1,0 +1,53 @@
+---
+title: Workflows
+description: Browse, read, edit and share Claudette's multi-step workflows from the Workflows page.
+---
+
+A workflow is a repeatable job for your [bots](/claudette/features/bots/): named steps, what each one can lead to, and where it stops to ask you. **Workflows** at the top of the sidebar, between **Documents** and **Scheduled**, opens the page. **Open Workflows** in the Command Palette goes there too.
+
+The page is for reading, editing and sharing workflows. It cannot run one yet.
+
+These are Claudette's own workflows. Claude Code has a separate [Workflow tool](/claudette/features/workflows/), which an agent uses inside a chat.
+
+## The list
+
+| Group | What is in it |
+|-------|---------------|
+| Yours | Workflows you made or imported. You can change and delete them. |
+| From this repository | The `.claudette/workflows/*.json` files of one repository. The **Repository** menu picks which; it starts on the repository of the open workspace or project page, or your first one. Change these in the repository. |
+| Built in | Plan to PR, Review and fix, and Quick review. Duplicate one to change it. |
+
+Each row shows the title, description, how many steps it has, how often the usual path asks you, and a strip of icons for that path. Steps in pink wait for you.
+
+A row also says when:
+
+- the workflow **cannot be used** as it is, with every reason. It is still listed, so you can read it and, if it is yours, delete it.
+- another workflow with the same name **overrides** it. Yours come first, then built-in ones, then the repository's.
+- a step names a **bot** that does not exist, waits for your approval, or cannot run.
+
+If the repository has a [Lua workflow policy](/claudette/features/lua-workflows/), it appears under **From this repository** with its source and any error. It steers factories and is not one of the workflows.
+
+## One workflow
+
+Open a row to see its map. Where the window is too narrow for the map, the steps are shown as a list with each result and where it leads. Select a step to read:
+
+- **Who does it**: the bots and what each may do, or you, or the command.
+- **What it can touch**: whether the step edits files, the command it runs, and whether it waits for your approval.
+- **What happens next**: every result, including the ones that come to you by default, and what happens when there is no answer.
+
+If a bot is missing, **Create** opens [Settings → Bots](/claudette/features/settings/#bots) with a new bot of that name. **Use another bot** puts a different one in the step and opens the editor, so nothing changes until you save. For a built-in or repository workflow you save a copy.
+
+## Actions
+
+| Action | What it does |
+|--------|--------------|
+| New workflow | Opens the editor on a starter workflow. Switch between **Steps** and **JSON**, with validation as you type. |
+| Edit | Changes one of your own. |
+| Duplicate | Opens a copy in the editor. A copy of a built-in keeps the titles as written, in English. |
+| Delete | Deletes one of your own, after you confirm. |
+| Export / Import | Saves or reads a JSON bundle of bots, workflows, factory recipe templates and factory blueprints. **Export** at the top selects all your workflows; on one workflow it selects that one. An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. |
+| View JSON | Shows the definition as written, to read or copy. [Workflow files](/claudette/features/workflow-files/) describes the format. |
+| Design in Claudette Chat | Opens [Claudette Chat](/claudette/features/claudette-chat/) beside the page to write or change a workflow. |
+| Reload | Reads the workflows again, for example after you edit a repository file or the chat saves one. |
+
+An edit you have not saved stays open while you look at another part of Claudette.

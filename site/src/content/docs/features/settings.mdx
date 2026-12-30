@@ -110,19 +110,6 @@ The form has these fields. A problem that stops a save is shown under its field.
 | Answer format | **Text**, **Findings** (a list of problems), **Plan** (steps, without making the change) or **Work report** (what changed and which checks ran). | Text |
 | Time limit (minutes) | How long the bot may run. | 20 |
 
-### Workflows
-
-View, edit, duplicate, and share multi-step workflow definitions (`agents`, `gate`, `command`, `scm`, and `end` steps) and inspect a repository's [Lua workflow policy](/claudette/features/lua-workflows/). You can also ask [Claudette Chat](/claudette/features/claudette-chat/) to design or save a workflow and then inspect or edit it here. [Workflow files](/claudette/features/workflow-files/) describes the format.
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| New workflow | Opens the workflow editor on a starter workflow. Switch between **Steps** (structured step and transition editor) and **JSON** (raw version-1 JSON) with live validation. | — |
-| View | Opens a read-only step-flow overview and copyable JSON for any app, built-in, or repository workflow. | — |
-| Edit / Delete | Edit or delete your own app workflows. Built-in and repository workflows are read-only; duplicate one to customize it. | — |
-| Repository | Selects which local repository's `.claudette/workflows/*.json` files and `.claudette/workflow.lua` policy to display. | The open workspace's repository |
-| Design in Claudette Chat | Opens the Claudette Chat drawer beside Settings so you can author, validate, or refine workflows conversationally. | — |
-| Export / Import | Save or copy a portable JSON bundle containing any mix of bots, workflows, factory recipe templates, and factory blueprints, or import a bundle with validation and conflict resolution (`Rename`, `Skip`, or `Overwrite`). An item that cannot be read is named in the preview and skipped, and the rest still imports. A bundle has at most 500 items of each kind. | — |
-
 ### Claude CLI flags
 
 | Setting | Description | Default |

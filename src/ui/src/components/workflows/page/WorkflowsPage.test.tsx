@@ -144,6 +144,16 @@ describe("WorkflowsPage", () => {
     expect(document.body.querySelector('[data-testid="bundle-import-modal"]')).toBeTruthy();
   });
 
+  it("explains the step that is selected, one at a time", async () => {
+    await render();
+    await open("app:mine");
+    const panel = () => $('[data-testid="step-panel"]')!.textContent;
+    expect(panel()).toContain("Retry once, then: Asks you");
+    await click('button[data-step="done"]');
+    expect(panel()).toContain("The work is done.");
+    expect(host.querySelectorAll('[aria-pressed="true"][data-step]')).toHaveLength(1);
+  });
+
   it("offers only what a row allows", async () => {
     await render();
     await open("builtin:quick-review");
