@@ -44,11 +44,11 @@ describe("RelayScreen", () => {
     const { renderUi } = await setup({
       connect: false,
       configure: (h) => {
-        h.relay = { supported: false, unsupported_reason: "Relay sign-in is not available on Android yet", relay_url: null, enrolled: false, turned_off: false, removed: null, store_name: null };
+        h.relay = { supported: false, unsupported_reason: "This device has no secure key store", relay_url: null, enrolled: false, turned_off: false, removed: null, store_name: null };
       },
     });
     renderUi(ui());
-    expect(await screen.findByText("Relay sign-in is not available on Android yet")).toBeInTheDocument();
+    expect(await screen.findByText("This device has no secure key store")).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

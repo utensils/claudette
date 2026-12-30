@@ -241,7 +241,7 @@ fn a_file_written_by_this_version_reads_back() {
 
 #[test]
 fn the_file_backend_reads_and_keeps_the_current_format() {
-    // The desktop fallback (and Android) keep today's file as it is.
+    // The desktop fallback keeps today's file as it is.
     let (_d, path) = setup(Some(OLD_FILE));
     let storage = Storage::new(path.clone(), SecretBackend::File);
     assert_eq!(
@@ -293,9 +293,9 @@ fn a_record_without_its_keychain_item_has_no_secrets() {
     assert_eq!(new_phone.secrets("one").unwrap(), None);
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[test]
-fn only_ios_keeps_secrets_in_the_keychain() {
+fn a_desktop_keeps_secrets_in_the_file() {
     // The desktop fallback must not open the macOS keychain at launch.
     assert!(matches!(platform_backend(), Ok(SecretBackend::File)));
 }
