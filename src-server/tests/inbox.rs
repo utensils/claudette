@@ -405,7 +405,16 @@ async fn answering_a_prompt_that_is_gone_is_no_longer_pending() {
     assert!(ids(&feed(&f).await).is_empty());
 
     let errors = [
-        handle_submit_agent_answer(&f.state, &f.chat_in, "q", HashMap::new(), None).await,
+        handle_submit_agent_answer(
+            &f.state,
+            &f.chat_in,
+            "q",
+            HashMap::new(),
+            None,
+            None,
+            Role::Collaborator,
+        )
+        .await,
         handle_submit_approval(
             &f.state,
             &f.chat_in,
@@ -731,7 +740,16 @@ async fn a_prompt_whose_agent_is_gone_is_left_out() {
     );
 
     let errors = [
-        handle_submit_agent_answer(&f.state, &f.chat_in, "q", HashMap::new(), None).await,
+        handle_submit_agent_answer(
+            &f.state,
+            &f.chat_in,
+            "q",
+            HashMap::new(),
+            None,
+            None,
+            Role::Collaborator,
+        )
+        .await,
         handle_submit_approval(
             &f.state,
             &f.chat_in,
@@ -769,17 +787,43 @@ async fn a_prompt_answered_twice_is_no_longer_pending() {
     ask(&f, &c, "w-in", "p", "ExitPlanMode", json!({"plan": "1. a"})).await;
     assert_eq!(ids(&feed(&f).await).len(), 2);
 
-    handle_submit_agent_answer(&f.state, &c, "q", HashMap::new(), None)
-        .await
-        .unwrap();
+    handle_submit_agent_answer(
+        &f.state,
+        &c,
+        "q",
+        HashMap::new(),
+        None,
+        None,
+        Role::Collaborator,
+    )
+    .await
+    .unwrap();
     handle_submit_approval(&f.state, &c, "p", true, None, ApprovalKind::PlanModeOnly)
         .await
         .unwrap();
     assert!(ids(&feed(&f).await).is_empty());
 
     let again = [
-        handle_submit_agent_answer(&f.state, &c, "q", HashMap::new(), None).await,
-        handle_submit_agent_answer(&f.state, &c, "p", HashMap::new(), None).await,
+        handle_submit_agent_answer(
+            &f.state,
+            &c,
+            "q",
+            HashMap::new(),
+            None,
+            None,
+            Role::Collaborator,
+        )
+        .await,
+        handle_submit_agent_answer(
+            &f.state,
+            &c,
+            "p",
+            HashMap::new(),
+            None,
+            None,
+            Role::Collaborator,
+        )
+        .await,
         handle_submit_approval(&f.state, &c, "p", true, None, ApprovalKind::PlanModeOnly).await,
         handle_submit_approval(&f.state, &c, "q", true, None, ApprovalKind::AnyApprovalTool).await,
     ];
@@ -802,4 +846,52 @@ async fn a_prompt_answered_twice_is_no_longer_pending() {
     let log = sent(&f);
     assert_eq!(log.matches("req-q").count(), 1, "{log}");
     assert_eq!(log.matches("req-p").count(), 1, "{log}");
+}
+
+/// A permission asked as a question: the server refuses a Collaborator's
+/// lasting choice, by name (as a client from before `option_id` sends it) or by
+/// id, and keeps the prompt for an Approver (#1535).
+#[tokio::test]
+async fn a_lasting_answer_waits_for_an_approver() {
+    let f = setup();
+    let c = f.chat_in.clone();
+    let host = StandaloneHost {
+        state: f.state.clone(),
+    };
+    let input = json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": [
+            {"optionId": "once", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "always", "name": "Always", "kind": "allow_always"},
+        ],
+        "questions": [{"question": "Go on?"}],
+    });
+    for id in ["q1", "q2"] {
+        ask(&f, &c, "w-in", id, "AskUserQuestion", input.clone()).await;
+    }
+    let answer = async |role: Role, id: &str, name: &str, option: Option<&str>| {
+        let mut params = json!({
+            "chat_session_id": c, "tool_use_id": id, "answers": {"Go on?": name},
+        });
+        if let Some(option) = option {
+            params["option_id"] = json!(option);
+        }
+        let caller = CallerContext::paired_session("s", "phone", role);
+        let call =
+            claudette_server::host::authorize_call(&host, &caller, "submit_agent_answer", params)
+                .await
+                .unwrap();
+        host.dispatch(call).await
+    };
+    for option in [None, Some("always")] {
+        let err = answer(Role::Collaborator, "q1", "Always", option).await;
+        let err = err.unwrap_err();
+        assert!(err.contains("needs the Approver role"), "{err}");
+    }
+    assert_eq!(ids(&feed(&f).await).len(), 2);
+    answer(Role::Collaborator, "q2", "Allow", None)
+        .await
+        .unwrap();
+    answer(Role::Approver, "q1", "Always", None).await.unwrap();
+    assert!(ids(&feed(&f).await).is_empty());
 }

@@ -1684,6 +1684,24 @@ async fn handle_submit_agent_answer(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     ensure_not_factory_session_caller(app, params)?;
+    submit_answer(app, params, None).await
+}
+
+/// `submit_agent_answer` from a paired or relayed device that holds `role`.
+pub(crate) async fn submit_remote_answer(
+    app: &AppHandle,
+    params: &serde_json::Value,
+    role: claudette::remote_access::Role,
+) -> Result<serde_json::Value, String> {
+    ensure_not_factory_session_caller(app, params)?;
+    submit_answer(app, params, Some(role)).await
+}
+
+async fn submit_answer(
+    app: &AppHandle,
+    params: &serde_json::Value,
+    remote: Option<claudette::remote_access::Role>,
+) -> Result<serde_json::Value, String> {
     let chat_session_id = param_chat_session_id(params)?;
     let tool_use_id = params
         .get("tool_use_id")
@@ -1697,14 +1715,22 @@ async fn handle_submit_agent_answer(
         .ok_or_else(|| "missing answers".to_string())
         .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))?;
     let annotations = params.get("annotations").cloned();
+    let option_id = params
+        .get("option_id")
+        .or_else(|| params.get("optionId"))
+        .and_then(|v| v.as_str())
+        .map(String::from);
     let state = app_state(app)?;
-    crate::commands::chat::interaction::submit_agent_answer(
-        chat_session_id,
-        tool_use_id,
+    crate::commands::chat::interaction::submit_agent_answer_inner(
+        app,
+        state.inner(),
+        &chat_session_id,
+        &tool_use_id,
         answers,
         annotations,
-        app.clone(),
-        state,
+        option_id,
+        remote,
+        true,
     )
     .await?;
     Ok(json!({ "ok": true }))

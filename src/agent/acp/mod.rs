@@ -41,12 +41,12 @@ use crate::agent::{
 };
 
 pub use protocol::{
-    ACP_AUTH_REQUIRED_CODE, ACP_EFFORT_SUFFIXES, ACP_PROTOCOL_VERSION, AcpCapabilities,
+    ACP_AUTH_REQUIRED_CODE, ACP_EFFORT_SUFFIXES, ACP_PROTOCOL_VERSION, AcpAnswer, AcpCapabilities,
     AcpPermissionLevel, AcpRpcError, AcpRpcErrorBody, AcpRpcId, AcpRpcMessage, AcpRpcNotification,
     AcpRpcRequest, AcpRpcResponse, AcpRpcServerResponse, AcpSlashCommand, acp_allow_once_id,
-    acp_approval_response_allows, acp_mcp_servers_from_claude_config, acp_option_grants,
-    acp_server_request_to_control_event, acp_server_request_to_control_event_with_label,
-    acp_user_input_response_allows, build_acp_approval_response_payload,
+    acp_answer, acp_approval_response_allows, acp_mcp_servers_from_claude_config,
+    acp_option_grants, acp_server_request_to_control_event,
+    acp_server_request_to_control_event_with_label, build_acp_approval_response_payload,
     build_acp_approval_response_payload_with_option, build_acp_initialize_request,
     build_acp_prompt_blocks, build_acp_prompt_blocks_with_context,
     build_acp_server_response_from_control_response, build_acp_user_input_response_payload,

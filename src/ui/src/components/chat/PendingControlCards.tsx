@@ -62,12 +62,12 @@ export function PendingControlCards({
       {pendingQuestion && (
         <AgentQuestionCard
           question={pendingQuestion}
-          onRespond={async (answers) => {
+          onRespond={async (answers, optionId) => {
             if (!activeSessionId) return;
             const sid = activeSessionId;
             const toolUseId = pendingQuestion.toolUseId;
             try {
-              await submitAgentAnswer(sid, toolUseId, answers);
+              await submitAgentAnswer(sid, toolUseId, answers, undefined, optionId);
               clearAgentQuestion(sid);
             } catch (e) {
               console.error("Failed to submit agent answer:", e);

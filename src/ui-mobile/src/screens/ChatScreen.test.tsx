@@ -589,6 +589,25 @@ describe("optional questions and permission options in the chat", () => {
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
   });
 
+  it("answers a permission asked as a question with the option chosen", async () => {
+    const { host, renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    const options = [{ label: "Go", description: "a", optionId: "a", kind: "allow_always" }];
+    const payload = { ...promptWith({ questions: [{ question: "Go on?", options }] }), tool_name: "AskUserQuestion" };
+    act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload }));
+    await userEvent.click((await screen.findAllByRole("button", { name: "Answer" })).at(-1)!);
+    await userEvent.click(await screen.findByRole("button", { name: /^Always allow: Go/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_answer")).toHaveLength(1));
+    expect(host.rpcCalls("submit_agent_answer")[0].params).toEqual({
+      chat_session_id: "chat-1",
+      tool_use_id: "tool-acp",
+      answers: { "Go on?": "Go" },
+      option_id: "a",
+    });
+  });
+
   it("Deny never sends an option id", async () => {
     const params = await allowWith({ command: "git push", acpOptions: ACP_PERMISSION_OPTIONS }, "Deny");
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: false });

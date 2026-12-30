@@ -1,12 +1,13 @@
 import type { StateCreator } from "zustand";
 import type { AttachmentInput } from "../../types";
 import type { AppState } from "../useAppStore";
+import type { QuestionOption } from "../../utils/questionOption";
 import { subagentSessionKey } from "../../types/subagent";
 
 export interface AgentQuestionItem {
   header?: string;
   question: string;
-  options: Array<{ label: string; description?: string }>;
+  options: QuestionOption[];
   multiSelect?: boolean;
   optional?: boolean;
 }

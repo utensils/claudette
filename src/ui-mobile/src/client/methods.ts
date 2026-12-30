@@ -120,6 +120,8 @@ export interface BaseMethods {
       tool_use_id: string;
       answers: Record<string, string>;
       annotations?: unknown;
+      /** The option chosen, when an ACP agent asks a permission as a question. */
+      option_id?: string;
     };
     result: unknown;
   };

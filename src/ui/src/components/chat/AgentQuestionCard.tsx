@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentQuestion } from "../../stores/useAppStore";
+import { questionOptionLabel } from "../../utils/questionOption";
 import styles from "./AgentQuestionCard.module.css";
 
 interface AgentQuestionCardProps {
@@ -8,9 +9,10 @@ interface AgentQuestionCardProps {
   /**
    * Called with answers keyed by question text — matches the CLI's
    * `mapToolResultToToolResultBlockParam` input shape. Multi-select answers
-   * are comma-separated into a single string per question.
+   * are comma-separated into a single string per question. `optionId` is the
+   * option pressed, when it has one: two may share a label.
    */
-  onRespond: (answers: Record<string, string>) => void;
+  onRespond: (answers: Record<string, string>, optionId?: string) => void;
 }
 
 export function AgentQuestionCard({
@@ -38,14 +40,15 @@ export function AgentQuestionCard({
     const isMulti = q.multiSelect ?? false;
     const currentSelections = selections[0] ?? new Set<number>();
 
-    const respondSingle = (answer: string) => {
-      onRespond({ [q.question]: answer });
+    const respondSingle = (answer: string, optionId?: string) => {
+      if (optionId === undefined) onRespond({ [q.question]: answer });
+      else onRespond({ [q.question]: answer }, optionId);
     };
 
     const toggleSingle = (optIdx: number) => {
       if (!isMulti) {
         const opt = q.options[optIdx];
-        if (opt) respondSingle(opt.label);
+        if (opt) respondSingle(opt.label, opt.optionId);
         return;
       }
       setSelections((prev) => {
@@ -79,7 +82,7 @@ export function AgentQuestionCard({
                     aria-pressed={isMulti ? isSelected : undefined}
                     onClick={() => toggleSingle(optIdx)}
                   >
-                    <span className={styles.optionLabel}>{opt.label}</span>
+                    <span className={styles.optionLabel}>{questionOptionLabel(t, opt)}</span>
                     {opt.description && (
                       <span className={styles.optionDesc}>
                         {opt.description}
@@ -278,7 +281,7 @@ export function AgentQuestionCard({
                   aria-pressed={isMultiSelect ? isSelected : undefined}
                   onClick={() => handleOptionClick(optIdx)}
                 >
-                  <span className={styles.optionLabel}>{opt.label}</span>
+                  <span className={styles.optionLabel}>{questionOptionLabel(t, opt)}</span>
                   {opt.description && (
                     <span className={styles.optionDesc}>
                       {opt.description}

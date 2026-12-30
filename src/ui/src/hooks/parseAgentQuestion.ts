@@ -1,4 +1,5 @@
 import type { AgentQuestionItem } from "../stores/useAppStore";
+import type { QuestionOption } from "../utils/questionOption";
 
 /**
  * Parse AskUserQuestion tool input JSON into question items.
@@ -39,7 +40,7 @@ export function parseAskUserQuestion(
 
 export function parseOptions(
   raw: unknown
-): Array<{ label: string; description?: string }> {
+): QuestionOption[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((opt: unknown) => {
     if (typeof opt === "string") return { label: opt };
@@ -49,6 +50,8 @@ export function parseOptions(
         label: typeof o.label === "string" ? o.label : String(o.label ?? ""),
         description:
           typeof o.description === "string" ? o.description : undefined,
+        ...(typeof o.optionId === "string" ? { optionId: o.optionId } : {}),
+        ...(typeof o.kind === "string" ? { kind: o.kind } : {}),
       };
     }
     return { label: String(opt) };

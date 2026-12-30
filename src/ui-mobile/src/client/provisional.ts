@@ -45,6 +45,9 @@ interface ItemContext {
 export interface QuestionOption {
   label: string;
   description: string | null;
+  /** The option's id and kind, when an ACP agent asks a permission as a question. Older hosts don't say. */
+  optionId?: string;
+  kind?: string;
 }
 
 export interface AgentQuestion {
@@ -115,6 +118,11 @@ function time(obj: Json, key: string): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
+/** A question option's id and kind, or nothing for an ordinary question. */
+export function optionRef(optionId: string | null, kind: string | null): Pick<QuestionOption, "optionId" | "kind"> {
+  return optionId === null ? {} : { optionId, kind: kind ?? "" };
+}
+
 function decodeQuestion(raw: unknown): AgentQuestion | null {
   const q = asRecord(raw);
   const question = q && str(q, "question");
@@ -123,7 +131,7 @@ function decodeQuestion(raw: unknown): AgentQuestion | null {
   for (const o of arr(q, "options")) {
     const opt = asRecord(o);
     const label = opt && str(opt, "label");
-    if (opt && label !== null) options.push({ label, description: str(opt, "description") });
+    if (opt && label !== null) options.push({ label, description: str(opt, "description"), ...optionRef(str(opt, "option_id"), str(opt, "kind")) });
   }
   return {
     question,

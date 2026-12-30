@@ -401,6 +401,24 @@ describe("optional questions and permission options from the Inbox", () => {
     return ctx;
   }
 
+  it("answers a permission asked as a question with the option chosen", async () => {
+    const options = [{ label: "Go", description: "a", option_id: "a", kind: "allow_always" }];
+    const item = { ...OPTIONAL_ITEM, questions: [{ question: "Go on?", options }] };
+    const { host, renderUi } = await setup({ configure: (h) => h.setInbox({ needs_you: [item], running: [] }) });
+    renderUi(ui());
+    await heading("Release notes");
+    await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Always allow: Go/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_answer")).toHaveLength(1));
+    expect(host.rpcCalls("submit_agent_answer")[0].params).toEqual({
+      chat_session_id: "chat-q",
+      tool_use_id: "q-1",
+      answers: { "Go on?": "Go" },
+      option_id: "a",
+    });
+  });
+
   it("offers lasting options in our words first, and no Allow once, when nothing allows once", async () => {
     const { host } = await show([
       { option_id: "always-1", kind: "allow_always", name: "Allow once" },

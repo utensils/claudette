@@ -599,3 +599,24 @@ fn no_mobile_method_collides_with_a_desktop_method() {
         }
     }
 }
+
+/// The desktop host hands an answer over with its caller's role, which decides
+/// whether it may grant a permission that lasts (#1535). The local path, which
+/// has no role, must not serve it.
+#[test]
+fn the_desktop_host_answers_with_the_callers_role() {
+    let host = include_str!("../../src-tauri/src/remote_host.rs");
+    let arm = host.split_once("\"submit_agent_answer\" => {").unwrap().1;
+    let arm = &arm[..arm.find('}').unwrap()];
+    assert!(
+        arm.contains("crate::ipc::submit_remote_answer(app, &params, caller.role)"),
+        "{arm}"
+    );
+    let ipc = include_str!("../../src-tauri/src/ipc.rs");
+    let served = ipc.split_once("async fn submit_remote_answer(").unwrap().1;
+    let served = &served[..served.find("\n}\n").unwrap()];
+    assert!(
+        served.contains("submit_answer(app, params, Some(role))"),
+        "{served}"
+    );
+}

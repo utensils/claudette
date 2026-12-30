@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BottomSheet, Chip, PillButton, PillRow, StatusGlyph, TextInputRow } from "../design";
-import type { AgentQuestion } from "../client";
+import type { AgentQuestion, QuestionOption } from "../client";
 import { DISMISSED_ANSWERS } from "../chat/dismiss";
+import { isAlways, lastingChoice } from "../chat/pending";
+import { lastingOptionLabel } from "../utils/agentOptionName";
 import { ChoiceList, type Choice } from "./ChoiceList";
 import styles from "./QuestionSheet.module.css";
 
@@ -11,8 +13,8 @@ const OTHER = "__other__";
 export interface QuestionSheetProps {
   open: boolean;
   questions: readonly AgentQuestion[];
-  /** Send the answers. Resolves to an error message, or `null` when it went. */
-  onSubmit: (answers: Record<string, string>) => Promise<string | null>;
+  /** Send the answers. Resolves to an error message, or `null` when it went. `optionId`: the one option chosen, when it has an id. */
+  onSubmit: (answers: Record<string, string>, optionId?: string) => Promise<string | null>;
   /** Close without answering. The agent keeps waiting, and the prompt stays in the Inbox. */
   onClose: () => void;
 }
@@ -58,6 +60,13 @@ function answersFor(questions: readonly AgentQuestion[], picks: Record<number, P
   return answered || allOptional ? answers : DISMISSED_ANSWERS;
 }
 
+/** The id of the only thing chosen, when a permission was asked as a question. */
+function optionIdFor(questions: readonly AgentQuestion[], picks: Record<number, Pick>): string | undefined {
+  const [only, ...rest] = [...(picks[0]?.chosen ?? [])];
+  if (questions.length !== 1 || rest.length > 0 || only === undefined) return undefined;
+  return questions[0].options[Number(only)]?.optionId;
+}
+
 /**
  * An agent's questions, one at a time, as a sheet: each option with its
  * description, "Something else" for free text, Skip and Next. An optional
@@ -66,6 +75,7 @@ function answersFor(questions: readonly AgentQuestion[], picks: Record<number, P
  */
 export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSheetProps) {
   const { t } = useTranslation("question");
+  const { t: tInbox } = useTranslation("inbox");
   const [index, setIndex] = useState(0);
   const [picks, setPicks] = useState<Record<number, Pick>>({});
   const [busy, setBusy] = useState(false);
@@ -78,8 +88,13 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
   const isLast = index === total - 1;
   const current = answerOf(q, pick);
 
+  /** A choice that can cover later requests says so in our words first, as an approval's does. */
+  const labelOf = (o: QuestionOption): string => {
+    const lasting = lastingChoice(o);
+    return lasting ? lastingOptionLabel(tInbox(isAlways(lasting) ? "allow_always" : "allow_lasting"), o.label) : o.label;
+  };
   const choices: Choice[] = [
-    ...q.options.map((o, i) => ({ id: String(i), label: o.label, description: o.description })),
+    ...q.options.map((o, i) => ({ id: String(i), label: labelOf(o), description: o.description })),
     { id: OTHER, label: t("something_else"), description: t("something_else_hint") },
   ];
 
@@ -95,7 +110,9 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
   const finish = async (all: Record<number, Pick>) => {
     setBusy(true);
     setError(null);
-    const failure = await onSubmit(answersFor(questions, all));
+    const answers = answersFor(questions, all);
+    const optionId = optionIdFor(questions, all);
+    const failure = await (optionId === undefined ? onSubmit(answers) : onSubmit(answers, optionId));
     setBusy(false);
     if (failure !== null) setError(failure);
   };

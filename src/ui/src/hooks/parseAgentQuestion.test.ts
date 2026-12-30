@@ -100,3 +100,10 @@ describe("parseAskUserQuestion", () => {
     expect(result[1].optional).toBe(true);
   });
 });
+
+describe("parseOptions, a permission asked as a question", () => {
+  it("keeps the id and the kind", () => {
+    const option = { label: "Go", description: "a", optionId: "a", kind: "allow_always" };
+    expect(parseOptions([option])).toEqual([option]);
+  });
+});

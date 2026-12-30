@@ -657,10 +657,14 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
                 ..
             }) => {
                 assert_eq!(tool_name, "AskUserQuestion");
+                assert_eq!(
+                    input["questions"][0]["options"][0],
+                    json!({ "label": "Yes", "description": "yes", "optionId": "yes", "kind": "allow_once" })
+                );
                 let mut answers = HashMap::new();
                 answers.insert("Continue?".to_string(), "Yes".to_string());
                 let reply =
-                    build_antigravity_user_input_response_payload(&input, &answers).unwrap();
+                    build_antigravity_user_input_response_payload(&input, &answers, None).unwrap();
                 assert_eq!(
                     reply["response"]["outcome"],
                     json!({ "outcome": "selected", "optionId": "yes" })

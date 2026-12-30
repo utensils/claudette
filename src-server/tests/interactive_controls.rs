@@ -12,6 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use claudette::plugin_runtime::PluginRegistry;
+use claudette::remote_access::Role;
 use claudette_server::handler::{
     ApprovalKind, handle_steer_queued_chat_message, handle_submit_agent_answer,
     handle_submit_approval,
@@ -101,9 +102,17 @@ async fn submit_agent_answer_errors_when_no_persistent_session() {
 
     let mut answers = HashMap::new();
     answers.insert("Q".to_string(), "A".to_string());
-    let err = handle_submit_agent_answer(&state, "chat-1", "tool-1", answers, None)
-        .await
-        .expect_err("must error when no persistent session");
+    let err = handle_submit_agent_answer(
+        &state,
+        "chat-1",
+        "tool-1",
+        answers,
+        None,
+        None,
+        Role::Collaborator,
+    )
+    .await
+    .expect_err("must error when no persistent session");
     assert!(
         err.contains("Agent session is not active"),
         "unexpected error: {err}"
@@ -115,9 +124,17 @@ async fn submit_agent_answer_errors_when_no_persistent_session() {
 #[tokio::test]
 async fn submit_agent_answer_errors_when_session_unknown() {
     let state = make_state().await;
-    let err = handle_submit_agent_answer(&state, "no-such-chat", "tool-x", HashMap::new(), None)
-        .await
-        .expect_err("must error on unknown session");
+    let err = handle_submit_agent_answer(
+        &state,
+        "no-such-chat",
+        "tool-x",
+        HashMap::new(),
+        None,
+        None,
+        Role::Collaborator,
+    )
+    .await
+    .expect_err("must error on unknown session");
     assert!(err.contains("Session not found"), "unexpected error: {err}");
 }
 
@@ -391,9 +408,17 @@ async fn idle_subagent_ask_user_question_registers_child_control_and_unblocks_on
     // Answer it: one clean `control_response` written to stdin (without synthetic `subagent_run_id`).
     let mut answers = HashMap::new();
     answers.insert("Ship it?".to_string(), "Yes".to_string());
-    handle_submit_agent_answer(&state, "chat-idle-ask", &host_tool_use_id, answers, None)
-        .await
-        .expect("submit answer");
+    handle_submit_agent_answer(
+        &state,
+        "chat-idle-ask",
+        &host_tool_use_id,
+        answers,
+        None,
+        None,
+        Role::Collaborator,
+    )
+    .await
+    .expect("submit answer");
 
     let mut stdin = tokio::io::BufReader::new(stdin_reader);
     let written = read_stdin_line(&mut stdin).await;

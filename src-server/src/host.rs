@@ -290,6 +290,9 @@ impl RpcHost for StandaloneHost {
                     &params,
                 )
             }
+            "submit_agent_answer" => {
+                crate::handler::submit_agent_answer(&self.state, &params, caller.role).await
+            }
             _ => crate::handler::dispatch(&self.state, &method, params).await,
         }
     }
