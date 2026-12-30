@@ -43,6 +43,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const del = useRef<HTMLButtonElement>(null);
+  const split = useRef<HTMLDivElement>(null);
   const wasConfirming = useRef(false);
 
   useEffect(() => heading.current?.focus(), []);
@@ -51,6 +52,13 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
     else if (wasConfirming.current) del.current?.focus();
     wasConfirming.current = confirming;
   }, [confirming]);
+
+  // In a narrow window the panel is held over the bottom of the map: move the
+  // chosen step out from under it (its scroll margin says by how much).
+  const choose = (id: string) => {
+    setPicked(id);
+    split.current?.querySelector(`[data-step="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+  };
 
   // The file as written: never the translated copy.
   const json = listed.definition ? JSON.stringify(listed.definition, null, 2) : (listed.raw_json ?? "");
@@ -139,12 +147,12 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
       )}
 
       {model.steps.size > 0 && (
-        <div className={styles.split}>
+        <div ref={split} className={styles.split}>
           <WorkflowMap
             className={styles.map}
             definition={definition}
             selectedStep={selected}
-            onSelectStep={setPicked}
+            onSelectStep={choose}
           />
           {selected !== null && (
             <StepPanel

@@ -168,6 +168,17 @@ describe("WorkflowsPage", () => {
     expect($('[data-field="delete"]')).toBeTruthy();
   });
 
+  it("moves a chosen step out from under the panel", async () => {
+    const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    await render();
+    await open("app:mine");
+    const step = [...document.querySelectorAll<HTMLElement>("[data-step]")].at(-1)!;
+    expect(scrolled).not.toHaveBeenCalled();
+    await act(async () => step.click());
+    expect(scrolled.mock.contexts[0]).toBe(step);
+    scrolled.mockRestore();
+  });
+
   it("deletes only after a confirmation, then returns to the list", async () => {
     await render();
     await open("app:mine");

@@ -453,8 +453,8 @@
     box-shadow: var(--shadow-md);
   }
 
-  /* A step reached by keyboard must not end up under the panel. */
+  /* A chosen or focused step must not end up under the panel. */
   .map button {
-    scroll-margin-bottom: 40vh;
+    scroll-margin-bottom: calc(40vh + var(--space-8));
   }
 }

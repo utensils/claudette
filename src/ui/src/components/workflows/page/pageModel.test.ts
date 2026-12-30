@@ -70,6 +70,16 @@ describe("rows and summaries", () => {
   it("counts the steps and the questions on the usual path", () => {
     expect(summaryOf(readWorkflow(planToPr))).toEqual({ steps: 9, asks: 2, neverEdits: false });
   });
+
+  it("claims no file is edited only when every step says so", () => {
+    const read = { type: "agents", agents: [{ use: "reviewer" }], access: "review", on: { clean: "done" } };
+    const neverEdits = (steps: Record<string, unknown>) =>
+      summaryOf(readWorkflow({ id: "w", start: "review", steps: { ...steps, done: { type: "end" } } })).neverEdits;
+    expect(neverEdits({ review: read })).toBe(true);
+    expect(
+      neverEdits({ review: read, check: { type: "command", command: "make check", on: { passed: "done" } } }),
+    ).toBe(false);
+  });
 });
 
 describe("localized", () => {
