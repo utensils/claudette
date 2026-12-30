@@ -1700,4 +1700,34 @@ return {
                 .is_some_and(|e| e.contains("Claudette Chat"))
         );
     }
+
+    #[tokio::test]
+    async fn save_workflow_keeps_titles_and_refuses_bad_ones() {
+        let (_dir, db_path, app_chat) = setup_fixture();
+        let save = |title: &'static str| {
+            let definition = json!({
+                "version": 1, "id": "mine", "title": title, "description": "Runs the tests.",
+                "start": "checks",
+                "steps": {
+                    "checks": { "type": "command", "title": "Run the tests", "stage": "in_flight",
+                        "run": ["make", "test"], "timeout_minutes": 30, "needs_approval": false,
+                        "on": { "passed": "done", "failed": "done" } },
+                    "done": { "type": "end", "stage": "done" }
+                }
+            });
+            let args = json!({ "definition": definition });
+            dispatch_app_chat_tool(None, &db_path, &app_chat, tools::SAVE_WORKFLOW, args)
+        };
+        let saved = save("Test it").await;
+        assert!(saved.ok, "{:?}", saved.error);
+        let refused = save("Test\nit").await;
+        assert!(refused.error.unwrap().contains("one line of plain text"));
+
+        let db = Database::open(&db_path).unwrap();
+        let listed = claudette::workflow::catalog::get(&db, None, "mine").unwrap();
+        let stored = serde_json::to_value(listed.definition.unwrap()).unwrap();
+        assert_eq!(stored["title"], "Test it");
+        assert_eq!(stored["steps"]["checks"]["title"], "Run the tests");
+        assert_eq!(stored["steps"]["checks"]["timeout_minutes"], 30);
+    }
 }

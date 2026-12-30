@@ -124,6 +124,7 @@ impl Pipeline {
         }
         if self.lead_merges {
             let merge = ScmStep {
+                title: None,
                 stage: TaskStage::AwaitingApproval,
                 action: "merge".into(),
                 needs_approval: true,
@@ -134,6 +135,8 @@ impl Pipeline {
         Definition {
             version: FORMAT_VERSION,
             id: "factory-pipeline".into(),
+            title: None,
+            description: None,
             start: IMPLEMENT.into(),
             defaults: Defaults {
                 // A run with no result is the lead's to look at.
@@ -157,6 +160,7 @@ fn on(outcomes: &[(&str, &str)]) -> Outcomes {
 
 fn agents(agent: &str, outcomes: &[(&str, &str)]) -> AgentsStep {
     AgentsStep {
+        title: None,
         stage: TaskStage::InFlight,
         agents: vec![agent.into()],
         choose: None,
@@ -184,6 +188,7 @@ fn worker(completed: &str) -> AgentsStep {
 
 fn gate(stage: TaskStage, answers: &[(&str, &str)]) -> Step {
     Step::Gate(GateStep {
+        title: None,
         stage,
         requires: None,
         on: on(answers),
@@ -191,7 +196,7 @@ fn gate(stage: TaskStage, answers: &[(&str, &str)]) -> Step {
 }
 
 fn end(stage: TaskStage) -> Step {
-    Step::End(EndStep { stage })
+    Step::End(EndStep { title: None, stage })
 }
 
 /// Something that happened to a task, oldest first. Settled work only: a task

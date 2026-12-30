@@ -5,7 +5,7 @@ use std::fmt;
 use serde::Serialize;
 
 use super::approval::ApprovalStatus;
-use super::effective::{self, BotSource};
+use super::effective::{self, BotSource, Unavailable};
 use super::instructions::InstructionFile;
 use super::model::{self, Bot, BotIssue, BotPermission, DEFAULT_TIMEOUT_MINUTES};
 use crate::db::Database;
@@ -47,6 +47,11 @@ pub enum BotRefusal {
     ApprovalOutdated {
         handle: String,
     },
+    /// The owner approved the repository's bot with this handle, and it is not
+    /// there now. The built-in does not take its place.
+    ApprovedBotGone {
+        handle: String,
+    },
     /// The bots could not be read, so nothing is known about this one.
     Unreadable {
         message: String,
@@ -81,6 +86,11 @@ impl fmt::Display for BotRefusal {
             Self::ApprovalOutdated { handle } => write!(
                 f,
                 "bot {handle:?} changed since you approved it and needs your approval again"
+            ),
+            Self::ApprovedBotGone { handle } => write!(
+                f,
+                "you approved the repository's bot {handle:?}, which cannot be found now; \
+                 withdraw that approval in Settings to use the built-in one"
             ),
             Self::Unreadable { message } => write!(f, "bots could not be read: {message}"),
         }
@@ -159,6 +169,14 @@ pub(crate) fn check_run(
         });
     };
     let handle = listed.entry.handle.clone();
+    match listed.unavailable {
+        None => {}
+        Some(Unavailable::RepositoryUnreadable) => {
+            let message = list.repository_problem.unwrap_or_default();
+            return Err(BotRefusal::Unreadable { message });
+        }
+        Some(Unavailable::ApprovalLeft) => return Err(BotRefusal::ApprovedBotGone { handle }),
+    }
     if listed.source == BotSource::Repository && trust != WorkspaceTrust::Trusted {
         return Err(BotRefusal::WorkspaceNotTrusted { handle, trust });
     }

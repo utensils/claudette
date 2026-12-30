@@ -83,6 +83,17 @@ pub(super) fn status(
     })
 }
 
+/// Whether the owner's approval of a bot with this handle is stored, readable
+/// or not, and whether or not the repository still has the bot.
+pub(super) fn is_stored(
+    db: &Database,
+    repository_id: &str,
+    handle: &str,
+) -> Result<bool, BotError> {
+    let stored = db.get_app_setting(&setting_key(repository_id, handle));
+    Ok(stored.map_err(settings_error)?.is_some())
+}
+
 /// Approve the repository bot named `handle`, as shown to the owner:
 /// `shown_fingerprint` is the one listed with it, and an edit since then is
 /// refused. `access` is what the owner grants.
