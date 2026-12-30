@@ -8,6 +8,8 @@
 //! are idiomatic Rust; the public method paths resolve identically to a
 //! single-block layout.
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::model::{CodeTrust, EndReason, Workspace, WorkspaceStatus};
@@ -355,7 +357,11 @@ impl Database {
             // Any lifecycle transition clears the sleep flag: an archived
             // workspace runs nothing anyway, and a restored one should come
             // back awake rather than inheriting a sleep from before archive.
-            "UPDATE workspaces SET status = ?1, worktree_path = ?2, sleeping = 0 WHERE id = ?3",
+            // A workspace that has a worktree again has no kept one; a failed
+            // restore puts the row back to archived and must not forget it.
+            "UPDATE workspaces SET status = ?1, worktree_path = ?2, sleeping = 0,
+                kept_worktree_path = CASE WHEN ?2 IS NULL THEN kept_worktree_path END
+             WHERE id = ?3",
             params![status.as_str(), worktree_path, id],
         )?;
         Ok(())
@@ -900,6 +906,26 @@ impl Database {
             |row| row.get(0),
         );
         Ok(row.optional()?.flatten())
+    }
+
+    /// Record where archive left this workspace's worktree, or that it left
+    /// none (`None`). Cleared when the workspace gets a worktree again.
+    pub fn set_kept_worktree(&self, id: &str, path: Option<&str>) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE workspaces SET kept_worktree_path = ?1 WHERE id = ?2",
+            params![path, id],
+        )?;
+        Ok(())
+    }
+
+    /// The recorded kept worktrees, by workspace id. Not proof that the
+    /// directory still exists or is still a worktree.
+    pub fn kept_worktree_records(&self) -> Result<HashMap<String, String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kept_worktree_path FROM workspaces WHERE kept_worktree_path IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
     }
 
     /// Reconcile the stored branch name with the worktree's actual branch.

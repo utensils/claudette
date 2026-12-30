@@ -41,32 +41,35 @@ pub async fn remove_or_reclaim_worktree(
     Ok(WorktreeRemoval::KeptUncommittedWork)
 }
 
-/// The worktree at `worktree_path`, if archive left it on disk with
-/// `branch_name` still checked out. Only the exact path is considered, so
-/// a worktree the user made elsewhere for the same branch is never
-/// adopted, and neither is the repository's own main checkout.
-pub async fn kept_worktree(
-    repo_path: &str,
-    branch_name: &str,
-    worktree_path: &str,
-) -> Option<String> {
-    let wanted = Path::new(worktree_path);
-    let is_main = match (wanted.canonicalize(), Path::new(repo_path).canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
+/// The error of a failed `git worktree add` without git's progress line
+/// ("Preparing worktree (...)"), which comes first and hides the cause where
+/// only the start of a message is shown.
+pub(super) fn cause_only(error: GitError) -> GitError {
+    let GitError::CommandFailed(text) = error else {
+        return error;
     };
-    if is_main {
-        return None;
+    let cause: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.starts_with("Preparing worktree"))
+        .collect();
+    if cause.is_empty() {
+        return GitError::CommandFailed(text);
     }
-    match surviving_worktree(repo_path, wanted, branch_name).await {
-        Survivor::Ours(path) => Some(path),
-        Survivor::None | Survivor::NotOurs(_) => None,
+    GitError::CommandFailed(cause.join("\n"))
+}
+
+/// Whether anything is at `path`. An empty directory is nothing: git makes a
+/// worktree in one.
+pub fn holds_files(path: &Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(_) => path.exists(),
     }
 }
 
 /// What is at the path a restore wanted.
 pub enum Survivor {
-    /// Nothing: the restore failed for another reason.
+    /// Nothing, or an empty directory.
     None,
     /// This repository's worktree on the workspace's branch (its canonical
     /// path).
@@ -80,25 +83,28 @@ pub enum Survivor {
 /// worktrees on `branch`, and git run inside it must agree (the same main
 /// worktree, the same branch).
 pub async fn surviving_worktree(repo_path: &str, expected: &Path, branch: &str) -> Survivor {
-    if !expected.exists() {
+    if !holds_files(expected) {
         return Survivor::None;
     }
     let shown = expected.display();
     let Ok(canonical) = expected.canonicalize() else {
         return Survivor::NotOurs(format!("{shown} is in the way and cannot be read"));
     };
-    // `restore` has just pruned, so every entry listed has a live checkout.
     let listed = match list_worktrees(repo_path).await {
         Ok(list) => list,
         Err(e) => {
             return Survivor::NotOurs(format!("the repository's worktrees are unreadable: {e}"));
         }
     };
-    let Some(entry) = listed.iter().find(|w| {
+    let is_canonical = |w: &super::WorktreeInfo| {
         Path::new(&w.path)
             .canonicalize()
             .is_ok_and(|p| p == canonical)
-    }) else {
+    };
+    if listed.first().is_some_and(is_canonical) {
+        return Survivor::NotOurs(format!("{shown} is the repository's main checkout"));
+    }
+    let Some(entry) = listed.iter().find(|w| is_canonical(w)) else {
         return Survivor::NotOurs(format!(
             "{shown} is in the way and is not a worktree of this repository"
         ));
@@ -276,6 +282,103 @@ mod tests {
 
         assert!(result.is_err());
         assert!(wt.join("target/debug/big.o").exists());
+    }
+
+    /// With this setting git calls a worktree with untracked files clean.
+    #[tokio::test]
+    async fn untracked_files_are_kept_when_git_status_hides_them() {
+        let (repo, _base, wt_path) = repo_with_worktree("claudette/hidden").await;
+        let repo_path = repo.path().to_str().unwrap();
+        run_git(repo_path, &["config", "status.showUntrackedFiles", "no"])
+            .await
+            .unwrap();
+        let notes = Path::new(&wt_path).join("notes.txt");
+        std::fs::write(&notes, "untracked work").unwrap();
+
+        let outcome = remove_or_reclaim_worktree(repo_path, &wt_path)
+            .await
+            .unwrap();
+
+        assert_eq!(outcome, WorktreeRemoval::KeptUncommittedWork);
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "untracked work");
+    }
+
+    /// The refusal names the cause and leaves the files and git's own record
+    /// of the worktree as they were.
+    #[tokio::test]
+    async fn restore_refuses_a_kept_worktree_on_another_branch_and_changes_nothing() {
+        let (repo, _base, wt_path) = repo_with_worktree("claudette/moved").await;
+        let repo_path = repo.path().to_str().unwrap();
+        let wt = Path::new(&wt_path);
+        std::fs::write(wt.join("notes.txt"), "untracked work").unwrap();
+        run_git(&wt_path, &["checkout", "-b", "mine"])
+            .await
+            .unwrap();
+        let before = run_git(repo_path, &["worktree", "list", "--porcelain"])
+            .await
+            .unwrap();
+
+        for trust in [
+            crate::model::CodeTrust::Trusted,
+            crate::model::CodeTrust::Untrusted,
+        ] {
+            let error = restore_worktree(repo_path, "claudette/moved", &wt_path, trust)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(&wt_path), "{error}");
+            assert!(
+                error.contains("is on `mine`, not `claudette/moved`"),
+                "{error}"
+            );
+        }
+
+        assert_eq!(current_branch(&wt_path).await.unwrap(), "mine");
+        assert!(wt.join("notes.txt").exists());
+        assert!(crate::code_trust::trust_at(wt).is_trusted());
+        let after = run_git(repo_path, &["worktree", "list", "--porcelain"])
+            .await
+            .unwrap();
+        assert_eq!(before, after);
+    }
+
+    /// A worktree whose `.git` file is gone can still be repaired, unless a
+    /// prune drops its registration.
+    #[tokio::test]
+    async fn restore_does_not_unregister_a_broken_worktree() {
+        let (repo, _base, wt_path) = repo_with_worktree("claudette/broken").await;
+        let repo_path = repo.path().to_str().unwrap();
+        std::fs::remove_file(Path::new(&wt_path).join(".git")).unwrap();
+
+        let result = restore_worktree(
+            repo_path,
+            "claudette/broken",
+            &wt_path,
+            crate::model::CodeTrust::Trusted,
+        )
+        .await;
+
+        assert!(result.is_err());
+        let listed = run_git(repo_path, &["worktree", "list", "--porcelain"])
+            .await
+            .unwrap();
+        assert!(listed.contains("refs/heads/claudette/broken"), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_restore_starts_with_the_cause() {
+        let (repo, base, _wt_path) = repo_with_worktree("claudette/twice").await;
+        let error = restore_worktree(
+            repo.path().to_str().unwrap(),
+            "claudette/twice",
+            base.path().join("other").to_str().unwrap(),
+            crate::model::CodeTrust::Trusted,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(!error.contains("Preparing worktree"), "{error}");
+        assert!(error.contains("claudette/twice"), "{error}");
     }
 
     #[tokio::test]

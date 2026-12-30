@@ -179,6 +179,8 @@
   "child_processes_show_all": "Afficher tous les processus ({{count}} de plus)",
   "child_processes_show_agents": "Afficher uniquement les agents",
   "archive_workspace_failed": "Impossible d'archiver l'espace de travail : {{error}}",
+  "archive_kept_files": "Les fichiers non validés de « {{name}} » ont été conservés dans {{path}}. Restaurez l'espace de travail pour les retrouver.",
+  "restore_workspace_failed": "Impossible de restaurer l'espace de travail : {{error}}",
   "factory_collapse_aria": "Réduire l'usine {{name}}",
   "factory_expand_aria": "Développer l'usine {{name}}",
   "factory_running_pill_one": "{{count}} en cours",

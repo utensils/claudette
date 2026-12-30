@@ -95,7 +95,7 @@ Output formats vary by subcommand:
 claudette workspace list                          # Active workspaces
 claudette workspace list --json                   # Scriptable output
 claudette workspace create <repo-id> <name>       # New workspace on a fresh worktree
-claudette workspace archive <id>                  # Archive (worktree removed; chat preserved)
+claudette workspace archive <id>                  # Archive (chat preserved; worktree removed unless it has uncommitted files)
 claudette workspace archive <id> --delete-branch  # Also force-delete the branch, if Claudette created it
 claudette workspace allow-code <id>               # Let code from a fork run its scripts and env
 claudette workspace purge --repo <repo-id>        # Permanently delete archived workspaces in a repo
@@ -103,6 +103,8 @@ claudette workspace purge --repo <repo-id> --older-than-days 90 --dry-run
 ```
 
 `workspace purge` only ever removes **archived** workspaces — the server rejects Active IDs. Add `--older-than-days N` to restrict by age, and `--dry-run` to preview the IDs without deleting.
+
+`workspace archive` keeps a worktree that has uncommitted or untracked files, also with `--delete-branch`: the output's `kept_worktree_path` says where it is (and `workspace_deleted` is `false`), and restoring the workspace reopens it. `workspace purge` leaves such a worktree and its branch in place and prints its path (`kept_worktrees` with `--json`). See [Uncommitted Work](/claudette/features/git-worktrees/#uncommitted-work).
 
 `workspace allow-code` allows the code of a [fork's workspace](/claudette/features/untrusted-code/#allow-the-code) once you confirm in the app.
 

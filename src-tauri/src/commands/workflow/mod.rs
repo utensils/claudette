@@ -627,7 +627,7 @@ mod tests {
         let workspace = include_str!("../workspace.rs");
         let steps = [runs, bots, "agents.remove(", "ops_workspace::archive("];
         in_order(workspace, "async fn archive_workspace_inner(", &steps);
-        let steps = [runs, bots, "remove_worktree("];
+        let steps = [runs, bots, "agents.remove(", "ops_workspace::archive("];
         in_order(
             include_str!("../scm.rs"),
             "async fn auto_archive_workspace(",

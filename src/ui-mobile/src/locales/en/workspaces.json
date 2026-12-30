@@ -7,6 +7,8 @@
   "loading_title": "Loading workspaces",
   "refresh_failed": "Could not refresh",
   "action_failed": "That did not work",
+  "files_kept": "Files kept",
+  "files_kept_body": "{{name}} has files that aren't committed. They were kept on the desktop at {{path}}. Restore the workspace to get back to them.",
   "unknown_repository": "Unknown repository",
   "list_label": "Workspaces in {{repository}}",
   "no_live_state": "Live agent state needs a newer Claudette on your desktop.",
@@ -48,6 +50,6 @@
   "confirm_stop_body": "The running agent stops. Its work so far stays in the workspace.",
   "confirm_stop_button": "Stop agent",
   "confirm_archive_title": "Archive {{name}}?",
-  "confirm_archive_body": "The workspace is archived and the desktop tries to remove its worktree. A worktree with uncommitted changes can stay on disk. You can restore the workspace from Archived.",
+  "confirm_archive_body": "The desktop removes the workspace's worktree, unless it has uncommitted or untracked files. Then the worktree stays on the desktop, without the files git ignores (such as build output and .env), and Restore reopens it. If the desktop is set to delete branches on archive, a workspace without such files can't be restored.",
   "confirm_archive_button": "Archive"
 }

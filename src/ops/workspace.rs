@@ -955,6 +955,12 @@ pub struct ArchiveOutput {
     /// `repository_id` of the archived workspace, surfaced so callers can
     /// run repo-scoped cleanup without re-querying the DB.
     pub repository_id: String,
+    /// The worktree, if it is still on disk because git would not remove it
+    /// (it has uncommitted or untracked files). Restore reopens it.
+    pub kept_worktree_path: Option<String>,
+    /// Whether the workspace was removed for good (`delete_branch`) rather
+    /// than archived. Never when its worktree was kept.
+    pub workspace_deleted: bool,
 }
 
 /// Archive a workspace: remove its worktree, optionally delete its branch,
@@ -973,7 +979,9 @@ pub struct ArchiveOutput {
 /// repository, the row is hard-deleted via
 /// `delete_workspace_with_summary` (lifetime stats survive in
 /// `deleted_workspace_summaries`); otherwise the row is left as Archived
-/// so the user can restore it later.
+/// so the user can restore it later. A workspace whose worktree had to be
+/// kept is only archived, branch included, whatever `delete_branch` says:
+/// without its row nothing would lead back to the uncommitted files.
 pub async fn archive(
     db: &mut Database,
     hooks: &dyn OpsHooks,
@@ -997,8 +1005,10 @@ pub async fn archive(
     let branch_name = ws.branch_name.clone();
     let created_branch = db.workspace_created_branch(&ws.id)?;
     let workspace_id = ws.id.clone();
+    let workspace_name = ws.name.clone();
     let repo_path = repo.path.clone();
 
+    let mut kept_worktree_path = None;
     if let Some(ref wt_path) = worktree_path {
         // A worktree with uncommitted work is kept on disk, minus its
         // git-ignored build output; `restore` picks it up again.
@@ -1018,9 +1028,14 @@ pub async fn archive(
                 "failed to remove worktree on archive",
             ),
         }
+        // Whatever the reason, what is still there is not lost track of.
+        if git::holds_files(Path::new(wt_path)) {
+            kept_worktree_path = Some(wt_path.clone());
+        }
     }
+    let delete = params.delete_branch && kept_worktree_path.is_none();
 
-    let branch_deleted = if params.delete_branch {
+    let branch_deleted = if delete {
         git::delete_created_branch(&repo_path, created_branch.as_deref(), &branch_name)
             .await
             .unwrap_or(false)
@@ -1028,7 +1043,7 @@ pub async fn archive(
         false
     };
 
-    if params.delete_branch {
+    if delete {
         // Hard-delete even when the branch was kept because Claudette did not
         // create it: the caller asked for the workspace to go. Use
         // `delete_workspace_with_summary` so lifetime stats survive
@@ -1043,6 +1058,7 @@ pub async fn archive(
             "workspace_archived",
             "Workspace was archived",
         )?;
+        db.set_kept_worktree(&workspace_id, kept_worktree_path.as_deref())?;
         db.update_workspace_status(&workspace_id, &WorkspaceStatus::Archived, None)?;
         // Reclaim checkpoint file/blob bytes *after* the row is Archived. An
         // archived workspace receives no further snapshot inserts, so the
@@ -1078,18 +1094,23 @@ pub async fn archive(
     // distinction to UI subscribers so the frontend can `removeWorkspace`
     // (Deleted) instead of `updateWorkspace { status: Archived }` against
     // a row that no longer exists.
-    let kind = if params.delete_branch {
+    let kind = if delete {
         WorkspaceChangeKind::Deleted
     } else {
         WorkspaceChangeKind::Archived
     };
     hooks.workspace_changed(&workspace_id, kind);
+    if let Some(ref path) = kept_worktree_path {
+        hooks.worktree_kept(&workspace_id, &workspace_name, path);
+    }
 
     Ok(ArchiveOutput {
         branch_deleted,
         was_last_workspace,
         worktree_path,
         repository_id,
+        kept_worktree_path,
+        workspace_deleted: delete,
     })
 }
 
@@ -1245,14 +1266,10 @@ pub struct RestoreOutput {
 /// for its existing branch, flip the DB row back to `Active`, and fire
 /// [`WorkspaceChangeKind::Restored`].
 ///
-/// The worktree directory is recomputed from `worktree_base /
-/// repo.path_slug / ws.name` — archive cleared `ws.worktree_path` to
-/// `None`, so the row itself can't tell us where the worktree used to
-/// live; the `path_slug` + name convention is the same one [`create`]
-/// uses, which keeps restore predictable.
-///
-/// When archive kept the worktree because it held uncommitted work,
-/// `git::restore_worktree` reuses that directory instead of adding one.
+/// The worktree goes to `worktree_base / repo.path_slug / ws.name`, the
+/// convention [`create`] uses, unless archive kept the old one because it held
+/// uncommitted work: then that directory is reopened, wherever it is (see
+/// [`super::kept_worktree`]). If it can't be, restore fails and touches nothing.
 ///
 /// A workspace that already has a worktree is refused. A row a caller
 /// claimed out of `Archived` first
@@ -1288,7 +1305,8 @@ pub async fn restore(
     let workspace_id = ws.id.clone();
     let branch_name = ws.branch_name.clone();
     let repo_path = repo.path.clone();
-    let worktree_path = worktree_base.join(&repo.path_slug).join(&ws.name);
+    let lookup = super::kept_worktree::KeptLookup::load(db, worktree_base, ws, repo)?;
+    let worktree_path = lookup.restore_path().await?;
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
 
     let actual_path =
