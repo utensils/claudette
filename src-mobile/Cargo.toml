@@ -34,6 +34,9 @@ chrono = "0.4"
 # Relay (#1122): the `CredentialStore` type the iOS keychain store is
 # injected as (`claudette::device_identity::KeychainStore`).
 keyring-core = "1"
+# In the `SecretStore` trait's signature, which `src/secret_storage.rs`
+# implements; already in the tree through `claudette`.
+zeroize = "1"
 # The reconnect `Connector` trait (#1181); already in the tree.
 async-trait = "0.1"
 
@@ -79,9 +82,6 @@ claudette = { path = "..", features = ["relay-test-support"] }
 tempfile = "3"
 # Paused, advanceable time for the reconnect tests (#1181).
 tokio = { version = "1", features = ["test-util"] }
-# To implement `SecretStore` in a fault-injecting test keychain; already in
-# the tree through `claudette`.
-zeroize = "1"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

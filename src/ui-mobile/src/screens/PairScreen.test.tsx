@@ -128,6 +128,45 @@ describe("PairScreen", () => {
     expect(before(code, relay)).toBe(true);
   });
 
+  it("offers a way back when the saved sign-ins are lost: clear them, then pair", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.secretStorage = { state: "lost", machines: ["Studio"], relay_url: "https://relay.example" };
+    renderUi(ui());
+    expect(await screen.findByRole("heading", { name: "Your saved sign-ins can't be read" })).toBeInTheDocument();
+    expect(screen.getByText("Pair again with: Studio")).toBeInTheDocument();
+    expect(screen.getByText(/relay account at https:\/\/relay\.example/)).toBeInTheDocument();
+    // Pairing would spend the code's one use and then fail to save.
+    expect(screen.queryByRole("button", { name: "Scan QR code" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear and start again" }));
+    expect(host.calls.some((c) => c.command === "secret_storage_reset")).toBe(false);
+    await userEvent.click(await screen.findByRole("button", { name: "Clear" }));
+    expect(await screen.findByRole("button", { name: "Scan QR code" })).toBeInTheDocument();
+    expect(host.calls.filter((c) => c.command === "secret_storage_reset")).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Studio/ })).not.toBeInTheDocument());
+  });
+
+  it("says why the saved sign-ins could not be cleared", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.secretStorage = { state: "lost", machines: [], relay_url: null };
+    host.secretStorageResetError = "Close Claudette and open it again.";
+    renderUi(ui());
+    await userEvent.click(await screen.findByRole("button", { name: "Clear and start again" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Clear" }));
+    expect(await screen.findByText("Close Claudette and open it again.")).toBeInTheDocument();
+  });
+
+  it("offers only another try, never clearing, when secure storage did not answer", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    host.secretStorage = { state: "unavailable", message: "keystore busy" };
+    renderUi(ui());
+    expect(await screen.findByText("keystore busy")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear and start again" })).not.toBeInTheDocument();
+    host.secretStorage = { state: "ready" };
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /Studio/ })).toBeInTheDocument();
+  });
+
   it("shows why a code was refused", async () => {
     const { renderUi } = await setup({ connect: false });
     renderUi(ui());

@@ -24,6 +24,7 @@ import { isScannerAvailable, openCameraSettings, scanQr } from "../services/scan
 import { Screen } from "../shell/Screen";
 import { longAgo, useNow } from "../shell/time";
 import type { ActiveConnection, PairResult, RelayStatus, SavedConnection, ScanKind } from "../types";
+import { SecretStorageNotice, useSecretStorage } from "./SecretStorageNotice";
 import styles from "./PairScreen.module.css";
 
 type Saved = Pick<SavedConnection, "id" | "name" | "host" | "port">;
@@ -50,6 +51,10 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
   const [error, setError] = useState<string | null>(null);
   const [cameraDenied, setCameraDenied] = useState(false);
   const [manage, setManage] = useState(false);
+  const storage = useSecretStorage();
+  // Everything below needs the secret store, so nothing else is offered
+  // until it opens. Unknown (`null`) is not a problem.
+  const storageProblem = storage.status && storage.status.state !== "ready" ? storage.status : null;
 
   useEffect(() => {
     let live = true;
@@ -57,6 +62,7 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
       .command<Saved[]>("list_saved_connections")
       .then((list) => {
         if (!live) return;
+        setError(null);
         setSaved(list);
         // Connect each saved machine in the background so its counts are live.
         for (const m of list) void client.connect(m.id).catch(() => undefined);
@@ -75,7 +81,7 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, storage.generation]);
 
   const pair = useCallback(
     async (text: string) => {
@@ -131,15 +137,28 @@ export function PairScreen({ onOpen, onOpenRelay }: PairScreenProps) {
 
   const machines = saved ?? [];
 
+  const intro = (
+    <header className={styles.intro}>
+      <span className={styles.tile} aria-hidden="true">
+        <Icon name="chat" size={28} />
+      </span>
+      <h1 className={styles.title}>{t("title")}</h1>
+      <p className={styles.body}>{t("body")}</p>
+    </header>
+  );
+
+  if (storageProblem) {
+    return (
+      <Screen>
+        {intro}
+        <SecretStorageNotice problem={storageProblem} onReset={storage.reset} onRetry={storage.check} />
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
-      <header className={styles.intro}>
-        <span className={styles.tile} aria-hidden="true">
-          <Icon name="chat" size={28} />
-        </span>
-        <h1 className={styles.title}>{t("title")}</h1>
-        <p className={styles.body}>{t("body")}</p>
-      </header>
+      {intro}
 
       <Card as="section" className={styles.scan}>
         {scanner === false ? <p className={styles.hint}>{t("scan_preview_only")}</p> : null}

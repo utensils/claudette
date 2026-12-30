@@ -235,6 +235,7 @@ make android-smoke    # installs and launches it, then fails unless the app show
 Pairing with a QR code or a pasted code, the relay, and everything after them work as on iPhone. What differs is where secrets are kept:
 
 - **Session tokens, the relay device key and relay tokens are in the Android Keystore's keeping.** Each is encrypted with a key that the Keystore creates and never hands out, and stored in the app's private storage, which other apps cannot read. No lock-screen prompt is needed to read them, so the app can reconnect by itself, as on iPhone.
+- **If the phone loses that key**, nothing it protected can be read again. The app says **Your saved sign-ins can't be read** and names the machines and the relay account affected. Tap **Clear and start again**, then pair with each machine and add the phone to your relay account again. Nothing is cleared until you confirm. Revoke the phone's old entry from another device in your relay account.
 - **Nothing is backed up or transferred.** The app turns Android's backup and device-to-device transfer off, so as on iPhone a secret never leaves the phone: after moving to a new phone, pair with each server and add the phone to your relay account again.
 - **Uninstalling removes everything**, including the Keystore key. On iPhone, Keychain items can outlive an uninstall.
 

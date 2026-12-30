@@ -205,7 +205,7 @@ ios-upload: ## Upload the ios-archive IPA to TestFlight (APPLE_API_KEY, APPLE_AP
 # signs with the keystore in ANDROID_KEYSTORE_*. src-mobile/gen/ is generated
 # (gitignored); see src-mobile/README.md "Build for Android".
 
-.PHONY: android-setup android-init android-build android-run android-smoke android-release
+.PHONY: android-setup android-init android-build android-run android-smoke android-smoke-lost-key android-release
 
 android-setup: ## Android Rust targets + src/ui-mobile deps; checks the JDK, Android SDK and NDK
 	$(RUN) scripts/android.sh setup
@@ -221,6 +221,9 @@ android-run: ## Install and launch the last debug APK on the connected emulator 
 
 android-smoke: ## Install and launch, then fail unless the app shows, its QR scanner opens and nothing crashes (ARGS=release for the release APK)
 	$(RUN) scripts/android.sh smoke $(ARGS)
+
+android-smoke-lost-key: ## On a throwaway emulator (clears the app's data): the app recovers from a lost Keystore key (ARGS=release for the release APK)
+	$(RUN) scripts/android.sh smoke-lost-key $(ARGS)
 
 android-release: ## Signed release APK + AAB (ANDROID_BUILD_NUMBER=<n> and the ANDROID_KEYSTORE_* variables)
 	$(RUN) scripts/android.sh release
