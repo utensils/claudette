@@ -12,6 +12,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::starter_ops::record_starter_in;
 use super::{
     EVENT_COLUMNS, FACTORY_COLUMNS, RUN_COLUMNS, TASK_COLUMNS, collect_known, insert_event_in, now,
     read_event, read_factory, read_run, read_task, to_json,
@@ -23,6 +24,7 @@ use crate::factory::outcome::{
     PlanRunOutcome, RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome,
     StartRunOutcome, WorkspaceProblem,
 };
+use crate::factory::starter::Starter;
 use crate::factory::state::FactorySettingsPatch;
 use crate::factory::{FactoryError, parse_time, review_evidence};
 use crate::model::{
@@ -79,6 +81,37 @@ pub(super) fn get_factory_in(conn: &Connection, id: &str) -> rusqlite::Result<Op
         read_factory,
     )
     .optional()
+}
+
+/// Set a factory's status and write its `factory_status_changed` note.
+pub(super) fn change_status_in(
+    conn: &Connection,
+    factory_id: &str,
+    from: FactoryStatus,
+    to: FactoryStatus,
+) -> rusqlite::Result<Factory> {
+    let changed = conn.query_row(
+        &format!(
+            "UPDATE factories SET status = ?2, updated_at = ?3
+             WHERE id = ?1 RETURNING {FACTORY_COLUMNS}"
+        ),
+        params![factory_id, to.as_str(), now()],
+        read_factory,
+    )?;
+    insert_event_in(
+        conn,
+        factory_id,
+        None,
+        None,
+        FactoryEventKind::Note,
+        &format!("Factory {}", to.as_str()),
+        Some(&serde_json::json!({
+            "event": "factory_status_changed",
+            "from": from.as_str(),
+            "to": to.as_str(),
+        })),
+    )?;
+    Ok(changed)
 }
 
 pub(super) fn get_task_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<FactoryTask>> {
@@ -440,19 +473,24 @@ impl Database {
     /// Create a factory, its initial tasks and its lead run (already
     /// `running` in the lead's session) in one transaction (D26), with the
     /// same lead-workspace checks as [`Self::create_factory_checked`] and a
-    /// `run_spawned` event for the lead. Any refusal or error writes
-    /// nothing, so no factory can exist without its lead run.
+    /// `run_spawned` event for the lead. Stores `starter`, who must have
+    /// access now. Any refusal or error writes nothing, so no factory can
+    /// exist without its lead run.
     pub(crate) fn create_factory_with_lead_checked(
         &self,
         f: &Factory,
         tasks: &[FactoryTask],
         lead: &FactoryRun,
+        starter: &Starter,
     ) -> rusqlite::Result<CreateFactoryOutcome> {
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
             let out = self.insert_factory_checked_in(&tx, f)?;
             if !matches!(out, CreateFactoryOutcome::Created(_)) {
                 return Ok(out);
+            }
+            if !record_starter_in(&tx, &f.id, starter)? {
+                return Ok(CreateFactoryOutcome::StarterWithoutAccess);
             }
             for task in tasks {
                 self.insert_factory_task(task)?;
@@ -522,27 +560,7 @@ impl Database {
                     return Ok(FactoryStatusOutcome::ActiveRuns(active));
                 }
             }
-            let changed = tx.query_row(
-                &format!(
-                    "UPDATE factories SET status = ?2, updated_at = ?3
-                     WHERE id = ?1 RETURNING {FACTORY_COLUMNS}"
-                ),
-                params![factory_id, to.as_str(), now()],
-                read_factory,
-            )?;
-            insert_event_in(
-                &tx,
-                factory_id,
-                None,
-                None,
-                FactoryEventKind::Note,
-                &format!("Factory {}", to.as_str()),
-                Some(&serde_json::json!({
-                    "event": "factory_status_changed",
-                    "from": current.status.as_str(),
-                    "to": to.as_str(),
-                })),
-            )?;
+            let changed = change_status_in(&tx, factory_id, current.status, to)?;
             tx.commit()?;
             Ok(FactoryStatusOutcome::Changed(changed))
         })

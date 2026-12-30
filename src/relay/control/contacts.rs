@@ -93,6 +93,7 @@ impl RelayControl {
         use crate::relay::teams::ForgetBinding;
         let client = self.client()?;
         let account = id("account_id", account_id)?;
+        self.wait_joined(&client).await?;
         match client
             .forget_link_binding(account, fingerprint)
             .await
@@ -134,6 +135,7 @@ impl RelayControl {
         grants
             .check_proposal(role, &scope)
             .map_err(RelayUiError::from)?;
+        self.wait_joined(&client).await?;
         // Who is in the team before the invite exists (#1268): none of them
         // can be the person who uses a link. Read fresh, with the cached
         // list as well, so a member missing from one read still counts.
@@ -205,9 +207,10 @@ impl RelayControl {
         let proposal = grants.invite_proposal(invite).map_err(RelayUiError::from)?;
         let members = match proposal.as_ref().and_then(|p| p.team_id.as_deref()) {
             Some(team) => {
-                let client = self.client()?;
+                let team = id("team_id", team)?;
+                let client = self.joined_client().await?;
                 client
-                    .team_member_ids(id("team_id", team)?)
+                    .team_member_ids(team)
                     .await
                     .map_err(|e| self.fail(e))?
             }
@@ -280,6 +283,7 @@ impl RelayControl {
                 RelayUiError::new(code::UNKNOWN_DEVICE, "that device is not shared with you")
             })?;
         let direct_wss = direct_connections_enabled(&open_db(&self.db_path)?);
+        self.wait_joined(&client).await?;
         let transport = crate::relay::session::connect_to_contact(
             client.as_ref(),
             account,

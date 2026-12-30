@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::direct::{DIRECT_WSS, hello_has};
 use super::engine::SecureChannel;
 use super::noise::{SessionBinding, Side, handshake};
+use super::own_access::OwnAccessWatch;
 use super::signaling::PeerHead;
 use super::signaling::Signaling;
 use super::transport::{GuestDirect, RelayTransport};
@@ -157,6 +158,7 @@ async fn connect_impl(
     hello_head(signaling)?;
     // Subscribe before asking, or the answer can slip past.
     let mut events = signaling.events();
+    let access = OwnAccessWatch::start(signaling).await;
     let pending = match host_account {
         None => {
             signaling
@@ -254,9 +256,14 @@ async fn connect_impl(
         // The newer log must still list the host.
         Ok(PeerHead::Advanced) => host_device_in(signaling, host_account, &host_device_id).err(),
         Ok(other) => Some(SessionError::PeerLog {
-            reason: other
-                .refusal_reason()
-                .unwrap_or(super::end_reason::DEVICE_LOG_ROLLBACK),
+            reason: match &other {
+                // Nobody revoked this guest: the relay serves the host's
+                // account under another root (§6.7).
+                PeerHead::RootChanged(_) => super::IDENTITY_CHANGED,
+                _ => other
+                    .refusal_reason()
+                    .unwrap_or(super::end_reason::DEVICE_LOG_ROLLBACK),
+            },
             detail: format!("{other:?}"),
         }),
         Err(e) => Some(e),
@@ -282,6 +289,7 @@ async fn connect_impl(
         timings,
         direct,
         meter,
+        access,
     ))
 }
 

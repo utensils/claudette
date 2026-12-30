@@ -275,12 +275,15 @@ async fn narrowing_a_scope_releases_terminals_outside_it_and_started_agents() {
     assert!(s.track_pty(2, Some("wb".into()), by_id));
     assert!(s.track_pty(3, None, by_id));
     assert!(s.track_prompt("chat-a", &Scope::Machine));
+    assert!(s.track_run("run-a", &Scope::Machine));
     // Still the whole machine: nothing released.
     let kept = s.set_access(Role::Viewer, Arc::new(Scope::Machine), by_id);
     assert_eq!(kept, Default::default());
     let released = s.set_access(Role::Viewer, Arc::new(granted(&["wa"])), by_id);
     assert_eq!(released.ptys, vec![2, 3]);
     assert_eq!(released.chats, vec!["chat-a".to_string()]);
+    assert_eq!(released.runs, vec!["run-a".to_string()]);
+    assert!(s.started_runs().is_empty());
     assert_eq!(s.ptys(), vec![1]);
     assert!(s.prompted_chats().is_empty());
     assert_eq!(s.role(), Role::Viewer);
@@ -304,6 +307,8 @@ async fn tracking_rechecks_the_scope_as_it_is_now() {
     m.set_access(Role::Viewer, Arc::new(granted(&["wa"])), by_id);
     assert!(!m.track_prompt("chat-a", &Scope::Machine));
     assert!(m.prompted_chats().is_empty());
+    assert!(!m.track_run("run-a", &Scope::Machine));
+    assert!(m.started_runs().is_empty());
 }
 
 /// #1126 finding 4: losing access stops the agents a session started;
@@ -329,6 +334,32 @@ async fn revoking_access_stops_started_agents_but_disconnecting_does_not() {
     assert!(c.chats.is_empty(), "a grace expiry leaves agents running");
 }
 
+/// #1210: a revoked session hands over the factory runs it started, and
+/// only its own; a session that merely disconnected hands over none.
+#[tokio::test]
+async fn revoking_access_hands_over_only_that_sessions_factory_runs() {
+    use crate::remote_access::scope::Scope;
+    let (reg, mut cleanup) = SessionRegistry::new(timings());
+    let s = reg.create(guest(2, false), Role::Owner, Scope::Machine);
+    let other = reg.create(guest(3, false), Role::Owner, Scope::Machine);
+    assert!(s.track_run("run-b", &Scope::Machine));
+    assert!(s.track_run("run-a", &Scope::Machine));
+    assert!(other.track_run("run-other", &Scope::Machine));
+    assert!(reg.end(&s, end_reason::ACCESS_REVOKED));
+    let c = next_cleanup(&mut cleanup).await;
+    assert_eq!(c.runs, vec!["run-a".to_string(), "run-b".to_string()]);
+    assert_eq!(other.started_runs(), vec!["run-other".to_string()]);
+    // A run that finished starting after the revocation is stopped by its
+    // caller.
+    assert!(!s.track_run("run-late", &Scope::Machine));
+
+    let a = reg.attach(&other).unwrap();
+    reg.detach(&other, a.generation);
+    let c = next_cleanup(&mut cleanup).await;
+    assert_eq!(c.session.id, other.id);
+    assert!(c.runs.is_empty(), "a grace expiry leaves runs going");
+}
+
 /// Removing one of the host user's own devices never stops agents it
 /// prompted: they are the host user's own work.
 #[tokio::test]
@@ -338,6 +369,8 @@ async fn an_own_device_ended_as_revoked_stops_no_agents() {
     let s = reg.create(guest(1, true), Role::Owner, Scope::Machine);
     assert!(s.track_prompt("chat-a", &Scope::Machine));
     assert!(s.prompted_chats().is_empty(), "own devices are not tracked");
+    assert!(s.track_run("run-a", &Scope::Machine));
+    assert!(s.started_runs().is_empty(), "own devices are not tracked");
     assert!(reg.end(&s, end_reason::DEVICE_REVOKED));
     let c = next_cleanup(&mut cleanup).await;
     assert!(c.chats.is_empty(), "{:?}", c.chats);
@@ -345,9 +378,11 @@ async fn an_own_device_ended_as_revoked_stops_no_agents() {
     // Even a chat recorded some other way is not handed to cleanup.
     let o = reg.create(guest(1, true), Role::Owner, Scope::Machine);
     o.record_prompt_unchecked("chat-b");
+    o.record_run_unchecked("run-b");
     assert!(reg.end(&o, end_reason::DEVICE_REVOKED));
     let c = next_cleanup(&mut cleanup).await;
     assert!(c.chats.is_empty(), "{:?}", c.chats);
+    assert!(c.runs.is_empty(), "{:?}", c.runs);
 }
 
 /// The caller revoke cleanup stops agents as never acts as the factory

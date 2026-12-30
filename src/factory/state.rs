@@ -19,6 +19,7 @@ use super::outcome::{
     AgentFinish, AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, SettingsOutcome,
     StageMoveOutcome, WorkspaceProblem,
 };
+use super::starter::{ResumedBy, Starter};
 use super::{FactoryError, Result};
 
 // ----- reads -----
@@ -247,6 +248,7 @@ pub(crate) fn map_create_outcome(
             factory_id,
             task_id,
         }),
+        CreateFactoryOutcome::StarterWithoutAccess => Err(FactoryError::StarterWithoutAccess),
     }
 }
 
@@ -265,7 +267,16 @@ fn set_factory_status(db: &Database, factory_id: &str, to: FactoryStatus) -> Res
     let from = factory_status_sources(to);
     // Ending a factory with live runs would orphan them.
     let refuse_if_active_runs = matches!(to, FactoryStatus::Completed | FactoryStatus::Archived);
-    match db.set_factory_status_checked(factory_id, from, to, refuse_if_active_runs)? {
+    let outcome = db.set_factory_status_checked(factory_id, from, to, refuse_if_active_runs)?;
+    map_status_outcome(outcome, factory_id, to)
+}
+
+pub(super) fn map_status_outcome(
+    outcome: FactoryStatusOutcome,
+    factory_id: &str,
+    to: FactoryStatus,
+) -> Result<Factory> {
+    match outcome {
         FactoryStatusOutcome::Changed(f) => Ok(f),
         FactoryStatusOutcome::Unchanged(f) => Err(FactoryError::IllegalFactoryStatus {
             factory_id: factory_id.to_string(),
@@ -277,6 +288,7 @@ fn set_factory_status(db: &Database, factory_id: &str, to: FactoryStatus) -> Res
             count,
         }),
         FactoryStatusOutcome::NotFound => Err(FactoryError::not_found("factory", factory_id)),
+        FactoryStatusOutcome::StarterWithoutAccess => Err(FactoryError::StarterWithoutAccess),
     }
 }
 
@@ -286,9 +298,18 @@ pub fn pause_factory(db: &Database, factory_id: &str) -> Result<Factory> {
     set_factory_status(db, factory_id, FactoryStatus::Paused)
 }
 
-/// `paused` -> `active`.
+/// `paused` -> `active` by the person at this machine
+/// ([`resume_factory_by`]).
 pub fn resume_factory(db: &Database, factory_id: &str) -> Result<Factory> {
-    set_factory_status(db, factory_id, FactoryStatus::Active)
+    resume_factory_by(db, factory_id, &ResumedBy::Starter(Starter::Local))
+}
+
+/// `paused` -> `active` on behalf of `by`, who becomes the factory's
+/// starter unless it is an agent. Refused when the person it would run for
+/// no longer has the whole machine ([`super::starter`]).
+pub fn resume_factory_by(db: &Database, factory_id: &str, by: &ResumedBy) -> Result<Factory> {
+    let outcome = db.resume_factory_by(factory_id, by)?;
+    map_status_outcome(outcome, factory_id, FactoryStatus::Active)
 }
 
 /// `active | paused` -> `completed`. Refused while any run is unsettled,

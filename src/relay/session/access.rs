@@ -56,6 +56,13 @@ pub trait GuestAccess: Send + Sync + 'static {
     /// `account_fingerprint`. `None`: refused.
     fn resolve(&self, account: Uuid, account_fingerprint: &str) -> Option<(Role, Scope)>;
 
+    /// The relay origin the grants are for, as they are keyed by it. It is
+    /// passed on to the sessions' callers, so what a person starts can be
+    /// matched to their grant later. `None`: they cannot start a factory.
+    fn relay_origin(&self) -> Option<String> {
+        None
+    }
+
     /// Whether each connect of another account needs the host user's
     /// approval.
     fn ask_before_join(&self) -> bool;

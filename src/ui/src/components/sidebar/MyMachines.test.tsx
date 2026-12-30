@@ -124,6 +124,15 @@ describe("MyMachines", () => {
     expect(useAppStore.getState().activeRemoteIds).toEqual([]);
   });
 
+  it("blames the relay, not a comparison, when it presents another identity", async () => {
+    services.relayConnectDevice.mockRejectedValue({ code: "identity_changed", message: "changed" });
+    const addToast = vi.fn();
+    useAppStore.setState({ addToast });
+    const c = await render(enrolled);
+    await actUi(() => connectButton(c, studio).click());
+    expect(addToast).toHaveBeenCalledWith(expect.stringContaining("relay_connect_identity_changed"));
+  });
+
   it("announces this device's revocation from the relay status, not session_ended", async () => {
     const addToast = vi.fn();
     useAppStore.setState({ addToast });
@@ -140,6 +149,31 @@ describe("MyMachines", () => {
       }),
     );
     expect(addToast).toHaveBeenCalledWith("relay_error_device_revoked");
+  });
+
+  it("names the machine of a session that ended after this device was removed", async () => {
+    const addToast = vi.fn();
+    useAppStore.setState({ addToast });
+    await render(enrolled);
+    // Going offline as removed clears the device list first.
+    await actUi(() =>
+      useAppStore.setState({
+        relayStatus: {
+          ...enrolled,
+          devices: [],
+          error: { code: "device_revoked", message: "revoked" },
+        },
+      }),
+    );
+    addToast.mockClear();
+    await actUi(() =>
+      events.handlers.get("relay-session-ended")?.({
+        payload: { reason: "device_revoked", remote_connection_id: "relay:studio" },
+      }),
+    );
+    expect(addToast).toHaveBeenCalledTimes(1);
+    expect(addToast).toHaveBeenCalledWith(expect.stringContaining("Studio"));
+    expect(addToast).toHaveBeenCalledWith(expect.stringContaining("relay_error_device_revoked"));
   });
 
   it("announces a session the host ended, with the reason", async () => {

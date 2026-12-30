@@ -124,7 +124,14 @@ claudette-server --bind 192.168.1.50 --port 9000
 claudette-server --no-mdns
 ```
 
-These subcommands edit the server's `server.toml` and work whether or not the server is running. A running server picks a change up within about a second: a device whose role changed or that was revoked is disconnected; one whose role changed gets the new role when it reconnects.
+These subcommands edit the server's `server.toml` and work whether or not the server is running. A running server picks a change up within about a second: a device whose role changed or that was revoked is disconnected; one whose role changed gets the new role when it reconnects. If something else keeps `server.toml` locked for more than five seconds, a subcommand gives up with an error and changes nothing. Pairing a new device fails then too, but devices that are already paired still connect.
+
+A paired device is always checked against `server.toml`. If the file is deleted or is not valid while the server is running, the server writes back the last version it read, usually within a second, and paired devices connect again without pairing again. If the server can't write the file back, for example because the disk is full, it refuses paired devices until it can, and they keep trying.
+
+Editing `server.toml` by hand has two traps:
+
+- **An edit that doesn't parse does nothing and is overwritten.** If you remove a device or lower its role and make a syntax error in the same save, the last valid version comes back and the device keeps the access it had. Save the edit again without the error, then check it with `claudette-server devices`. The `revoke` and `set-role` subcommands avoid this.
+- **The server doesn't restore an old list over a newer one.** If a subcommand changed the file and it was then lost or broken before the server read the change, the server leaves it alone and refuses paired devices. Put a valid file back, or delete it and restart the server, after which every device has to pair again. The server can only tell while `server.toml.lock` is in place: if both files are deleted, it restores what it last read.
 
 ## Security
 

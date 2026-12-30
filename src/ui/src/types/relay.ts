@@ -13,7 +13,13 @@ export type RelayPhase =
   | "confirm_account"
   | "enrolled";
 
-export type RelayConnection = "offline" | "connecting" | "connected" | "reconnecting";
+/** `refused`: the relay keeps refusing the socket, which is retried slowly. */
+export type RelayConnection =
+  | "offline"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "refused";
 
 /** Why the socket stopped for good (`StopView` in `src/relay/control/status.rs`). */
 export type RelayStopReason =
@@ -117,16 +123,26 @@ export interface RelayUiError {
   /** A log whose fingerprint contradicts the one a link bound: both, for
    *  the user to compare and forget the binding (issue 1268). */
   fingerprints?: { bound: string; served: string };
+  /** An account the relay serves under another identity than the one this
+   *  device verified (`identity_changed`, §6.7): both fingerprints. */
+  identity?: { pinned: string; presented: string };
   /** With `share_unconfirmed`: the send that may be live, to withdraw. */
   send_id?: string;
 }
+
+/** Why the removal is offered outright (`RemovalOffer` in
+ *  src/relay/control/status.rs): this device is out of its account but its
+ *  data is still here, or the relay says it was removed. */
+export type RelayRemovalOffer = "sign_out_unfinished" | "refused";
 
 export interface RelayStatus {
   enabled: boolean;
   url: string;
   direct_connections: boolean;
-  /** This device holds own-account data on some relay (Remove relay from this device applies). */
+  /** This device holds own-account data on some relay, or the relay refused its key as `device_known` (Remove relay from this device applies). */
   local_account: boolean;
+  /** Set when that removal is the way out of the current state. */
+  removal_offer: RelayRemovalOffer | null;
   phase: RelayPhase;
   relay: RelayDiscovery | null;
   device_id: string | null;

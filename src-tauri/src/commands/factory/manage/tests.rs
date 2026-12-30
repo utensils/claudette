@@ -20,6 +20,13 @@ use claudette::ops::workspace::{self as ops_workspace, ArchiveParams, CreatePara
 
 use super::*;
 
+mod starters;
+
+/// The person at this machine.
+fn by_owner() -> ResumedBy {
+    ResumedBy::Starter(claudette::factory::starter::Starter::Local)
+}
+
 // ----- fixture -----
 
 struct Fixture {
@@ -41,6 +48,11 @@ impl Fixture {
             worktree_base: self.worktrees.path().to_path_buf(),
             ..TestHost::default()
         }
+    }
+
+    /// A hold for creating a workspace outside a factory's own path.
+    fn hold(&self) -> WorkspaceHold {
+        WorkspaceHold::begin(&self.db_path, &self.repo.id).unwrap()
     }
 
     fn input(&self, name: &str) -> CreateFactoryInput {
@@ -149,7 +161,7 @@ impl FactoryHost for TestHost {
 
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
@@ -159,7 +171,7 @@ impl FactoryHost for TestHost {
             &NoopHooks,
             &self.worktree_base,
             CreateParams {
-                repo_id: repository_id,
+                repo_id: hold.repository_id(),
                 name,
                 branch_prefix: "test/",
                 input_values: None,
@@ -729,7 +741,9 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
     let db = fx.db();
     let id = &factory.id;
     assert_eq!(
-        resume_factory_with(&host, id).unwrap_err().code,
+        resume_factory_with(&host, id, &by_owner())
+            .unwrap_err()
+            .code,
         "illegal_factory_status"
     );
     assert_eq!(
@@ -741,7 +755,7 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
         "a refused resume wakes nobody"
     );
     assert_eq!(
-        resume_factory_with(&host, id).unwrap().status,
+        resume_factory_with(&host, id, &by_owner()).unwrap().status,
         FactoryStatus::Active
     );
     // Wakes held while paused go out on resume (T6b).
@@ -801,7 +815,7 @@ fn start_worker(db: &Database, factory: &Factory) -> String {
 /// A worker workspace for `task`, created and attached like a spawn would.
 async fn attach_worker(fx: &Fixture, host: &TestHost, task: &FactoryTask, name: &str) -> String {
     let ws = host
-        .create_lead_workspace(&fx.repo.id, name, None)
+        .create_lead_workspace(&fx.hold(), name, None)
         .await
         .unwrap();
     state::attach_workspace(&fx.db(), &task.id, &ws.workspace_id).unwrap();
@@ -1180,7 +1194,7 @@ async fn the_ci_guard_covers_running_factories_only() {
     let task = &state::list_tasks(&db, &factory.id).unwrap()[0];
     let worker = attach_worker(&fx, &host, task, "worker-a").await;
     let plain = host
-        .create_lead_workspace(&fx.repo.id, "plain", None)
+        .create_lead_workspace(&fx.hold(), "plain", None)
         .await
         .unwrap()
         .workspace_id;
@@ -1342,7 +1356,7 @@ async fn every_mutating_command_announces_its_factory_once() {
     reorder_factory_backlog_with(&host, &id, &ids).unwrap();
     complete_factory_owner_action_with(&host, &id, action.id, None).unwrap();
     pause_factory_with(&host, &id).unwrap();
-    resume_factory_with(&host, &id).unwrap();
+    resume_factory_with(&host, &id, &by_owner()).unwrap();
     complete_factory_with(&host, &id).await.unwrap();
     archive_factory_with(&host, &id, false).await.unwrap();
     expected += 9;
@@ -1673,7 +1687,7 @@ mod start {
     /// An ordinary chat of the fixture's repository, with some history.
     async fn chat_with_history(fx: &Fixture, host: &TestHost) -> String {
         let ws = host
-            .create_lead_workspace(&fx.repo.id, "planning", None)
+            .create_lead_workspace(&fx.hold(), "planning", None)
             .await
             .unwrap();
         let db = fx.db();

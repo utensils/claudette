@@ -63,6 +63,7 @@ impl RelayControl {
 
     pub async fn team_create(&self, name: &str) -> Result<String, RelayUiError> {
         let client = self.team_client()?;
+        self.wait_joined(&client).await?;
         let team = client.create_team(name).await.map_err(|e| self.fail(e))?;
         Ok(team.to_string())
     }
@@ -70,6 +71,7 @@ impl RelayControl {
     pub async fn team_rename(&self, team_id: &str, name: &str) -> Result<(), RelayUiError> {
         let client = self.team_client()?;
         let team = id("team_id", team_id)?;
+        self.wait_joined(&client).await?;
         client
             .rename_team(team, name)
             .await
@@ -79,6 +81,7 @@ impl RelayControl {
     pub async fn team_leave(&self, team_id: &str) -> Result<(), RelayUiError> {
         let client = self.team_client()?;
         let team = id("team_id", team_id)?;
+        self.wait_joined(&client).await?;
         client.leave_team(team).await.map_err(|e| self.fail(e))
     }
 
@@ -89,6 +92,7 @@ impl RelayControl {
     ) -> Result<(), RelayUiError> {
         let client = self.team_client()?;
         let (team, account) = (id("team_id", team_id)?, id("account_id", account_id)?);
+        self.wait_joined(&client).await?;
         client
             .remove_team_member(team, account)
             .await
@@ -99,6 +103,7 @@ impl RelayControl {
     pub async fn team_share_device(&self, team_id: &str, shared: bool) -> Result<(), RelayUiError> {
         let client = self.team_client()?;
         let team = id("team_id", team_id)?;
+        self.wait_joined(&client).await?;
         client
             .share_device_with_team(team, shared)
             .await
@@ -115,6 +120,7 @@ impl RelayControl {
         let client = self.team_client()?;
         let team = id("team_id", team_id)?;
         let role = role.map(parse_role).transpose()?;
+        self.wait_joined(&client).await?;
         let created = client
             .create_link_invite(team, role)
             .await
@@ -137,6 +143,7 @@ impl RelayControl {
         let client = self.team_client()?;
         let (team, account) = (id("team_id", team_id)?, id("account_id", account_id)?);
         let role = role.map(parse_role).transpose()?;
+        self.wait_joined(&client).await?;
         let created = client
             .create_targeted_invite(team, account, role)
             .await
@@ -155,6 +162,7 @@ impl RelayControl {
     pub async fn team_redeem_link(&self, link: &str) -> Result<JoinedTeam, RelayUiError> {
         let client = self.team_client()?;
         let link = InviteLink::parse(link).map_err(|e| self.fail(e))?;
+        self.wait_joined(&client).await?;
         client
             .redeem_invite_link(&link)
             .await
@@ -166,6 +174,7 @@ impl RelayControl {
     pub async fn team_accept_invite(&self, invite_id: &str) -> Result<JoinedTeam, RelayUiError> {
         let client = self.team_client()?;
         let invite = id("invite_id", invite_id)?;
+        self.wait_joined(&client).await?;
         client
             .accept_team_invite(invite)
             .await
@@ -175,6 +184,7 @@ impl RelayControl {
     pub async fn team_decline_invite(&self, invite_id: &str) -> Result<(), RelayUiError> {
         let client = self.team_client()?;
         let invite = id("invite_id", invite_id)?;
+        self.wait_joined(&client).await?;
         client
             .decline_team_invite(invite)
             .await
@@ -190,6 +200,7 @@ impl RelayControl {
     ) -> Result<(), RelayUiError> {
         let client = self.team_client()?;
         let account = id("account_id", account_id)?;
+        self.wait_joined(&client).await?;
         client
             .reverify_contact(account, new_fingerprint)
             .await

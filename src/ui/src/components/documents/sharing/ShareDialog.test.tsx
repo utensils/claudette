@@ -115,6 +115,8 @@ describe("ShareDialog", () => {
     expect(document.querySelector('[data-testid="share-result"]')?.getAttribute("data-outcome")).toBe(
       "sent",
     );
+    // Queued on the relay is not delivery.
+    expect(document.body.textContent).toContain("share.result_sent_hint");
   });
 
   it("does not offer a person whose identity changed", async () => {

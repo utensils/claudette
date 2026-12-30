@@ -44,7 +44,7 @@ A draft is a factory created with **Save as draft** (or `claudette factory creat
 
 ### A chat as context
 
-A factory started from a chat (with `/factory` or from a proposal card) records where it came from. The lead's first brief then ends with a `<source_chat>` block: the chat's title and its most recent messages from you and the agent, oldest first, up to 6 KiB of message text. Tool output, system rows and attachments are never included. Neither is a message someone else wrote in that chat from another device (a paired device, or another person on the relay): the lead reads the section as your words, so only messages typed in this app or sent from your own devices on the relay are quoted. The agent's replies stay. If anyone else has written, answered a question or approved a tool in the chat, its title is left out too, because they could have renamed it. A chat that has been deleted since adds nothing and never stops the start. The chat must belong to the same project as the factory.
+A factory started from a chat (with `/factory` or from a proposal card) records where it came from. The lead's first brief then ends with a `<source_chat>` block: the chat's title and its most recent messages from you and the agent, oldest first, up to 6 KiB of message text. Tool output, system rows and attachments are never included. The lead reads the section as your words, so it quotes only messages typed in this app, sent from your own devices on the relay, or sent from a paired device that had the Owner role at the time, such as your own phone. A message another person sent to that chat over the relay is left out whatever their role, even an Owner of the whole machine, and so is one from a paired device with a lower role. What Claudette sent by itself is left out too, whoever asked for it, you included: scheduled prompts and routines, review prompts with their notes, **Monitor** events, factory briefs, the prompts of agent-team tabs, CI auto-fix prompts, and messages an agent sent with the `claudette` command. What the agent said after such a message is left out too, until you next write in the chat, and so is what it said after one of those people or devices answered a question or approved something. If one of them has written, answered or approved anything in the chat, or renamed it, or Claudette sent anything there by itself, the chat's title is left out as well. One gap remains: a fork of a chat doesn't keep who wrote each message, so in a fork another person's earlier messages do read as yours. Don't start a factory from a fork of a chat that other people wrote in. Messages that paired devices sent before Claudette recorded the role are left out. A chat that has been deleted since adds nothing and never stops the start. The chat must belong to the same project as the factory.
 
 ### Agents propose, people start
 
@@ -161,7 +161,7 @@ The status controls are:
 
 | Action | From | Effect |
 |---|---|---|
-| Pause | Active | No new runs start; running agents carry on. |
+| Pause | Active | No new runs start; running agents carry on. A factory also pauses by itself when [the person who started it loses access](#when-the-person-who-started-it-loses-access). |
 | Resume | Paused | New runs may start again. For a draft that was never started, **Start** (or the first resume) sends the lead its brief and makes the factory active. |
 | Complete | Active or paused | Ends the factory, marks the lead's run completed and stops the lead's agent. Refused while any worker or reviewer run has not finished; the lead keeps running. |
 | Archive | Active, paused or completed | Final. Marks the lead's run stopped and stops the lead's agent. Refused while any worker or reviewer run has not finished. Optionally also archives every worker workspace that is not already archived, stopping its agent first and keeping its branch, even if you have set branches to be deleted on archive. The lead workspace is left as it is. A worker that cannot be archived becomes an owner action; archiving the archived factory again with workers selected retries the ones left. |
@@ -171,6 +171,12 @@ When archiving workers, a repository's archive script runs only if it is set to 
 CI auto-fix never starts a session in the lead or worker workspaces of an active or paused factory; the lead decides how a failing worker is fixed. Once the factory is completed or archived, its workspaces behave like any other.
 
 While a factory is active or paused, its lead workspace cannot be archived or deleted, from the app, the CLI, a paired client or PR auto-archive, and PR auto-archive also skips its worker workspaces. Complete or archive the factory first.
+
+### When the person who started it loses access
+
+If you let [another person onto this machine](/claudette/features/relay/#sharing-a-machine-with-other-people) as an Owner of the whole machine, they can create and resume factories. When you remove that person, or narrow their grant to chosen workspaces or repositories, every active factory they created or were the last to resume pauses, before the runs they started are stopped. The header says why, and so does `claudette factory show`. Resume the factory to carry on; it then counts as yours. The removed person can't resume it, and neither can an agent on this machine that runs `claudette factory resume` (`starter_without_access`).
+
+Only the last person to create or resume a factory counts. A factory you started or resumed, from this machine or from your own devices, never pauses for this, and neither does one last started before Claudette recorded who starts a factory. An agent that resumes a factory doesn't change who started it. Lowering the person's role while they keep the whole machine pauses nothing.
 
 ## The lead and what it can do
 

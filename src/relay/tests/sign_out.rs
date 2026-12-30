@@ -3,13 +3,16 @@
 //! The device leaves only on what it verified itself: the relay's reply
 //! naming the entry it signed, which extends its pin.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::control::{Device, device_bytes, join, relaunch, root, wait_for};
 use super::fake::{FakePhoenix, SelfRevoke};
+use super::fake_pages::ListGate;
 use crate::db::Database;
-use crate::relay::control::{ConnectionView, RelayPhase, revoked_in_pin};
+use crate::relay::control::{ConnectionView, RelayPhase, RemovalOffer, StopView, revoked_in_pin};
 use crate::relay::device_log::{RevokeReason, VerifiedLog};
+use crate::relay::encoding::b64;
 
 fn log_len(phoenix: &FakePhoenix, d: &Device) -> usize {
     let account = uuid::Uuid::parse_str(&d.control.status().account.unwrap().account_id).unwrap();
@@ -25,6 +28,13 @@ fn active(phoenix: &FakePhoenix, a: &Device, device: &[u8; 32]) -> bool {
         .state()
         .active_device(device)
         .is_some()
+}
+
+/// The pushes a device sent on its own topic.
+fn pushes_from(phoenix: &FakePhoenix, device: &[u8; 32]) -> usize {
+    let topic = format!("device:{}", b64(device));
+    let st = phoenix.relay.lock();
+    st.pushes.iter().filter(|(t, _, _)| *t == topic).count()
 }
 
 fn own_pins(d: &Device) -> usize {
@@ -77,9 +87,7 @@ async fn sign_out_completes_when_the_relay_closes_the_socket() {
 /// The entry was acknowledged and pinned but the wipe never began, and
 /// the client is still running. The relay refuses the device by now, so
 /// signing out again must finish from the pin alone and must not append
-/// again. Not covered: a wipe that began and failed (the keychain, say)
-/// has already stopped the client, so a retry gets `not_connected` and
-/// "Remove relay from this device" is the way out.
+/// again. A wipe that began and failed is in `leave_keychain`.
 #[tokio::test]
 async fn a_half_finished_sign_out_finishes_without_the_relay() {
     let phoenix = FakePhoenix::start().await;
@@ -104,14 +112,14 @@ async fn a_half_finished_sign_out_finishes_without_the_relay() {
     assert_eq!(own_pins(&b), 1);
     assert!(phoenix.relay.lock().revoked_devices.contains(&b_id));
     let appended = log_len(&phoenix, &a);
-    let pushes = phoenix.relay.lock().pushes.len();
+    let pushes = pushes_from(&phoenix, &b_id);
 
     b.control.sign_out().await.unwrap();
 
     assert_signed_out(&b, before.device_id.as_deref().unwrap()).await;
     assert_eq!(log_len(&phoenix, &a), appended);
     assert_eq!(
-        phoenix.relay.lock().pushes.len(),
+        pushes_from(&phoenix, &b_id),
         pushes,
         "the refused device asked the relay nothing"
     );
@@ -119,12 +127,13 @@ async fn a_half_finished_sign_out_finishes_without_the_relay() {
     a.control.shutdown().await;
 }
 
-/// Known gap: after a restart the client takes no own account from a pin
-/// that shows this device revoked, so there is nothing to sign out of and
-/// the pin and the retired key stay. "Remove relay from this device"
-/// clears them.
+/// After a restart the client takes no own account from a pin that shows
+/// this device revoked, so there is nothing to sign out of and the pin and
+/// the retired key stay. The key cannot join the account again (§6.3 rule
+/// 7), so the removal is offered outright; it runs only when the user
+/// confirms, and then the device can join.
 #[tokio::test]
-async fn after_a_restart_a_half_finished_sign_out_is_left_to_local_removal() {
+async fn after_a_restart_an_acknowledged_sign_out_offers_the_removal() {
     let phoenix = FakePhoenix::start().await;
     let a = root(&phoenix, "5858585858585858").await;
     let b = join(&phoenix, &a, "5959595959595959", "Laptop").await;
@@ -141,18 +150,110 @@ async fn after_a_restart_a_half_finished_sign_out_is_left_to_local_removal() {
     again.start_if_enrolled().await.unwrap();
     let s = again.status();
     assert_eq!(s.phase, RelayPhase::SignedOut);
-    assert!(s.local_account, "the removal is offered");
+    assert!(s.local_account);
+    assert_eq!(s.removal_offer, Some(RemovalOffer::SignOutUnfinished));
     assert_eq!(
         s.device_id, before.device_id,
         "the retired key is still here"
     );
     assert_eq!(own_pins(&b), 1);
 
+    // What joining again does before the removal: the relay refuses the key.
+    let ticket = a.control.create_ticket(false).await.unwrap();
+    let err = again.redeem(&ticket.ticket.code).await.unwrap_err();
+    assert_eq!(err.code, "device_known", "{err:?}");
+    assert_eq!(own_pins(&b), 1, "nothing is deleted without the user");
+
     again.remove_here().await.unwrap();
     let s = again.status();
     assert!(!s.local_account);
+    assert_eq!(s.removal_offer, None);
+    assert!(s.error.is_none(), "{:?}", s.error);
     assert_eq!(own_pins(&b), 0);
+    again.set_url(phoenix.relay.origin.as_str()).await.unwrap();
+    again.set_enabled(true).await.unwrap();
+    assert_ne!(again.status().device_id, before.device_id, "a new key");
+    let ticket = a.control.create_ticket(false).await.unwrap();
+    again.redeem(&ticket.ticket.code).await.unwrap();
     again.shutdown().await;
+    a.control.shutdown().await;
+}
+
+/// The revoke was appended and its reply lost, then the app restarted. The
+/// pin still lists this device, so the client is enrolled, and the relay
+/// refuses it. That is the relay's word only: the removal is offered, and
+/// key, pin and account stay until the user confirms.
+#[tokio::test]
+async fn after_a_restart_an_unanswered_sign_out_offers_the_removal() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "5c5c5c5c5c5c5c5c").await;
+    let b = join(&phoenix, &a, "5d5d5d5d5d5d5d5d", "Laptop").await;
+    let before = b.control.status();
+    assert_eq!(before.removal_offer, None);
+    phoenix.relay.lock().self_revoke = SelfRevoke::Unacked;
+    b.control.sign_out().await.unwrap_err();
+    // In the same run, too.
+    wait_for(&b.control, "the offer", |s| {
+        s.removal_offer == Some(RemovalOffer::Refused)
+    })
+    .await;
+    b.control.shutdown().await;
+
+    let again = relaunch(&phoenix, &b, "Laptop");
+    again.start_if_enrolled().await.unwrap();
+    let s = wait_for(&again, "refused as revoked", |s| {
+        s.stop_reason == Some(StopView::DeviceRevoked)
+    })
+    .await;
+    assert_eq!(s.phase, RelayPhase::Enrolled);
+    assert_eq!(s.removal_offer, Some(RemovalOffer::Refused));
+    assert_eq!(s.device_id, before.device_id);
+    assert_eq!(own_pins(&b), 1);
+
+    // Joining again with the kept key is refused.
+    let ticket = a.control.create_ticket(false).await.unwrap();
+    let err = again.redeem(&ticket.ticket.code).await.unwrap_err();
+    assert_eq!(err.code, "device_known", "{err:?}");
+
+    again.remove_here().await.unwrap();
+    assert_eq!(own_pins(&b), 0);
+    assert_eq!(again.status().removal_offer, None);
+    again.shutdown().await;
+    a.control.shutdown().await;
+}
+
+/// The cut after a self-revoke waits for that device's own reply, whatever
+/// other sockets push meanwhile, and the other devices then hear of the new
+/// log without asking.
+#[tokio::test]
+async fn another_devices_push_does_not_cut_a_device_before_its_reply() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "5e5e5e5e5e5e5e5e").await;
+    let b = join(&phoenix, &a, "5f5f5f5f5f5f5f5f", "Laptop").await;
+    let before = b.control.status();
+    let gate = Arc::new(ListGate::default());
+    phoenix.relay.lock().reply_gate = Some(("device_log_append", Arc::clone(&gate)));
+
+    let leaving = tokio::spawn({
+        let control = Arc::clone(&b.control);
+        async move { control.sign_out().await }
+    });
+    gate.arrived.notified().await;
+    a.control.create_ticket(false).await.unwrap();
+    assert!(
+        !phoenix
+            .relay
+            .lock()
+            .revoked_devices
+            .contains(&device_bytes(&before))
+    );
+    assert_eq!(a.control.status().devices.len(), 2, "A knows nothing yet");
+    gate.release.notify_one();
+
+    leaving.await.unwrap().unwrap();
+    assert_signed_out(&b, before.device_id.as_deref().unwrap()).await;
+    wait_for(&a.control, "A told that B left", |s| s.devices.len() == 1).await;
+    b.control.shutdown().await;
     a.control.shutdown().await;
 }
 

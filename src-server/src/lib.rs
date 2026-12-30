@@ -121,7 +121,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     let config_path = options.config_path.unwrap_or_else(default_config_path);
 
     // Load or create config, applying overrides.
-    let config = ServerConfig::edit_file(&config_path, |config| {
+    let (config, stamp) = ServerConfig::edit_file_stamped(&config_path, |config| {
         config.server.port = options.port;
         config.server.bind = options.bind.clone();
         if let Some(ref name) = options.name {
@@ -168,7 +168,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
 
     // Shared by every connection, so they all see pairing changes.
     let hostname = gethostname::gethostname().to_string_lossy().to_string();
-    let pairing = Arc::new(Pairing::new(config, config_path, hostname, port));
+    let pairing = Arc::new(Pairing::new(config, stamp, config_path, hostname, port));
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let ctx = ws::ConnectionContext {
@@ -252,9 +252,10 @@ pub(crate) async fn accept_loop(
 /// registry, and shell-env capture.
 pub fn standalone_host() -> Arc<StandaloneHost> {
     let db_path = db_path();
-    // Opening applies migrations. No factory is setting up a workspace at
-    // launch, so a hold found now was left by a crash.
-    let _ = claudette::factory::workspace_hold::clear_at_startup(&db_path);
+    // Opening applies migrations. The desktop app may share this data
+    // directory and be setting up a factory's workspace now, so only holds
+    // too old to be in use go.
+    let _ = claudette::factory::workspace_hold::clear_abandoned(&db_path);
 
     // Capture the user's interactive shell env so agents and terminals see
     // the same PATH/toolchains they'd get from a terminal. The desktop app

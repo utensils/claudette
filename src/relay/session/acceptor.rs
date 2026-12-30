@@ -24,7 +24,9 @@
 //! answers with a log that does not verify, is a rollback
 //! (`device_log_rollback`, §6.6): the connecting session is refused and
 //! every live session of that account ends, since the relay is shown to
-//! be withholding that account's log.
+//! be withholding that account's log. A log under another root (§6.7) is
+//! handled alike: otherwise a relay could serve a made-up root to get
+//! around the rollback rule. Neither stops the agents a session started.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -77,6 +79,12 @@ pub trait SessionServer: Send + Sync + 'static {
     /// that run no agents have nothing to stop.
     async fn stop_agents(&self, session: Arc<LogicalSession>, chats: Vec<String>) {
         let _ = (session, chats);
+    }
+
+    /// Stop the factory runs a session started, when its access was revoked
+    /// or narrowed (#1210). Servers that run no factories have none.
+    async fn stop_runs(&self, session: Arc<LogicalSession>, runs: Vec<String>) {
+        let _ = (session, runs);
     }
 }
 
@@ -150,7 +158,8 @@ struct Accepted {
 type Pending = Arc<Mutex<HashMap<Uuid, Accepted>>>;
 
 /// Accounts in rollback (§6.7: refused, no override): the head a guest of
-/// the account reported that the relay would not serve. Kept in memory
+/// the account reported that the relay would not serve, whether it served
+/// an older log or one under another root. Kept in memory
 /// for the life of the acceptor. While this device's pin of the account
 /// has not reached that head (same seq, same hash), offers from the
 /// account go unanswered and no session of it is served; once the pin
@@ -196,6 +205,9 @@ pub fn run_acceptor(
     config: AcceptorConfig,
 ) -> AcceptorHandle {
     let (registry, cleanup) = SessionRegistry::new(config.timings);
+    if let Some(origin) = config.access.as_ref().and_then(|a| a.relay_origin()) {
+        registry.serve_origin(origin);
+    }
     let (shutdown, shutdown_rx) = watch::channel(false);
     // Subscribed before returning, so no offer sent after this call is
     // missed.
@@ -236,12 +248,7 @@ async fn event_loop(
             _ = shutdown.wait_for(|s| *s) => break,
             Some(c) = cleanup.recv() => {
                 let server = Arc::clone(&server);
-                tasks.spawn(async move {
-                    if !c.chats.is_empty() {
-                        server.stop_agents(Arc::clone(&c.session), c.chats).await;
-                    }
-                    server.close_ptys(c.session, c.ptys).await;
-                });
+                tasks.spawn(async move { clean_up(&*server, c).await });
             }
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             _ = recheck.tick() => {
@@ -339,12 +346,8 @@ async fn event_loop(
     }
     registry.end_all(end_reason::ENDED_BY_HOST);
     // Close what the ended sessions left behind before returning.
-    while let Ok(c) = cleanup.try_recv() {
-        if !c.chats.is_empty() {
-            server.stop_agents(Arc::clone(&c.session), c.chats).await;
-        }
-        server.close_ptys(c.session, c.ptys).await;
-    }
+    let left = std::iter::from_fn(|| cleanup.try_recv().ok());
+    futures_util::future::join_all(left.map(|c| clean_up(&*server, c))).await;
     // Serving tasks see their session end and say so to the guest; give
     // them a moment before cutting the rest off.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -352,6 +355,33 @@ async fn event_loop(
     })
     .await;
     tasks.shutdown().await;
+}
+
+/// Stop and close what a session must no longer hold, all at once: stopping
+/// a run can wait minutes for an agent that is still starting, and a removed
+/// person's terminals and prompted agents must not outlive their access that
+/// long. Runs are asked before chats, so a run whose chat the person also
+/// prompted normally settles with why it was stopped.
+async fn clean_up(server: &dyn SessionServer, c: Cleanup) {
+    let Cleanup {
+        session,
+        ptys,
+        chats,
+        runs,
+    } = c;
+    tokio::join!(
+        server.close_ptys(Arc::clone(&session), ptys),
+        async {
+            if !runs.is_empty() {
+                server.stop_runs(Arc::clone(&session), runs).await;
+            }
+        },
+        async {
+            if !chats.is_empty() {
+                server.stop_agents(Arc::clone(&session), chats).await;
+            }
+        },
+    );
 }
 
 /// Re-check every account with a live session.
@@ -642,11 +672,11 @@ async fn establish(
                 )
                 .await;
             }
-            Ok(PeerHead::Rollback(why)) => {
+            Ok(refused @ (PeerHead::Rollback(_) | PeerHead::RootChanged(_))) => {
                 if let Ok((_, seq, hash)) = parse_head(&guest_hello) {
                     floors.record(account, seq, hash);
                 }
-                tracing::warn!(target: "claudette::relay", %account, %why, "a guest reported a log head the relay will not serve; ending the account's sessions");
+                tracing::warn!(target: "claudette::relay", %account, ?refused, "a guest reported a log head the relay will not serve; ending the account's sessions");
                 for s in registry.sessions_of_account(&account) {
                     registry.end(&s, end_reason::DEVICE_LOG_ROLLBACK);
                 }
@@ -765,7 +795,10 @@ pub(crate) async fn recheck_account(
                 continue;
             }
             GuestStatus::Revoked => end_reason::DEVICE_REVOKED,
-            GuestStatus::IdentityChanged => end_reason::ACCESS_REVOKED,
+            GuestStatus::NotPinned => end_reason::ACCESS_REVOKED,
+            // Not `access_revoked`: that stops the agents the session
+            // started, which an untrusted relay must not be able to do.
+            GuestStatus::IdentityChanged => end_reason::DEVICE_LOG_ROLLBACK,
         };
         for s in sessions.iter().filter(|s| s.guest.device_id == device) {
             if registry.end(s, reason) {

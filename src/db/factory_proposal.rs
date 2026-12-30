@@ -5,8 +5,10 @@
 
 use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
+use crate::factory::starter::Starter;
 use crate::model::factory_proposal::{FactoryProposal, ProposalPayload, ProposalStatus};
 
+use super::factory::starter_ops::record_starter_in;
 use super::{Database, retry_on_busy};
 
 const COLUMNS: &str = "id, chat_session_id, workspace_id, repository_id, payload_json, status, factory_id, created_at, resolved_at";
@@ -54,6 +56,8 @@ pub(crate) enum DraftStart {
     NotADraft,
     /// The draft is not paused (it was archived), so it cannot start.
     NotPaused,
+    /// The person starting it has no whole-machine grant any more.
+    StarterWithoutAccess,
 }
 
 /// A factory saved as a draft.
@@ -263,9 +267,14 @@ impl Database {
 
     /// Start a draft, once: in one immediate transaction, claim
     /// `started_at`, move the factory `paused` -> `active` and write its
-    /// `factory_status_changed` note (`first_start: true`). Anything but
+    /// `factory_status_changed` note (`first_start: true`), storing
+    /// `starter`, who must have access now. Anything but
     /// [`DraftStart::Started`] writes nothing.
-    pub(crate) fn start_factory_draft(&self, factory_id: &str) -> rusqlite::Result<DraftStart> {
+    pub(crate) fn start_factory_draft(
+        &self,
+        factory_id: &str,
+        starter: &Starter,
+    ) -> rusqlite::Result<DraftStart> {
         retry_on_busy(|| {
             let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
             let stamp = now();
@@ -294,6 +303,9 @@ impl Database {
             if activated == 0 {
                 // Dropping the transaction undoes the claim.
                 return Ok(DraftStart::NotPaused);
+            }
+            if !record_starter_in(&tx, factory_id, starter)? {
+                return Ok(DraftStart::StarterWithoutAccess);
             }
             tx.execute(
                 "INSERT INTO factory_events (factory_id, kind, body, data_json, created_at)

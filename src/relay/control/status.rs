@@ -43,6 +43,10 @@ pub enum ConnectionView {
     Connecting,
     Connected,
     Reconnecting,
+    /// The relay keeps refusing the socket for the same reason (#1169).
+    /// The client retries slowly; turning the relay off and on tries again
+    /// at once.
+    Refused,
 }
 
 /// Why the control socket stopped for good, when the relay refused this
@@ -71,6 +75,21 @@ impl StopView {
             StopReason::Other { .. } => Some(Self::Other),
         }
     }
+}
+
+/// Why the UI should offer "Remove relay from this device" outright,
+/// rather than only list it (#1426). It is an offer: the user confirms, and
+/// nothing is deleted before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalOffer {
+    /// This device is out of its account (its verified log or this run's
+    /// sign-out shows it), but its key or account data is still here.
+    SignOutUnfinished,
+    /// The relay says this device was removed, and the verified log here
+    /// does not show it: a sign-out whose reply was lost, a removal by
+    /// another device, or a relay that lies.
+    Refused,
 }
 
 /// An enrolment ticket with the moment it expires, stamped when the
@@ -119,8 +138,12 @@ pub struct RelayStatus {
     pub direct_connections: bool,
     /// This device holds own-account data (an own pin on any relay), so
     /// "Remove relay from this device" applies, even with the relay off
-    /// or its client not running.
+    /// or its client not running. Also true once the configured relay
+    /// refused this device's key as `device_known`: only the removal, which
+    /// replaces the key, gets such a device enrolled (#1160).
     pub local_account: bool,
+    /// Set when the removal is the way out of the current state.
+    pub removal_offer: Option<RemovalOffer>,
     pub phase: RelayPhase,
     /// The relay's capability document; `None` before the client started
     /// or while the relay is unreachable.
@@ -180,6 +203,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(StopView::SignInRequired).unwrap(),
             serde_json::json!("sign_in_required")
+        );
+        assert_eq!(
+            serde_json::to_value(ConnectionView::Refused).unwrap(),
+            serde_json::json!("refused")
         );
     }
 }

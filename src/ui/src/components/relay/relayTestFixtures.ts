@@ -20,6 +20,7 @@ export function makeStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
     url: "https://relay.example.com",
     direct_connections: true,
     local_account: true,
+    removal_offer: null,
     phase: "enrolled",
     relay: null,
     device_id: "self",

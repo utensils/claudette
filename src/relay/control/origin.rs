@@ -24,6 +24,12 @@ fn parse(url: &str) -> Option<RelayOrigin> {
     RelayOrigin::parse(url).ok()
 }
 
+/// Whether two saved relay URLs, in any spelling, name the same relay (or
+/// both none).
+pub fn same_relay(a: &str, b: &str) -> bool {
+    a == b || matches!((parse(a), parse(b)), (Some(a), Some(b)) if a.as_str() == b.as_str())
+}
+
 /// Save the relay URL (canonical, or empty to unset) and swap the
 /// per-relay settings from the old relay (`old_url`) to the new one.
 pub fn switch_url(db: &Database, old_url: &str, new_url: &str) -> Result<(), RelayError> {
@@ -64,9 +70,11 @@ pub struct Departure {
 /// every relay a client started with, enrolled or not). Their tokens and
 /// device keys go ([`identities::identity_items_to_retire`]); with no URL
 /// saved, the instance's pre-#1176 key goes too, whatever still names it.
+/// `instance_account` is `None` when the keychain could not be opened: the
+/// relays are left all the same, and no item is named.
 pub fn departure(
     db: &Database,
-    instance_account: &str,
+    instance_account: Option<&str>,
     url: &str,
 ) -> Result<Departure, RelayError> {
     let configured = parse(url);
@@ -86,6 +94,12 @@ pub fn departure(
             all.iter().filter_map(|o| parse(o)).collect()
         }
     };
+    let Some(instance_account) = instance_account else {
+        return Ok(Departure {
+            origins,
+            keychain_items: Vec::new(),
+        });
+    };
     let mut keychain_items: Vec<String> = origins
         .iter()
         .map(|o| token_account(instance_account, o))
@@ -104,13 +118,16 @@ pub fn departure(
     })
 }
 
-/// After the departure's keychain items are gone: forget the relays' pins,
-/// trust and teams, and their pre-#1176 key; with `reset_settings`, also
-/// their parked per-relay settings.
+/// Once the departure's keychain items were deleted, or the keychain
+/// refused to (`items_left`): forget the relays' pins, trust and teams, and
+/// their pre-#1176 key; with `reset_settings`, also their parked per-relay
+/// settings. Relays with items left stay recorded, so a later removal with
+/// no relay URL saved finds those items again.
 pub fn forget(
     db: &Database,
     departure: &Departure,
     reset_settings: bool,
+    items_left: bool,
 ) -> Result<(), RelayError> {
     for origin in &departure.origins {
         db.relay_forget_origin(origin.as_str()).map_err(db_err)?;
@@ -119,5 +136,12 @@ pub fn forget(
                 .map_err(db_err)?;
         }
     }
-    identities::forget_identities(db, &departure.origins)
+    identities::forget_identities(db, &departure.origins)?;
+    if items_left {
+        for origin in &departure.origins {
+            db.relay_identity_record_own(origin.as_str())
+                .map_err(db_err)?;
+        }
+    }
+    Ok(())
 }
