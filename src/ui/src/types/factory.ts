@@ -554,7 +554,9 @@ export type RecipeIssue =
   /** Warning: a reviewer (`reviewer`, 0-based) or the merge run (no
    * `reviewer`) is sent a slash command its agent's harness cannot run. */
   | { issue: "command_prompt_not_native"; role: string; reviewer?: number; name: string }
-  | { issue: "invalid_workflow_lua"; message: string };
+  | { issue: "invalid_workflow_lua"; message: string }
+  /** The Lua policy sets these, but the recipe's own differ and are the ones used. */
+  | { issue: "workflow_lua_unused"; fields: string[]; script_edited: boolean };
 
 export type RecipeSource = "repo" | "template" | "default";
 
@@ -582,6 +584,9 @@ export interface NewTaskInput {
   /** Initial tasks only (`create_factory`): positions of earlier tasks of
    *  the same setup this one waits for. */
   depends_on_index?: number[];
+  /** Ids of recipe roles to run this task with. */
+  implement_role?: string;
+  review_role?: string;
 }
 
 /** Only the fields present are changed. */
@@ -854,10 +859,15 @@ export interface ReviewRoundRecord {
 export interface ProposedTask {
   title: string;
   spec: string;
-  acceptance: string[];
+  /** An imported blueprint leaves out empty lists. */
+  acceptance?: string[];
   risk: TaskRisk | null;
-  depends_on: number[];
-  hot_files: string[];
+  depends_on?: number[];
+  hot_files?: string[];
+  /** Only from an imported blueprint. */
+  out_of_scope?: string;
+  implement_role?: string | null;
+  review_role?: string | null;
 }
 
 export interface ProposalPayload {

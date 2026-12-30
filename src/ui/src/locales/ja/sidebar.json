@@ -185,6 +185,7 @@
   "nav_aria": "ページ",
   "nav_dashboard": "ダッシュボード",
   "nav_documents": "ドキュメント",
+  "nav_workflows": "ワークフロー",
   "nav_scheduled": "スケジュール",
   "nav_documents_count_one": "{{count}} 件のドキュメント",
   "nav_documents_count_other": "{{count}} 件のドキュメント",

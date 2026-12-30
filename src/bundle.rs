@@ -20,6 +20,8 @@
 //! Security & portability guarantees:
 //! - Machine-local identifiers (workspace IDs, session IDs, repo IDs, spend,
 //!   run history) are never exported.
+//! - Items are read one at a time. One that cannot be read is reported as an
+//!   [`UnreadableItem`], and the rest still import.
 //! - Every imported item is validated with its real core validator before
 //!   mutating the database.
 //! - Bots with elevated permissions (`edit` / `full`) and Factory Blueprints
@@ -27,25 +29,43 @@
 //! - Factory Blueprints are never auto-started on import; they are returned to
 //!   the caller so the UI can open `SetupFactorySheet` pre-populated for review.
 
+#[cfg(test)]
+mod atomic_tests;
+mod blueprint;
+mod conflict;
+#[cfg(test)]
+mod default_recipe_tests;
+mod export;
+mod names;
+
 use std::collections::HashSet;
 use std::fmt;
 
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value};
 
 use crate::bots::{self, Bot, BotPermission};
 use crate::db::Database;
 use crate::factory::recipe::{
     RecipeTemplate, load_recipe_templates, save_recipe_templates, validate_recipe,
 };
+use crate::factory::templates;
 use crate::model::{DeliveryMode, FactoryPermissions, Recipe, RecipeAgent, TaskRisk};
+use crate::workflow::Workflow;
 use crate::workflow::catalog::{self as workflow_catalog};
-use crate::workflow::format::Definition as WorkflowDefinition;
+use crate::workflow::format::{Definition as WorkflowDefinition, Step};
+
+pub use conflict::NameHolder;
+pub use export::{BotRow, WorkflowRow};
+use names::{Naming, template_key};
 
 pub const BUNDLE_SCHEMA: &str = "claudette.bundle";
 pub const BUNDLE_VERSION: u32 = 1;
 pub const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
+/// Most items of one kind. Without it, the report on a small file of unreadable
+/// items would be many times its size.
+pub const MAX_BUNDLE_ITEMS: usize = 500;
 
 /// A portable task definition inside a [`FactoryBlueprint`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +79,16 @@ pub struct FactoryBlueprintTask {
     pub hot_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acceptance: Vec<String>,
+    /// Positions (from 0) in the blueprint's `tasks` of those to finish first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<usize>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub out_of_scope: String,
+    /// Ids of roles in the blueprint's recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implement_role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_role: Option<String>,
 }
 
 fn default_routine() -> TaskRisk {
@@ -125,10 +155,17 @@ impl Default for PortableBundle {
 /// Selection of items to include when exporting a bundle.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ExportSelection {
+    /// Exports the bot each handle resolves to. Use `bots` for a listed row,
+    /// which another source may override.
     #[serde(default)]
     pub bot_handles: Vec<String>,
     #[serde(default)]
+    pub bots: Vec<BotRow>,
+    /// Exports the workflow each id resolves to, as `bot_handles` does.
+    #[serde(default)]
     pub workflow_ids: Vec<String>,
+    #[serde(default)]
+    pub workflows: Vec<WorkflowRow>,
     #[serde(default)]
     pub recipe_template_names: Vec<String>,
     #[serde(default)]
@@ -156,6 +193,11 @@ pub struct BotImportPreview {
     pub permission: BotPermission,
     pub elevated_permission: bool,
     pub conflict: bool,
+    /// What has its name already.
+    pub conflict_with: Vec<NameHolder>,
+    /// The ids of this bundle's workflows that name it. Under another name,
+    /// it is not the bot they use.
+    pub used_by: Vec<String>,
     pub issues: Vec<String>,
     pub bot: Bot,
 }
@@ -165,8 +207,21 @@ pub struct WorkflowImportPreview {
     pub id: String,
     pub step_count: usize,
     pub conflict: bool,
+    /// What has its name already.
+    pub conflict_with: Vec<NameHolder>,
     pub issues: Vec<String>,
     pub definition: WorkflowDefinition,
+}
+
+/// How a template would change the recipe new factories start from: the first
+/// saved template, or the built-in recipe when there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultRecipeChange {
+    /// No template is saved, so this one would be the first.
+    BecomesDefault,
+    /// It has the first saved template's name. Overwriting changes the default.
+    ReplacesDefault,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -175,6 +230,9 @@ pub struct RecipeTemplateImportPreview {
     pub role_count: usize,
     pub has_workflow_lua: bool,
     pub conflict: bool,
+    /// What has its name already.
+    pub conflict_with: Vec<NameHolder>,
+    pub default_change: Option<DefaultRecipeChange>,
     pub issues: Vec<String>,
     pub template: RecipeTemplate,
 }
@@ -190,20 +248,90 @@ pub struct FactoryBlueprintImportPreview {
     pub blueprint: FactoryBlueprint,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    Bot,
+    Workflow,
+    RecipeTemplate,
+    Factory,
+}
+
+impl ItemKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Bot => "bot",
+            Self::Workflow => "workflow",
+            Self::RecipeTemplate => "recipe template",
+            Self::Factory => "factory blueprint",
+        }
+    }
+
+    /// The field that names such an item.
+    fn name_field(self) -> &'static str {
+        match self {
+            Self::Bot => "handle",
+            Self::Workflow => "id",
+            Self::RecipeTemplate | Self::Factory => "name",
+        }
+    }
+}
+
+/// An item that is not what its place in the bundle says, or is from a newer
+/// version. It is never imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadableItem {
+    pub kind: ItemKind,
+    /// Its name as written, if it has one.
+    pub name: Option<String>,
+    /// Its place among the bundle's items of this kind, from 1.
+    pub position: usize,
+    pub issues: Vec<String>,
+}
+
+impl fmt::Display for UnreadableItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ", self.kind.label())?;
+        match &self.name {
+            Some(name) => write!(f, "{name:?}")?,
+            None => write!(f, "number {}", self.position)?,
+        }
+        write!(f, ": {}", self.issues.join("; "))
+    }
+}
+
+/// What could be read of a bundle, and what could not.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ParsedBundle {
+    pub bundle: PortableBundle,
+    pub unreadable: Vec<UnreadableItem>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BundleImportPreview {
     pub bots: Vec<BotImportPreview>,
     pub workflows: Vec<WorkflowImportPreview>,
     pub recipe_templates: Vec<RecipeTemplateImportPreview>,
     pub factories: Vec<FactoryBlueprintImportPreview>,
+    pub unreadable: Vec<UnreadableItem>,
+    /// Without the unreadable ones.
     pub total_items: usize,
     pub has_errors: bool,
+    /// Repositories whose bots or workflows could not all be read, so an item
+    /// with one of their names is not marked as a conflict.
+    pub unreadable_repositories: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BundleImportOptions {
     #[serde(default)]
     pub conflict_resolution: ConflictResolution,
+    /// Whether the import may change the recipe new factories start from.
+    /// `false`: a template that would become the default is not imported, and
+    /// one that would overwrite the default is imported as a copy. An import
+    /// that would change it is refused without an answer.
+    #[serde(default)]
+    pub change_default_recipe: Option<bool>,
     #[serde(default = "default_true")]
     pub import_bots: bool,
     #[serde(default = "default_true")]
@@ -230,6 +358,7 @@ impl Default for BundleImportOptions {
     fn default() -> Self {
         Self {
             conflict_resolution: ConflictResolution::Rename,
+            change_default_recipe: None,
             import_bots: true,
             import_workflows: true,
             import_recipe_templates: true,
@@ -308,16 +437,107 @@ impl fmt::Display for BundleError {
 
 impl std::error::Error for BundleError {}
 
+fn parse_error(e: serde_json::Error) -> BundleError {
+    BundleError::Parse(e.to_string())
+}
+
+/// The readable items of `values`. The others go to `unreadable`.
+fn read_items<T>(
+    values: Vec<Value>,
+    kind: ItemKind,
+    unreadable: &mut Vec<UnreadableItem>,
+    read: impl Fn(Value) -> Result<T, Vec<String>>,
+) -> Vec<T> {
+    let mut items = Vec::new();
+    for (i, value) in values.into_iter().enumerate() {
+        let name = value.get(kind.name_field()).and_then(Value::as_str);
+        let name = name.filter(|n| !n.trim().is_empty()).map(str::to_string);
+        match read(value) {
+            Ok(item) => items.push(item),
+            Err(issues) => unreadable.push(UnreadableItem {
+                kind,
+                name,
+                position: i + 1,
+                issues,
+            }),
+        }
+    }
+    items
+}
+
+fn read_typed<T: DeserializeOwned>(value: Value) -> Result<T, Vec<String>> {
+    serde_json::from_value(value).map_err(|e| vec![e.to_string()])
+}
+
+/// A definition that reads but is not valid is returned: the preview names its
+/// problems beside it.
+fn read_workflow(value: Value) -> Result<WorkflowDefinition, Vec<String>> {
+    serde_json::from_value(value.clone()).map_err(|e| match Workflow::from_value(value) {
+        Err(errors) => errors.iter().map(ToString::to_string).collect(),
+        Ok(_) => vec![e.to_string()],
+    })
+}
+
+fn read_bot(value: Value) -> Result<Bot, Vec<String>> {
+    let raw = serde_json::value::to_raw_value(&value).map_err(|e| vec![e.to_string()])?;
+    let entry = bots::entry::parse(&raw);
+    entry
+        .bot
+        .ok_or_else(|| entry.issues.iter().map(ToString::to_string).collect())
+}
+
+/// Read a bundle whose `schema` and `version` are known to fit.
+fn read_envelope(obj: &Map<String, Value>) -> Result<ParsedBundle, BundleError> {
+    /// The envelope with its items left as they are.
+    #[derive(Deserialize)]
+    struct Envelope {
+        #[serde(default)]
+        exported_at: Option<String>,
+        #[serde(default)]
+        bots: Vec<Value>,
+        #[serde(default)]
+        workflows: Vec<Value>,
+        #[serde(default)]
+        recipe_templates: Vec<Value>,
+        #[serde(default)]
+        factories: Vec<Value>,
+    }
+    for key in ["bots", "workflows", "recipe_templates", "factories"] {
+        let count = obj.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+        if count > MAX_BUNDLE_ITEMS {
+            return Err(BundleError::Invalid(format!(
+                "the bundle has {count} items in `{key}`; the most is {MAX_BUNDLE_ITEMS}"
+            )));
+        }
+    }
+    let envelope = Envelope::deserialize(obj).map_err(parse_error)?;
+    let mut unreadable = Vec::new();
+    let out = &mut unreadable;
+    let bundle = PortableBundle {
+        exported_at: envelope.exported_at,
+        bots: read_items(envelope.bots, ItemKind::Bot, out, read_bot),
+        workflows: read_items(envelope.workflows, ItemKind::Workflow, out, read_workflow),
+        recipe_templates: read_items(
+            envelope.recipe_templates,
+            ItemKind::RecipeTemplate,
+            out,
+            read_typed,
+        ),
+        factories: read_items(envelope.factories, ItemKind::Factory, out, read_typed),
+        ..PortableBundle::default()
+    };
+    Ok(ParsedBundle { bundle, unreadable })
+}
+
 /// Parse a portable bundle JSON string, leniently normalizing single standalone
 /// items (a single Bot, Workflow Definition, RecipeTemplate, or FactoryBlueprint).
-pub fn parse_bundle(raw_json: &str) -> Result<PortableBundle, BundleError> {
+pub fn parse_bundle(raw_json: &str) -> Result<ParsedBundle, BundleError> {
     if raw_json.len() > MAX_BUNDLE_BYTES {
         return Err(BundleError::Parse(format!(
             "input exceeds maximum size of {MAX_BUNDLE_BYTES} bytes"
         )));
     }
-    let value: Value =
-        serde_json::from_str(raw_json).map_err(|e| BundleError::Parse(e.to_string()))?;
+    let value: Value = serde_json::from_str(raw_json).map_err(parse_error)?;
     let Some(obj) = value.as_object() else {
         return Err(BundleError::Parse("expected a JSON object".into()));
     };
@@ -340,9 +560,7 @@ pub fn parse_bundle(raw_json: &str) -> Result<PortableBundle, BundleError> {
                     .map_or_else(|| "none".to_string(), Value::to_string),
             });
         }
-        let bundle: PortableBundle =
-            serde_json::from_value(value).map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(bundle);
+        return read_envelope(obj);
     }
 
     // 2. Implicit bundle envelope (has one of the plural bundle keys)
@@ -351,68 +569,47 @@ pub fn parse_bundle(raw_json: &str) -> Result<PortableBundle, BundleError> {
         || obj.contains_key("recipe_templates")
         || obj.contains_key("factories")
     {
-        let mut patched = obj.clone();
-        patched
-            .entry("schema")
-            .or_insert_with(|| Value::String(BUNDLE_SCHEMA.to_string()));
-        patched
-            .entry("version")
-            .or_insert_with(|| Value::Number(BUNDLE_VERSION.into()));
-        let bundle: PortableBundle = serde_json::from_value(Value::Object(patched))
-            .map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(bundle);
+        return read_envelope(obj);
     }
+
+    // A standalone item is read as a bundle of one.
+    let bundle_of_one = |key: &str, item: Value| {
+        let items = Value::Array(vec![item]);
+        read_envelope(&Map::from_iter([(key.to_string(), items)]))
+    };
 
     // 3. Standalone Workflow Definition (`steps` + `id` or `start`)
     if obj.contains_key("steps") && (obj.contains_key("id") || obj.contains_key("start")) {
-        let def: WorkflowDefinition =
-            serde_json::from_value(value).map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(PortableBundle {
-            workflows: vec![def],
-            ..PortableBundle::default()
-        });
+        return bundle_of_one("workflows", value);
     }
 
     // 4. Standalone Bot (`handle`)
     if obj.contains_key("handle") {
-        let bot: Bot =
-            serde_json::from_value(value).map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(PortableBundle {
-            bots: vec![bot],
-            ..PortableBundle::default()
-        });
+        return bundle_of_one("bots", value);
     }
 
     // 5. Standalone FactoryBlueprint (`goal` + `recipe` or `tasks`)
     if obj.contains_key("goal") && obj.contains_key("recipe") {
-        let blueprint: FactoryBlueprint =
-            serde_json::from_value(value).map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(PortableBundle {
-            factories: vec![blueprint],
-            ..PortableBundle::default()
-        });
+        return bundle_of_one("factories", value);
     }
 
     // 6. Standalone RecipeTemplate (`name` + `recipe`)
     if obj.contains_key("name") && obj.contains_key("recipe") {
-        let template: RecipeTemplate =
-            serde_json::from_value(value).map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(PortableBundle {
-            recipe_templates: vec![template],
-            ..PortableBundle::default()
-        });
+        return bundle_of_one("recipe_templates", value);
     }
 
     // 7. Bare Recipe (`roles`)
     if obj.contains_key("roles") {
-        let recipe: Recipe =
-            serde_json::from_value(value).map_err(|e| BundleError::Parse(e.to_string()))?;
-        return Ok(PortableBundle {
-            recipe_templates: vec![RecipeTemplate {
-                name: "Imported recipe".into(),
-                recipe,
-            }],
-            ..PortableBundle::default()
+        let recipe: Recipe = serde_json::from_value(value).map_err(parse_error)?;
+        return Ok(ParsedBundle {
+            bundle: PortableBundle {
+                recipe_templates: vec![RecipeTemplate {
+                    name: "Imported recipe".into(),
+                    recipe,
+                }],
+                ..PortableBundle::default()
+            },
+            unreadable: Vec::new(),
         });
     }
 
@@ -427,38 +624,11 @@ pub fn export_bundle(
     db: &Database,
     selection: &ExportSelection,
 ) -> Result<PortableBundle, BundleError> {
-    let mut bundle = PortableBundle::default();
-    let repo_id = selection.repository_id.as_deref();
-
-    if !selection.bot_handles.is_empty() {
-        let list =
-            bots::effective::list(db, repo_id).map_err(|e| BundleError::Storage(e.to_string()))?;
-        for handle in &selection.bot_handles {
-            let listed = list
-                .find(handle)
-                .ok_or_else(|| BundleError::NotFound(format!("bot {handle:?} not found")))?;
-            let bot = listed.entry.bot.clone().ok_or_else(|| {
-                BundleError::Invalid(format!("bot {handle:?} is unusable and cannot be exported"))
-            })?;
-            bundle.bots.push(bot);
-        }
-    }
-
-    if !selection.workflow_ids.is_empty() {
-        let list =
-            workflow_catalog::list(db, repo_id).map_err(|e| BundleError::Storage(e.to_string()))?;
-        for id in &selection.workflow_ids {
-            let listed = list
-                .find(id)
-                .ok_or_else(|| BundleError::NotFound(format!("workflow {id:?} not found")))?;
-            let def = listed.definition.clone().ok_or_else(|| {
-                BundleError::Invalid(format!(
-                    "workflow {id:?} is unusable and cannot be exported"
-                ))
-            })?;
-            bundle.workflows.push(def);
-        }
-    }
+    let mut bundle = PortableBundle {
+        bots: export::bots(db, selection)?,
+        workflows: export::workflows(db, selection)?,
+        ..PortableBundle::default()
+    };
 
     if !selection.recipe_template_names.is_empty() {
         let templates =
@@ -493,17 +663,8 @@ pub fn export_bundle(
                 max_workers: factory.max_workers,
                 budget_usd: factory.budget_usd,
                 permissions: factory.permissions,
+                tasks: blueprint::exported_tasks(tasks, &factory.recipe),
                 recipe: factory.recipe,
-                tasks: tasks
-                    .into_iter()
-                    .map(|t| FactoryBlueprintTask {
-                        title: t.title,
-                        spec: t.spec,
-                        risk: t.risk,
-                        hot_files: t.hot_files,
-                        acceptance: t.acceptance,
-                    })
-                    .collect(),
             });
         }
     }
@@ -542,30 +703,34 @@ fn elevated_factory_permissions(perms: &FactoryPermissions) -> Vec<String> {
 /// Validate a bundle JSON string and preview conflicts/warnings without writing
 /// anything to the database.
 pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPreview, BundleError> {
-    let bundle = parse_bundle(raw_json)?;
+    let ParsedBundle { bundle, unreadable } = parse_bundle(raw_json)?;
 
-    let existing_bot_handles: HashSet<String> = bots::store::load(db)
+    let mut in_use = conflict::names_outside_app(db)?;
+    in_use.add_app(db)?;
+
+    let saved_templates: Vec<String> = load_recipe_templates(db)
         .map_err(|e| BundleError::Storage(e.to_string()))?
-        .into_iter()
-        .map(|entry| bots::model::handle_key(&entry.handle))
+        .iter()
+        .map(|t| template_key(&t.name))
         .collect();
+    let mut templates_seen = HashSet::new();
+    let mut new_default_seen = false;
 
-    let existing_workflow_ids: HashSet<String> = workflow_catalog::list(db, None)
-        .map_err(|e| BundleError::Storage(e.to_string()))?
-        .workflows
-        .into_iter()
-        .filter(|w| w.source == workflow_catalog::WorkflowSource::App)
-        .map(|w| workflow_catalog::id_key(&w.id))
-        .collect();
+    let mut has_errors = !unreadable.is_empty();
 
-    let existing_template_names: HashSet<String> = load_recipe_templates(db)
-        .map_err(|e| BundleError::Storage(e.to_string()))?
-        .into_iter()
-        .map(|t| t.name.to_lowercase())
-        .collect();
-
-    let mut has_errors = false;
-
+    let workflows = &bundle.workflows;
+    let used_by = |key: &str| -> Vec<String> {
+        let using = workflows.iter().filter(|w| {
+            w.steps.values().any(|step| match step {
+                Step::Agents(step) => step
+                    .agents
+                    .iter()
+                    .any(|a| bots::model::handle_key(a) == key),
+                _ => false,
+            })
+        });
+        using.map(|w| w.id.clone()).collect()
+    };
     let bots_preview: Vec<BotImportPreview> = bundle
         .bots
         .into_iter()
@@ -577,14 +742,21 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_bot_handles.contains(&bots::model::handle_key(&bot.handle));
+            let key = bots::model::handle_key(&bot.handle);
+            let conflict_with = in_use.bots.holders(&key);
+            let used_by = used_by(&key);
+            if issues.is_empty() {
+                in_use.bots.add(key, NameHolder::Bundle);
+            }
             let elevated = bot.permission.edits_files();
             BotImportPreview {
                 handle: bot.handle.clone(),
                 name: bot.name.clone(),
                 permission: bot.permission,
                 elevated_permission: elevated,
-                conflict,
+                conflict: !conflict_with.is_empty(),
+                conflict_with,
+                used_by,
                 issues,
                 bot,
             }
@@ -602,11 +774,16 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_workflow_ids.contains(&workflow_catalog::id_key(&def.id));
+            let key = workflow_catalog::id_key(&def.id);
+            let conflict_with = in_use.workflows.holders(&key);
+            if issues.is_empty() {
+                in_use.workflows.add(key, NameHolder::Bundle);
+            }
             WorkflowImportPreview {
                 id: def.id.clone(),
                 step_count: def.steps.len(),
-                conflict,
+                conflict: !conflict_with.is_empty(),
+                conflict_with,
                 issues,
                 definition: def,
             }
@@ -620,6 +797,8 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             let mut issues = Vec::new();
             if tpl.name.trim().is_empty() {
                 issues.push("recipe template name cannot be empty".into());
+            } else if let Err(e) = templates::clean_template_name(&tpl.name) {
+                issues.push(e.to_string());
             }
             for issue in validate_recipe(&tpl.recipe) {
                 if !issue.is_warning() {
@@ -629,7 +808,27 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_template_names.contains(&tpl.name.trim().to_lowercase());
+            let key = template_key(&tpl.name);
+            let mut conflict_with = Vec::new();
+            if saved_templates.contains(&key) {
+                conflict_with.push(NameHolder::App);
+            }
+            if templates_seen.contains(&key) {
+                conflict_with.push(NameHolder::Bundle);
+            }
+            if issues.is_empty() {
+                templates_seen.insert(key.clone());
+            }
+            let becomes_default =
+                saved_templates.is_empty() && issues.is_empty() && !new_default_seen;
+            new_default_seen |= becomes_default;
+            let default_change = if becomes_default {
+                Some(DefaultRecipeChange::BecomesDefault)
+            } else if issues.is_empty() && saved_templates.first() == Some(&key) {
+                Some(DefaultRecipeChange::ReplacesDefault)
+            } else {
+                None
+            };
             let has_workflow_lua = tpl
                 .recipe
                 .workflow_lua
@@ -639,7 +838,9 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                 name: tpl.name.clone(),
                 role_count: tpl.recipe.roles.len(),
                 has_workflow_lua,
-                conflict,
+                conflict: !conflict_with.is_empty(),
+                conflict_with,
+                default_change,
                 issues,
                 template: tpl,
             }
@@ -662,6 +863,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                     issues.push(issue.to_string());
                 }
             }
+            issues.extend(blueprint::plan_issues(&bp));
             if !issues.is_empty() {
                 has_errors = true;
             }
@@ -687,7 +889,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
         + templates_preview.len()
         + factories_preview.len();
 
-    if total_items == 0 {
+    if total_items == 0 && unreadable.is_empty() {
         return Err(BundleError::Empty);
     }
 
@@ -696,59 +898,19 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
         workflows: workflows_preview,
         recipe_templates: templates_preview,
         factories: factories_preview,
+        unreadable,
         total_items,
         has_errors,
+        unreadable_repositories: in_use.unreadable,
     })
-}
-
-fn unique_handle(base: &str, taken: &HashSet<String>) -> String {
-    let base_trimmed = base.trim();
-    let candidate = format!("{base_trimmed}-imported");
-    if !taken.contains(&bots::model::handle_key(&candidate)) {
-        return candidate;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{base_trimmed}-imported-{n}");
-        if !taken.contains(&bots::model::handle_key(&candidate)) {
-            return candidate;
-        }
-    }
-    format!("{base_trimmed}-imported-{}", Utc::now().timestamp())
-}
-
-fn unique_workflow_id(base: &str, taken: &HashSet<String>) -> String {
-    let base_trimmed = base.trim();
-    let candidate = format!("{base_trimmed}-imported");
-    if !taken.contains(&workflow_catalog::id_key(&candidate)) {
-        return candidate;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{base_trimmed}-imported-{n}");
-        if !taken.contains(&workflow_catalog::id_key(&candidate)) {
-            return candidate;
-        }
-    }
-    format!("{base_trimmed}-imported-{}", Utc::now().timestamp())
-}
-
-fn unique_template_name(base: &str, taken: &HashSet<String>) -> String {
-    let base_trimmed = base.trim();
-    let candidate = format!("{base_trimmed} (imported)");
-    if !taken.contains(&candidate.to_lowercase()) {
-        return candidate;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{base_trimmed} (imported {n})");
-        if !taken.contains(&candidate.to_lowercase()) {
-            return candidate;
-        }
-    }
-    format!("{base_trimmed} (imported {})", Utc::now().timestamp())
 }
 
 /// Apply an import bundle using the caller's options and conflict resolution.
 /// Factory Blueprints are validated and returned for interactive setup rather
 /// than auto-started.
+///
+/// Invalid items are skipped with a warning. Everything else is saved together:
+/// an error leaves the database as it was.
 pub fn apply_import(
     db: &Database,
     raw_json: &str,
@@ -757,14 +919,44 @@ pub fn apply_import(
 ) -> Result<BundleImportResult, BundleError> {
     let preview = preview_import(db, raw_json)?;
     let mut result = BundleImportResult::default();
+    let storage = |e: &dyn fmt::Display| BundleError::Storage(e.to_string());
+    let mut in_use = conflict::names_outside_app(db)?;
+    let policy = options.conflict_resolution;
+    // Taken before the write lock, as when a template is saved.
+    let _templates = templates::lock();
+    let tx = db.immediate_tx().map_err(|e| storage(&e))?;
+    in_use.add_app(db)?;
+
+    for item in &preview.unreadable {
+        let (import, selected) = match item.kind {
+            ItemKind::Bot => (options.import_bots, &options.selected_bot_handles),
+            ItemKind::Workflow => (options.import_workflows, &options.selected_workflow_ids),
+            ItemKind::RecipeTemplate => (
+                options.import_recipe_templates,
+                &options.selected_recipe_template_names,
+            ),
+            ItemKind::Factory => (options.import_factories, &options.selected_factory_names),
+        };
+        // The caller chose from the items the preview could read.
+        if !import || selected.is_some() {
+            continue;
+        }
+        let name = item
+            .name
+            .clone()
+            .unwrap_or_else(|| item.position.to_string());
+        match item.kind {
+            ItemKind::Bot => result.skipped_bots.push(name),
+            ItemKind::Workflow => result.skipped_workflows.push(name),
+            ItemKind::RecipeTemplate => result.skipped_recipe_templates.push(name),
+            ItemKind::Factory => {}
+        }
+        result.warnings.push(format!("Skipped unreadable {item}"));
+    }
 
     // 1. Import bots
     if options.import_bots {
-        let mut taken_handles: HashSet<String> = bots::store::load(db)
-            .map_err(|e| BundleError::Storage(e.to_string()))?
-            .into_iter()
-            .map(|e| bots::model::handle_key(&e.handle))
-            .collect();
+        let mut naming = Naming::bots(policy, in_use.bots.keys());
 
         for item in preview.bots {
             if let Some(ref filter) = options.selected_bot_handles
@@ -784,43 +976,22 @@ pub fn apply_import(
                 continue;
             }
             let mut bot = item.bot;
-            let key = bots::model::handle_key(&bot.handle);
-            let exists = taken_handles.contains(&key);
-            if exists {
-                match options.conflict_resolution {
-                    ConflictResolution::Skip => {
-                        result.skipped_bots.push(bot.handle);
-                        continue;
-                    }
-                    ConflictResolution::Overwrite => {
-                        let handle = bot.handle.clone();
-                        bots::store::update(db, &handle, bot, lacks_commands)
-                            .map_err(|e| BundleError::Storage(e.to_string()))?;
-                        result.imported_bots.push(handle);
-                        continue;
-                    }
-                    ConflictResolution::Rename => {
-                        bot.handle = unique_handle(&bot.handle, &taken_handles);
-                    }
-                }
+            let Some(handle) = naming.place(&bot.handle) else {
+                result.skipped_bots.push(bot.handle);
+                continue;
+            };
+            bot.handle = handle.clone();
+            for warning in bots::model::check_command_native(&bot, lacks_commands) {
+                result.warnings.push(format!("Bot {handle:?}: {warning}"));
             }
-            let handle = bot.handle.clone();
-            bots::store::create(db, bot, lacks_commands)
-                .map_err(|e| BundleError::Storage(e.to_string()))?;
-            taken_handles.insert(bots::model::handle_key(&handle));
+            bots::store::put_in_tx(db, &bot).map_err(|e| storage(&e))?;
             result.imported_bots.push(handle);
         }
     }
 
     // 2. Import workflows
     if options.import_workflows {
-        let mut taken_ids: HashSet<String> = workflow_catalog::list(db, None)
-            .map_err(|e| BundleError::Storage(e.to_string()))?
-            .workflows
-            .into_iter()
-            .filter(|w| w.source == workflow_catalog::WorkflowSource::App)
-            .map(|w| workflow_catalog::id_key(&w.id))
-            .collect();
+        let mut naming = Naming::workflows(policy, in_use.workflows.keys());
 
         for item in preview.workflows {
             if let Some(ref filter) = options.selected_workflow_ids
@@ -840,48 +1011,26 @@ pub fn apply_import(
                 continue;
             }
             let mut def = item.definition;
-            let key = workflow_catalog::id_key(&def.id);
-            let exists = taken_ids.contains(&key);
-            if exists {
-                match options.conflict_resolution {
-                    ConflictResolution::Skip => {
-                        result.skipped_workflows.push(def.id);
-                        continue;
-                    }
-                    ConflictResolution::Overwrite => {
-                        let id = def.id.clone();
-                        workflow_catalog::upsert(db, def)
-                            .map_err(|e| BundleError::Storage(e.to_string()))?;
-                        result.imported_workflows.push(id);
-                        continue;
-                    }
-                    ConflictResolution::Rename => {
-                        def.id = unique_workflow_id(&def.id, &taken_ids);
-                    }
-                }
-            }
-            let id = def.id.clone();
-            workflow_catalog::create(db, def).map_err(|e| BundleError::Storage(e.to_string()))?;
-            taken_ids.insert(workflow_catalog::id_key(&id));
+            let Some(id) = naming.place(&def.id) else {
+                result.skipped_workflows.push(def.id);
+                continue;
+            };
+            def.id = id.clone();
+            workflow_catalog::put_in_tx(db, &def).map_err(|e| storage(&e))?;
             result.imported_workflows.push(id);
         }
     }
 
     // 3. Import recipe templates
     if options.import_recipe_templates && !preview.recipe_templates.is_empty() {
-        let mut templates =
-            load_recipe_templates(db).map_err(|e| BundleError::Storage(e.to_string()))?;
-        let mut taken_names: HashSet<String> = templates
-            .iter()
-            .map(|t| t.name.trim().to_lowercase())
-            .collect();
-        let mut changed = false;
+        let mut saved = load_recipe_templates(db).map_err(|e| storage(&e))?;
+        let mut naming = Naming::templates(policy, saved.iter().map(|t| t.name.as_str()));
 
         for item in preview.recipe_templates {
             if let Some(ref filter) = options.selected_recipe_template_names
                 && !filter
                     .iter()
-                    .any(|n| n.trim().eq_ignore_ascii_case(item.name.trim()))
+                    .any(|n| template_key(n) == template_key(&item.name))
             {
                 continue;
             }
@@ -895,43 +1044,52 @@ pub fn apply_import(
                 continue;
             }
             let mut tpl = item.template;
-            tpl.name = tpl.name.trim().to_string();
-            let exists = taken_names.contains(&tpl.name.to_lowercase());
-            if exists {
-                match options.conflict_resolution {
-                    ConflictResolution::Skip => {
-                        result.skipped_recipe_templates.push(tpl.name);
-                        continue;
-                    }
-                    ConflictResolution::Overwrite => {
-                        if let Some(slot) = templates
-                            .iter_mut()
-                            .find(|existing| existing.name.trim().eq_ignore_ascii_case(&tpl.name))
-                        {
-                            *slot = tpl.clone();
-                        } else {
-                            templates.push(tpl.clone());
-                        }
-                        result.imported_recipe_templates.push(tpl.name);
-                        changed = true;
-                        continue;
-                    }
-                    ConflictResolution::Rename => {
-                        tpl.name = unique_template_name(&tpl.name, &taken_names);
-                    }
+            let changes_default = match saved.first() {
+                None => true,
+                Some(first) => {
+                    policy == ConflictResolution::Overwrite
+                        && template_key(&first.name) == template_key(&tpl.name)
                 }
+            };
+            let keep_default = changes_default
+                && !options.change_default_recipe.ok_or_else(|| {
+                    BundleError::Invalid(format!(
+                        "importing the recipe template {:?} would change the recipe new \
+                         factories start from; choose whether to change it or keep it",
+                        tpl.name
+                    ))
+                })?;
+            if saved.is_empty() && keep_default {
+                result.warnings.push(format!(
+                    "Skipped recipe template {:?}: new factories would start from it",
+                    tpl.name
+                ));
+                result.skipped_recipe_templates.push(tpl.name);
+                continue;
             }
-            taken_names.insert(tpl.name.to_lowercase());
-            result.imported_recipe_templates.push(tpl.name.clone());
-            templates.push(tpl);
-            changed = true;
+            let place = if keep_default {
+                Some(naming.place_copy(&tpl.name))
+            } else {
+                naming.place(tpl.name.trim())
+            };
+            let Some(name) = place else {
+                result.skipped_recipe_templates.push(tpl.name);
+                continue;
+            };
+            tpl.name = name.clone();
+            result.imported_recipe_templates.push(name);
+            let key = template_key(&tpl.name);
+            match saved.iter_mut().find(|t| template_key(&t.name) == key) {
+                Some(slot) => *slot = tpl,
+                None => saved.push(tpl),
+            }
         }
 
-        if changed {
-            save_recipe_templates(db, &templates)
-                .map_err(|e| BundleError::Storage(e.to_string()))?;
+        if !result.imported_recipe_templates.is_empty() {
+            save_recipe_templates(db, &saved).map_err(|e| storage(&e))?;
         }
     }
+    tx.commit().map_err(|e| storage(&e))?;
 
     // 4. Return valid factory blueprints for interactive setup (never auto-started)
     if options.import_factories {
@@ -1093,8 +1251,7 @@ mod tests {
                 workflow_ids: vec!["team-pr-flow".into()],
                 recipe_template_names: vec!["Strict Rust".into()],
                 factory_ids: vec!["f-live-1".into()],
-                inline_recipe: None,
-                repository_id: None,
+                ..ExportSelection::default()
             },
         )
         .unwrap();
@@ -1121,8 +1278,11 @@ mod tests {
             vec!["push_branches", "open_prs"]
         );
 
-        let applied =
-            apply_import(&target_db, &json, &BundleImportOptions::default(), &no_lack).unwrap();
+        let options = BundleImportOptions {
+            change_default_recipe: Some(true),
+            ..BundleImportOptions::default()
+        };
+        let applied = apply_import(&target_db, &json, &options, &no_lack).unwrap();
         assert_eq!(applied.imported_bots, vec!["sec-bot"]);
         assert_eq!(applied.imported_workflows, vec!["team-pr-flow"]);
         assert_eq!(applied.imported_recipe_templates, vec!["Strict Rust"]);
@@ -1166,5 +1326,145 @@ mod tests {
         let preview = preview_import(&db, &raw).unwrap();
         assert_eq!(preview.bots.len(), 1);
         assert!(preview.bots[0].elevated_permission);
+    }
+
+    /// Exported by the version before titles.
+    const OLD_BUNDLE: &str = r#"{
+        "schema": "claudette.bundle", "version": 1, "exported_at": "2026-12-29T21:56:11Z",
+        "bots": [{ "format_version": 1, "handle": "old-bot", "name": "Old", "picture": null,
+            "purpose": "", "instructions": { "skill": null, "command": null,
+            "inline": "Look.", "builtin": null, "append": null }, "agent": {}, "fallback": [],
+            "permission": "review", "answer_format": "text", "timeout_minutes": null }],
+        "workflows": [OLD_WORKFLOW]
+    }"#;
+
+    fn old_bundle() -> String {
+        let workflow = include_str!("workflow/tests/before_titles.json");
+        OLD_BUNDLE.replace("OLD_WORKFLOW", workflow)
+    }
+
+    fn import(db: &Database, raw: &str) -> BundleImportResult {
+        apply_import(db, raw, &BundleImportOptions::default(), &|_| false).unwrap()
+    }
+
+    #[test]
+    fn a_bundle_exported_before_titles_still_imports() {
+        let db = Database::open_in_memory().unwrap();
+        let preview = preview_import(&db, &old_bundle()).unwrap();
+        assert!(!preview.has_errors, "{preview:?}");
+        let result = import(&db, &old_bundle());
+        assert_eq!(result.imported_bots, ["old-bot"]);
+        assert_eq!(result.imported_workflows, ["old-flow"]);
+        assert_eq!(result.warnings, [""; 0]);
+    }
+
+    #[test]
+    fn titles_survive_export_and_import() {
+        let db = Database::open_in_memory().unwrap();
+        let mut def = workflow_catalog::builtin_workflows().remove(0);
+        def.id = "titled".into();
+        workflow_catalog::create(&db, def.clone()).unwrap();
+        let selection = ExportSelection {
+            workflow_ids: vec!["titled".into()],
+            ..ExportSelection::default()
+        };
+        let raw = serde_json::to_string(&export_bundle(&db, &selection).unwrap()).unwrap();
+        let target = Database::open_in_memory().unwrap();
+        import(&target, &raw);
+        let imported = workflow_catalog::get(&target, None, "titled").unwrap();
+        assert_eq!(imported.definition, Some(def.clone()));
+
+        // Also under a new name, for a workflow with a time limit.
+        for step in def.steps.values_mut() {
+            if let Step::Command(step) = step {
+                step.timeout_minutes = Some(45);
+            }
+        }
+        assert!(def.steps.values().any(|s| matches!(s, Step::Command(_))));
+        let raw = serde_json::json!({ "workflows": [def] }).to_string();
+        assert_eq!(
+            import(&target, &raw).imported_workflows,
+            ["titled-imported"]
+        );
+        def.id = "titled-imported".into();
+        let renamed = workflow_catalog::get(&target, None, &def.id).unwrap();
+        assert_eq!(renamed.definition, Some(def));
+    }
+
+    #[test]
+    fn items_that_cannot_be_read_are_named_and_the_rest_import() {
+        let db = Database::open_in_memory().unwrap();
+        let mut bundle: Value = serde_json::from_str(&old_bundle()).unwrap();
+        let old = bundle["workflows"][0].clone();
+        let mut misspelt = old.clone();
+        misspelt["id"] = "misspelt".into();
+        misspelt["steps"]["fix"]["max_round"] = 2.into();
+        let mut newer = old.clone();
+        newer["id"] = "newer".into();
+        newer["steps"]["fix"]["type"] = "teleport".into();
+        bundle["workflows"] = Value::Array(vec![misspelt, old, newer, 7.into()]);
+        let good = bundle["bots"][0].clone();
+        let mut bad = good.clone();
+        bad["handle"] = "bad-bot".into();
+        bad["permission"] = "root".into();
+        bundle["bots"] = Value::Array(vec![bad, good]);
+        bundle["recipe_templates"] = serde_json::json!([{ "name": "Broken", "recipe": 1 }]);
+        bundle["factories"] = serde_json::json!([{ "name": "Plant", "goal": 1 }]);
+        let raw = bundle.to_string();
+
+        let preview = preview_import(&db, &raw).unwrap();
+        assert!(preview.has_errors);
+        assert_eq!(preview.total_items, 2);
+        let unreadable: Vec<_> = preview
+            .unreadable
+            .iter()
+            .map(|item| (item.kind, item.name.as_deref(), item.position))
+            .collect();
+        assert_eq!(
+            unreadable,
+            [
+                (ItemKind::Bot, Some("bad-bot"), 1),
+                (ItemKind::Workflow, Some("misspelt"), 1),
+                (ItemKind::Workflow, Some("newer"), 3),
+                (ItemKind::Workflow, None, 4),
+                (ItemKind::RecipeTemplate, Some("Broken"), 1),
+                (ItemKind::Factory, Some("Plant"), 1),
+            ]
+        );
+        assert!(preview.unreadable[1].issues[0].contains("max_round"));
+        assert!(preview.unreadable[2].issues[0].contains("teleport"));
+
+        let result = import(&db, &raw);
+        assert_eq!(result.imported_bots, ["old-bot"]);
+        assert_eq!(result.imported_workflows, ["old-flow"]);
+        assert_eq!(result.skipped_bots, ["bad-bot"]);
+        assert_eq!(result.skipped_workflows, ["misspelt", "newer", "4"]);
+        assert_eq!(result.skipped_recipe_templates, ["Broken"]);
+        assert_eq!(result.warnings.len(), 6);
+        assert!(result.warnings[0].contains("\"bad-bot\""));
+        assert!(result.warnings[3].contains("workflow number 4"));
+    }
+
+    #[test]
+    fn a_bundle_has_a_most_of_items_of_each_kind() {
+        let db = Database::open_in_memory().unwrap();
+        for key in ["bots", "workflows", "recipe_templates", "factories"] {
+            let of = |count| serde_json::json!({ key: vec![0; count] }).to_string();
+            let preview = preview_import(&db, &of(MAX_BUNDLE_ITEMS)).unwrap();
+            assert_eq!(preview.unreadable.len(), MAX_BUNDLE_ITEMS);
+            let refused = preview_import(&db, &of(MAX_BUNDLE_ITEMS + 1)).unwrap_err();
+            assert!(refused.to_string().contains(key), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_single_unreadable_workflow_is_named_too() {
+        let db = Database::open_in_memory().unwrap();
+        let raw = r#"{ "version": 2, "id": "next", "steps": { "a": { "type": "warp" } } }"#;
+        let preview = preview_import(&db, raw).unwrap();
+        assert_eq!(preview.total_items, 0);
+        assert_eq!(preview.unreadable[0].name.as_deref(), Some("next"));
+        assert!(preview.unreadable[0].issues[0].contains("version 2"));
+        assert_eq!(import(&db, raw).imported_workflows, [""; 0]);
     }
 }

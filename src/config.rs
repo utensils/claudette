@@ -1,11 +1,16 @@
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::factory::lua_settings;
 use crate::model::{DeliveryMode, Recipe};
+use crate::workflow::catalog::RepoLuaWorkflowInfo;
 
 const CONFIG_FILE_NAME: &str = ".claudette.json";
 const DEFAULT_WORKFLOW_LUA_PATH: &str = ".claudette/workflow.lua";
+/// The largest Lua workflow policy a repository can have.
+const MAX_WORKFLOW_LUA_BYTES: usize = 256 * 1024;
 
 /// Top-level structure of a `.claudette.json` file.
 ///
@@ -27,6 +32,11 @@ pub struct ClaudetteConfig {
     /// message.
     #[serde(skip)]
     pub warnings: Vec<String>,
+    /// The Lua workflow policy the repository chose for new factories, with
+    /// the error when it is broken and was ignored. For showing; what runs is
+    /// in `factory`.
+    #[serde(skip)]
+    pub workflow_policy: Option<RepoLuaWorkflowInfo>,
     /// `factory.review` when the file sets no `factory.recipe`: the change to
     /// the review role of whichever recipe a new factory starts from (the
     /// first app template, else the default). Applied by
@@ -87,19 +97,27 @@ fn read_factory(
     contents: &str,
     warnings: &mut Vec<String>,
     review_patch: &mut Option<crate::factory::review_loop::ReviewPatch>,
+    policy: &mut Option<RepoLuaWorkflowInfo>,
 ) -> Option<FactoryConfig> {
+    // Ignoring the section ignores the policy it names, and the default file.
+    let ignored_policy = |error: &str| {
+        (contents.contains("\"workflow") || has_default_workflow_file(repo_path))
+            .then(|| RepoLuaWorkflowInfo::unreadable_config(error))
+    };
     let ignore = |e: &dyn std::fmt::Display| {
         format!("Ignoring \"factory\" in {CONFIG_FILE_NAME}: it is not valid: {e}")
     };
     let value = match serde_json::from_str::<FactoryProbe>(contents) {
         Ok(probe) => probe.factory,
         Err(e) => {
-            warnings.push(ignore(&e));
+            let warning = ignore(&e);
+            *policy = ignored_policy(&warning);
+            warnings.push(warning);
             return None;
         }
     };
     let Some(mut value) = value else {
-        return load_default_workflow_file(repo_path, warnings);
+        return load_default_workflow_file(repo_path, warnings, policy);
     };
     // `review` is read on its own, so a bad one never costs the rest.
     let review = value
@@ -109,7 +127,9 @@ fn read_factory(
     let mut factory: FactoryConfig = match serde_json::from_value(value) {
         Ok(f) => f,
         Err(e) => {
-            warnings.push(ignore(&e));
+            let warning = ignore(&e);
+            *policy = ignored_policy(&warning);
+            warnings.push(warning);
             return None;
         }
     };
@@ -144,6 +164,7 @@ fn read_factory(
         had_explicit_recipe,
         warnings,
         review_patch,
+        policy,
     );
 
     Some(factory)
@@ -197,14 +218,18 @@ fn resolve_workflow_path(repo_path: &Path, rel_path: &str) -> Result<PathBuf, St
 fn load_default_workflow_file(
     repo_path: &Path,
     warnings: &mut Vec<String>,
+    policy: &mut Option<RepoLuaWorkflowInfo>,
 ) -> Option<FactoryConfig> {
-    let candidate = repo_path.join(DEFAULT_WORKFLOW_LUA_PATH);
-    if std::fs::symlink_metadata(&candidate).is_err() {
-        return None;
-    }
     let mut factory = FactoryConfig::default();
     let mut unused_patch = None;
-    resolve_factory_workflow(repo_path, &mut factory, false, warnings, &mut unused_patch);
+    resolve_factory_workflow(
+        repo_path,
+        &mut factory,
+        false,
+        warnings,
+        &mut unused_patch,
+        policy,
+    );
     if factory.recipe.is_some() || factory.workflow_lua.is_some() {
         Some(factory)
     } else {
@@ -212,90 +237,132 @@ fn load_default_workflow_file(
     }
 }
 
+fn check_workflow_size(bytes: usize) -> Result<(), String> {
+    if bytes > MAX_WORKFLOW_LUA_BYTES {
+        let limit = MAX_WORKFLOW_LUA_BYTES / 1024;
+        return Err(format!("the Lua workflow is larger than {limit} KiB"));
+    }
+    Ok(())
+}
+
+/// Whether the file is there, even as a link that leads nowhere.
+fn has_default_workflow_file(repo_path: &Path) -> bool {
+    std::fs::symlink_metadata(repo_path.join(DEFAULT_WORKFLOW_LUA_PATH)).is_ok()
+}
+
+/// Read a Lua workflow policy file, refusing one that is too large.
+fn read_workflow_file(repo_path: &Path, rel_path: &str) -> Result<String, String> {
+    let path = resolve_workflow_path(repo_path, rel_path)?;
+    let failed =
+        |e: &dyn std::fmt::Display| format!("failed to read workflow file {rel_path:?}: {e}");
+    let mut bytes = Vec::new();
+    // One byte past the limit is enough to know it is exceeded.
+    std::fs::File::open(&path)
+        .and_then(|f| {
+            f.take(MAX_WORKFLOW_LUA_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| failed(&e))?;
+    check_workflow_size(bytes.len())?;
+    String::from_utf8(bytes).map_err(|e| failed(&e))
+}
+
 /// Resolve `factory.workflow_lua`, `factory.workflow`, or the fallback
 /// `.claudette/workflow.lua` (when no explicit `factory.recipe` was set).
+/// `policy` is set to the one chosen, also when it is broken and ignored.
 fn resolve_factory_workflow(
     repo_path: &Path,
     factory: &mut FactoryConfig,
     had_explicit_recipe: bool,
     warnings: &mut Vec<String>,
     review_patch: &mut Option<crate::factory::review_loop::ReviewPatch>,
+    policy: &mut Option<RepoLuaWorkflowInfo>,
 ) {
-    let inline = factory
-        .workflow_lua
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string);
-    let explicit_path = factory
-        .workflow
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let given = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    let inline = given(factory.workflow_lua.take());
+    let explicit_path = given(factory.workflow.clone()).map(|p| p.trim().to_string());
 
-    let (source_label, lua_source) = if let Some(src) = inline {
+    // Where the policy comes from, what a warning calls it when it cannot be
+    // read and when its script is wrong, and the script.
+    let (origin, path, unread_label, label, read) = if let Some(src) = inline {
         if explicit_path.is_some() {
             warnings.push(format!(
                 "In {CONFIG_FILE_NAME}: both \"factory.workflow_lua\" and \"factory.workflow\" \
                  were set; using inline \"factory.workflow_lua\""
             ));
         }
-        ("\"factory.workflow_lua\"".to_string(), src)
+        let label = "\"factory.workflow_lua\"".to_string();
+        let read = check_workflow_size(src.len()).map(|()| src);
+        ("factory.workflow_lua", None, label.clone(), label, read)
     } else if let Some(rel) = explicit_path {
-        match resolve_workflow_path(repo_path, &rel).and_then(|path| {
-            std::fs::read_to_string(&path)
-                .map_err(|e| format!("failed to read workflow file {rel:?}: {e}"))
-        }) {
-            Ok(src) => (format!("\"factory.workflow\" ({rel})"), src),
-            Err(err) => {
-                warnings.push(format!(
-                    "Ignoring \"factory.workflow\" in {CONFIG_FILE_NAME}: {err}"
-                ));
-                factory.workflow = None;
-                factory.workflow_lua = None;
-                return;
-            }
-        }
-    } else if !had_explicit_recipe {
-        let candidate = repo_path.join(DEFAULT_WORKFLOW_LUA_PATH);
-        if std::fs::symlink_metadata(&candidate).is_err() {
-            return;
-        }
-        match resolve_workflow_path(repo_path, DEFAULT_WORKFLOW_LUA_PATH).and_then(|path| {
-            std::fs::read_to_string(&path)
-                .map_err(|e| format!("failed to read {DEFAULT_WORKFLOW_LUA_PATH}: {e}"))
-        }) {
-            Ok(src) => (DEFAULT_WORKFLOW_LUA_PATH.to_string(), src),
-            Err(err) => {
-                warnings.push(format!("Ignoring {DEFAULT_WORKFLOW_LUA_PATH}: {err}"));
-                return;
-            }
-        }
+        let read = read_workflow_file(repo_path, &rel);
+        let unread = format!("\"factory.workflow\" in {CONFIG_FILE_NAME}");
+        let label = format!("\"factory.workflow\" ({rel})");
+        ("factory.workflow", Some(rel), unread, label, read)
+    } else if !had_explicit_recipe && has_default_workflow_file(repo_path) {
+        let default = DEFAULT_WORKFLOW_LUA_PATH;
+        let read = read_workflow_file(repo_path, default);
+        let path = Some(default.to_string());
+        (default, path, default.into(), default.into(), read)
     } else {
         return;
+    };
+    let found = RepoLuaWorkflowInfo {
+        origin: origin.to_string(),
+        path,
+        source: String::new(),
+        summary: None,
+        error: None,
+    };
+
+    let lua_source = match read {
+        Ok(source) => source,
+        Err(err) => {
+            warnings.push(format!("Ignoring {unread_label}: {err}"));
+            factory.workflow = None;
+            *policy = Some(RepoLuaWorkflowInfo {
+                error: Some(err),
+                ..found
+            });
+            return;
+        }
+    };
+    let found = RepoLuaWorkflowInfo {
+        source: lua_source.clone(),
+        ..found
     };
 
     match crate::factory::lua_workflow::validate_lua_workflow(&lua_source, factory.recipe.as_ref())
     {
         Ok(summary) => {
-            factory.workflow_lua = Some(lua_source.clone());
-            if let Some(mut lua_recipe) = summary.recipe {
-                if factory.recipe.is_none() {
-                    if let Some(patch) = review_patch.take() {
-                        crate::factory::review_loop::apply_patch(&mut lua_recipe, &patch);
-                    }
-                    factory.recipe = Some(lua_recipe);
-                } else if let Some(existing) = factory.recipe.as_mut() {
-                    existing.workflow_lua = Some(lua_source);
+            *policy = Some(RepoLuaWorkflowInfo {
+                summary: Some(summary.clone()),
+                ..found
+            });
+            if let Some(existing) = factory.recipe.as_mut() {
+                match lua_settings::attach_under(existing, &lua_source) {
+                    Ok(unused) if unused.is_empty() => {}
+                    Ok(unused) => warnings.push(format!(
+                        "In {label}: {}",
+                        lua_settings::unused_message(&unused)
+                    )),
+                    Err(err) => warnings.push(format!("Ignoring {label}: {err}")),
                 }
-            } else if let Some(existing) = factory.recipe.as_mut() {
-                existing.workflow_lua = Some(lua_source);
+            } else if let Some(mut lua_recipe) = summary.recipe {
+                if let Some(patch) = review_patch.take() {
+                    crate::factory::review_loop::apply_patch(&mut lua_recipe, &patch);
+                }
+                factory.recipe = Some(lua_recipe);
             }
+            factory.workflow_lua = Some(lua_source);
         }
         Err(err) => {
-            warnings.push(format!("Ignoring {source_label}: {err}"));
-            factory.workflow_lua = None;
+            warnings.push(format!("Ignoring {label}: {err}"));
             factory.workflow = None;
+            *policy = Some(RepoLuaWorkflowInfo {
+                error: Some(err.message),
+                ..found
+            });
         }
     }
 }
@@ -402,7 +469,11 @@ pub fn load_config(repo_path: &Path) -> Result<Option<ClaudetteConfig>, String> 
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let mut config = ClaudetteConfig::default();
-            config.factory = load_default_workflow_file(repo_path, &mut config.warnings);
+            config.factory = load_default_workflow_file(
+                repo_path,
+                &mut config.warnings,
+                &mut config.workflow_policy,
+            );
             if config.factory.is_none() && config.warnings.is_empty() {
                 return Ok(None);
             }
@@ -424,6 +495,7 @@ pub fn load_config(repo_path: &Path) -> Result<Option<ClaudetteConfig>, String> 
         &contents,
         &mut config.warnings,
         &mut config.factory_review,
+        &mut config.workflow_policy,
     );
     config.bots =
         crate::bots::entry::read_repo_bots(&contents, CONFIG_FILE_NAME, &mut config.warnings);

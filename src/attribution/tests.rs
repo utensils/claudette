@@ -743,7 +743,7 @@ fn a_row_records_whether_its_author_acted_as_the_owner() {
 }
 
 /// The files under `dir`, of this repository, that are not tests.
-fn sources(dir: &str) -> Vec<(String, String)> {
+pub(crate) fn sources(dir: &str) -> Vec<(String, String)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut dirs = vec![root.join(dir)];
     let mut files = Vec::new();

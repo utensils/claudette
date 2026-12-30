@@ -699,25 +699,17 @@ impl Drain<'_> {
                 Ok(_) => {}
                 Err(_) => return AccountCheck::Leave,
             }
-            let quarantined = match inner.pins.quarantined() {
-                Ok(q) => q,
+            let withheld = match inner.withheld_teams() {
+                Ok(w) => w,
                 Err(_) => return AccountCheck::Leave,
             };
-            if !quarantined.is_empty() {
+            if !withheld.is_empty() {
                 match self.teams().await {
-                    Ok(Some(list)) => {
-                        let mut teams = list
-                            .teams
-                            .iter()
-                            .filter(|t| t.members.iter().any(|m| m.account_id == account))
-                            .peekable();
-                        if teams.peek().is_some() && teams.all(|t| quarantined.contains(&t.team_id))
-                        {
-                            return AccountCheck::Drop;
-                        }
+                    Ok(Some(list)) if withheld.only_through(list, account) => {
+                        return AccountCheck::Drop;
                     }
-                    // Teams off: nothing is quarantined through them.
-                    Ok(None) => {}
+                    // Teams off (`None`): nothing is withheld through them.
+                    Ok(_) => {}
                     // The team list could not be read: closed, as when
                     // sending.
                     Err(_) => return AccountCheck::Leave,

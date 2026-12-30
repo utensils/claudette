@@ -12,11 +12,37 @@ import type {
   BundleImportResult,
   ConflictResolution,
   FactoryBlueprint,
+  UnreadableItem,
 } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
+import { workflowTitle } from "../../../utils/readableName";
+import { revealHidden } from "../../../utils/revealInvisible";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
+import { blueprintSetupData } from "./blueprintSetup";
+import {
+  BotContents,
+  ConflictBadges,
+  FullContents,
+  Problems,
+  RenamedBotNote,
+  WorkflowCommands,
+  hidesOthers,
+} from "./BundlePreviewParts";
+import {
+  DefaultRecipeChoice,
+  defaultRecipeCandidate,
+  type DefaultRecipeAnswer,
+} from "./DefaultRecipeChoice";
 import styles from "./BundleModals.module.css";
+
+/** The badges of the readable items, so both groups name a kind alike. */
+const KIND_BADGE = {
+  bot: "bot",
+  workflow: "workflow",
+  recipe_template: "recipe template",
+  factory: "factory blueprint",
+} as const satisfies Record<UnreadableItem["kind"], string>;
 
 interface BundleImportModalProps {
   onClose: () => void;
@@ -27,16 +53,26 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   const { t } = useTranslation("settings");
   const [rawJson, setRawJson] = useState("");
   const [conflictResolution, setConflictResolution] = useState<ConflictResolution>("rename");
-  const [preview, setPreview] = useState<BundleImportPreview | null>(null);
+  const [defaultAnswer, setDefaultAnswer] = useState<DefaultRecipeAnswer | null>(null);
+  const [previewed, setPreviewed] = useState<{ text: string; preview: BundleImportPreview } | null>(
+    null,
+  );
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<BundleImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
 
+  // Choices are about one bundle, and the answer also about one conflict policy.
+  useEffect(() => setConflictResolution("rename"), [rawJson]);
+  useEffect(() => setDefaultAnswer(null), [rawJson, conflictResolution]);
+
+  /** Of the text in the box, and of no other. */
+  const preview = previewed?.text === rawJson.trim() ? previewed.preview : null;
+
   useEffect(() => {
     const trimmed = rawJson.trim();
     if (!trimmed) {
-      setPreview(null);
+      setPreviewed(null);
       setPreviewError(null);
       return;
     }
@@ -45,13 +81,13 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
       previewClaudetteBundleImport(trimmed)
         .then((res) => {
           if (!cancelled) {
-            setPreview(res);
+            setPreviewed({ text: trimmed, preview: res });
             setPreviewError(null);
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            setPreview(null);
+            setPreviewed(null);
             setPreviewError(factoryErrorMessage(err));
           }
         });
@@ -79,12 +115,13 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
   };
 
   const handleImport = async () => {
-    if (!preview || importing) return;
+    if (!previewed || !preview || importing) return;
     setImporting(true);
     setImportError(null);
     try {
-      const res = await applyClaudetteBundleImport(rawJson.trim(), {
+      const res = await applyClaudetteBundleImport(previewed.text, {
         conflict_resolution: conflictResolution,
+        change_default_recipe: defaultAnswer && defaultAnswer === "change",
       });
       setResult(res);
       onImported?.(res);
@@ -99,22 +136,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
     const store = useAppStore.getState();
     onClose();
     store.closeSettings();
-    store.openModal("createFactory", {
-      name: bp.name,
-      goal: bp.goal,
-      maxWorkers: bp.max_workers,
-      budgetUsd: bp.budget_usd ?? null,
-      deliveryMode: bp.delivery_mode,
-      permissions: bp.permissions,
-      recipe: bp.recipe,
-      tasks: bp.tasks.map((task) => ({
-        title: task.title,
-        spec: task.spec,
-        risk: task.risk,
-        hot_files: task.hot_files,
-        acceptance: task.acceptance,
-      })),
-    });
+    store.openModal("createFactory", { ...blueprintSetupData(bp) });
   };
 
   const hasConflicts = Boolean(
@@ -122,6 +144,14 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
       (preview.bots.some((b) => b.conflict) ||
         preview.workflows.some((w) => w.conflict) ||
         preview.recipe_templates.some((r) => r.conflict)),
+  );
+  const hidesAny = [...(preview?.bots ?? []), ...(preview?.workflows ?? [])].some((item) =>
+    hidesOthers(item.conflict_with),
+  );
+
+  const defaultCandidate = defaultRecipeCandidate(
+    preview?.recipe_templates ?? [],
+    conflictResolution,
   );
 
   return (
@@ -145,7 +175,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               variant="ghost"
               onClick={() => {
                 setRawJson("");
-                setPreview(null);
+                setPreviewed(null);
                 setPreviewError(null);
                 setResult(null);
                 setImportError(null);
@@ -173,9 +203,15 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
           }}
         />
 
+        {rawJson.trim() && !preview && !previewError && (
+          <p className={styles.hint} role="status" data-field="bundle-import.checking">
+            {t("bundle_preview_updating")}
+          </p>
+        )}
+
         {previewError && (
           <p className={styles.error} role="alert" data-field="bundle-import.error">
-            {previewError}
+            {revealHidden(previewError)}
           </p>
         )}
 
@@ -201,91 +237,105 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               )}
             </div>
 
-            {preview.bots.map((bot) => (
-              <div key={`bot:${bot.handle}`} className={styles.previewItem}>
+            {hidesAny && conflictResolution === "overwrite" && (
+              <p className={styles.hint} role="status">
+                {t("bundle_conflict_hides_hint")}
+              </p>
+            )}
+
+            {preview.unreadable_repositories.length > 0 && (
+              <p className={styles.hint} role="status" data-field="bundle-import.unreadable">
+                {t("bundle_unreadable_repositories", {
+                  repositories: revealHidden(preview.unreadable_repositories.join(", ")),
+                })}
+              </p>
+            )}
+
+            {preview.bots.map((bot, idx) => (
+              <div key={`bot:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{bot.name || bot.handle}</strong>{" "}
-                    <span className={styles.mono}>@{bot.handle}</span>
+                    <strong>{revealHidden(bot.name || bot.handle)}</strong>{" "}
+                    <span className={styles.mono}>@{revealHidden(bot.handle)}</span>
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>bot</span>
                     <span
                       className={`${styles.badge} ${bot.elevated_permission ? styles.badgeWarn : ""}`}
                     >
-                      {bot.permission}
+                      {t(`bots_access_${bot.permission}`)}
                     </span>
                     {bot.elevated_permission && (
                       <span className={`${styles.badge} ${styles.badgeWarn}`}>
                         {t("bundle_elevated_access", "Edits files")}
                       </span>
                     )}
-                    {bot.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                    <ConflictBadges holders={bot.conflict_with} />
                   </div>
                 </div>
-                {bot.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <RenamedBotNote bot={bot} policy={conflictResolution} />
+                <BotContents bot={bot.bot} />
+                <FullContents value={bot.bot} />
+                <Problems messages={bot.issues} />
               </div>
             ))}
 
-            {preview.workflows.map((wf) => (
-              <div key={`wf:${wf.id}`} className={styles.previewItem}>
+            {preview.workflows.map((wf, idx) => (
+              <div key={`wf:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
-                  <span className={styles.mono}>{wf.id}</span>
+                  <div>
+                    <strong data-field="workflow.title">
+                      {revealHidden(workflowTitle(wf.definition))}
+                    </strong>{" "}
+                    <span className={styles.mono}>{revealHidden(wf.id)}</span>
+                    {wf.definition.description && (
+                      <p className={styles.hint} data-field="workflow.description">
+                        {revealHidden(wf.definition.description)}
+                      </p>
+                    )}
+                  </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>workflow</span>
                     <span className={styles.badge}>{wf.step_count} steps</span>
-                    {wf.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                    <ConflictBadges holders={wf.conflict_with} />
                   </div>
                 </div>
-                {wf.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <WorkflowCommands definition={wf.definition} />
+                <FullContents value={wf.definition} />
+                <Problems messages={wf.issues} />
               </div>
             ))}
 
-            {preview.recipe_templates.map((tpl) => (
-              <div key={`tpl:${tpl.name}`} className={styles.previewItem}>
+            {preview.recipe_templates.map((tpl, idx) => (
+              <div key={`tpl:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
-                  <strong>{tpl.name}</strong>
+                  <strong>{revealHidden(tpl.name)}</strong>
                   <div className={styles.badges}>
                     <span className={styles.badge}>recipe template</span>
                     <span className={styles.badge}>{tpl.role_count} roles</span>
                     {tpl.has_workflow_lua && <span className={styles.badge}>Lua policy</span>}
-                    {tpl.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                    <ConflictBadges holders={tpl.conflict_with} />
                   </div>
                 </div>
-                {tpl.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <FullContents value={tpl.template} />
+                <Problems messages={tpl.issues} />
               </div>
             ))}
+
+            {defaultCandidate && !result && (
+              <DefaultRecipeChoice
+                template={defaultCandidate}
+                answer={defaultAnswer}
+                onAnswer={setDefaultAnswer}
+              />
+            )}
 
             {preview.factories.map((bp, idx) => (
               <div key={`bp:${bp.name}:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{bp.name || t("bundle_untitled_factory", "Factory blueprint")}</strong>
-                    {bp.goal && <p className={styles.hint}>{bp.goal}</p>}
+                    <strong>{revealHidden(bp.name) || t("bundle_untitled_factory", "Factory blueprint")}</strong>
+                    {bp.goal && <p className={styles.hint}>{revealHidden(bp.goal)}</p>}
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>factory blueprint</span>
@@ -298,19 +348,40 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                     )}
                   </div>
                 </div>
-                {bp.issues.map((msg, i) => (
-                  <p key={i} className={styles.error}>
-                    {msg}
-                  </p>
-                ))}
+                <FullContents value={bp.blueprint} />
+                <Problems messages={bp.issues} />
               </div>
             ))}
+
+            {preview.unreadable.length > 0 && (
+              <div className={styles.group} role="alert" data-testid="bundle-import-unreadable">
+                <h3 className={styles.groupTitle}>
+                  {t("bundle_unreadable_heading", "Can't be read and will be skipped ({{count}})", {
+                    count: preview.unreadable.length,
+                  })}
+                </h3>
+                {preview.unreadable.map((item) => (
+                  <div key={`${item.kind}:${item.position}`} className={styles.previewItem}>
+                    <div className={styles.previewRow}>
+                      <span className={styles.mono}>
+                        {(item.name && revealHidden(item.name)) ??
+                          t("bundle_unreadable_unnamed", "Item {{position}}, without a name", {
+                            position: item.position,
+                          })}
+                      </span>
+                      <span className={styles.badge}>{KIND_BADGE[item.kind]}</span>
+                    </div>
+                    <Problems messages={item.issues} />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {importError && (
           <p className={styles.error} role="alert">
-            {importError}
+            {revealHidden(importError)}
           </p>
         )}
 
@@ -327,16 +398,12 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 },
               )}
             </p>
-            {result.warnings.map((w, i) => (
-              <p key={i} className={styles.error}>
-                {w}
-              </p>
-            ))}
+            <Problems messages={result.warnings} />
             {result.factory_blueprints.map((bp, idx) => (
               <div key={`launch:${bp.name}:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{bp.name || t("bundle_untitled_factory", "Factory blueprint")}</strong>
+                    <strong>{revealHidden(bp.name) || t("bundle_untitled_factory", "Factory blueprint")}</strong>
                     <p className={styles.hint}>
                       {t(
                         "bundle_blueprint_ready",
@@ -363,7 +430,12 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             <Button
               size="sm"
               variant="primary"
-              disabled={!preview || importing}
+              disabled={
+                !preview ||
+                preview.total_items === 0 ||
+                importing ||
+                Boolean(defaultCandidate && !defaultAnswer)
+              }
               data-field="bundle-import.apply"
               onClick={() => void handleImport()}
             >

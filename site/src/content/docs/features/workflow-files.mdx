@@ -1,0 +1,68 @@
+---
+title: Workflow files
+description: The JSON format of a multi-step workflow, for writing one by hand or sharing it in a repository.
+---
+
+A multi-step workflow is a JSON object. You write one in the **JSON** view of the editor on the [Workflows page](/claudette/features/workflows-page/), or as `.claudette/workflows/<name>.json` in a repository. A field Claudette does not know is an error, so a typing mistake is never ignored.
+
+This page is not about Claude Code's own [Workflow tool](/claudette/features/workflows/).
+
+```json
+{
+  "version": 1,
+  "id": "check-and-fix",
+  "title": "Check and fix",
+  "description": "Runs the checks and fixes what fails.",
+  "start": "checks",
+  "steps": {
+    "checks": {
+      "type": "command",
+      "title": "Run the checks",
+      "stage": "in_flight",
+      "run": ["make", "check"],
+      "needs_approval": false,
+      "timeout_minutes": 30,
+      "on": { "passed": "done", "failed": "fix-findings" }
+    },
+    "fix-findings": {
+      "type": "agents",
+      "stage": "in_flight",
+      "use": ["implementer"],
+      "access": "write",
+      "max_rounds": 2,
+      "on": { "completed": "checks" }
+    },
+    "done": { "type": "end", "title": "Done", "stage": "done" }
+  }
+}
+```
+
+## The workflow
+
+| Field | Description |
+|-------|-------------|
+| `version` | Required. `1`. |
+| `id` | Required. ASCII letters, digits, hyphens, underscores and dots, starting with a letter or digit, up to 80 characters. |
+| `title` | What people read instead of the `id`. Up to 80 characters. |
+| `description` | What the workflow is for. Up to 300 characters. |
+| `start` | Required. The name of the first step. |
+| `defaults` | `{ "failed": { "retry": 1, "then": "ask_owner" } }`: how often a step that gives no result is tried again, and where the run goes after that. |
+| `steps` | Required. Each step under its name. |
+
+## Steps
+
+Every step has a `type`, a `stage` and, if you like, a `title` of up to 80 characters. Every type but `end` has `on`, which names the next step for each outcome. `ask_owner` instead of a step's name asks you.
+
+| Type | Its own fields |
+|------|----------------|
+| `agents` | `use` ([bot](/claudette/features/bots/) handles) or `choose` (`lua:<plugin>`, a [decision plugin](/claudette/features/decision-plugins/)), `access` (`read` or `write`), `report`, `wait`, `combine`, `session`, `max_rounds`, `exhausted` |
+| `gate` | `requires`: the steps whose results an approval rests on |
+| `command` | `run` (the program and its arguments), `needs_approval`, `timeout_minutes` (1 to 240) |
+| `scm` | `action`, `needs_approval` |
+| `end` | None |
+
+`timeout_minutes` is checked and saved, but has no effect yet, because Claudette does not run command steps yet.
+
+## Titles and descriptions
+
+A title or description is one line of plain text. Line breaks, control characters, invisible characters and characters that override the text's direction are refused. To have none, leave the field out: an empty one is refused too.

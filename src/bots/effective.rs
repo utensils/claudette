@@ -21,6 +21,18 @@ pub enum BotSource {
     Repository,
 }
 
+/// Why a built-in that yields to the repository's bot does not run there,
+/// although the repository's list has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unavailable {
+    /// The repository's bots cannot be read, so it may have its own.
+    RepositoryUnreadable,
+    /// The owner approved the repository's own bot, which is now gone or has
+    /// an unreadable handle. Withdrawing that approval makes this one run.
+    ApprovalLeft,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ListedBot {
     pub source: BotSource,
@@ -28,6 +40,7 @@ pub struct ListedBot {
     pub entry: BotEntry,
     /// The source whose bot has this handle instead of this one.
     pub shadowed_by: Option<BotSource>,
+    pub unavailable: Option<Unavailable>,
     pub approval: ApprovalStatus,
     /// The access the bot runs with; `None` while it cannot run.
     pub access: Option<BotPermission>,
@@ -41,7 +54,8 @@ pub struct ListedBot {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BotList {
-    /// In order of precedence: app, built-in, repository.
+    /// In order of precedence: app, built-in, repository, and last a built-in
+    /// that yields to the repository.
     pub bots: Vec<ListedBot>,
     /// Why the repository's bots could not be read. The others still list.
     pub repository_problem: Option<String>,
@@ -81,11 +95,14 @@ fn repository_bots(db: &Database, repository_id: &str) -> Result<(RepoBots, Stri
 /// workspace, so a branch cannot change them.
 pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotError> {
     let app = store::load(db)?;
-    let builtin = builtin::builtin_bots().into_iter().map(|bot| BotEntry {
-        handle: bot.handle.clone(),
-        bot: Some(bot),
-        issues: Vec::new(),
-    });
+    let (yielding, builtin): (Vec<_>, Vec<_>) = builtin::builtin_bots()
+        .into_iter()
+        .map(|bot| BotEntry {
+            handle: bot.handle.clone(),
+            bot: Some(bot),
+            issues: Vec::new(),
+        })
+        .partition(|entry| builtin::yields_to_repository(&entry.handle));
     let (repo, repo_path) = match repository_id {
         Some(id) => repository_bots(db, id)?,
         None => Default::default(),
@@ -94,8 +111,9 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
     let sources = app
         .into_iter()
         .map(|e| (BotSource::App, e))
-        .chain(builtin.map(|e| (BotSource::Builtin, e)))
-        .chain(repo.entries.into_iter().map(|e| (BotSource::Repository, e)));
+        .chain(builtin.into_iter().map(|e| (BotSource::Builtin, e)))
+        .chain(repo.entries.into_iter().map(|e| (BotSource::Repository, e)))
+        .chain(yielding.into_iter().map(|e| (BotSource::Builtin, e)));
 
     let mut holders: HashMap<String, BotSource> = HashMap::new();
     let mut bots = Vec::new();
@@ -112,6 +130,18 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
                 Err(issue) => entry.issues.push(issue),
             }
         }
+        let yields = source == BotSource::Builtin && builtin::yields_to_repository(&entry.handle);
+        let unavailable = match repository_id {
+            Some(_) if yields && repo.problem.is_some() => Some(Unavailable::RepositoryUnreadable),
+            Some(id)
+                if yields
+                    && shadowed_by.is_none()
+                    && approval::is_stored(db, id, &entry.handle)? =>
+            {
+                Some(Unavailable::ApprovalLeft)
+            }
+            _ => None,
+        };
         let (approval, access, fingerprint) = match (source, repository_id, entry.usable()) {
             (BotSource::Repository, Some(id), Some(bot)) => {
                 let fingerprint = approval::fingerprint(bot, instruction_file.as_ref());
@@ -119,12 +149,14 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
                 (status, access, Some(fingerprint))
             }
             (BotSource::Repository, ..) => (ApprovalStatus::Needed, None, None),
+            _ if unavailable.is_some() => (ApprovalStatus::NotNeeded, None, None),
             (_, _, bot) => (ApprovalStatus::NotNeeded, bot.map(|b| b.permission), None),
         };
         bots.push(ListedBot {
             source,
             entry,
             shadowed_by,
+            unavailable,
             approval,
             access,
             fingerprint,

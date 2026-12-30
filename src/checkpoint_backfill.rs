@@ -542,7 +542,7 @@ mod tests {
             conn.execute_batch(
                 "PRAGMA auto_vacuum=NONE;
                  CREATE TABLE preexisting_table (id INTEGER PRIMARY KEY, payload BLOB);
-                 INSERT INTO preexisting_table (payload) VALUES (zeroblob(1048576));
+                 INSERT INTO preexisting_table (payload) VALUES (zeroblob(8388608));
                  DELETE FROM preexisting_table;",
             )
             .unwrap();
@@ -552,6 +552,10 @@ mod tests {
             assert_ne!(
                 db.auto_vacuum_mode().unwrap(),
                 SQLITE_AUTO_VACUUM_INCREMENTAL
+            );
+            assert!(
+                db.freelist_page_count().unwrap() > 0,
+                "the schema used up the freed pages, so there is nothing to reclaim"
             );
             db.set_app_setting(BACKFILL_DONE_KEY, "true").unwrap();
         }

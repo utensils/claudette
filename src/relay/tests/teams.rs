@@ -505,7 +505,7 @@ async fn a_link_fingerprint_binds_a_first_use_pin_through_the_team() {
 
 /// Kim's client launched again on the same database (the keychain is
 /// rebuilt from the same seeds; tokens are recovered with the device key).
-async fn restart_kim(phoenix: &FakePhoenix, b: Device) -> Device {
+pub(super) async fn restart_kim(phoenix: &FakePhoenix, b: Device) -> Device {
     let path = b.client.inner.pins.db_path().to_path_buf();
     b.client.shutdown().await;
     let relay = phoenix.relay.clone();

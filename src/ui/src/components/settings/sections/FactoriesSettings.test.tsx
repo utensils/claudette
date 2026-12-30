@@ -30,6 +30,7 @@ import {
   flush,
   makeRecipe,
   mustField,
+  ROLES_LUA,
   setSelect,
   setText,
   settle,
@@ -53,7 +54,7 @@ describe("FactoriesSettings", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     for (const fn of Object.values(mocks)) fn.mockReset();
-    mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe) => fakeValidate(r));
+    mocks.validateFactoryRecipe.mockImplementation(async (r: Recipe, scriptEdited: boolean) => fakeValidate(r, scriptEdited));
     mocks.checkFactoryRecipePrompts.mockResolvedValue([]);
     mocks.listFactoryBuiltinBriefs.mockResolvedValue([]);
     mocks.listSlashCommands.mockResolvedValue([]);
@@ -100,6 +101,20 @@ describe("FactoriesSettings", () => {
     expect(mocks.saveFactoryRecipeTemplate).toHaveBeenCalledWith("Fresh", makeRecipe());
     expect(container.querySelector('[data-template="Fresh"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="template-editor"]')).toBeNull();
+  });
+
+  it("saves a template whose Lua policy sets roles after a model change, unless the policy was edited", async () => {
+    const recipe = { ...makeRecipe(), workflow_lua: ROLES_LUA };
+    mocks.listFactoryRecipeTemplates.mockResolvedValue([{ name: "Team", recipe }]);
+    await mount();
+    await click(mustField("settings.edit", container));
+    await setSelect(mustField<HTMLSelectElement>("lead.agents.0.model", container), "anthropic::opus");
+    await settle();
+    const saveButton = () => mustField<HTMLButtonElement>("settings.save", container);
+    expect(saveButton().disabled).toBe(false);
+    await setText(mustField<HTMLTextAreaElement>("workflow_lua", container), `${ROLES_LUA} -- mine`);
+    await settle();
+    expect(saveButton().disabled).toBe(true);
   });
 
   it("edits a template, keeps Save off while the recipe has issues, and says renaming adds a copy", async () => {

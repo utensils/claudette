@@ -87,8 +87,25 @@ impl RelayClient {
 
     /// `team_create`: a new team with this account as owner and only
     /// member. `name` is 1 to 64 bytes.
+    ///
+    /// Refused with [`RelayError::TeamCheckPending`] while an invite is
+    /// being checked, or while one that failed waits for a sync to
+    /// quarantine the team it may have joined: the new team would look like
+    /// that one, and be quarantined and left (#1473). It is not told apart
+    /// by the id in the reply, since the relay could name the suspect team
+    /// there.
     pub async fn create_team(&self, name: &str) -> Result<Uuid, RelayError> {
         self.teams_account().await?;
+        if self.inner.teams.is_redeeming() {
+            return Err(RelayError::TeamCheckPending);
+        }
+        // Another team being created only makes this one wait.
+        let _creating = self.inner.teams.creating.write().await;
+        if self.inner.teams.is_quarantine_pending() {
+            // The next sync that reads the list settles it.
+            self.inner.teams.request_sync();
+            return Err(RelayError::TeamCheckPending);
+        }
         let r = self.team_push("team_create", json!({"name": name})).await?;
         let id = r
             .get("team_id")
@@ -113,26 +130,26 @@ impl RelayClient {
     ///
     /// If the reply is lost, or the relay says this account is not in the
     /// team (left from another device, or a retry), the error is returned
-    /// and the next sync decides: a team no longer listed is forgotten as
-    /// after a confirmed leave (#1374). An answer that arrives after a
-    /// rejoin changes nothing.
+    /// and the next sync decides, after a restart if need be: a team no
+    /// longer listed is forgotten as after a confirmed leave (#1374). An
+    /// answer that arrives after a rejoin changes nothing.
     pub async fn leave_team(&self, team_id: Uuid) -> Result<(), RelayError> {
         self.teams_account().await?;
-        self.inner.teams.leave_sent(team_id);
+        let ticket = self.inner.teams.leave_sent(&self.inner.pins, team_id);
         if let Err(e) = self
             .team_push("team_leave", json!({"team_id": team_id.to_string()}))
             .await
         {
             if e.is_transport() || e.remote_code() == Some(&ErrorCode::Unauthorized) {
-                self.inner.teams.leave_unconfirmed(team_id);
+                self.inner.teams.leave_unconfirmed(ticket);
             } else {
-                self.inner.teams.leave_refused(team_id);
+                self.inner.teams.leave_refused(&self.inner.pins, ticket);
             }
             return Err(e);
         }
         // The user left: it is no longer one of this account's teams. A
         // sync still holding a list from before the leave is made stale.
-        let forgotten = self.inner.teams.forget_left_team(&self.inner.pins, team_id);
+        let forgotten = self.inner.teams.forget_left_team(&self.inner.pins, ticket);
         self.inner.teams.request_sync();
         forgotten
     }
@@ -270,8 +287,9 @@ impl RelayClient {
         self.inner
             .pins
             .expect_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
+        let _no_create = self.inner.teams.creating.read().await;
         let _hold = self.inner.teams.begin_redeem();
-        let before = self.teams_before_redeem().await?;
+        let (before, _) = self.teams_before_redeem().await?;
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -323,8 +341,17 @@ impl RelayClient {
     /// expired, and must be signed by a device active in the inviter's log.
     /// An inviter seen for the first time is pinned on first use (§6.7). If
     /// a check fails, the teams that appeared since the redeem began are
-    /// quarantined and left ([`Self::after_failed_redeem`]); nothing the
-    /// relay named is refused, since no link vouches for the inviter.
+    /// quarantined and left ([`Self::after_failed_redeem`]); no account is
+    /// refused, since no link vouches for the inviter.
+    ///
+    /// The team is the one the pending invite was shown for: a reply about
+    /// another is a failed check, and an invite the relay does not list is
+    /// refused unsent. If a check of the reply fails, that team is
+    /// quarantined whether or not the relay lists it now, as a link's is, so
+    /// leaving it out of the next list does not help it (#1374). Not if the
+    /// relay refused the redeem (the team is full, say): then nothing was
+    /// joined as far as anyone says, and the user may yet accept on another
+    /// device, which this one must not undo.
     ///
     /// A transport error (a dropped reply, a network blip) is not a failed
     /// check: the membership is kept and the next sync pins the inviter on
@@ -334,15 +361,28 @@ impl RelayClient {
     /// ([`check_not_run`]).
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
+        let shown_for = self.inner.teams.invited_to(invite_id);
+        let _no_create = self.inner.teams.creating.read().await;
         let _hold = self.inner.teams.begin_redeem();
-        let before = self.teams_before_redeem().await?;
+        let (before, listed) = self.teams_before_redeem().await?;
+        let listed_for = || {
+            let invite = listed.invites.iter().find(|i| i.invite_id == invite_id)?;
+            Some(invite.team_id)
+        };
+        let team = shown_for
+            .or_else(listed_for)
+            .ok_or(RelayError::TeamInviteNotOpen)?;
         let r = self
             .team_push(
                 "team_invite_redeem",
                 json!({"invite_id": invite_id.to_string()}),
             )
             .await;
+        let answered = r.is_ok();
         let checked = match r.and_then(|r| RedeemReply::parse(&r)) {
+            Ok(reply) if reply.team_id != team => Err(RelayError::Mismatch(
+                "team invite team is not the one shown",
+            )),
             Ok(reply) => {
                 self.verify_redeemed(&reply, &Redeemed::Targeted(invite_id), own, None)
                     .await
@@ -353,11 +393,12 @@ impl RelayClient {
             Ok(j) => self.after_redeem(j),
             Err(e) if check_not_run(&e) => {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not finish accepting a team invite; keeping the membership");
-                self.inner.teams.void_unconfirmed_leaves();
+                self.inner.teams.void_all_leaves(&self.inner.pins);
                 Err(e)
             }
             Err(e) => {
-                self.after_failed_redeem(before, None, None, &e).await;
+                self.after_failed_redeem(before, answered.then_some(team), None, &e)
+                    .await;
                 Err(e)
             }
         }
@@ -367,7 +408,9 @@ impl RelayClient {
     /// a pending comparison must not quarantine it.
     fn after_redeem(&self, j: JoinedTeam) -> Result<JoinedTeam, RelayError> {
         self.inner.pins.unquarantine(j.team_id)?;
-        self.inner.teams.joined_by_redeem(j.team_id);
+        self.inner
+            .teams
+            .joined_by_redeem(&self.inner.pins, j.team_id);
         Ok(j)
     }
 
@@ -375,14 +418,16 @@ impl RelayClient {
     /// the client's cached list (#1256) and the persisted known teams
     /// (#1268). A relay that hides one of the
     /// user's teams from this one read cannot make it look new, and so
-    /// cannot get it quarantined and left after a garbled reply.
-    async fn teams_before_redeem(&self) -> Result<HashSet<Uuid>, RelayError> {
-        let mut before = self.listed_team_ids().await?;
+    /// cannot get it quarantined and left after a garbled reply. Also the
+    /// relay's list itself.
+    async fn teams_before_redeem(&self) -> Result<(HashSet<Uuid>, TeamList), RelayError> {
+        let list = TeamList::parse(&self.push("team_list", json!({})).await?)?;
+        let mut before: HashSet<Uuid> = list.teams.iter().map(|t| t.team_id).collect();
         before.extend(self.inner.teams.cached_team_ids());
         // Every team this account was seen in and has not left (#1268), so
         // a team hidden for a whole sync is not new either.
         before.extend(self.inner.pins.known_teams()?);
-        Ok(before)
+        Ok((before, list))
     }
 
     /// The members of `team_id` as the relay lists them now, or `None`
@@ -408,27 +453,29 @@ impl RelayClient {
     }
 
     /// After a redeem failed or could not be resolved (§12.3, D71, D72):
-    /// quarantine and leave every team listed now but not in `before`, and
-    /// `link_team` unless it was in `before`; refuse `refuse` (the link's
-    /// account, whose log contradicted the link) persistently. Nothing the
-    /// relay alone named (the record's or reply's team or inviter) is
-    /// quarantined or refused, so a rewritten reply can neither take this
-    /// account out of one of its teams nor lock out a third account. If
-    /// the list cannot be read now, the worker compares it with `before`
-    /// at its next sync. Best effort: each step is logged, none hides the
-    /// redeem's own error.
+    /// quarantine and leave every team not in `before` that is listed now or
+    /// that a sync showed while the redeem ran, and `invite_team` (the team
+    /// of the link, or the one the targeted invite was shown for) unless it
+    /// was in `before`; refuse `refuse` (the link's account, whose log
+    /// contradicted the link) persistently. Nothing the reply or its record
+    /// alone named is quarantined or refused, so a rewritten reply can
+    /// neither take this account out of one of its teams nor lock out a
+    /// third account. If the list cannot be read now, the worker compares it
+    /// with `before` at its next sync. Best effort: each step is logged,
+    /// none hides the redeem's own error.
     async fn after_failed_redeem(
         &self,
         before: HashSet<Uuid>,
-        link_team: Option<Uuid>,
+        invite_team: Option<Uuid>,
         refuse: Option<Uuid>,
         error: &RelayError,
     ) {
         tracing::warn!(target: "claudette::relay", error = %error, "refused a redeemed team invite; leaving the team");
-        let mut quarantine: HashSet<Uuid> = link_team
-            .filter(|t| !before.contains(t))
-            .into_iter()
-            .collect();
+        // Known by id now, so persisted now: the relay cannot save one of
+        // these by leaving it out of the next list (#1374).
+        let mut quarantine = self.inner.teams.cached_team_ids();
+        quarantine.extend(invite_team);
+        quarantine.retain(|t| !before.contains(t));
         match self.listed_team_ids().await {
             Ok(now) => quarantine.extend(now.difference(&before)),
             Err(e) => {
@@ -664,10 +711,9 @@ impl RelayClient {
             ));
         }
         let list = TeamList::parse(&self.team_push("team_list", json!({})).await?)?;
-        let quarantined = self.inner.pins.quarantined()?;
+        let withheld = self.inner.withheld_teams()?;
         let shared = list.teams.iter().any(|t| {
-            !quarantined.contains(&t.team_id)
-                && !self.inner.teams.is_awaiting_quarantine(t.team_id)
+            !withheld.contains(&t.team_id)
                 && t.members.iter().any(|m| m.account_id == host_account)
                 && t.shared_devices
                     .iter()

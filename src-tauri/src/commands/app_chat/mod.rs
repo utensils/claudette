@@ -25,6 +25,7 @@ use claudette::app_chat::{
     AppChatContext, AppChatFactoryProposal, AppChatMessage, AppChatToolCall,
 };
 use claudette::db::Database;
+use claudette::factory::lua_settings;
 use claudette::factory::lua_workflow;
 use claudette::factory::recipe;
 use claudette::factory::state::NewTask;
@@ -278,7 +279,7 @@ pub(crate) fn find_recipe_template(db: &Database, template_name: &str) -> Result
 /// 1. `workflow_lua` with static roles -> use the parsed recipe directly.
 /// 2. Hook-only `workflow_lua` -> load `recipe_template` (if set) or the
 ///    repository's default recipe via [`recipe_for_new_factory_in`], then
-///    attach `recipe.workflow_lua = Some(src)`.
+///    attach the script, with its guidance if it has any.
 /// 3. `recipe_template` only -> load that template.
 /// 4. Neither -> use [`recipe_for_new_factory_in`].
 pub(crate) fn resolve_proposal_recipe(
@@ -309,7 +310,7 @@ pub(crate) fn resolve_proposal_recipe(
                     .recipe
             }
         };
-        base.workflow_lua = Some(src.to_string());
+        lua_settings::attach(&mut base, src).map_err(|e| e.to_string())?;
         return Ok(base);
     }
 
@@ -748,5 +749,10 @@ return {
                 .unwrap()
                 .contains("select_worker")
         );
+
+        // 4. Its guidance, when it sets some, replaces the template's.
+        p_hook.workflow_lua = Some(r#"return { guidance = "From Lua" }"#.into());
+        let r_guided = resolve_proposal_recipe(&db, &p_hook).unwrap();
+        assert_eq!(r_guided.guidance, "From Lua");
     }
 }

@@ -14,7 +14,7 @@ import { SidebarNavRow } from "./SidebarNavRow";
 import styles from "./Sidebar.module.css";
 
 /** The labelled page rows at the top of the sidebar: Dashboard, Claudette Chat,
- *  Documents, and Scheduled. They stay put while the workspace list scrolls. */
+ *  Documents, Workflows, and Scheduled. They stay put while the workspace list scrolls. */
 export function SidebarNav() {
   const { t } = useTranslation("sidebar");
   return (
@@ -22,6 +22,7 @@ export function SidebarNav() {
       <DashboardNavRow />
       <ClaudetteChatNavRow />
       <DocumentsNavRow />
+      <WorkflowsNavRow />
       <ScheduledNavRow />
     </nav>
   );
@@ -109,6 +110,23 @@ export function DocumentsNavRow() {
       }}
       status={count}
       statusLabel={count ? t("nav_documents_count", { count: total }) : undefined}
+    />
+  );
+}
+
+export function WorkflowsNavRow() {
+  const { t } = useTranslation("sidebar");
+  const open = useAppStore((s) => s.workflowsOpen);
+  const selected = useAppStore((s) => s.workflowsSelected);
+  const openWorkflows = useAppStore((s) => s.openWorkflows);
+  const closeWorkflows = useAppStore((s) => s.closeWorkflows);
+  return (
+    <SidebarNavRow
+      icon="workflow"
+      label={t("nav_workflows")}
+      current={open}
+      // From one workflow's page the row goes back to the list.
+      onClick={() => (open && selected === null ? closeWorkflows() : openWorkflows())}
     />
   );
 }

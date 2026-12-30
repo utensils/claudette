@@ -265,7 +265,8 @@
     "error_no_project": "Wähle ein Projekt.",
     "submit": "Fabrik erstellen",
     "creating": "Wird erstellt…",
-    "issue_lead_permission_not_full": "Rolle {{role}}: Der Lead läuft immer mit Vollzugriff."
+    "issue_lead_permission_not_full": "Rolle {{role}}: Der Lead läuft immer mit Vollzugriff.",
+    "issue_workflow_lua_unused": "Die Lua-Richtlinie legt {{fields}} fest, das Rezept hat aber eigene, abweichende Werte, und nur diese gelten. Übernehmen Sie die Werte der Richtlinie in das Rezept oder entfernen Sie sie aus dem Skript."
   },
   "duration": {
     "h_m": "{{h}} Std. {{m}} Min.",

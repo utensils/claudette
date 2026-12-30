@@ -194,10 +194,19 @@ pub async fn authorize_session_call(
 /// before it runs: with an error ([`claudette::attribution::ClaimError`]),
 /// or for a photo send that already landed with its `duplicate` reply.
 /// Hosts without a database ([`RpcHost::db_path`]) record nothing.
+///
+/// Files the call carries are checked first (D104), so neither host ever sees
+/// one from another device that is not what it says.
 pub async fn dispatch_attributed(
     host: &dyn RpcHost,
     call: AuthorizedCall,
 ) -> Result<serde_json::Value, claudette::rpc::RpcError> {
+    let call =
+        remote_access::check_attachments(call).map_err(|message| claudette::rpc::RpcError {
+            code: -1,
+            message,
+            data: None,
+        })?;
     let pending = match host.db_path() {
         Some(db_path) if claudette::attribution::Action::of_method(call.method()).is_some() => {
             let chat = attributed_chat(host, call.method(), call.params());
@@ -378,6 +387,62 @@ mod tests {
         }
         fn db_path(&self) -> Option<std::path::PathBuf> {
             Some(self.0.clone())
+        }
+    }
+
+    /// A host with a database that keeps the calls it gets.
+    struct Recording(std::path::PathBuf, std::sync::Mutex<Vec<Value>>);
+
+    #[async_trait::async_trait]
+    impl RpcHost for Recording {
+        async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
+            self.1.lock().unwrap().push(call.params().clone());
+            Ok(Value::Null)
+        }
+        fn subscribe(&self) -> broadcast::Receiver<Value> {
+            broadcast::channel(1).1
+        }
+        async fn session_bypasses_approval(&self, _id: &str) -> Option<bool> {
+            Some(false)
+        }
+        fn db_path(&self) -> Option<std::path::PathBuf> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// D104: a prompt or steer with a file that is not what it says, or whose
+    /// name is a path, is refused before a host sees it or its author is
+    /// recorded, so a corrected retry of the same message goes through. A
+    /// good one arrives without what was not checked.
+    #[tokio::test]
+    async fn a_remote_prompt_with_a_bad_file_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        claudette::db::Database::open(&db_path).unwrap();
+        let host = Recording(db_path, Default::default());
+        let caller = CallerContext::paired_session("d", "Kim's phone", Role::Owner);
+        let send = async |method: &str, name: &str, media_type: &str| {
+            let params = json!({
+                "chat_session_id": "chat", "message_id": format!("m-{method}"), "content": "hi",
+                "attachments": [{
+                    "filename": name, "media_type": media_type, "data_base64": "aGk=",
+                    "text_content": "not hi",
+                }],
+            });
+            let call = claudette::remote_access::authorize(&caller, method, params).unwrap();
+            super::dispatch_attributed(&host, call).await
+        };
+        for method in ["send_chat_message", "steer_queued_chat_message"] {
+            for (name, media_type) in [("a.png", "image/png"), ("/etc/hosts", "text/plain")] {
+                let refused = send(method, name, media_type).await.unwrap_err();
+                assert_eq!(refused.code, -1);
+                assert!(refused.message.starts_with("Attachment 1: "), "{refused:?}");
+            }
+            assert!(host.1.lock().unwrap().is_empty(), "{method}");
+            send(method, "a.txt", "text/plain").await.unwrap();
+            let got = host.1.lock().unwrap().pop().unwrap();
+            assert_eq!(got["attachments"][0].get("text_content"), None);
+            assert_eq!(got["attachments"][0]["data_base64"], "aGk=");
         }
     }
 

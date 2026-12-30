@@ -305,6 +305,7 @@ fn kept_state(db: &Database, origin: &str) -> Vec<String> {
          FROM relay_contact_trust WHERE relay_origin = ?1 ORDER BY account_id",
         "SELECT team_id FROM relay_team_quarantine WHERE relay_origin = ?1 ORDER BY team_id",
         "SELECT team_id FROM relay_known_teams WHERE relay_origin = ?1 ORDER BY team_id",
+        "SELECT team_id FROM relay_unconfirmed_leaves WHERE relay_origin = ?1 ORDER BY team_id",
         "SELECT account_id, account_fingerprint, role, whole_machine FROM relay_person_grants
          WHERE relay_origin = ?1 ORDER BY account_id",
         "SELECT account_id, kind, target_id FROM relay_person_grant_targets

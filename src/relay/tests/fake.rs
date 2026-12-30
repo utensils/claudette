@@ -95,6 +95,8 @@ pub struct FakeState {
     pub log_get_calls: usize,
     /// Refuse every `device_log_get` with this code.
     pub log_get_error: Option<&'static str>,
+    /// The `retry_after` of every error reply on the control socket.
+    pub retry_after: Option<u64>,
     /// Serve from seq 0 whatever `since_seq` asks for.
     pub ignore_since: bool,
     /// Tamper with the tokens the refresh and device-key endpoints issue.
@@ -1025,7 +1027,13 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 match response {
                     _ if dropped => {}
                     Ok(v) => send(reply("ok", v)),
-                    Err(code) => send(reply("error", json!({"code": code, "message": code}))),
+                    Err(code) => {
+                        let mut error = json!({"code": code, "message": code});
+                        if let Some(secs) = relay.lock().retry_after {
+                            error["retry_after"] = json!(secs);
+                        }
+                        send(reply("error", error));
+                    }
                 }
                 relay.lock().finish_append(after);
             }

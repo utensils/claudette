@@ -185,6 +185,15 @@ pub enum RecipeIssue {
     },
     /// The recipe's Lua workflow policy (`workflow_lua`) failed validation.
     InvalidWorkflowLua { message: String },
+    /// The Lua workflow policy sets `fields` (`guidance`, `roles`), but the
+    /// recipe's own differ, and those are the ones used. Reported to someone
+    /// editing the recipe, never by [`validate_recipe`]: such a recipe runs.
+    /// Refused only when they wrote or changed the script (`script_edited`):
+    /// a recipe changed since it was made from its script is a warning.
+    WorkflowLuaUnused {
+        fields: Vec<String>,
+        script_edited: bool,
+    },
 }
 
 impl RecipeIssue {
@@ -197,6 +206,10 @@ impl RecipeIssue {
                 | Self::ReviewOverridesRecipe { .. }
                 | Self::FixWithoutLoop { .. }
                 | Self::CommandPromptNotNative { .. }
+                | Self::WorkflowLuaUnused {
+                    script_edited: false,
+                    ..
+                }
         )
     }
 }
@@ -322,6 +335,9 @@ impl fmt::Display for RecipeIssue {
                 )
             }
             Self::InvalidWorkflowLua { message } => write!(f, "invalid workflow_lua: {message}"),
+            Self::WorkflowLuaUnused { fields, .. } => {
+                f.write_str(&super::lua_settings::unused_message(fields))
+            }
         }
     }
 }
@@ -1351,14 +1367,16 @@ pub fn recipe_for_new_factory(
         Some(template) => template.recipe.clone(),
         None => default_recipe(),
     };
-    if let Some(patch) = repo_config.and_then(|c| c.factory_review.as_ref()) {
-        crate::factory::review_loop::apply_patch(&mut recipe, patch);
-    }
-    if let Some(workflow_lua) = repo_config
+    if let Some(source) = repo_config
         .and_then(|c| c.factory.as_ref())
         .and_then(|f| f.workflow_lua.as_ref())
+        && let Err(err) = super::lua_settings::attach(&mut recipe, source)
     {
-        recipe.workflow_lua = Some(workflow_lua.clone());
+        // `load_config` keeps only a script that loads.
+        tracing::warn!(target: "claudette::factory", "repository Lua workflow: {err}");
+    }
+    if let Some(patch) = repo_config.and_then(|c| c.factory_review.as_ref()) {
+        crate::factory::review_loop::apply_patch(&mut recipe, patch);
     }
     recipe
 }
