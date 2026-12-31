@@ -26,11 +26,13 @@ const PRINT_PATH: &str = r#"printf '\n%s%s\n' "$0" "$PATH""#;
 const PATH_WORD: &str = "claudette-path:";
 
 /// Says in a file that Nix did its part, and becomes the program, which gets
-/// its arguments as they are. The shell only gets to its end when the program
-/// cannot be started, and then takes it back; Bash has to be told to get there.
+/// its arguments as they are. When the program cannot be started it takes that
+/// back: Bash goes on after a failed `exec` if told to, other shells end and run
+/// the trap.
 const BEGIN: &str = r#"shopt -s execfail 2>/dev/null
 trap ': > "$0"' EXIT
-printf 1 > "$0" && exec "$@""#;
+printf 1 > "$0" && exec "$@"
+: > "$0"; exit 126"#;
 
 /// Most that is kept of what Nix says went wrong.
 const MAX_NIX_ERROR_CHARS: usize = 2000;
