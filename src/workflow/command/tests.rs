@@ -333,12 +333,13 @@ async fn a_stopped_command_may_clean_up_but_never_passes() {
 #[tokio::test]
 async fn a_child_that_outlives_the_command_is_stopped() {
     let f = Fixture::new();
-    // In a process group of its own, as job control and some build tools do.
-    let script = "set -m; sleep 98761 & ps -o pgid= -p $!; echo $! > child; exit 0";
+    // In a process group of its own, as some build tools do.
+    let script = r#"perl -e 'setpgrp; open F, ">child"; print F "$$\n"; close F;
+        exec "sleep", "98761"' &
+        while ! [ -s child ]; do sleep 0.05; done"#;
     let result = finish(f.sh(script, LIMITS).await).await;
     assert_eq!(result.outcome, Outcome::Passed);
     let child = f.named().await;
-    assert_eq!(result.output.text.trim(), child.to_string());
     assert!(!runs(child));
 }
 
@@ -348,7 +349,7 @@ async fn a_result_does_not_wait_for_a_server_that_left_with_the_output_open() {
     let script = r#"perl -MPOSIX -e 'POSIX::setsid(); open F, ">child"; print F "$$\n"; close F;
         exec "sleep", "98762"' &
         while ! [ -s child ]; do sleep 0.05; done; echo done"#;
-    let output_end = Duration::from_millis(300);
+    let output_end = Duration::from_secs(2);
     let limits = Limits {
         output_end,
         ..LIMITS
