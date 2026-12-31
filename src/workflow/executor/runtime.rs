@@ -143,6 +143,11 @@ impl WorkflowRuntime {
         Committing { runtime: self, key }
     }
 
+    #[cfg(test)]
+    pub(super) fn is_committing(&self, run: &str, action: &str) -> bool {
+        lock(&self.commits).contains(&(run.to_string(), action.to_string()))
+    }
+
     /// Wait until git has let go of the changes of an agent that was
     /// cancelled, but not for one that does not end.
     pub(super) async fn until_committed(&self, run: &str, action: &str) {

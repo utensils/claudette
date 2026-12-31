@@ -1,11 +1,15 @@
 //! What a run keeps beside its state: a report whose changes are not committed
 //! yet, the commit being made, what the owner answered, and what a command left.
 
+use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
+use serde_json::{Map, Value};
 
 use super::{AgentAtWork, conversion, json, stored_text};
 use crate::db::Database;
 use crate::model::workflow::OwnerAnswer;
+
+type Notes = Result<Map<String, Value>, String>;
 
 impl Database {
     /// Keep the report of an agent whose changes are to be committed before it
@@ -31,8 +35,10 @@ impl Database {
         &self,
         run_id: &str,
         action_id: &str,
-    ) -> rusqlite::Result<Option<serde_json::Value>> {
-        self.agent_extra(run_id, action_id, "$.reported")
+    ) -> rusqlite::Result<Option<Value>> {
+        let (open, notes) = self.agent_notes(run_id, action_id)?;
+        let kept = notes.map_err(|e| conversion(0, e))?.remove("reported");
+        Ok(kept.filter(|_| open))
     }
 
     /// Note what is about to be committed for an agent, over what was noted.
@@ -51,30 +57,61 @@ impl Database {
         Ok(changed == 1)
     }
 
+    /// Add the process that makes the commit [`Self::note_workflow_commit`]
+    /// noted.
+    pub(crate) fn note_workflow_commit_process(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        process: &str,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workflow_run_agents
+             SET extra_json = json_set(extra_json, '$.committing.process', json(?3))
+             WHERE run_id = ?1 AND action_id = ?2 AND finished_at IS NULL
+               AND json_extract(extra_json, '$.committing') IS NOT NULL",
+            params![run_id, action_id, process],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// What was noted last, also when the agent is over.
     pub(crate) fn noted_workflow_commit(
         &self,
         run_id: &str,
         action_id: &str,
-    ) -> rusqlite::Result<Option<serde_json::Value>> {
-        self.agent_extra(run_id, action_id, "$.committing")
+    ) -> rusqlite::Result<Option<Value>> {
+        let (_, notes) = self.agent_notes(run_id, action_id)?;
+        Ok(notes.map_err(|e| conversion(0, e))?.remove("committing"))
     }
 
-    fn agent_extra(
+    /// Why the notes of an agent cannot be read, if so. Nothing can be kept in
+    /// them any more either.
+    pub(crate) fn damaged_workflow_notes(
         &self,
         run_id: &str,
         action_id: &str,
-        path: &str,
-    ) -> rusqlite::Result<Option<serde_json::Value>> {
-        let text: Option<Option<String>> = self
-            .conn
-            .query_row(
-                "SELECT json_extract(extra_json, ?3) FROM workflow_run_agents
-                 WHERE run_id = ?1 AND action_id = ?2 AND finished_at IS NULL",
-                params![run_id, action_id, path],
-                |row| row.get(0),
-            )
-            .optional()?;
-        text.flatten().map(|text| json(0, &text)).transpose()
+    ) -> rusqlite::Result<Option<String>> {
+        Ok(self.agent_notes(run_id, action_id)?.1.err())
+    }
+
+    /// Whether the agent is still open, and its notes or what is wrong with
+    /// them.
+    fn agent_notes(&self, run_id: &str, action_id: &str) -> rusqlite::Result<(bool, Notes)> {
+        let found = self.conn.query_row(
+            "SELECT finished_at IS NULL, extra_json FROM workflow_run_agents
+             WHERE run_id = ?1 AND action_id = ?2",
+            params![run_id, action_id],
+            |row| {
+                let notes = match row.get_ref(1)? {
+                    ValueRef::Null => Ok(Map::new()),
+                    _ => stored_text(row, 1)?
+                        .and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string())),
+                };
+                Ok((row.get(0)?, notes))
+            },
+        );
+        Ok(found.optional()?.unwrap_or((false, Ok(Map::new()))))
     }
 
     /// Whether `owner` still has the claim on an agent that is not over.
@@ -149,7 +186,7 @@ impl Database {
             let result: Option<String> = row.get(2)?;
             let result = result.map(|r| json(2, &r)).transpose()?;
             let event = json(3, &row.get::<_, String>(3)?)?;
-            let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+            let text = |value: &Value| value.as_str().map(str::to_string);
             Ok(OwnerAnswer {
                 action_id: row.get(0)?,
                 step: row.get(1)?,

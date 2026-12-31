@@ -24,7 +24,9 @@ pub const LIMIT: Duration = Duration::from_secs(10 * 60);
 /// How long a git that was asked to end may clean up after itself.
 const GRACE: Duration = Duration::from_secs(5);
 /// How much of a command's output is kept, from its end.
-const MAX_OUTPUT_BYTES: usize = 4 * 1024;
+const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+/// How much of it goes into a reason, from its end.
+const MAX_SAID_BYTES: usize = 4 * 1024;
 /// How often to try while another git has the index, as the one that shows the
 /// workspace's changes does for a moment.
 const LOCK_TRIES: u32 = 10;
@@ -89,8 +91,9 @@ impl GitProcess {
 }
 
 impl Worktree<'_> {
-    /// Stage every change git does not ignore.
-    pub async fn stage(&self) -> Result<Staged, CommitError> {
+    /// Stage every change git does not ignore. `withdrawn` ends it.
+    pub async fn stage(&self, withdrawn: impl Future<Output = ()>) -> Result<Staged, CommitError> {
+        let mut withdrawn = std::pin::pin!(withdrawn);
         let head = self.head().await?;
         if self.git(&["symbolic-ref", "-q", "HEAD"]).await.is_err() {
             let why = "the worktree is not on a branch; a rebase or bisect may be unfinished";
@@ -101,8 +104,15 @@ impl Worktree<'_> {
             let why = "the worktree has merge conflicts that are not resolved";
             return Err(CommitError::Failed(why.into()));
         }
+        if let Some(path) = self.nested_repository().await? {
+            return Err(CommitError::Failed(format!(
+                "{path} is a git repository of its own, and a commit would only hold a link to \
+                 it. Move it away, ignore it, or make it a submodule."
+            )));
+        }
+        let add = ["add", "--all"];
         let mut tries = 0..LOCK_TRIES;
-        while let Err(why) = self.git(&["add", "--all"]).await {
+        while let Err(why) = self.run(&add, |_| {}, withdrawn.as_mut()).await {
             wait_for_lock(why, &mut tries).await?;
         }
         let tree = self.git(&["write-tree"]).await?;
@@ -111,6 +121,49 @@ impl Worktree<'_> {
             head,
             tree: (tree != now).then_some(tree),
         })
+    }
+
+    /// A repository or worktree inside this one that `add` records, or somebody
+    /// staged, as a bare link. Not a submodule, which `.gitmodules` names.
+    async fn nested_repository(&self) -> Result<Option<String>, CommitError> {
+        // Git lists files, and a directory only if it is a repository.
+        let untracked = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let untracked = self.git(&untracked).await?;
+        if let Some(path) = untracked.split('\0').find(|path| path.ends_with('/')) {
+            return Ok(Some(path.trim_end_matches('/').into()));
+        }
+        // `:<old mode> <new mode> <old id> <new id> <status>`, then the path.
+        let staged = [
+            "diff",
+            "--cached",
+            "--raw",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "-z",
+            "HEAD",
+            "--",
+        ];
+        let staged = self.git(&staged).await?;
+        let mut staged = staged.split('\0');
+        let mut links = Vec::new();
+        while let (Some(change), Some(path)) = (staged.next(), staged.next()) {
+            let mut modes = change.trim_start_matches(':').split(' ');
+            if modes.next() != Some("160000") && modes.next() == Some("160000") {
+                links.push(path);
+            }
+        }
+        if links.is_empty() {
+            return Ok(None);
+        }
+        let named = ["config", "--file", ".gitmodules", "-z", "--get-regexp"];
+        let named = [&named[..], &[r"^submodule\..*\.path$"]].concat();
+        // It fails when there is none.
+        let named = self.git(&named).await.unwrap_or_default();
+        let named: Vec<&str> = (named.split('\0'))
+            .filter_map(|entry| Some(entry.split_once('\n')?.1))
+            .collect();
+        let link = links.into_iter().find(|link| !named.contains(link));
+        Ok(link.map(str::to_string))
     }
 
     pub async fn head(&self) -> Result<String, CommitError> {
@@ -142,18 +195,21 @@ impl Worktree<'_> {
         self.head().await
     }
 
-    /// The head, if it is `attempt`'s commit: on the same base, with the same
-    /// files or the same subject. A hook can change either of the two.
+    /// The head, if `attempt`'s commit is in the branch: with the same files or
+    /// the same subject, as a hook can change either of the two. Others may
+    /// have committed on top of it since.
     pub async fn made(&self, attempt: &Attempt) -> Result<Option<String>, CommitError> {
-        let format = "--format=%H%n%P%n%T%n%s";
-        let head = ["log", "-1", "--no-show-signature", format];
-        let head = self.git(&head).await?;
-        let mut lines = head.lines();
-        let mut next = || lines.next().unwrap_or_default();
-        let (commit, parents, tree, subject) = (next(), next(), next(), next());
-        let is_it = parents.split(' ').next() == Some(attempt.base.as_str())
-            && (tree == attempt.tree || subject == attempt.subject);
-        Ok(is_it.then(|| commit.to_string()))
+        let since = format!("{}..HEAD", attempt.base);
+        let log = ["log", "--first-parent", "--no-show-signature"];
+        let log = [&log[..], &["--format=%T %s", &since, "--"]].concat();
+        let log = self.git(&log).await?;
+        let mut commits = log.lines().filter_map(|line| line.split_once(' '));
+        let there =
+            commits.any(|(tree, subject)| tree == attempt.tree || subject == attempt.subject);
+        match there {
+            true => self.head().await.map(Some),
+            false => Ok(None),
+        }
     }
 
     async fn git(&self, args: &[&str]) -> Result<String, CommitError> {
@@ -203,7 +259,7 @@ impl Worktree<'_> {
             return Ok(out);
         }
         // Git sends what a hook prints to stderr.
-        let said = [err, out].map(|s| s.trim().to_string());
+        let said = [err, out].map(|s| end_of(&s).trim().to_string());
         let said = said.into_iter().filter(|s| !s.is_empty());
         let said = said.collect::<Vec<_>>().join("\n");
         let why = match ended {
@@ -223,6 +279,14 @@ impl Worktree<'_> {
         };
         Err(CommitError::Failed(why.trim_end().into()))
     }
+}
+
+fn end_of(text: &str) -> &str {
+    let mut from = text.len().saturating_sub(MAX_SAID_BYTES);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    &text[from..]
 }
 
 /// Wait for the index to come free, if that is `why` and `tries` are left.
@@ -246,14 +310,23 @@ pub async fn wait_for(process: &GitProcess, limit: Duration) {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     };
-    if tokio::time::timeout(limit, gone).await.is_ok() {
-        return;
+    if tokio::time::timeout(limit, gone).await.is_err() {
+        end_leftover(process).await;
     }
-    signal(process.pid, false).await;
-    tokio::time::sleep(GRACE).await;
-    if process.runs() {
-        signal(process.pid, true).await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// End a git an earlier start of the app left running, and what it started.
+/// Does nothing if it is gone, also when another process has its pid.
+pub async fn end_leftover(process: &GitProcess) {
+    for force in [false, true] {
+        if !process.runs() {
+            return;
+        }
+        signal(process.pid, force).await;
+        let began = std::time::Instant::now();
+        while process.runs() && began.elapsed() < GRACE {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 

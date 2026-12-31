@@ -42,7 +42,7 @@ async fn commit(dir: &tempfile::TempDir, limit: Duration) -> Result<String, Comm
         env: &env,
         limit: Duration::from_secs(30),
     };
-    let staged = worktree.stage().await?;
+    let staged = worktree.stage(std::future::pending()).await?;
     let attempt = Attempt {
         base: staged.head,
         tree: staged.tree.unwrap(),

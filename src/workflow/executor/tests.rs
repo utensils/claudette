@@ -39,6 +39,8 @@ struct TestEnv {
     db_path: Mutex<PathBuf>,
     asked: Mutex<Vec<String>>,
     command_env: Mutex<ResolvedEnv>,
+    /// Runs once, while the environment of a command is made.
+    on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for TestEnv {
@@ -53,6 +55,7 @@ impl Default for TestEnv {
             db_path: Mutex::default(),
             asked: Mutex::default(),
             command_env: Mutex::default(),
+            on_command_env: Mutex::default(),
         }
     }
 }
@@ -88,6 +91,10 @@ impl WorkflowEnv for TestEnv {
         self.plugins.lock().unwrap().clone()
     }
     async fn command_env(&self, _: &Workspace, _: &str) -> ResolvedEnv {
+        let once = self.on_command_env.lock().unwrap().take();
+        if let Some(once) = once {
+            once();
+        }
         self.command_env.lock().unwrap().clone()
     }
 }

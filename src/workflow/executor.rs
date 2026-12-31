@@ -100,6 +100,8 @@ pub mod reason {
     pub const COMMIT_FAILED: &str = "commit_failed";
     /// A command or source control action that somebody began and did not end.
     pub const INTERRUPTED: &str = "interrupted";
+    /// What the agent's row keeps of its work cannot be read. Followed by why.
+    pub const DAMAGED_NOTES: &str = "damaged_notes";
     /// This version cannot carry the action out.
     pub const NOT_SUPPORTED: &str = "not_supported";
 }
@@ -457,15 +459,14 @@ impl Executor {
         if open.claimed && open.holder.as_ref() != Some(me) {
             return Ok(());
         }
-        let kept = match &action.kind {
-            ActionKind::RunAgent { .. } if open.claimed => {
-                self.kept_report(&open.run_id, &open.action_id)?
+        if open.claimed && matches!(action.kind, ActionKind::RunAgent { .. }) {
+            if self.lost_notes(&open.run_id, &open.action_id).await? {
+                return Ok(());
             }
-            _ => None,
-        };
-        if kept.is_some() {
-            // Its agent is done, and what is left is to commit.
-            self.runtime.not_sent(&open.run_id, &open.action_id);
+            if self.kept_report(&open.run_id, &open.action_id)?.is_some() {
+                // Its agent is done, and what is left is to commit.
+                self.runtime.not_sent(&open.run_id, &open.action_id);
+            }
         }
         let Some(busy) = self.runtime.begin(&open.run_id, &open.action_id) else {
             return Ok(());
@@ -477,7 +478,8 @@ impl Executor {
         }
         match &action.kind {
             ActionKind::RunAgent { .. } => {
-                if let Some(report) = kept {
+                // Only now, because another pass may have kept it meanwhile.
+                if let Some(report) = self.kept_report(&open.run_id, &open.action_id)? {
                     return self.commit_kept(&open.run_id, &action, &report).await;
                 }
                 self.launch(&open.run_id, &action, &busy).await
@@ -493,6 +495,7 @@ impl Executor {
                     self.stop_session(&session).await;
                 }
                 self.runtime.until_committed(&open.run_id, target).await;
+                self.end_leftover_commit(&open.run_id, target).await;
                 store::finish_cancel(&self.open()?, &open.run_id, &open.action_id, me)?;
                 Ok(())
             }
@@ -798,17 +801,21 @@ impl Executor {
     /// that was put to sleep or archived it is that one's, so the run is
     /// stopped and nothing is tried again.
     fn fail(&self, run_id: &str, action: &str, reason: &str) -> Done {
+        let event = Event::Failed {
+            action: action.into(),
+            reason: reason.into(),
+        };
+        self.settle_failed(run_id, &event)
+    }
+
+    fn settle_failed(&self, run_id: &str, event: &Event) -> Done {
         if self.env.closing() {
             return Ok(());
         }
         if self.place(&self.open()?, run_id)?.is_none() {
             return self.stop_run_later(run_id);
         }
-        let event = Event::Failed {
-            action: action.into(),
-            reason: reason.into(),
-        };
-        self.apply(run_id, &event, None).map(drop)
+        self.apply(run_id, event, None).map(drop)
     }
 
     /// Stop a session's agent, if it is doing anything. The agent of a bot that
@@ -958,9 +965,11 @@ impl Executor {
             let Some(row) = db.working_workflow_agent(session)? else {
                 return Ok(());
             };
-            let kept = db.kept_workflow_report(&row.run_id, &row.action_id)?;
-            if kept.is_some() {
-                // It has its result, however this turn ended. A commit can take
+            let (run_id, action) = (&row.run_id, &row.action_id);
+            if db.damaged_workflow_notes(run_id, action)?.is_some()
+                || db.kept_workflow_report(run_id, action)?.is_some()
+            {
+                // Nothing in this turn can change its result. A commit can take
                 // long, and nothing in it needs the lock.
                 drop(_acting);
                 drop(db);
@@ -1072,9 +1081,8 @@ impl Executor {
             // by the owner, or by us before its changes are committed.
             let row = match row {
                 Some(row)
-                    if db
-                        .kept_workflow_report(&row.run_id, &row.action_id)?
-                        .is_some() =>
+                    if (db.damaged_workflow_notes(&row.run_id, &row.action_id)?).is_none()
+                        && (db.kept_workflow_report(&row.run_id, &row.action_id)?).is_some() =>
                 {
                     None
                 }

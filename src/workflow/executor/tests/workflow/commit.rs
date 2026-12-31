@@ -492,3 +492,394 @@ async fn a_quit_during_the_commit_leaves_it_to_the_next_launch() {
     assert_eq!(f.status(&run), R::Done);
     assert_eq!(commits(&f), 1);
 }
+
+// ----- what a crash leaves -----
+
+/// Wait until `done`, but not for ever.
+#[cfg(unix)]
+async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what} never happened");
+}
+
+#[cfg(unix)]
+impl Fixture {
+    /// The builder reported, and the app is gone while git runs `script` as
+    /// its hook. The hook writes `.git/runs` first. Everything about the
+    /// attempt is what the executor itself saved.
+    async fn gone_during_the_commit(script: &str) -> (Self, String, Attempt) {
+        let (f, run) = Self::reported().await;
+        hook(
+            &f,
+            "pre-commit",
+            &format!("echo ran >> .git/runs\n{script}"),
+        );
+        let session = session(&f.agent(&run)).to_string();
+        f.host.set_idle(&session);
+        let runs = f.worktree().join(".git/runs");
+        tokio::select! {
+            () = f.executor.drive(Some(&run)) => panic!("the commit ended"),
+            () = until("the hook", || runs.exists()) => {}
+        }
+        let action = f.agent(&run).action_id;
+        let saved = f.db().noted_workflow_commit(&run, &action).unwrap();
+        let saved = saved.expect("the attempt is saved before git runs");
+        (f, run, serde_json::from_value(saved).unwrap())
+    }
+
+    fn runs(&self) -> String {
+        std::fs::read_to_string(self.worktree().join(".git/runs")).unwrap()
+    }
+}
+
+#[cfg(unix)]
+fn is_running(process: &GitProcess) -> bool {
+    crate::process_tree::start_id(process.pid).as_ref() == Some(&process.started)
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_executor_saved_makes_it_one_commit() {
+    let script = "while [ ! -e .git/go ]; do sleep 0.1; done";
+    let (mut f, run, saved) = Fixture::gone_during_the_commit(script).await;
+    assert_eq!(saved.base, f.head_sha());
+    assert_eq!(saved.tree, f.git(&["write-tree"]));
+    assert_eq!(saved.subject, "Build: Add a dark mode");
+    let process = saved.process.expect("and its process while it runs");
+    assert!(is_running(&process));
+
+    let go = f.worktree().join(".git/go");
+    let frees = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        std::fs::write(go, "").unwrap();
+    };
+    futures::join!(f.reopen(&run), frees);
+    assert_eq!(f.status(&run), R::Done);
+    assert_eq!(commits(&f), 1);
+    assert_eq!(f.runs(), "ran\n", "no second git was started");
+    assert_eq!(f.agent(&run).result_commit, Some(f.head_sha()));
+}
+
+/// The owner went on working before the app came back.
+#[tokio::test]
+async fn a_commit_below_the_owners_is_found_and_their_edit_is_left_alone() {
+    let (mut f, run) = Fixture::reported().await;
+    let attempt = f.attempt();
+    note(&f, &attempt);
+    git(&f.worktree(), &["commit", "-m", &attempt.subject]);
+    f.write_file("own.txt", "own\n");
+    git(&f.worktree(), &["add", "own.txt"]);
+    git(&f.worktree(), &["commit", "-m", "the owner's"]);
+    let head = f.head_sha();
+    f.write_file("app.txt", "half an edit\n");
+    f.reopen(&run).await;
+    assert_eq!(f.status(&run), R::Done);
+    assert_eq!(f.head_sha(), head, "no second commit");
+    assert_eq!(status(&f), "M app.txt", "and nothing is staged");
+    let agent = f.agent(&run);
+    assert_eq!(
+        agent.result_commit,
+        Some(head),
+        "it is about the branch now"
+    );
+}
+
+/// The run is stopped while the new app waits for the old one's git.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_git_that_is_waited_for() {
+    let (mut f, run, saved) = Fixture::gone_during_the_commit("sleep 30").await;
+    let process = saved.process.unwrap();
+    f.restart();
+    f.executor.startup().await.unwrap();
+    f.executor.tick(Utc::now()).await.unwrap();
+    f.write_file("later.txt", "later\n");
+    let action = f.agent(&run).action_id;
+    let commits_it = f.executor.drive(Some(&run));
+    let stops = async {
+        until("the wait", || {
+            f.executor.runtime.is_committing(&run, &action)
+        })
+        .await;
+        // Past the environment, and into the wait.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let began = std::time::Instant::now();
+        f.executor.stop_run(&run).await.unwrap();
+        assert!(began.elapsed() < Duration::from_secs(8));
+        assert!(!is_running(&process), "it ended with the run");
+    };
+    futures::join!(commits_it, stops);
+    assert_eq!(f.status(&run), R::Stopped);
+    assert_eq!(commits(&f), 0);
+    assert_eq!(status(&f), "M  app.txt\n?? later.txt", "nothing was staged");
+}
+
+/// The run is stopped before the new app came to the commit at all.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_git_nobody_waits_for() {
+    let (mut f, run, saved) = Fixture::gone_during_the_commit("sleep 30").await;
+    let process = saved.process.unwrap();
+    f.restart();
+    f.executor.startup().await.unwrap();
+    f.executor.tick(Utc::now()).await.unwrap();
+    assert!(is_running(&process));
+    f.executor.stop_run(&run).await.unwrap();
+    assert!(!is_running(&process));
+    assert_eq!(f.status(&run), R::Stopped);
+    assert_eq!(commits(&f), 0);
+}
+
+/// A stop comes back only when git has let go of the worktree, also when it
+/// was still staging.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_waits_until_git_let_go_of_the_changes() {
+    let (f, run) = Fixture::reported().await;
+    let slow = "touch .git/began; sleep 30; cat";
+    git(&f.worktree(), &["config", "filter.slow.clean", slow]);
+    std::fs::write(
+        f.worktree().join(".git/info/attributes"),
+        "*.txt filter=slow\n",
+    )
+    .unwrap();
+    let session = session(&f.agent(&run)).to_string();
+    f.host.set_idle(&session);
+    let lock = f.worktree().join(".git/index.lock");
+    let began = f.worktree().join(".git/began");
+    let stops = async {
+        until("staging", || began.exists()).await;
+        assert!(lock.exists());
+        f.executor.stop_run(&run).await.unwrap();
+        assert!(!lock.exists(), "git still has the index");
+    };
+    futures::join!(f.executor.drive(Some(&run)), stops);
+    assert_eq!(f.status(&run), R::Stopped);
+    git(&f.worktree(), &["config", "filter.slow.clean", "cat"]);
+    assert_eq!(status(&f), "M app.txt");
+}
+
+/// Making the environment can take minutes. A run stopped in them is not even
+/// looked at with git.
+#[tokio::test]
+async fn nothing_is_staged_after_a_stop() {
+    let (f, run) = Fixture::reported().await;
+    f.host.set_idle(session(&f.agent(&run)));
+    let trace = f.dir.path().join("trace");
+    let traced = Some(trace.to_str().unwrap().to_string());
+    let mut env = f.env.command_env.lock().unwrap().clone();
+    env.vars.insert("GIT_TRACE".into(), traced);
+    *f.env.command_env.lock().unwrap() = env;
+    let (executor, stopped) = (f.executor.clone(), run.clone());
+    let stops = move || executor.stop_run_later(&stopped).unwrap();
+    *f.env.on_command_env.lock().unwrap() = Some(Box::new(stops));
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.status(&run), R::Stopped);
+    assert!(!trace.exists(), "git ran after the stop");
+    assert_eq!(status(&f), "M app.txt");
+}
+
+/// Its process id may belong to somebody else by now.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_that_is_not_the_one_noted_is_left_alone() {
+    use std::os::unix::process::CommandExt;
+    let mut other = crate::process::std_command("sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let noted = GitProcess {
+        pid: other.id(),
+        started: "another".into(),
+    };
+    crate::git::commit::end_leftover(&noted).await;
+    crate::git::commit::wait_for(&noted, Duration::ZERO).await;
+    assert_eq!(other.try_wait().unwrap(), None);
+    other.kill().unwrap();
+    other.wait().unwrap();
+}
+
+// ----- notes that cannot be read -----
+
+#[tokio::test]
+async fn an_agent_whose_notes_are_damaged_asks_the_owner() {
+    for damaged in ["'{\"reported\": '", "'[]'", "x'00ff'"] {
+        for at_turn_end in [false, true] {
+            let f = Fixture::with_git();
+            let (run, session) = building(&f).await;
+            f.write_file("app.txt", "two\n");
+            f.db()
+                .execute_batch(&format!(
+                    "UPDATE workflow_run_agents SET extra_json = {damaged}"
+                ))
+                .unwrap();
+            if at_turn_end {
+                f.turn_ends(&session).await;
+            } else {
+                f.executor.tick(Utc::now()).await.unwrap();
+                f.executor.drive(None).await;
+                assert_eq!(f.stops(), [session], "its bot does not go on");
+            }
+            assert_eq!(f.status(&run), R::NeedsOwner, "{damaged}");
+            let Why::CommitFailed { reason } = f.why(&run) else {
+                panic!("another problem");
+            };
+            assert!(reason.starts_with("damaged_notes: "), "{reason}");
+            assert_eq!(f.agent(&run).status, A::Failed);
+            assert_eq!(f.sends().len(), 1, "no bot ran again by itself");
+            assert_eq!(status(&f), "M app.txt");
+        }
+    }
+}
+
+/// The owner can stop it as well.
+#[tokio::test]
+async fn a_stop_in_the_chat_works_with_damaged_notes() {
+    let f = Fixture::with_git();
+    let (run, session) = building(&f).await;
+    f.db()
+        .execute_batch("UPDATE workflow_run_agents SET extra_json = '{'")
+        .unwrap();
+    f.executor.on_user_stop(&session).await;
+    assert_eq!(f.status(&run), R::Stopped);
+}
+
+/// In a run of bots it is a try that failed, like any other.
+#[tokio::test]
+async fn damaged_notes_of_a_called_bot_end_its_try() {
+    let f = Fixture::new();
+    let (run, agents) = f.running(&["talker"]).await;
+    f.db()
+        .execute_batch("UPDATE workflow_run_agents SET extra_json = '{'")
+        .unwrap();
+    f.turn_ends(session(&agents[0])).await;
+    let first = &f.agents(&run)[0];
+    assert_eq!(first.status, A::Failed);
+    let error = first.error.as_deref().unwrap();
+    assert!(error.starts_with("damaged_notes: "), "{error}");
+}
+
+// ----- repositories in the worktree -----
+
+fn nested(f: &Fixture) {
+    let inner = f.worktree().join("vendor/inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    git(&inner, &["init", "-b", "main"]);
+    std::fs::write(inner.join("a"), "a\n").unwrap();
+    git(&inner, &["add", "."]);
+    let who = ["-c", "user.name=O", "-c", "user.email=o@example.com"];
+    let commit = ["-c", "commit.gpgsign=false", "commit", "-m", "inner"];
+    git(&inner, &[&who[..], &commit[..]].concat());
+}
+
+#[tokio::test]
+async fn a_repository_in_the_worktree_is_not_committed_as_a_link() {
+    for staged_by_the_bot in [false, true] {
+        let f = Fixture::with_git();
+        let (run, session) = building(&f).await;
+        f.write_file("app.txt", "two\n");
+        nested(&f);
+        if staged_by_the_bot {
+            git(&f.worktree(), &["add", "--all"]);
+        }
+        report(&f, &session).await;
+        f.turn_ends(&session).await;
+        let Why::CommitFailed { reason } = f.why(&run) else {
+            panic!("another problem");
+        };
+        assert!(reason.contains("vendor/inner is a git"), "{reason}");
+        assert_eq!(commits(&f), 0);
+        if !staged_by_the_bot {
+            assert_eq!(status(&f), "M app.txt\n?? vendor/", "nothing is staged");
+        }
+
+        // Ignored, it is no longer in the way.
+        f.write_file(".gitignore", "ignored\nvendor/\n");
+        if staged_by_the_bot {
+            git(&f.worktree(), &["rm", "-qf", "--cached", "vendor/inner"]);
+        }
+        f.owner_says(&run, "retry", None).await;
+        assert_eq!(f.status(&run), R::Done);
+        assert_eq!(commits(&f), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_new_submodule_is_committed() {
+    let f = Fixture::with_git();
+    let (run, session) = building(&f).await;
+    nested(&f);
+    f.write_file(
+        ".gitmodules",
+        "[submodule \"inner\"]\n\tpath = vendor/inner\n\turl = ./vendor/inner\n",
+    );
+    git(&f.worktree(), &["add", "--all"]);
+    report(&f, &session).await;
+    f.turn_ends(&session).await;
+    assert_eq!(f.status(&run), R::Done);
+    let inner = f.git(&["ls-tree", "HEAD", "vendor/inner"]);
+    assert!(inner.starts_with("160000 commit"), "{inner}");
+}
+
+// ----- a kept report -----
+
+impl Fixture {
+    /// The commit failed, the owner said `retry`, and the new agent is claimed
+    /// but not begun.
+    async fn retry_claimed(&self) -> (store::LoadedRun, WorkflowRunAgent) {
+        let (run, session) = building(self).await;
+        self.write_file("app.txt", "two\n");
+        self.db()
+            .execute_batch("UPDATE workspaces SET code_trust = 'untrusted'")
+            .unwrap();
+        report(self, &session).await;
+        self.turn_ends(&session).await;
+        let question = self.question(&run).action_id;
+        self.executor
+            .answer_run_question_with(&run, &question, "retry", None)
+            .unwrap();
+        let db = self.db();
+        let open = store::open_actions(&db).unwrap();
+        let open = open.iter().find(|a| !a.claimed).unwrap();
+        let me = self.executor.runtime.owner();
+        store::claim_action(&db, &run, &open.action_id, me)
+            .unwrap()
+            .unwrap();
+        let row = db.get_workflow_run_agent(&run, &open.action_id);
+        (store::load(&db, &run).unwrap(), row.unwrap().unwrap())
+    }
+}
+
+/// Another pass kept it meanwhile: the bot is not to run for it.
+#[tokio::test]
+async fn a_report_that_is_adopted_already_starts_no_bot() {
+    let f = Fixture::with_git();
+    let (run, row) = f.retry_claimed().await;
+    assert!(f.executor.keep_report(&row, &worked(DONE)).unwrap());
+    assert!(f.executor.adopt_report(&run, &row).unwrap());
+}
+
+/// A plugin may choose another bot for the retry, which did not do the work.
+#[tokio::test]
+async fn a_report_is_not_adopted_by_another_bot() {
+    let f = Fixture::with_git();
+    let (run, row) = f.retry_claimed().await;
+    let other = WorkflowRunAgent {
+        bot: "other".into(),
+        ..row.clone()
+    };
+    assert!(!f.executor.adopt_report(&run, &other).unwrap());
+    let kept = f.executor.kept_report(&row.run_id, &row.action_id);
+    assert_eq!(kept.unwrap(), None);
+    let same = WorkflowRunAgent {
+        bot: row.bot.to_uppercase(),
+        ..row
+    };
+    assert!(f.executor.adopt_report(&run, &same).unwrap());
+}

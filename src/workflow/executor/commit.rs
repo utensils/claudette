@@ -17,7 +17,8 @@
 //! `retry` makes a new agent row, which [`Executor::adopt_report`] gives the
 //! report of the last one, so that no bot runs again.
 //!
-//! **A run that is stopped** meanwhile ends git, and the changes stay.
+//! **A run that is stopped** meanwhile ends git, also one that an earlier start
+//! of the app left running, and the changes stay.
 
 use std::time::Duration;
 
@@ -31,6 +32,7 @@ use super::super::workspace_turn::Editor;
 use super::bot::BotCopy;
 use super::{Done, Executor, Place, Turn, reason, report, warn};
 use crate::agent_host::deadline::{DeadlineState, deadline_state};
+use crate::bots::model::handle_key;
 use crate::db::Database;
 use crate::git::commit::{self, Attempt, CommitError, Worktree};
 use crate::model::SessionStatus;
@@ -67,6 +69,50 @@ impl Executor {
             .keep_workflow_report(&row.run_id, &row.action_id, &report)?)
     }
 
+    /// Whether the notes of an open agent cannot be read. Then nobody can tell
+    /// whether it gave its report, so its try is over, and its session with it.
+    pub(super) async fn lost_notes(&self, run_id: &str, action: &str) -> Done<bool> {
+        let (run, row, why) = {
+            let db = self.open()?;
+            let Some(why) = db.damaged_workflow_notes(run_id, action)? else {
+                return Ok(false);
+            };
+            let row = db.get_workflow_run_agent(run_id, action)?;
+            (store::load(&db, run_id)?, row, why)
+        };
+        let Some(row) = row.filter(|r| r.finished_at.is_none()) else {
+            return Ok(false);
+        };
+        let action = action.to_string();
+        let reason = format!("{}: {why}", reason::DAMAGED_NOTES);
+        // Its changes may be waiting for their commit, so a bot does not run
+        // again on top of them before the owner has seen it.
+        let event = match committing_step(&run, &row.step) {
+            Some(_) => Event::CommitFailed { action, reason },
+            None => Event::Failed { action, reason },
+        };
+        self.settle_failed(run_id, &event)?;
+        if let Some(session) = &row.chat_session_id {
+            self.stop_session(session).await;
+        }
+        Ok(true)
+    }
+
+    /// End the git that an earlier start of the app left at work for an agent
+    /// that was cancelled.
+    pub(super) async fn end_leftover_commit(&self, run_id: &str, action: &str) {
+        let noted = self
+            .open()
+            .and_then(|db| db.noted_workflow_commit(run_id, action));
+        let attempt = match noted {
+            Ok(noted) => noted.and_then(|a| serde_json::from_value::<Attempt>(a).ok()),
+            Err(e) => return warn(run_id, "could not look for a git process", &e.into()),
+        };
+        if let Some(process) = attempt.and_then(|a| a.process) {
+            commit::end_leftover(&process).await;
+        }
+    }
+
     /// The report of an agent whose changes are to be committed.
     pub(super) fn kept_report(&self, run_id: &str, action: &str) -> Done<Option<Value>> {
         Ok(self.open()?.kept_workflow_report(run_id, action)?)
@@ -74,7 +120,8 @@ impl Executor {
 
     /// The owner's `retry` after a commit that failed: give `row` the report
     /// of the agent before it, and that one's chat if it is still open, so
-    /// that a later step can go on in it.
+    /// that a later step can go on in it. True when `row` only has to commit,
+    /// or is over. Not for another bot, which a `choose` step may have now.
     pub(super) fn adopt_report(&self, run: &LoadedRun, row: &WorkflowRunAgent) -> Done<bool> {
         if committing_step(run, &row.step).is_none() || row.chat_session_id.is_some() {
             return Ok(false);
@@ -86,6 +133,7 @@ impl Executor {
             return Ok(false);
         };
         let not_committed = before.step == row.step
+            && handle_key(&before.bot) == handle_key(&row.bot)
             && before.status == WorkflowAgentStatus::Failed
             && (before.error.as_deref()).is_some_and(|e| e.starts_with(reason::COMMIT_FAILED));
         let Some(report) = before.report.as_ref().filter(|_| not_committed) else {
@@ -94,7 +142,8 @@ impl Executor {
         // First, because a crash after it leaves an agent that only commits,
         // and one with a chat but no report would be sent its task.
         if !self.keep_report(row, report)? {
-            return Ok(false);
+            // Somebody else was faster.
+            return Ok(true);
         }
         if let Some(session) = &before.chat_session_id
             && open_chat(&db, session)?
@@ -252,10 +301,15 @@ impl Executor {
             limit: commit::LIMIT,
         };
 
-        let note = |attempt: &Attempt| -> Done<bool> {
-            let attempt = serde_json::json!(attempt).to_string();
-            let db = self.open()?;
-            Ok(db.note_workflow_commit(&row.run_id, &row.action_id, &attempt)?)
+        let withdrawn = || async {
+            loop {
+                let wanted = self.open().map_err(Into::into);
+                let wanted = wanted.and_then(|db| self.still_wanted(&db, row));
+                if matches!(wanted, Ok(false)) {
+                    return;
+                }
+                tokio::time::sleep(LOOK).await;
+            }
         };
         let before = self
             .open()
@@ -264,14 +318,26 @@ impl Executor {
         if let Some(before) = before {
             let attempt: Attempt = serde_json::from_value(before).map_err(|e| failed(&e))?;
             if let Some(process) = &attempt.process {
-                commit::wait_for(process, commit::LIMIT).await;
+                tokio::select! {
+                    () = commit::wait_for(process, commit::LIMIT) => {}
+                    () = withdrawn() => {
+                        commit::end_leftover(process).await;
+                        return Err(CommitError::Withdrawn);
+                    }
+                }
             }
             if let Some(head) = worktree.made(&attempt).await? {
                 return Ok(head);
             }
         }
 
-        let staged = worktree.stage().await?;
+        // The run may have been stopped during all of this.
+        let wanted = self.open().map_err(Into::into);
+        let wanted = wanted.and_then(|db| self.still_wanted(&db, row));
+        if !wanted.map_err(|e| failed(&e))? {
+            return Err(CommitError::Withdrawn);
+        }
+        let staged = worktree.stage(withdrawn()).await?;
         let Some(tree) = staged.tree else {
             return Ok(staged.head);
         };
@@ -284,27 +350,24 @@ impl Executor {
             subject,
             process: None,
         };
-        if !note(&attempt).map_err(|e| failed(&e))? {
+        let noted = self.open().and_then(|db| {
+            let attempt = serde_json::json!(attempt).to_string();
+            db.note_workflow_commit(&row.run_id, &row.action_id, &attempt)
+        });
+        if !noted.map_err(|e| failed(&e))? {
             return Err(CommitError::Withdrawn);
         }
         let running = |process| {
-            let mut attempt = attempt.clone();
-            attempt.process = Some(process);
-            if let Err(e) = note(&attempt) {
-                warn(&row.run_id, "could not note a git process", &e);
+            let noted = self.open().and_then(|db| {
+                let process = serde_json::json!(process).to_string();
+                db.note_workflow_commit_process(&row.run_id, &row.action_id, &process)
+            });
+            if let Err(e) = noted {
+                warn(&row.run_id, "could not note a git process", &e.into());
             }
         };
-        let withdrawn = async {
-            loop {
-                tokio::time::sleep(LOOK).await;
-                let wanted = self.open().map_err(Into::into);
-                let wanted = wanted.and_then(|db| self.still_wanted(&db, row));
-                if matches!(wanted, Ok(false)) {
-                    return;
-                }
-            }
-        };
-        worktree.make(&attempt, &body, running, withdrawn).await
+        let made = worktree.make(&attempt, &body, running, withdrawn());
+        made.await
     }
 }
 
