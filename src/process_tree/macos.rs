@@ -25,14 +25,14 @@ pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
 /// `proc_pidinfo` does not describe. Not one that ended and was not waited for.
 pub(super) fn list_running() -> io::Result<Vec<ProcessInfo>> {
     let raw = kinfo(libc::KERN_PROC_ALL, 0)?;
-    Ok(raw.chunks_exact(KINFO_SIZE).filter_map(running).collect())
+    Ok(raw.as_chunks().0.iter().filter_map(running).collect())
 }
 
 /// Start time of one process of [`list_running`]. For a process that
 /// [`start_time_ms`] can read, the same.
 pub(super) fn running_start_ms(pid: u32) -> Option<u64> {
     let raw = kinfo(libc::KERN_PROC_PID, libc::c_int::try_from(pid).ok()?).ok()?;
-    let info = raw.chunks_exact(KINFO_SIZE).find_map(running)?;
+    let info = raw.as_chunks().0.iter().find_map(running)?;
     info.started_at_ms.filter(|_| info.pid == pid)
 }
 
@@ -65,7 +65,7 @@ const NAME: std::ops::Range<usize> = 243..260;
 const PARENT: usize = 560;
 
 /// `None` for a process that ended.
-fn running(raw: &[u8]) -> Option<ProcessInfo> {
+fn running(raw: &[u8; KINFO_SIZE]) -> Option<ProcessInfo> {
     let number = |at: usize| Some(i32::from_ne_bytes(raw.get(at..at + 4)?.try_into().ok()?));
     if u32::from(*raw.get(STATE)?) == libc::SZOMB {
         return None;
