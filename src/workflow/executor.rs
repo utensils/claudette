@@ -48,21 +48,32 @@ use crate::agent_host::{AgentHost, SendSpec};
 use crate::bots::BotPermission;
 use crate::bots::model::DEFAULT_TIMEOUT_MINUTES;
 use crate::db::{Database, StoredText};
-use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
+use crate::env_provider::ResolvedEnv;
+use crate::model::workflow::WorkflowRunAgent;
 use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
 use crate::plugin_runtime::PluginRegistry;
 
+pub mod access;
+mod action;
+mod answer;
 mod bot;
+mod brief;
 mod choose;
+mod commit;
+mod context;
 mod detail;
+mod output;
 mod report;
 mod runtime;
+mod session;
 mod start;
 mod step;
+mod task;
 #[cfg(test)]
 mod tests;
 mod trust;
 
+pub use answer::{AnswerError, MAX_COMMENT_CHARS};
 pub use detail::{Question, RunDetail, run_detail};
 use runtime::Busy;
 pub use runtime::WorkflowRuntime;
@@ -82,6 +93,15 @@ pub mod reason {
     pub const STILL_RUNNING: &str = "still_running";
     /// A repository's bot, in a workspace that is not (or no longer) trusted.
     pub const WORKSPACE_NOT_TRUSTED: &str = "workspace_not_trusted";
+    /// A workflow's step that writes, whose bot may not edit files. Followed by
+    /// the bot.
+    pub const CANNOT_EDIT: &str = "cannot_edit";
+    /// The bot is done, and git could not commit. Followed by what git said.
+    pub const COMMIT_FAILED: &str = "commit_failed";
+    /// A command or source control action that somebody began and did not end.
+    pub const INTERRUPTED: &str = "interrupted";
+    /// This version cannot carry the action out.
+    pub const NOT_SUPPORTED: &str = "not_supported";
 }
 
 /// Things an agent is told at most once, kept with its row.
@@ -111,6 +131,9 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     fn closing(&self) -> bool;
     /// The plugins as they are now, for a step whose agents one chooses.
     async fn plugins(&self) -> Arc<PluginRegistry>;
+    /// The variables a program of the owner's runs with in the workspace: those
+    /// of their shell, and of what sets up the workspace's environment.
+    async fn command_env(&self, workspace: &Workspace, repo_path: &str) -> ResolvedEnv;
 }
 
 type Done<T = ()> = Result<T, StoreError>;
@@ -346,7 +369,14 @@ impl Executor {
             }
             // One row that cannot be read must not keep the others running.
             match db.get_workflow_run_agent(&open.run_id, &open.action_id) {
-                Ok(Some(agent)) if out_of_time(&agent, now) => overdue.push(agent),
+                // One that gave its report is only waiting for its commit.
+                Ok(Some(agent)) if out_of_time(&agent, now) => {
+                    match db.kept_workflow_report(&open.run_id, &open.action_id) {
+                        Ok(None) => overdue.push(agent),
+                        Ok(Some(_)) => {}
+                        Err(e) => warn(&open.run_id, "could not read a kept report", &e.into()),
+                    }
+                }
                 Ok(_) => {}
                 Err(e) => warn(&open.run_id, "could not read an agent", &e.into()),
             }
@@ -427,6 +457,16 @@ impl Executor {
         if open.claimed && open.holder.as_ref() != Some(me) {
             return Ok(());
         }
+        let kept = match &action.kind {
+            ActionKind::RunAgent { .. } if open.claimed => {
+                self.kept_report(&open.run_id, &open.action_id)?
+            }
+            _ => None,
+        };
+        if kept.is_some() {
+            // Its agent is done, and what is left is to commit.
+            self.runtime.not_sent(&open.run_id, &open.action_id);
+        }
         let Some(busy) = self.runtime.begin(&open.run_id, &open.action_id) else {
             return Ok(());
         };
@@ -436,8 +476,11 @@ impl Executor {
             return Ok(());
         }
         match &action.kind {
-            ActionKind::RunAgent { agent, .. } => {
-                self.launch(&open.run_id, &action, agent, &busy).await
+            ActionKind::RunAgent { .. } => {
+                if let Some(report) = kept {
+                    return self.commit_kept(&open.run_id, &action, &report).await;
+                }
+                self.launch(&open.run_id, &action, &busy).await
             }
             ActionKind::ChooseAgents { choose } => {
                 self.choose_agents(&open.run_id, &action, choose).await
@@ -449,26 +492,25 @@ impl Executor {
                 {
                     self.stop_session(&session).await;
                 }
+                self.runtime.until_committed(&open.run_id, target).await;
                 store::finish_cancel(&self.open()?, &open.run_id, &open.action_id, me)?;
                 Ok(())
             }
-            // No run asks for these yet. A failure is better than a run that
-            // waits for good.
-            _ => self.fail(&open.run_id, &open.action_id, "not_supported"),
+            _ => self.run_action(&open.run_id, &action, !open.claimed).await,
         }
     }
 
     // ----- one agent -----
 
     /// Give a claimed agent its task.
-    async fn launch(&self, run_id: &str, action: &Action, bot: &str, busy: &Busy<'_>) -> Done {
+    async fn launch(&self, run_id: &str, action: &Action, busy: &Busy<'_>) -> Done {
         self.runtime.turns.no_longer_waits(run_id);
-        let (run, copy, row, place) = {
+        let (run, stored, row, place) = {
             let db = self.open()?;
-            let copy = store::load(&db, run_id)?.bots.get(bot).map(BotCopy::read);
+            let stored = store::load(&db, run_id)?;
             let row = db.get_workflow_run_agent(run_id, &action.id)?;
             let run = db.get_workflow_run(run_id)?;
-            (run, copy, row, self.place(&db, run_id)?)
+            (run, stored, row, self.place(&db, run_id)?)
         };
         let (Some(run), Some(row)) = (run, row.filter(|r| r.finished_at.is_none())) else {
             return Ok(());
@@ -477,7 +519,14 @@ impl Executor {
             self.stop_run_later(run_id)?;
             return Ok(());
         };
-        let copy = match copy.unwrap_or_else(|| Err("the run has no copy of its bot".into())) {
+        if self.adopt_report(&stored, &row)? {
+            // The last agent did the work, and only its commit failed.
+            return match self.kept_report(run_id, &action.id)? {
+                Some(report) => self.commit_kept(run_id, action, &report).await,
+                None => Ok(()),
+            };
+        }
+        let copy = match BotCopy::read(&row.bot_config) {
             Ok(copy) => copy,
             Err(e) => return self.fail(run_id, &action.id, &e),
         };
@@ -506,18 +555,21 @@ impl Executor {
             return self.wait_for(turn, &blocked);
         }
 
-        let mut prompt = self.first_prompt(&run, &row, &copy, &place).await?;
+        let (chat, mut prompt) = self.task(&run, &stored, &row, &copy, &place).await?;
         if self.commit_moved(run_id, action, &row, &place).await? {
             return Ok(());
         }
-        let session = match &row.chat_session_id {
-            Some(session) => {
+        let mut created = false;
+        let session = match (&row.chat_session_id, chat) {
+            (Some(session), _) => {
                 if self.open()?.count_chat_messages_for_session(session)? > 0 {
                     prompt = bot::resume_prompt(&prompt);
                 }
                 session.clone()
             }
-            None => {
+            (None, Some(chat)) => chat.session,
+            (None, None) => {
+                created = true;
                 let name = copy.session_name();
                 match self.host.create_session(&run.workspace_id, &name).await {
                     Ok(session) => session,
@@ -539,7 +591,7 @@ impl Executor {
         };
         let turn = turn.as_ref();
         let sent = self.send_if(&session, &prompt, &copy, turn, record).await;
-        if !matches!(sent, Ok(Sent::Yes)) && row.chat_session_id.is_none() {
+        if !matches!(sent, Ok(Sent::Yes)) && created {
             // Nothing is in the new tab unless the send itself was tried.
             if !matches!(sent, Ok(Sent::Failed(_)))
                 && let Err(e) = self.host.archive_session(&session).await
@@ -570,25 +622,6 @@ impl Executor {
             self.stop_session(&session).await;
         }
         Ok(())
-    }
-
-    async fn first_prompt(
-        &self,
-        run: &WorkflowRun,
-        row: &WorkflowRunAgent,
-        copy: &BotCopy,
-        place: &Place,
-    ) -> Done<String> {
-        let base_branch = place.base_branch().await;
-        let request = bot::Request {
-            message: run.message.clone(),
-            quote: run.quote.clone(),
-            branch: place.workspace.branch_name.clone(),
-            commit: row.commit.clone(),
-            diff: self.step_change(row, place, &base_branch).await?,
-            base_branch,
-        };
-        Ok(bot::first_prompt(copy, &request))
     }
 
     /// The turn, for a bot that edits files, or what it has to wait for.
@@ -842,6 +875,10 @@ impl Executor {
             .map_err(|e| failed(e.into()))?
             .ok_or(ReportError::NotWorking)?;
         let (run_id, action) = (&row.run_id, &row.action_id);
+        let kept = db.kept_workflow_report(run_id, action);
+        if kept.map_err(|e| failed(e.into()))?.is_some() {
+            return Err(ReportError::NotWorking);
+        }
         let copy = BotCopy::read(&row.bot_config).map_err(ReportError::Failed)?;
         let run = store::load(&db, run_id).map_err(failed)?;
         let step = match run.workflow.definition().steps.get(&row.step) {
@@ -861,6 +898,20 @@ impl Executor {
                 return Err(ReportError::Invalid { message, again });
             }
         };
+        let unknown = || {
+            ReportError::Failed(format!(
+                "the workflow does not know the outcome {outcome:?}"
+            ))
+        };
+        if commit::committing_step(&run, &row.step).is_some() {
+            if !step.outcomes().contains(&outcome) {
+                return Err(unknown());
+            }
+            return match self.keep_report(&row, report).map_err(failed)? {
+                true => Ok(()),
+                false => Err(ReportError::NotWorking),
+            };
+        }
         let event = match step::moved(&run, commit.clone()) {
             // The engine takes a commit that comes with an answer for the
             // step's own, and this bot only reads.
@@ -879,9 +930,7 @@ impl Executor {
         };
         match self.apply(run_id, &event, Some(report)).map_err(failed)? {
             Applied::Changed(_) => Ok(()),
-            Applied::Ignored(Ignored::UnknownOutcome { outcome, .. }) => Err(ReportError::Failed(
-                format!("the workflow does not know the outcome {outcome:?}"),
-            )),
+            Applied::Ignored(Ignored::UnknownOutcome { .. }) => Err(unknown()),
             Applied::Ignored(_) => Err(ReportError::NotWorking),
         }
     }
@@ -909,6 +958,15 @@ impl Executor {
             let Some(row) = db.working_workflow_agent(session)? else {
                 return Ok(());
             };
+            let kept = db.kept_workflow_report(&row.run_id, &row.action_id)?;
+            if kept.is_some() {
+                // It has its result, however this turn ended. A commit can take
+                // long, and nothing in it needs the lock.
+                drop(_acting);
+                drop(db);
+                self.drive(Some(&row.run_id)).await;
+                return Ok(());
+            }
             let run = db.get_workflow_run(&row.run_id)?;
             (row, run)
         };
@@ -981,21 +1039,6 @@ impl Executor {
         )
     }
 
-    // ----- what the owner says -----
-
-    /// The owner answers the question `action` of a run: `retry` runs the step
-    /// again with every agent, and `stop` ends the run. An answer to a question
-    /// that is no longer open changes nothing. Follow it with [`Self::drive`].
-    ///
-    /// Only the owner, in the app, like [`Self::start_bots`].
-    pub fn answer_run_question(&self, run_id: &str, action: &str, answer: &str) -> Done<Applied> {
-        let event = Event::Answered {
-            action: action.into(),
-            answer: answer.into(),
-        };
-        self.apply(run_id, &event, None)
-    }
-
     // ----- stopping -----
 
     /// Stop a run and the agents it has at work. Does nothing to one that is
@@ -1023,7 +1066,22 @@ impl Executor {
             return;
         }
         let stopped = async {
-            match self.open()?.working_workflow_agent(session)? {
+            let db = self.open()?;
+            let row = db.working_workflow_agent(session)?;
+            // One that gave its report is done, and only its chat is stopped:
+            // by the owner, or by us before its changes are committed.
+            let row = match row {
+                Some(row)
+                    if db
+                        .kept_workflow_report(&row.run_id, &row.action_id)?
+                        .is_some() =>
+                {
+                    None
+                }
+                row => row,
+            };
+            drop(db);
+            match row {
                 Some(row) => self.stop_run_except(&row.run_id, Some(session)).await,
                 None => Ok(()),
             }

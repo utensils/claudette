@@ -14,8 +14,9 @@ use claudette::agent_host::{AgentHost, SendSpec};
 use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
 use claudette::bots::BotPermission;
 use claudette::db::Database;
-use claudette::model::RecipeAgent;
+use claudette::env_provider::ResolvedEnv;
 use claudette::model::workflow::WorkflowRun;
+use claudette::model::{RecipeAgent, Workspace};
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::workflow::bot_tools::{self, REPORT_TOOL};
 use claudette::workflow::event::Ignored;
@@ -31,6 +32,7 @@ use crate::commands::agent_backends;
 use crate::commands::factory::host::TauriHost;
 use crate::commands::factory::manage::{CmdResult, CommandError};
 use crate::commands::factory::orchestrator::TurnObserver;
+use crate::commands::workspace::resolve_env_for_workspace;
 use crate::state::{APP_SHUTTING_DOWN, AppState, AttentionKind};
 
 pub(crate) mod turn;
@@ -124,6 +126,24 @@ impl WorkflowEnv for AppEnv {
 
     async fn plugins(&self) -> Arc<PluginRegistry> {
         self.app.state::<AppState>().plugins_snapshot().await
+    }
+
+    async fn command_env(&self, workspace: &Workspace, repo_path: &str) -> ResolvedEnv {
+        let mut env = claudette::env::enriched_env();
+        let state = self.app.state::<AppState>();
+        let app = Some(&self.app);
+        let own = resolve_env_for_workspace(&state, workspace, repo_path, app).await;
+        if let Some(own) = own {
+            env.vars.extend(own.vars);
+            env.sources.extend(own.sources);
+        }
+        let path = match env.vars.get("PATH") {
+            Some(Some(path)) => claudette::env::merge_path_with_enriched(path),
+            _ => claudette::env::enriched_path(),
+        };
+        let path = path.to_string_lossy().into_owned();
+        env.vars.insert("PATH".into(), Some(path));
+        env
     }
 }
 
@@ -238,18 +258,21 @@ pub async fn stop_workflow_run(
     read_run(&state, &run_id)
 }
 
-/// The owner answers a run's question. One that is no longer open changes
+/// The owner answers a run's question, and may write why or what to change
+/// (`comment`, at most 10,000 characters). One that is no longer open changes
 /// nothing, and the run comes back as it is now.
 #[tauri::command]
 pub async fn answer_workflow_run(
     run_id: String,
     action_id: String,
     answer: String,
+    comment: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<RunDetail> {
     let executor = executor(&app);
-    let answered = executor.answer_run_question(&run_id, &action_id, &answer);
+    let answered =
+        executor.answer_run_question_with(&run_id, &action_id, &answer, comment.as_deref());
     let answered = answered.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
     if let Applied::Ignored(why @ Ignored::UnknownOutcome { .. }) = answered {
         return Err(CommandError::new("invalid", why.to_string()));

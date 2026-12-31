@@ -18,7 +18,9 @@ use super::super::format::{Access, AgentsStep, Step};
 use super::super::state::Position;
 use super::super::store::{self, LoadedRun};
 use super::bot::{self, BotCopy};
-use super::{Done, Executor, Place, ReportError, reason};
+use super::commit::committing_step;
+use super::{Done, Executor, Place, ReportError, access, reason};
+use crate::bots::model::handle_key;
 use crate::db::Database;
 use crate::model::workflow::WorkflowRunAgent;
 
@@ -33,6 +35,20 @@ fn chosen_step(run: &LoadedRun) -> Option<&AgentsStep> {
     }
 }
 
+/// The copy of a bot as the present step may use it.
+fn copy_in_step(run: &LoadedRun, handle: &str) -> Option<Result<BotCopy, String>> {
+    // By its exact name for bots called from a chat, which are kept so.
+    let Some(_) = run.origin else {
+        return run.bots.get(handle).map(BotCopy::read);
+    };
+    let copy = store::copy_of(&run.bots, handle)?;
+    let step = run.state.step()?;
+    match run.workflow.definition().steps.get(step) {
+        Some(Step::Agents(step)) => Some(BotCopy::read(&access::limited(step.access, copy))),
+        _ => None,
+    }
+}
+
 /// Whether the agents of the present step answer for one commit: there are
 /// several, or a plugin chose the one from that commit's change. Not an agent
 /// that edits files, whose own commits move the branch. The step's access does
@@ -42,8 +58,10 @@ fn is_shared(run: &LoadedRun) -> bool {
         return false;
     };
     let only_reads = || {
-        let mut copies = work.iter().filter_map(|w| run.bots.get(w.agent.as_ref()?));
-        copies.all(|copy| BotCopy::read(copy).is_ok_and(|copy| !copy.edits_files()))
+        let mut copies = work
+            .iter()
+            .filter_map(|w| copy_in_step(run, w.agent.as_ref()?));
+        copies.all(|copy| copy.is_ok_and(|copy| !copy.edits_files()))
     };
     work.len() > 1 || (chosen_step(run).is_some() && only_reads())
 }
@@ -77,7 +95,11 @@ fn has_begun(db: &Database, row: &WorkflowRunAgent) -> Done<bool> {
 impl Executor {
     /// Whether an agent may get its task. If not, its try is settled.
     pub(super) async fn may_begin(&self, run_id: &str, row: &WorkflowRunAgent) -> Done<bool> {
-        if let Some(why) = self.not_read_only(run_id)? {
+        let not_allowed = match self.not_read_only(run_id)? {
+            None => self.cannot_edit(row)?,
+            why => why,
+        };
+        if let Some(why) = not_allowed {
             self.fail(run_id, &row.action_id, &why)?;
             return Ok(false);
         }
@@ -100,12 +122,22 @@ impl Executor {
             return Ok(None);
         }
         let edits = |handle: &&str| {
-            let copy = run.bots.get(*handle).map(BotCopy::read);
+            let copy = copy_in_step(&run, handle);
             !copy.is_some_and(|c| c.is_ok_and(|c| !c.edits_files()))
         };
         let mut handles = work.iter().filter_map(|w| w.agent.as_deref());
         let found = handles.find(edits);
         Ok(found.map(|handle| format!("{}: {handle}", reason::NOT_READ_ONLY)))
+    }
+
+    /// Why a workflow's step that writes cannot run this bot: it may only read,
+    /// so it could do nothing. [`access::read_only_writers`] says so before the
+    /// run starts, but not about a bot that a plugin chose.
+    fn cannot_edit(&self, row: &WorkflowRunAgent) -> Done<Option<String>> {
+        let run = store::load(&self.open()?, &row.run_id)?;
+        let reads = || BotCopy::read(&row.bot_config).is_ok_and(|copy| !copy.edits_files());
+        let no = committing_step(&run, &row.step).is_some() && reads();
+        Ok(no.then(|| format!("{}: {}", reason::CANNOT_EDIT, row.bot)))
     }
 
     /// A bot that begins anew is new work: whatever its earlier tries in this
@@ -114,7 +146,7 @@ impl Executor {
         let tries = self.open()?.list_workflow_run_agents(&row.run_id)?;
         let earlier = tries
             .into_iter()
-            .filter(|t| t.bot == row.bot && t.action_id != row.action_id);
+            .filter(|t| handle_key(&t.bot) == handle_key(&row.bot) && t.action_id != row.action_id);
         for session in earlier.filter_map(|t| t.chat_session_id) {
             self.stop_session(&session).await;
             let live = self.host.session(&session).await.unwrap_or_default();

@@ -63,6 +63,15 @@ pub enum Event {
         action: String,
         reason: String,
     },
+    /// The agent of a step that writes gave its report, and Claudette could not
+    /// commit its changes. No retry, and [`FailurePolicy`] has no say: another
+    /// agent would not help, so the owner is asked.
+    ///
+    /// [`FailurePolicy`]: super::format::FailurePolicy
+    CommitFailed {
+        action: String,
+        reason: String,
+    },
     /// A person's answer to [`ActionKind::AskOwner`].
     Answered {
         action: String,

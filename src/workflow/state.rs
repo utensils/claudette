@@ -138,6 +138,11 @@ pub enum Why {
     ActionFailed {
         reason: String,
     },
+    /// The step's agent is done, but its changes could not be committed. To
+    /// retry the step commits again and runs no agent.
+    CommitFailed {
+        reason: String,
+    },
     /// No usable choice of agents.
     ChoiceFailed {
         reason: String,

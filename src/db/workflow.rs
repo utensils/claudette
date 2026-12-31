@@ -15,6 +15,8 @@ use crate::model::workflow::{
 
 use super::{Database, retry_on_busy};
 
+mod record;
+
 const RUN_COLUMNS: &str = "id, workspace_id, origin_kind, origin_session_id, origin_message_id, message, quote, status, waiting_for, end_reason, error, created_at, updated_at, ended_at";
 const AGENT_COLUMNS: &str = "run_id, action_id, step, visit, round, attempt, bot, bot_json, chat_session_id, commit_sha, result_commit_sha, status, deadline, outcome, report_json, error, created_at, started_at, finished_at";
 
@@ -108,11 +110,14 @@ pub(crate) struct StoredRun {
     /// `None` when it is not a number.
     pub state_version: Option<i64>,
     pub state: StoredText,
+    /// `None` for a run that says nothing about its origin.
+    pub extra: Option<StoredText>,
 }
 
 fn stored_run(conn: &Connection, run_id: &str) -> rusqlite::Result<Option<StoredRun>> {
     conn.query_row(
-        "SELECT ended_at IS NOT NULL, definition_json, bots_json, state_version, state_json
+        "SELECT ended_at IS NOT NULL, definition_json, bots_json, state_version, state_json,
+                extra_json
          FROM workflow_runs WHERE id = ?1",
         [run_id],
         |row| {
@@ -125,6 +130,10 @@ fn stored_run(conn: &Connection, run_id: &str) -> rusqlite::Result<Option<Stored
                     _ => None,
                 },
                 state: stored_text(row, 4)?,
+                extra: match row.get_ref(5)? {
+                    ValueRef::Null => None,
+                    _ => Some(stored_text(row, 5)?),
+                },
             })
         },
     )
@@ -160,6 +169,7 @@ pub(crate) struct NewRunRow<'a> {
     pub state_version: i64,
     pub state: &'a str,
     pub status: WorkflowRunStatus,
+    pub extra: Option<&'a str>,
 }
 
 pub(crate) struct NewAgentRow<'a> {
@@ -389,10 +399,13 @@ fn expect_one(changed: usize) -> rusqlite::Result<()> {
 pub(crate) struct AgentAtWork {
     pub run_id: String,
     pub action_id: String,
+    /// Empty for one that only commits, and whose chat is gone.
     pub session_id: String,
     pub claimed_by: Option<String>,
     /// The bot's name, or its handle without one.
     pub bot: String,
+    /// Its copied configuration.
+    pub bot_config: StoredText,
 }
 
 impl Database {
@@ -412,8 +425,8 @@ impl Database {
             "INSERT INTO workflow_runs
                  (id, workspace_id, origin_kind, origin_session_id, origin_message_id, message,
                   quote, definition_json, bots_json, state_version, state_json, status,
-                  created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                  created_at, updated_at, extra_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
             params![
                 run.id,
                 run.workspace_id,
@@ -427,7 +440,8 @@ impl Database {
                 run.state_version,
                 run.state,
                 run.status.as_str(),
-                now()
+                now(),
+                run.extra
             ],
         )?;
         Ok(())
@@ -607,41 +621,6 @@ impl Database {
                 read_agent,
             )
             .optional()
-    }
-
-    /// The agents of a workspace that were given a session and have not
-    /// finished, except those whose run waits for something first.
-    pub(crate) fn workflow_agents_at_work(
-        &self,
-        workspace_id: &str,
-    ) -> rusqlite::Result<Vec<AgentAtWork>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT a.run_id, a.action_id, a.chat_session_id, x.claimed_by,
-                    CASE WHEN json_valid(a.bot_json)
-                         THEN json_extract(a.bot_json, '$.bot.name') END,
-                    a.bot
-             FROM workflow_runs r
-             JOIN workflow_run_agents a ON a.run_id = r.id
-             JOIN workflow_actions x ON x.run_id = a.run_id AND x.action_id = a.action_id
-             WHERE r.workspace_id = ?1 AND r.ended_at IS NULL AND r.waiting_for IS NULL
-               AND a.chat_session_id IS NOT NULL AND a.finished_at IS NULL
-               AND x.status = 'claimed'
-             ORDER BY r.created_at, r.id",
-        )?;
-        stmt.query_map([workspace_id], |row| {
-            let name: Option<String> = row.get::<_, Option<String>>(4).unwrap_or_default();
-            Ok(AgentAtWork {
-                run_id: row.get(0)?,
-                action_id: row.get(1)?,
-                session_id: row.get(2)?,
-                claimed_by: row.get(3)?,
-                bot: match name.filter(|n| !n.trim().is_empty()) {
-                    Some(name) => name,
-                    None => row.get(5)?,
-                },
-            })
-        })?
-        .collect()
     }
 
     /// The unfinished agents of a workspace whose run was called before

@@ -74,13 +74,17 @@ pub struct Defaults {
     pub failed: FailurePolicy,
 }
 
-/// What happens when a step produces no result: an agent crashed or timed
-/// out, a command could not start. A command that ran and failed is a result
-/// (`failed`), and follows the step's `on`.
+/// What happens when an agents step produces no result: an agent crashed or
+/// timed out, or no agent could be chosen.
+///
+/// Not for a command or source control step. Without a result nobody knows
+/// what it did, so it is never repeated by itself and always goes to the owner.
+/// A command that ran and failed is a result (`failed`), and follows the step's
+/// `on`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FailurePolicy {
-    /// Automatic retries of each agent or command before giving up.
+    /// Automatic retries of each agent before giving up.
     pub retry: u32,
     pub then: String,
 }

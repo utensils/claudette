@@ -77,6 +77,8 @@ pub(crate) struct FakeAgentHost {
     pub command_files: Mutex<HashMap<String, String>>,
     /// What every worktree's branch stands at.
     pub shas: Mutex<(Option<String>, Option<String>)>,
+    /// Ask git instead of `shas`.
+    pub real_shas: std::sync::atomic::AtomicBool,
 }
 
 impl FakeAgentHost {
@@ -315,9 +317,12 @@ impl AgentHost for FakeAgentHost {
 
     async fn branch_shas(
         &self,
-        _worktree: &str,
-        _base_branch: &str,
+        worktree: &str,
+        base_branch: &str,
     ) -> (Option<String>, Option<String>) {
+        if self.real_shas.load(std::sync::atomic::Ordering::SeqCst) {
+            return super::branch_shas(worktree, base_branch).await;
+        }
         self.shas.lock().unwrap().clone()
     }
 }

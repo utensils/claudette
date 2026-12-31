@@ -95,7 +95,7 @@ pub(super) struct Request {
 
 /// `text` between fences longer than any run of backticks in it, so nothing in
 /// it can end the block.
-fn fenced(text: &str, language: &str) -> String {
+pub(super) fn fenced(text: &str, language: &str) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}{language}\n{text}\n{fence}")
@@ -139,7 +139,7 @@ pub(super) fn first_prompt(copy: &BotCopy, request: &Request) -> String {
 
 /// The diff, and what the bot can do about what is not in it. One whose access
 /// has no git must not be sent to it, and must not answer as if it saw all.
-fn change(request: &Request, reads_git: bool) -> String {
+pub(super) fn change(request: &Request, reads_git: bool) -> String {
     let Some(diff) = &request.diff else {
         return match reads_git {
             true => "The diff could not be read here; read it with git.",

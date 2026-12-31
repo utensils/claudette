@@ -13,7 +13,7 @@ use crate::bots::AnswerFormat;
 use crate::db::Database;
 use crate::model::ReviewerReport;
 use crate::model::workflow::{
-    WorkflowAgentStatus, WorkflowRun, WorkflowRunAgent, WorkflowRunStatus,
+    OwnerAnswer, WorkflowAgentStatus, WorkflowRun, WorkflowRunAgent, WorkflowRunStatus,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -31,6 +31,8 @@ pub struct RunDetail {
     /// workflow names its bots, and while there is no choice for the present
     /// commit.
     pub choice: Option<Choice>,
+    /// What the owner answered so far, with what they wrote.
+    pub answers: Vec<OwnerAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -52,6 +54,7 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
         question,
         combined: combined_review(&agents),
         choice: choice(db, &run.id)?,
+        answers: db.list_workflow_answers(&run.id)?,
         agents,
         run,
     })

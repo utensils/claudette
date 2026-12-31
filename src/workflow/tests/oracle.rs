@@ -50,6 +50,8 @@ pub(super) struct Walk {
     pub(super) open: Vec<Action>,
     head: Option<String>,
     latest: Option<Answer>,
+    /// A command or scm action gave no result, and nobody answered since.
+    unanswered: bool,
     pub(super) trail: Vec<Event>,
     /// Actions of steps that need approval.
     pub(super) judged: usize,
@@ -62,6 +64,7 @@ impl Walk {
             open: Vec::new(),
             head: commit("c0"),
             latest: None,
+            unanswered: false,
             trail: Vec::new(),
             judged: 0,
         };
@@ -91,7 +94,15 @@ impl Walk {
                     self.over("moved");
                 }
             }
+            Event::Failed { action, .. } => {
+                let failed = self.open.iter().find(|a| a.id == *action).unwrap();
+                self.unanswered |= !matches!(
+                    failed.kind,
+                    ActionKind::RunAgent { .. } | ActionKind::ChooseAgents { .. }
+                );
+            }
             Event::Answered { action, answer } => {
+                self.unanswered = false;
                 let asked = self.open.iter().find(|a| a.id == *action).unwrap();
                 let ActionKind::AskOwner { missing, .. } = &asked.kind else {
                     panic!("answered {asked:?}");
@@ -112,6 +123,7 @@ impl Walk {
         self.state = t.state;
         if let Event::Finished { action, .. }
         | Event::Answered { action, .. }
+        | Event::CommitFailed { action, .. }
         | Event::Failed { action, .. } = &event
         {
             self.open.retain(|a| a.id != *action);
@@ -144,6 +156,9 @@ impl Walk {
         let step = &action.step;
         if action.commit != self.head {
             return Err(format!("{step}: not on the head"));
+        }
+        if self.unanswered {
+            return Err(format!("{step}: after a failure nobody answered"));
         }
         if !marks.guarded.contains(step) {
             return Ok(());
@@ -196,6 +211,12 @@ impl Walk {
                 }
             }
             events.push(failed(&action.id));
+            if step.writes() && matches!(action.kind, ActionKind::RunAgent { .. }) {
+                events.push(Event::CommitFailed {
+                    action: action.id.clone(),
+                    reason: "a hook said no".into(),
+                });
+            }
         }
         events
     }

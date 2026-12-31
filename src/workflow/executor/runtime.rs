@@ -18,6 +18,8 @@ pub struct WorkflowRuntime {
     sessions: Mutex<Sessions>,
     work: Mutex<HashMap<Key, Phase>>,
     changes: Mutex<HashMap<String, (u32, Change)>>,
+    /// The agents whose changes are being committed right now.
+    commits: Mutex<HashSet<Key>>,
     pub turns: WorkspaceTurns,
 }
 
@@ -126,6 +128,33 @@ impl WorkflowRuntime {
         Some(Busy { runtime: self, key })
     }
 
+    /// The agent has no task to end any more, so its action can be taken again.
+    pub(super) fn not_sent(&self, run: &str, action: &str) {
+        let key = (run.to_string(), action.to_string());
+        let mut work = lock(&self.work);
+        if work.get(&key) == Some(&Phase::Sent) {
+            work.remove(&key);
+        }
+    }
+
+    pub(super) fn committing(&self, run: &str, action: &str) -> Committing<'_> {
+        let key = (run.to_string(), action.to_string());
+        lock(&self.commits).insert(key.clone());
+        Committing { runtime: self, key }
+    }
+
+    /// Wait until git has let go of the changes of an agent that was
+    /// cancelled, but not for one that does not end.
+    pub(super) async fn until_committed(&self, run: &str, action: &str) {
+        let key = (run.to_string(), action.to_string());
+        for _ in 0..200 {
+            if !lock(&self.commits).contains(&key) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     /// What the agents of a run's `visit` share. An earlier visit's is dropped:
     /// its agents are over.
     pub(super) fn change(&self, run: &str, visit: u32) -> Change {
@@ -167,5 +196,16 @@ impl Drop for Busy<'_> {
         if work.get(&self.key) == Some(&Phase::Busy) {
             work.remove(&self.key);
         }
+    }
+}
+
+pub(super) struct Committing<'a> {
+    runtime: &'a WorkflowRuntime,
+    key: Key,
+}
+
+impl Drop for Committing<'_> {
+    fn drop(&mut self) {
+        lock(&self.runtime.commits).remove(&self.key);
     }
 }

@@ -14,9 +14,10 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::executor::access::in_step;
 use super::executor::{BotCopy, has_text_of};
 use super::format::{Access, AgentsStep, LUA_PREFIX, Report};
-use super::store::Bots;
+use super::store::{Bots, copy_of};
 use super::validate::check_roster;
 use crate::bots::{self, BotSource, effective};
 use crate::db::Database;
@@ -109,6 +110,30 @@ pub async fn ask(
 pub fn check(
     db: &Database,
     workspace: &Workspace,
+    step: (&str, &AgentsStep),
+    copies: &Bots,
+    chosen: &[String],
+) -> Result<(), String> {
+    check_as(false, db, workspace, step, copies, chosen)
+}
+
+/// [`check`] for a run of a workflow, where the step's access limits the bot:
+/// one that edits files may be chosen to read, and one that only reads not to
+/// write.
+pub fn check_in_workflow(
+    db: &Database,
+    workspace: &Workspace,
+    step: (&str, &AgentsStep),
+    copies: &Bots,
+    chosen: &[String],
+) -> Result<(), String> {
+    check_as(true, db, workspace, step, copies, chosen)
+}
+
+fn check_as(
+    in_workflow: bool,
+    db: &Database,
+    workspace: &Workspace,
     (name, step): (&str, &AgentsStep),
     copies: &Bots,
     chosen: &[String],
@@ -121,8 +146,7 @@ pub fn check(
     for handle in chosen {
         let now =
             bots::check_run(db, workspace, handle, trust).map_err(|refusal| refusal.to_string())?;
-        let copy = copies
-            .get(handle)
+        let copy = copy_of(copies, handle)
             .ok_or_else(|| format!("the run began without the bot {handle:?}"))?;
         let copy = BotCopy::read(copy)?;
         // What was checked just now has to be what runs.
@@ -134,7 +158,16 @@ pub fn check(
         {
             return Err(format!("the bot {handle:?} changed since the run began"));
         }
-        if copy.edits_files() {
+        let edits = match in_workflow {
+            true => in_step(step.access, copy.bot.permission).edits_files(),
+            false => copy.edits_files(),
+        };
+        if in_workflow && step.access == Access::Write && !edits {
+            return Err(format!(
+                "the bot {handle:?} may not edit files, and this step does"
+            ));
+        }
+        if edits {
             if step.access == Access::Read {
                 return Err(format!(
                     "the bot {handle:?} can edit files, and this step only reads"

@@ -12,6 +12,9 @@
 //! - **An answer is about one commit.** `begin` starts every step, and there
 //!   a step with `needs_approval` goes to a gate instead, unless a person's
 //!   answer about the commit still stands. See `undecided`.
+//! - **A command or scm action is never issued again by itself** once it ended
+//!   with no result: it may have taken effect. The owner is asked, whatever the
+//!   failure policy says, because another step could lead back to it.
 //! - **Nothing automatic runs forever.** `max_rounds` bounds loops in the
 //!   definition (the validator checks that), and [`MAX_RECHECKS`] bounds what
 //!   the engine repeats because of a commit. Only a person's answer goes past
@@ -115,6 +118,7 @@ impl<'a> Run<'a> {
                 commit,
             } => self.finished(action, outcome, commit),
             Event::Failed { action, reason } => self.failed(action, reason),
+            Event::CommitFailed { action, reason } => self.commit_failed(action, reason),
             Event::Answered { action, answer } => self.answered(action, answer),
             Event::Unknown => Err(Ignored::UnknownEvent),
         }
@@ -428,30 +432,36 @@ impl<'a> Run<'a> {
         }
         let (step, index) = self.running(action)?;
         let spec = self.step(&step)?;
-        let retries = self.def.defaults.failed.retry;
         let work = self.work()[index].clone();
-        if work.attempt > retries {
+        let (Step::Agents(agents), Some(agent)) = (spec, &work.agent) else {
+            let reason = reason.into();
+            self.set_problem(&step, Why::ActionFailed { reason });
+            return self.ask_owner(&step);
+        };
+        if work.attempt > self.def.defaults.failed.retry {
             let reason = reason.into();
             return self.settle(index, WorkStatus::Failed { reason });
         }
         let attempt = work.attempt + 1;
-        let (name, kind) = match (spec, &work.agent) {
-            (Step::Agents(agents), Some(agent)) => (agent.as_str(), agent_action(agents, agent)),
-            (Step::Command(command), _) => {
-                let run = command.run.clone();
-                ("run", ActionKind::RunCommand { run })
-            }
-            (Step::Scm(scm), _) => {
-                let action = scm.action.clone();
-                ("run", ActionKind::RunScm { action })
-            }
-            _ => return Err(Ignored::NoSuchStep { step }),
-        };
-        let action = self.issue(&step, &format!("{name}/{attempt}"), kind);
+        let kind = agent_action(agents, agent);
+        let action = self.issue(&step, &format!("{agent}/{attempt}"), kind);
         let work = &mut self.work()[index];
         work.action = action;
         work.attempt = attempt;
         Ok(())
+    }
+
+    fn commit_failed(&mut self, action: &str, reason: &str) -> Handled {
+        let (step, _) = self.running(action)?;
+        // Such a step has one agent, so nothing of it is left running.
+        if !self.step(&step)?.writes() {
+            return Err(Ignored::WrongEvent {
+                action: action.into(),
+            });
+        }
+        let reason = reason.into();
+        self.set_problem(&step, Why::CommitFailed { reason });
+        self.ask_owner(&step)
     }
 
     /// Record one piece of work, and leave the step if it was the last.
@@ -474,17 +484,13 @@ impl<'a> Run<'a> {
                 WorkStatus::Running => {}
             }
         }
-        if let Some((agent, reason)) = failed.first().cloned() {
-            let why = match agent {
-                None => Why::ActionFailed { reason },
-                Some(_) => Why::AgentsFailed {
-                    agents: failed
-                        .into_iter()
-                        .filter_map(|(agent, reason)| Some((agent?, reason)))
-                        .collect(),
-                },
-            };
-            return self.give_up(&step, why);
+        if !failed.is_empty() {
+            // Only agents get here: see `failed`.
+            let agents = failed
+                .into_iter()
+                .filter_map(|(agent, reason)| Some((agent?, reason)))
+                .collect();
+            return self.give_up(&step, Why::AgentsFailed { agents });
         }
         let outcome = self.combined(&step, finished.iter().map(|(_, o, _)| o.as_str()))?;
         // One result about an unknown commit makes the whole step's unknown.

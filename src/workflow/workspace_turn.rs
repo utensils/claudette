@@ -579,7 +579,7 @@ async fn editor_of(
 /// This is all a process without bots, such as the standalone server, needs.
 pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Option<Editor>> {
     for row in db.workflow_agents_at_work(workspace_id)? {
-        if !session_bot(db, &row.session_id)?.is_some_and(|access| access.edits_files())
+        if !stored_access(row.bot_config).edits_files()
             || !row
                 .claimed_by
                 .as_deref()
