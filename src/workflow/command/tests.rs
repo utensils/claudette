@@ -705,8 +705,6 @@ async fn a_failing_nix_or_a_program_it_lacks_is_never_a_failed_command() {
     let error = nix.start(&program, &[], LIMITS).await.err();
     assert_eq!(error, Some(NoResult::ProgramNotFound { program }));
 
-    let broken = nix.start("broken", &[], LIMITS).await.unwrap();
-    let outcome = finish(broken).await.outcome;
     let could_not_start = |case: &str, outcome: &Outcome| {
         let reason = matches!(
             outcome,
@@ -716,13 +714,16 @@ async fn a_failing_nix_or_a_program_it_lacks_is_never_a_failed_command() {
         );
         assert!(reason, "{case}: {outcome:?}");
     };
-    could_not_start("a program that cannot be started", &outcome);
-
     // Nix worked when it was asked for the program, and not after that.
     let nix = NixFixture::new();
     nix.set("fails-later");
     let running = nix.start("tool", &["-c", ""], LIMITS).await.unwrap();
     could_not_start("nix fails later", &finish(running).await.outcome);
+
+    let working = NixFixture::new();
+    let broken = working.start("broken", &[], LIMITS).await.unwrap();
+    let outcome = finish(broken).await.outcome;
+    could_not_start("a program that cannot be started", &outcome);
 
     nix.set("fails");
     let error = nix.start("tool", &[], LIMITS).await.err();
