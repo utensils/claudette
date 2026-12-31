@@ -62,8 +62,8 @@ Every step has a `type`, a `stage` and, if you like, a `title` of up to 80 chara
 | `end` | None |
 
 - **`access`** is a limit. In a step with `read`, the default, every bot only reads, whatever its own [permission](/claudette/features/bots/) is. A step with `write` needs a bot that may edit files, and never gives a bot more than it has.
-- **Commits**: when the bot of a `write` step is done, Claudette commits everything in the worktree that git does not ignore, as you, with your hooks and signing. The message comes from the step's title and your request. If git cannot commit, the changes stay and the run asks you; `retry` only commits again. A git repository or worktree that lies untracked inside the worktree is not committed: the run asks you and names it. Changes inside a submodule stay there; only a new commit in it is recorded.
-- **`session`** names an earlier step. The bot goes on in that step's chat if it is the same bot and the chat is still open, and otherwise begins in a new one.
+- **Commits**: when the bot of a `write` step is done, Claudette commits everything in the worktree that git does not ignore, as you, with your hooks and signing. The message comes from the step's title and your request. If git cannot commit, the changes stay and the run asks you; `retry` only commits again, and what you write with it reaches the next bot. A git repository or worktree that lies untracked inside the worktree is not committed: the run asks you and names it. Changes inside a submodule stay there; only a new commit in it is recorded.
+- **`session`** names an earlier step. The bot goes on in that step's chat if it is the same bot, the chat is still open and nobody who may do more than this step allows worked there last. Otherwise it begins in a new one. If a turn still runs in that chat, yours included, the run waits for it to end.
 
 `timeout_minutes` is checked and saved, but has no effect yet, because Claudette does not run command steps yet.
 

@@ -931,7 +931,7 @@ impl Executor {
             if !step.outcomes().contains(&outcome) {
                 return Err(unknown());
             }
-            return match self.keep_report(&row, report).map_err(failed)? {
+            return match self.keep_report(&row, report, None).map_err(failed)? {
                 true => Ok(()),
                 false => Err(ReportError::NotWorking),
             };

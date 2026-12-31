@@ -209,3 +209,268 @@ async fn a_failed_command_without_output_says_so() {
     let prompt = f.last_send().1;
     assert!(prompt.contains("No output of it is kept. Run it again to see why."));
 }
+
+/// A step of agents, as JSON.
+fn agents(bots: &[&str], report: &str, on: Value) -> Value {
+    json!({"type": "agents", "stage": "in_flight", "use": bots, "report": report, "on": on})
+}
+
+fn writes(next: Value) -> Value {
+    json!({"type": "agents", "stage": "in_flight", "use": ["builder"], "access": "write",
+           "on": next})
+}
+
+/// `steps` and an end, begun at `start`.
+async fn begun(f: &Fixture, start: &str, mut steps: Value, bots: &Bots) -> String {
+    steps["done"] = json!({"type": "end", "stage": "done"});
+    f.start(&workflow(start, steps), bots).await
+}
+
+const BREAKS: Option<(&str, i64, &str)> = Some(("app.txt", 3, "it breaks"));
+
+/// What it saw last time is not what it has to judge now.
+#[tokio::test]
+async fn a_reviewer_that_goes_on_in_its_chat_gets_the_change() {
+    let f = Fixture::with_git();
+    let mut review = agents(
+        &["critic"],
+        "findings",
+        json!({"clean": "done", "blocking": "fix"}),
+    );
+    review["session"] = json!("review");
+    review["max_rounds"] = json!(5);
+    let steps = json!({"review": review, "fix": writes(json!({"completed": "review"}))});
+    let mut bots = cast();
+    let critic = copy("critic", AnswerFormat::Findings, BotPermission::Readonly);
+    bots.insert("critic".into(), critic);
+    let run = begun(&f, "review", steps, &bots).await;
+    let chat = f.last_send().0;
+    f.reports(&run, "critic", &reviewed(BREAKS)).await;
+    f.write_file("app.txt", "a mended line\n");
+    f.reports(&run, "builder", &worked("completed")).await;
+    let (to, prompt, _) = f.last_send();
+    assert_eq!(to, chat);
+    assert!(prompt.starts_with("## The workflow goes on"), "{prompt}");
+    assert!(prompt.contains("+a mended line"), "{prompt}");
+    assert!(!prompt.contains("The diff is cut here"));
+
+    f.reports(&run, "critic", &reviewed(BREAKS)).await;
+    let long = format!("{}\n", "é".repeat(100)).repeat(500);
+    f.write_file("app.txt", &long);
+    f.reports(&run, "builder", &worked("completed")).await;
+    let (to, prompt, _) = f.last_send();
+    assert_eq!(to, chat);
+    assert!(prompt.contains("The diff is cut here"));
+    assert!(prompt.contains("Say in your answer that you saw only part of the change."));
+}
+
+/// Nobody who may only read is told to fix something.
+#[tokio::test]
+async fn a_planner_plans_for_what_is_open() {
+    for command in [false, true] {
+        let f = Fixture::with_git();
+        let steps = json!({
+            "review": agents(&["critic"], "findings",
+                             json!({"clean": "done", "blocking": "plan"})),
+            "checks": {"type": "command", "stage": "in_flight", "run": ["make", "check"],
+                       "needs_approval": false, "on": {"passed": "done", "failed": "plan"}},
+            "plan": agents(&["planner"], "plan", json!({"ready": "done"})),
+        });
+        let (start, unused) = match command {
+            true => ("checks", "review"),
+            false => ("review", "checks"),
+        };
+        let mut steps = steps;
+        steps.as_object_mut().unwrap().remove(unused);
+        let run = begun(&f, start, steps, &cast()).await;
+        let (task, open) = if command {
+            f.command_ends(&run, "failed", &ended(1, "")).await;
+            (
+                "Write a plan that deals with what makes the command below fail.",
+                "### Failed command",
+            )
+        } else {
+            f.reports(&run, "critic", &reviewed(BREAKS)).await;
+            (
+                "Write a plan that deals with the open findings listed below.",
+                "### Open findings",
+            )
+        };
+        let prompt = f.last_send().1;
+        let task = format!("other agents do its other steps. {task} {READS} If you need");
+        assert!(prompt.contains(&task), "{prompt}");
+        assert!(prompt.contains(open), "{prompt}");
+        assert!(!prompt.contains("Fix ") && !prompt.contains("Run it again"));
+    }
+}
+
+#[tokio::test]
+async fn a_reviewer_checks_what_made_a_command_fail() {
+    let f = Fixture::with_git();
+    let steps = json!({
+        "checks": {"type": "command", "stage": "in_flight", "run": ["make", "check"],
+                   "needs_approval": false, "on": {"passed": "review", "failed": "review"}},
+        "review": agents(&["critic"], "findings", json!({"clean": "done", "blocking": "done"})),
+    });
+    let run = begun(&f, "checks", steps, &cast()).await;
+    f.command_ends(&run, "failed", &ended(2, "test a ... FAILED"))
+        .await;
+    let prompt = f.last_send().1;
+    let task = format!(
+        "other agents do its other steps. Do this step's part of the request, as your \
+         instructions say, and check whether the change deals with what makes the command below \
+         fail. {READS} If you need"
+    );
+    assert!(prompt.contains(&task), "{prompt}");
+    assert!(prompt.contains("test a ... FAILED"));
+}
+
+/// Its verdict is its own: neither another review's findings nor those of its
+/// own last round are put in front of it.
+#[tokio::test]
+async fn a_reviewer_is_told_no_findings() {
+    let f = Fixture::with_git();
+    let ends = json!({"clean": "done", "blocking": "ask_owner"});
+    let steps = json!({
+        "review": agents(&["critic"], "findings",
+                         json!({"clean": "done", "blocking": "audit"})),
+        "audit": agents(&["guard"], "findings", ends),
+    });
+    let run = begun(&f, "review", steps, &cast()).await;
+    f.reports(&run, "critic", &reviewed(BREAKS)).await;
+    let found = reviewed(Some(("b.txt", 1, "it leaks")));
+    let audits = |prompt: &str| {
+        assert!(prompt.starts_with("You are guard."), "{prompt}");
+        for finding in ["it breaks", "it leaks", "### Open findings"] {
+            assert!(!prompt.contains(finding), "{finding}: {prompt}");
+        }
+    };
+    audits(&f.last_send().1);
+    f.reports(&run, "guard", &found).await;
+    f.owner_says(&run, "retry", None).await;
+    assert_eq!(f.sends().len(), 3);
+    audits(&f.last_send().1);
+}
+
+/// One of two planners answered. The step gave no result, so nothing was
+/// planned for yet.
+#[tokio::test]
+async fn half_a_step_deals_with_nothing() {
+    let f = Fixture::with_git();
+    let mut bots = cast();
+    let second = copy("second", AnswerFormat::Plan, BotPermission::Readonly);
+    bots.insert("second".into(), second);
+    let raw = json!({
+        "version": 1, "id": "ship", "start": "review",
+        "defaults": {"failed": {"retry": 0, "then": "ask_owner"}},
+        "steps": {
+            "review": agents(&["critic"], "findings",
+                             json!({"clean": "done", "blocking": "plan"})),
+            "plan": agents(&["planner", "second"], "plan", json!({"ready": "done"})),
+            "done": {"type": "end", "stage": "done"},
+        }
+    });
+    let run = f.start(&Workflow::from_value(raw).unwrap(), &bots).await;
+    f.reports(&run, "critic", &reviewed(BREAKS)).await;
+    assert_eq!(f.sends().len(), 3);
+    let second = session(&f.latest(&run, "second")).to_string();
+    f.reports(&run, "planner", &json!({"plan": "1."})).await;
+    f.host.set_idle(&second);
+    let failed = TurnEnd {
+        completed_ok: false,
+        ..OK
+    };
+    f.executor.on_turn_end(&second, failed).await;
+    assert_eq!(f.status(&run), R::NeedsOwner);
+    f.owner_says(&run, "retry", None).await;
+    let sends = f.sends();
+    assert_eq!(sends.len(), 5);
+    for (_, prompt, _) in &sends[3..] {
+        assert!(prompt.contains("it breaks"), "{prompt}");
+    }
+}
+
+/// The new plan took it up, and the builder follows that.
+#[tokio::test]
+async fn a_plan_deals_with_what_the_owner_wrote_before_it() {
+    let f = Fixture::with_git();
+    let run = f.start(&workflow("plan", steps()), &cast()).await;
+    f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
+        .await;
+    f.owner_says(&run, "revise", Some("Use a menu.")).await;
+    f.reports(&run, "planner", &json!({"plan": "1. Add a list."}))
+        .await;
+    f.owner_says(&run, "approve", None).await;
+    let prompt = f.last_send().1;
+    assert!(prompt.contains("1. Add a list."), "{prompt}");
+    assert!(!prompt.contains("Use a menu."), "{prompt}");
+    assert!(!prompt.contains("### What the owner wrote"), "{prompt}");
+}
+
+/// The gate came after the work, so its answer is not about the plan.
+#[tokio::test]
+async fn a_gate_after_the_work_does_not_send_the_plan_back() {
+    let f = Fixture::with_git();
+    let steps = json!({
+        "plan": agents(&["planner"], "plan", json!({"ready": "build"})),
+        "build": writes(json!({"completed": "look"})),
+        "look": {"type": "gate", "stage": "in_flight",
+                 "on": {"approve": "done", "revise": "fix"}},
+        "fix": writes(json!({"completed": "done"})),
+    });
+    let run = begun(&f, "plan", steps, &cast()).await;
+    f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
+        .await;
+    f.reports(&run, "builder", &worked("completed")).await;
+    f.owner_says(&run, "revise", Some("It is too slow.")).await;
+    let prompt = f.last_send().1;
+    assert!(prompt.contains("in its step \"fix\""), "{prompt}");
+    assert!(prompt.contains("### The plan\n\n```\n1. Add a switch.\n```"));
+    assert!(prompt.contains("It is too slow."));
+}
+
+#[tokio::test]
+async fn a_plan_the_owner_sent_back_is_not_built_from() {
+    let f = Fixture::with_git();
+    let steps = json!({
+        "plan": agents(&["planner"], "plan", json!({"ready": "ask"})),
+        "ask": {"type": "gate", "stage": "in_flight",
+                "on": {"approve": "done", "revise": "build"}},
+        "build": writes(json!({"completed": "done"})),
+    });
+    let run = begun(&f, "plan", steps, &cast()).await;
+    f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
+        .await;
+    f.owner_says(&run, "revise", Some("Just build a menu."))
+        .await;
+    let prompt = f.last_send().1;
+    assert!(prompt.contains("in its step \"build\""), "{prompt}");
+    assert!(!prompt.contains("1. Add a switch."), "{prompt}");
+    assert!(prompt.contains("Just build a menu."));
+}
+
+#[tokio::test]
+async fn the_oldest_comments_are_left_out_first() {
+    let f = Fixture::with_git();
+    let mut steps = json!({"build": writes(json!({"completed": "done"}))});
+    for n in 1..=5 {
+        let next = match n {
+            5 => "build".to_string(),
+            n => format!("ask{}", n + 1),
+        };
+        steps[format!("ask{n}")] =
+            json!({"type": "gate", "stage": "in_flight", "on": {"next": next, "stop": "done"}});
+    }
+    let run = begun(&f, "ask1", steps, &cast()).await;
+    for n in 1..=5 {
+        let comment = format!("comment {n} {}", "x".repeat(9_900));
+        f.owner_says(&run, "next", Some(&comment)).await;
+    }
+    let prompt = f.last_send().1;
+    assert!(prompt.contains("Older comments are left out here."));
+    assert!(!prompt.contains("comment 1 "));
+    let at: Vec<_> = (2..=5)
+        .map(|n| prompt.find(&format!("comment {n} ")).unwrap())
+        .collect();
+    assert!(at.is_sorted(), "oldest first");
+}

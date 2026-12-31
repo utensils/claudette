@@ -8,11 +8,20 @@
 //! - a step that makes a plan, because the plan takes them up;
 //! - the step that is told.
 //!
+//! An agent that only committed what a bot did earlier counts from that bot's
+//! visit, so what the owner wrote with a `retry` reaches the next bot.
+//!
+//! **A review is told no findings**, neither another's nor its own from before.
+//! It gets the whole change and judges for itself, so that its verdict does not
+//! follow from the last one. A failed command is no verdict, and it is told.
+//!
 //! A result only counts with the run's present state in hand: a review that
 //! was repeated has its newest result there, so an older one is never seen.
 //! [`Evidence::stale`](super::super::state::Evidence) says something else (the
 //! commit moved, or a step that writes began), and is true of the very
 //! findings that step is about to fix.
+
+use std::collections::HashMap;
 
 use super::super::combine::{CombineOptions, CombinedFinding, ReviewerResult, combine};
 use super::super::command::CommandResult;
@@ -83,7 +92,12 @@ pub(super) fn told(
     row: &WorkflowRunAgent,
 ) -> Done<Told> {
     let answers = db.list_workflow_answers(&row.run_id)?;
-    let gathering = Gathering { run, rows, row };
+    let gathering = Gathering {
+        run,
+        rows,
+        row,
+        worked: db.workflow_work_visits(&row.run_id)?,
+    };
     let plan = gathering.plan(&answers);
     let with_plan = |a: &OwnerAnswer| {
         let known = plan.as_ref();
@@ -105,6 +119,8 @@ struct Gathering<'a> {
     run: &'a LoadedRun,
     rows: &'a [WorkflowRunAgent],
     row: &'a WorkflowRunAgent,
+    /// The visit an agent's work is from, if it is an earlier one.
+    worked: HashMap<String, u32>,
 }
 
 impl Gathering<'_> {
@@ -121,11 +137,12 @@ impl Gathering<'_> {
 
     /// Whether what came at `visit` was not dealt with before this agent.
     fn is_open(&self, visit: u32) -> bool {
-        visit < self.row.visit
-            && !self
-                .rows
-                .iter()
-                .any(|r| visit < r.visit && r.visit < self.row.visit && self.deals_with_it(r))
+        let after = |r: &WorkflowRunAgent| {
+            let worked = self.worked.get(&r.action_id).copied();
+            visit < worked.unwrap_or(r.visit) && r.visit < self.row.visit
+        };
+        let mut later = self.rows.iter().filter(|r| after(r));
+        visit < self.row.visit && !later.any(|r| self.deals_with_it(r))
     }
 
     fn deals_with_it(&self, r: &WorkflowRunAgent) -> bool {
@@ -147,7 +164,6 @@ impl Gathering<'_> {
     }
 
     fn findings(&self) -> Vec<Findings> {
-        // Another review looks for itself.
         if self.report_of(&self.row.step) == Some(Report::Findings) {
             return Vec::new();
         }

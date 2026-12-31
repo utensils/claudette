@@ -2,6 +2,7 @@
 //! [`bot::first_prompt`] says, and in a workflow from what the steps before it
 //! left ([`context`]).
 
+use super::super::format::{Report, Step};
 use super::super::store::LoadedRun;
 use super::bot::BotCopy;
 use super::session::{self, Earlier};
@@ -43,17 +44,23 @@ impl Executor {
             (told, chat)
         };
         let definition = stored.workflow.definition();
+        let step = definition.steps.get(&row.step);
+        let report = match step {
+            Some(Step::Agents(step)) => step.report(),
+            _ => Report::Text,
+        };
         let at = brief::Place {
             workflow: definition.title.as_deref().unwrap_or(&definition.id),
             step: &row.step,
-            title: definition.steps.get(&row.step).and_then(|s| s.title()),
+            title: step.and_then(Step::title),
+            report,
         };
+        if chat.is_none() || !copy.edits_files() {
+            request.diff = self.step_change(row, place, &request.base_branch).await?;
+        }
         let prompt = match &chat {
             Some(chat) => brief::next(copy, &at, &request, &told, chat),
-            None => {
-                request.diff = self.step_change(row, place, &request.base_branch).await?;
-                brief::first(copy, &at, &request, &told)
-            }
+            None => brief::first(copy, &at, &request, &told),
         };
         Ok((chat, prompt))
     }

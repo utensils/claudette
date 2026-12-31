@@ -62,12 +62,17 @@ pub(super) fn open_chat(db: &Database, session: &str) -> rusqlite::Result<bool> 
 
 impl Executor {
     /// Keep the report of `row`'s agent until its changes are committed. False
-    /// when it is over, or gave one before.
-    pub(super) fn keep_report(&self, row: &WorkflowRunAgent, report: &Value) -> Done<bool> {
+    /// when it is over, or gave one before. `visit` as in [`Self::adopt_report`].
+    pub(super) fn keep_report(
+        &self,
+        row: &WorkflowRunAgent,
+        report: &Value,
+        visit: Option<u32>,
+    ) -> Done<bool> {
         let report = report.to_string();
         Ok(self
             .open()?
-            .keep_workflow_report(&row.run_id, &row.action_id, &report)?)
+            .keep_workflow_report(&row.run_id, &row.action_id, &report, visit)?)
     }
 
     /// Whether the notes of an open agent cannot be read. Then nobody can tell
@@ -142,7 +147,11 @@ impl Executor {
         };
         // First, because a crash after it leaves an agent that only commits,
         // and one with a chat but no report would be sent its task.
-        if !self.keep_report(row, report)? {
+        // What the owner wrote since the work was done is still to be told.
+        let worked = db.workflow_work_visits(&row.run_id)?;
+        let visit = worked.get(&before.action_id).copied();
+        let visit = Some(visit.unwrap_or(before.visit));
+        if !self.keep_report(row, report, visit)? {
             // Somebody else was faster.
             return Ok(true);
         }

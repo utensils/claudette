@@ -1,6 +1,8 @@
 //! What a run keeps beside its state: a report whose changes are not committed
 //! yet, the commit being made, what the owner answered, and what a command left.
 
+use std::collections::HashMap;
+
 use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Map, Value};
@@ -13,19 +15,22 @@ type Notes = Result<Map<String, Value>, String>;
 
 impl Database {
     /// Keep the report of an agent whose changes are to be committed before it
-    /// counts. False when it has one, or is over.
+    /// counts. False when it has one, or is over. `visit` is the one the report
+    /// is from, if a bot of an earlier one did the work.
     pub(crate) fn keep_workflow_report(
         &self,
         run_id: &str,
         action_id: &str,
         report: &str,
+        visit: Option<u32>,
     ) -> rusqlite::Result<bool> {
         let changed = self.conn.execute(
             "UPDATE workflow_run_agents
-             SET extra_json = json_set(COALESCE(extra_json, '{}'), '$.reported', json(?3))
+             SET extra_json = json_set(COALESCE(extra_json, '{}'), '$.reported', json(?3),
+                                       '$.worked_at', ?4)
              WHERE run_id = ?1 AND action_id = ?2 AND finished_at IS NULL
                AND json_extract(COALESCE(extra_json, '{}'), '$.reported') IS NULL",
-            params![run_id, action_id, report],
+            params![run_id, action_id, report, visit],
         )?;
         Ok(changed == 1)
     }
@@ -39,6 +44,21 @@ impl Database {
         let (open, notes) = self.agent_notes(run_id, action_id)?;
         let kept = notes.map_err(|e| conversion(0, e))?.remove("reported");
         Ok(kept.filter(|_| open))
+    }
+
+    /// The agents of a run that only committed what a bot of an earlier visit
+    /// did, each with that visit.
+    pub(crate) fn workflow_work_visits(
+        &self,
+        run_id: &str,
+    ) -> rusqlite::Result<HashMap<String, u32>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT action_id, json_extract(extra_json, '$.worked_at') FROM workflow_run_agents
+             WHERE run_id = ?1 AND CASE WHEN json_valid(extra_json)
+                   THEN json_type(extra_json, '$.worked_at') = 'integer' END",
+        )?;
+        stmt.query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
     }
 
     /// Note what is about to be committed for an agent, over what was noted.

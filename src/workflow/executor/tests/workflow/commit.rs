@@ -861,7 +861,7 @@ impl Fixture {
 async fn a_report_that_is_adopted_already_starts_no_bot() {
     let f = Fixture::with_git();
     let (run, row) = f.retry_claimed().await;
-    assert!(f.executor.keep_report(&row, &worked(DONE)).unwrap());
+    assert!(f.executor.keep_report(&row, &worked(DONE), None).unwrap());
     assert!(f.executor.adopt_report(&run, &row).unwrap());
 }
 
@@ -882,4 +882,30 @@ async fn a_report_is_not_adopted_by_another_bot() {
         ..row
     };
     assert!(f.executor.adopt_report(&run, &same).unwrap());
+}
+
+/// No bot runs for the retry, so the next one is told what the owner wrote.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_comment_on_a_retried_commit_reaches_the_next_bot() {
+    let f = Fixture::with_git();
+    hook(&f, "pre-commit", "exit 1");
+    let run = f.start(&workflow("build", steps()), &cast()).await;
+    f.write_file("app.txt", "two\n");
+    f.reports(&run, "builder", &worked(DONE)).await;
+    f.owner_says(&run, "retry", Some("The hook is mended."))
+        .await;
+    assert!(matches!(f.why(&run), Why::CommitFailed { .. }));
+    hook(&f, "pre-commit", "exit 0");
+    f.owner_says(&run, "retry", Some("Now it is.")).await;
+    assert_eq!((commits(&f), f.sends().len()), (1, 1));
+    f.command_ends(&run, "failed", &ended(1, "")).await;
+    let prompt = f.last_send().1;
+    for said in ["The hook is mended.", "Now it is."] {
+        assert!(prompt.contains(said), "{prompt}");
+    }
+    // That one was a bot, and dealt with it.
+    f.reports(&run, "builder", &worked(DONE)).await;
+    f.command_ends(&run, "failed", &ended(1, "")).await;
+    assert!(!f.last_send().1.contains("Now it is."));
 }
