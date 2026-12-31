@@ -35,7 +35,7 @@ fn list(wanted: impl Fn(&str) -> bool) -> io::Result<Vec<ProcessInfo>> {
             continue;
         };
         // Exited between readdir and read: skip.
-        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        let Ok(stat) = read_stat(pid) else {
             continue;
         };
         if wanted(&stat)
@@ -50,13 +50,13 @@ fn list(wanted: impl Fn(&str) -> bool) -> io::Result<Vec<ProcessInfo>> {
 /// Start time of one process, read from `/proc/<pid>/stat` with the same
 /// arithmetic as [`list_all`].
 pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = read_stat(pid).ok()?;
     parse_stat(pid, &stat, Clock::read())?.started_at_ms
 }
 
 /// `comm` of one process. `Ok(None)` when it is not running.
 pub(super) fn process_name(pid: u32) -> io::Result<Option<String>> {
-    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+    match read_stat(pid) {
         Ok(stat) => match parse_stat(pid, &stat, Clock::read()) {
             Some(info) => Ok(Some(info.name)),
             None => Err(io::ErrorKind::InvalidData.into()),
@@ -72,10 +72,21 @@ pub(super) fn process_name(pid: u32) -> io::Result<Option<String>> {
 /// [`start_time_ms`] this does not change with the wall clock, which `btime`
 /// follows.
 pub(super) fn start_id(pid: u32) -> Option<String> {
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let boot = boot_id()?;
+    let stat = read_stat(pid).ok()?;
     let ticks = start_ticks(&stat)?;
-    Some(format!("{}-{ticks}", boot.trim()))
+    Some(format!("{boot}-{ticks}"))
+}
+
+pub(super) fn boot_id() -> Option<String> {
+    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(id.trim().to_string())
+}
+
+/// `/proc/<pid>/stat`. The name in it is cut to 15 bytes, which can be in the
+/// middle of a character.
+fn read_stat(pid: u32) -> io::Result<String> {
+    fs::read(format!("/proc/{pid}/stat")).map(|raw| String::from_utf8_lossy(&raw).into_owned())
 }
 
 /// Field 22 of `/proc/<pid>/stat`.

@@ -5,7 +5,7 @@ use std::future::pending;
 
 use super::output::Cleaner;
 use super::*;
-use crate::env_provider::ResolvedEnv;
+use crate::env_provider::{FAKE_NIX, ResolvedEnv, ResolvedSource};
 
 /// Longer than anything here takes, also on a busy machine.
 const LONG: Duration = Duration::from_secs(60);
@@ -21,14 +21,12 @@ const LIMITS: Limits = Limits {
 /// left behind to `child` there; it is killed with the fixture.
 struct Fixture {
     dir: tempfile::TempDir,
-    since_ms: u64,
 }
 
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let since_ms = process_tree::start_time_ms(std::process::id()).unwrap();
-        Self { dir, since_ms }
+        Self { dir }
     }
 
     fn path(&self) -> &Path {
@@ -74,10 +72,15 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        if let Some(pid) = self.child()
-            && runs(pid)
-            && process_tree::start_time_ms(pid).is_some_and(|at| at >= self.since_ms)
-        {
+        let Some(pid) = self.child() else { return };
+        // Not asked through the code under test. The name, because the pid may
+        // be another process's by now.
+        let name = crate::process::std_command("ps")
+            .args(["-o", "comm=", "-p", &pid.to_string()])
+            .output();
+        let name = String::from_utf8(name.unwrap().stdout).unwrap();
+        let name = name.trim().rsplit('/').next().unwrap();
+        if ["sh", "dash", "bash", "sleep", "perl", "top"].contains(&name) {
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };
         }
     }
@@ -241,6 +244,93 @@ async fn nothing_starts_without_a_program_or_a_folder() {
     assert!(matches!(error, Some(NoResult::CouldNotStart { .. })));
 }
 
+fn provided<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> ResolvedEnv {
+    let vars = vars.into_iter();
+    ResolvedEnv {
+        vars: vars.map(|(k, v)| (k.into(), Some(v.into()))).collect(),
+        sources: Vec::new(),
+    }
+}
+
+fn workspace() -> WorkspaceEnv {
+    WorkspaceEnv {
+        workspace_name: "name".into(),
+        workspace_id: "ws-1".into(),
+        workspace_path: "path".into(),
+        root_path: "root".into(),
+        default_branch: "main".into(),
+        branch_name: "branch".into(),
+        session_vars: Vec::new(),
+    }
+}
+
+/// `env` in the workspace, as sorted lines.
+async fn environment(f: &Fixture, resolved: &ResolvedEnv, workspace: &WorkspaceEnv) -> Vec<String> {
+    let spec = CommandSpec {
+        program: "env",
+        args: &[],
+        dir: f.path(),
+        resolved_env: Some(resolved),
+        workspace_env: Some(workspace),
+        limits: LIMITS,
+    };
+    let output = finish(start(spec).await.unwrap()).await.output;
+    output.text.lines().map(String::from).collect()
+}
+
+#[tokio::test]
+async fn a_command_gets_nothing_that_belongs_to_an_agent() {
+    use crate::agent_mcp::server::*;
+    use crate::child_run::{ENV_CHAT_SESSION_ID, ENV_CHILD_AUTH};
+    let of_an_agent = [
+        ENV_SOCKET_ADDR,
+        ENV_TOKEN,
+        ENV_HOOK_TOKEN,
+        ENV_INTERACTION_ENABLED,
+        ENV_DOCUMENTS_ENABLED,
+        ENV_RICH_BLOCKS_ENABLED,
+        ENV_APP_CHAT_MODE,
+        ENV_CHAT_SESSION_ID,
+        ENV_CHILD_AUTH,
+        // Set in crates that depend on this one.
+        "CLAUDETTE_CHILD_RUN_ID",
+        "CLAUDETTE_SESSION_ID",
+        "CLAUDETTE_FACTORY_ID",
+        "CLAUDETTE_FACTORY_RUN_ID",
+        "CLAUDETTE_FACTORY_ROLE",
+        // Of Claude Code and Codex.
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CODEX_THREAD_ID",
+        "CODEX_SESSION_ID",
+    ];
+    let f = Fixture::new();
+    let kept = ("FROM_PROVIDER", "yes");
+    let resolved = provided(
+        of_an_agent
+            .map(|name| (name, "leaked"))
+            .into_iter()
+            .chain([kept]),
+    );
+    let mut workspace = workspace();
+    workspace.session_vars = vec![
+        ("CLAUDETTE_SESSION_ID", "leaked".into()),
+        ("ANY_SESSION_VARIABLE", "leaked".into()),
+    ];
+    let env = environment(&f, &resolved, &workspace).await;
+    let names: Vec<&str> = env.iter().filter_map(|l| l.split('=').next()).collect();
+    for name in of_an_agent.into_iter().chain(["ANY_SESSION_VARIABLE"]) {
+        assert!(!names.contains(&name), "{name}");
+    }
+    workspace.session_vars.clear();
+    let expected = workspace.vars().into_iter().chain([kept]);
+    for (name, value) in expected {
+        assert!(env.contains(&format!("{name}={value}")), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn the_environment_and_path_are_those_of_the_workspace() {
     let f = Fixture::new();
@@ -251,21 +341,8 @@ async fn the_environment_and_path_are_those_of_the_workspace() {
     let sh = which::which("sh").unwrap();
     std::os::unix::fs::symlink(sh, bin.join("claudette-tool")).unwrap();
 
-    let vars = [("PATH", "bin"), ("FROM_PROVIDER", "yes")]
-        .map(|(name, value)| (name.to_string(), Some(value.to_string())));
-    let resolved = ResolvedEnv {
-        vars: vars.into_iter().collect(),
-        sources: Vec::new(),
-    };
-    let workspace = WorkspaceEnv {
-        workspace_name: "name".into(),
-        workspace_id: "ws-1".into(),
-        workspace_path: String::new(),
-        root_path: String::new(),
-        default_branch: String::new(),
-        branch_name: String::new(),
-        session_vars: Vec::new(),
-    };
+    let resolved = provided([("PATH", "bin"), ("FROM_PROVIDER", "yes")]);
+    let workspace = workspace();
     let args = [
         "-c".to_string(),
         "echo $FROM_PROVIDER $CLAUDETTE_WORKSPACE_ID; pwd -P".to_string(),
@@ -399,21 +476,56 @@ async fn a_leftover_is_known_by_its_start_and_not_by_its_pid_alone() {
     let saved: StartedCommand = serde_json::from_str(&saved).unwrap();
     let grace = Duration::from_millis(300);
 
-    for start_id in [Some("another start".to_string()), None] {
-        let pid = saved.pid;
-        let program = saved.program.clone();
-        let reused = StartedCommand {
-            pid,
-            start_id,
-            program,
-        };
-        assert_eq!(stop_leftover(&reused, grace).await, Leftover::NotRunning);
-        assert!(runs(pid) && runs(grandchild));
+    let other_start = StartedCommand {
+        start_id: Some("another start".into()),
+        ..saved.clone()
+    };
+    let other_boot = StartedCommand {
+        boot_id: Some("another boot".into()),
+        ..saved.clone()
+    };
+    let no_start = StartedCommand {
+        start_id: None,
+        ..saved.clone()
+    };
+    for (record, expected) in [
+        (&other_start, Leftover::NotRunning),
+        (&other_boot, Leftover::NotRunning),
+        (&no_start, Leftover::ChildrenMayRun),
+    ] {
+        assert_eq!(stop_leftover(record, grace).await, expected);
+        assert!(runs(saved.pid) && runs(grandchild));
     }
 
     assert_eq!(stop_leftover(&saved, grace).await, Leftover::Stopped);
     assert!(!runs(saved.pid) && !runs(grandchild));
-    assert_eq!(stop_leftover(&saved, grace).await, Leftover::NotRunning);
+    for record in [&saved, &no_start] {
+        let again = stop_leftover(record, grace).await;
+        assert_eq!(again, Leftover::NotRunning);
+    }
+}
+
+#[tokio::test]
+async fn children_of_a_command_that_ended_are_reported_and_left_alone() {
+    let f = Fixture::new();
+    let script = format!("{STUBBORN} while ! [ -s child ]; do sleep 0.05; done");
+    let running = f.sh(&script, LIMITS).await;
+    let mut saved = running.started().clone();
+    std::mem::forget(running);
+    let child = f.named().await;
+    until_gone(saved.pid).await;
+
+    let start_id = saved.start_id.take();
+    for start_id in [start_id, None] {
+        saved.start_id = start_id;
+        let found = stop_leftover(&saved, Duration::ZERO).await;
+        assert_eq!(found, Leftover::ChildrenMayRun);
+        assert!(runs(child));
+    }
+    // They cannot have survived a restart of the machine.
+    saved.boot_id = Some("another boot".into());
+    let found = stop_leftover(&saved, Duration::ZERO).await;
+    assert_eq!(found, Leftover::NotRunning);
 }
 
 #[tokio::test]
@@ -428,6 +540,244 @@ async fn a_pid_that_became_somebody_elses_during_a_stop_is_left_alone() {
     let grace = Duration::ZERO;
     let stopped = stop_leftover(running.started(), grace).await;
     assert_eq!(stopped, Leftover::Stopped);
+}
+
+/// Another way to not be reaped: the tree does not know the process.
+#[tokio::test]
+async fn a_command_that_does_not_end_is_never_called_gone() {
+    let f = Fixture::new();
+    let grace = Duration::from_millis(300);
+    let mut running = f.sh("exec sleep 98763", Limits { grace, ..LIMITS }).await;
+    let pid = running.started().pid;
+    running.tree = Some(Tree::new(pid, Some("another start".into())));
+    let result = running.wait(async {}).await;
+    assert!(result.still_running);
+    // The last resort did end it.
+    until_gone(pid).await;
+}
+
+/// `top` is setuid root: it may be killed, but `proc_pidinfo` hides it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_setuid_program_is_seen_and_stopped() {
+    let exists = |pid: u32| unsafe { libc::kill(pid as i32, 0) } == 0;
+    let limits = Limits {
+        grace: Duration::from_millis(500),
+        ..LIMITS
+    };
+    const TOP: &str = "echo $$ > child; exec /usr/bin/top -l 0 > /dev/null";
+
+    let f = Fixture::new();
+    let running = f.sh(TOP, limits).await;
+    let is_top = |pid| {
+        let all = process_tree::running().unwrap();
+        all.iter()
+            .any(|p| p.pid == pid && p.name == "top")
+            .then_some(())
+    };
+    let pid = running.started().pid;
+    let stop = async {
+        until(|| is_top(pid)).await;
+    };
+    let result = finish_or_stop(running, stop).await;
+    assert_eq!(result.outcome, no_result(NoResult::Stopped));
+    assert!(!exists(pid));
+
+    let f = Fixture::new();
+    let script = format!("sh -c '{TOP}' & while [ -z \"$t\" ]; do t=$(pgrep -x -P $$ top); done");
+    let result = finish(f.sh(&script, limits).await).await;
+    assert_eq!(result.outcome, Outcome::Passed);
+    assert!(!exists(f.named().await));
+
+    let f = Fixture::new();
+    let running = f.start("/usr/bin/top", &["-l", "0"], limits).await;
+    let saved = running.started().clone();
+    std::fs::write(f.path().join("child"), format!("{}\n", saved.pid)).unwrap();
+    assert!(saved.start_id.is_some());
+    std::mem::forget(running);
+    let found = stop_leftover(&saved, limits.grace).await;
+    assert_eq!(found, Leftover::Stopped);
+    assert!(!runs(saved.pid));
+}
+
+/// A folder with a devshell. `bin` is on the host's PATH, `devbin` on the one
+/// in the devshell. Files in the folder say how the fake `nix` fails.
+struct NixFixture {
+    f: Fixture,
+    resolved: ResolvedEnv,
+}
+
+impl NixFixture {
+    fn new() -> Self {
+        let f = Fixture::new();
+        std::fs::write(f.path().join("flake.nix"), "").unwrap();
+        // Written by another process: one that is started here meanwhile could
+        // keep a file open that this one writes, and then it cannot be run.
+        let script = r#"mkdir bin devbin
+            ln -s /bin/sh bin/tool; ln -s /bin/sh devbin/tool; ln -s /bin/sh devbin/only-here
+            cat > devbin/broken <<'END'
+#!/no/such/interpreter
+END
+            cat > nix <<'END'
+#!/bin/sh
+echo call >> calls
+if [ -e slow ]; then echo $$ > child; while :; do sleep 0.05; done; fi
+if [ -e fails ] || { [ -e fails-later ] && [ $(wc -l < calls) -gt 1 ]; }; then
+  echo "hook says secret"; echo "error: the flake is broken" >&2; exit 1
+fi
+echo "hook says hi"
+while [ "$1" != --command ]; do shift; done
+shift
+export PATH="$PWD/devbin:$PATH"
+exec "$@"
+END
+            chmod +x nix devbin/broken"#;
+        let made = crate::process::std_command("sh")
+            .args(["-c", script])
+            .current_dir(f.path())
+            .status();
+        assert!(made.unwrap().success());
+        FAKE_NIX.set(Some(f.path().join("nix")));
+        // As when the provider could not read the PATH in the devshell.
+        let mut resolved = provided([("PATH", "bin")]);
+        resolved.sources.push(ResolvedSource {
+            plugin_name: "env-nix-devshell".into(),
+            detected: true,
+            vars_contributed: 0,
+            cached: false,
+            evaluated_at: std::time::SystemTime::now(),
+            error: None,
+        });
+        Self { f, resolved }
+    }
+
+    fn set(&self, file: &str) {
+        std::fs::write(self.f.path().join(file), "").unwrap();
+    }
+
+    async fn start(
+        &self,
+        program: &str,
+        args: &[&str],
+        limits: Limits,
+    ) -> Result<RunningCommand, NoResult> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let spec = CommandSpec {
+            program,
+            args: &args,
+            dir: self.f.path(),
+            resolved_env: Some(&self.resolved),
+            workspace_env: None,
+            limits,
+        };
+        send(start(spec)).await
+    }
+}
+
+#[tokio::test]
+async fn in_a_devshell_the_program_in_there_runs() {
+    let nix = NixFixture::new();
+    let odd = "$HOME `id` \"'; exit 1\n%";
+    for tool in ["tool", "only-here"] {
+        let args = ["-c", "printf '[%s]' \"$@\"; exit 3", "-", odd, ""];
+        let running = nix.start(tool, &args, LIMITS).await.unwrap();
+        let program = running.started().program.clone();
+        let expected = nix.f.path().join("devbin").join(tool);
+        assert_eq!(
+            program.parent().unwrap().canonicalize().unwrap(),
+            expected.parent().unwrap().canonicalize().unwrap()
+        );
+        assert_eq!(program.file_name(), expected.file_name());
+        let result = finish(running).await;
+        assert_eq!(result.outcome, Outcome::Failed { exit_code: 3 });
+        assert_eq!(result.output.text, format!("hook says hi\n[{odd}][]"));
+    }
+    // Not the devshell's but this folder's, by its path.
+    let running = nix.start("./bin/tool", &["-c", ""], LIMITS).await.unwrap();
+    assert_eq!(finish(running).await.outcome, Outcome::Passed);
+}
+
+#[tokio::test]
+async fn a_failing_nix_or_a_program_it_lacks_is_never_a_failed_command() {
+    let nix = NixFixture::new();
+    let program = "claudette-no-such-program".to_string();
+    let error = nix.start(&program, &[], LIMITS).await.err();
+    assert_eq!(error, Some(NoResult::ProgramNotFound { program }));
+
+    let broken = nix.start("broken", &[], LIMITS).await.unwrap();
+    let outcome = finish(broken).await.outcome;
+    let could_not_start = |outcome: &Outcome| {
+        let reason = matches!(
+            outcome,
+            Outcome::NoResult {
+                reason: NoResult::CouldNotStart { .. }
+            }
+        );
+        assert!(reason, "{outcome:?}");
+    };
+    could_not_start(&outcome);
+
+    // Nix worked when it was asked for the program, and not after that.
+    let nix = NixFixture::new();
+    nix.set("fails-later");
+    let running = nix.start("tool", &["-c", ""], LIMITS).await.unwrap();
+    could_not_start(&finish(running).await.outcome);
+
+    nix.set("fails");
+    let error = nix.start("tool", &[], LIMITS).await.err();
+    let expected = "`nix develop` failed: error: the flake is broken";
+    let error_expected = NoResult::CouldNotStart {
+        error: expected.into(),
+    };
+    assert_eq!(error, Some(error_expected));
+}
+
+#[tokio::test]
+async fn a_slow_nix_ends_with_the_timeout_or_when_nobody_waits() {
+    let nix = NixFixture::new();
+    nix.set("slow");
+    let timeout = Duration::from_millis(500);
+    let limits = Limits { timeout, ..LIMITS };
+    let error = nix.start("tool", &[], limits).await.err();
+    assert_eq!(error, Some(NoResult::TimedOut { after_seconds: 0 }));
+
+    let nix = NixFixture::new();
+    nix.set("slow");
+    let pid = tokio::select! {
+        _ = nix.start("tool", &[], LIMITS) => panic!("nix does not answer"),
+        pid = nix.f.named() => pid,
+    };
+    until_gone(pid).await;
+}
+
+#[test]
+fn a_time_limit_of_zero_is_the_default() {
+    assert_eq!(Limits::for_step(Some(0)), Limits::for_step(None));
+    let two = Limits::for_step(Some(2)).timeout;
+    assert_eq!(two, Duration::from_secs(120));
+}
+
+#[test]
+fn a_started_command_can_be_saved_whatever_its_path_is() {
+    use std::os::unix::ffi::OsStrExt;
+    let started = StartedCommand {
+        pid: 1,
+        start_id: None,
+        boot_id: None,
+        program: std::ffi::OsStr::from_bytes(b"/a\xff/b").into(),
+    };
+    let saved = serde_json::to_value(&started).unwrap();
+    assert_eq!(saved["program"], "/a\u{fffd}/b");
+    serde_json::from_value::<StartedCommand>(saved).unwrap();
+}
+
+#[test]
+fn a_terminal_code_without_an_end_does_not_hide_the_rest() {
+    for start in ["\x1b[", "\x1b]", "\x1b "] {
+        let fill = if start == "\x1b " { " " } else { "1" };
+        let text = format!("{start}{}end\n", fill.repeat(10_000));
+        assert!(cleaned(&[text.as_bytes()]).text.len() > 5_000, "{start:?}");
+    }
 }
 
 #[tokio::test]

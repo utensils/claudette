@@ -157,9 +157,31 @@ pub fn start_id(pid: u32) -> Option<String> {
     {
         linux::start_id(pid)
     }
-    #[cfg(not(target_os = "linux"))]
+    // Also for a setuid program, which `start_time_ms` cannot read.
+    #[cfg(target_os = "macos")]
+    {
+        macos::running_start_ms(pid).map(|ms| ms.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         start_time_ms(pid).map(|ms| ms.to_string())
+    }
+}
+
+/// Which start of the machine this is: another value after each one. `None`
+/// when it cannot be read, and on Windows.
+pub fn boot_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::boot_id()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::boot_id()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
     }
 }
 
@@ -191,17 +213,17 @@ pub fn start_time_ms(pid: u32) -> Option<u64> {
 }
 
 /// Every process running now, without argv. One that ended and that nobody
-/// waited for yet is left out. Unlike [`descendants`], `Err` on an unsupported
-/// OS: an empty answer would say that nothing runs.
+/// waited for yet is left out. Unlike [`descendants`] it has those of other
+/// users on macOS too, and is `Err` on an unsupported OS: an empty answer would
+/// say that nothing runs.
 pub fn running() -> std::io::Result<Vec<ProcessInfo>> {
     #[cfg(target_os = "linux")]
     {
         linux::list_running()
     }
-    // The kernel does not describe an ended process, so it is not listed.
     #[cfg(target_os = "macos")]
     {
-        macos::list_all()
+        macos::list_running()
     }
     #[cfg(windows)]
     {
@@ -360,6 +382,21 @@ mod tests {
     fn walk_follows_child_when_start_unknown_or_equal() {
         let all = vec![p(10, 1, Some(100)), p(11, 10, None), p(12, 10, Some(100))];
         assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11, 12]);
+    }
+
+    #[test]
+    fn running_agrees_with_descendants_on_an_ordinary_process() {
+        let own = std::process::id();
+        let all = running().unwrap();
+        let me = all.iter().find(|p| p.pid == own).unwrap();
+        assert_eq!(me.started_at_ms, start_time_ms(own));
+        assert!(me.ppid > 0 && !me.name.is_empty());
+        assert_eq!(start_id(own), start_id(own));
+        assert!(start_id(own).is_some());
+        #[cfg(target_os = "macos")]
+        assert_eq!(start_id(own), start_time_ms(own).map(|ms| ms.to_string()));
+        #[cfg(unix)]
+        assert!(boot_id().is_some() && boot_id() == boot_id());
     }
 
     #[test]

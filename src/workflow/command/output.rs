@@ -14,13 +14,14 @@ use tokio::sync::oneshot;
 /// How much of the end of a command's output is kept.
 pub const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
-/// Longest title, link or the like a terminal code may carry. One that is
-/// never closed must not hide everything after it.
+/// Longest terminal code. One that never ends must not hide everything after
+/// it.
 const MAX_CODE_CHARS: usize = 4096;
 
 /// The end of what a command printed, stdout and stderr together. Without
 /// terminal codes and control characters; bytes that are not UTF-8 became
-/// `U+FFFD`. Its `Debug` does not show the text, which may hold secrets.
+/// `U+FFFD`. Its `Debug` does not show the text, which may hold secrets. It is
+/// saved with a run, so a field added later needs `#[serde(default)]`.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandOutput {
     /// At most [`MAX_OUTPUT_BYTES`].
@@ -110,9 +111,9 @@ enum State {
     #[default]
     Text,
     /// After ESC, and after the intermediate characters that may follow it.
-    Escape { intermediate: bool },
+    Escape { intermediates: usize },
     /// `ESC [`: colours, cursor movement.
-    Control,
+    Control { chars: usize },
     /// `ESC ]` and the like: a title or link, up to BEL or `ESC \`.
     Payload { chars: usize },
     /// ESC inside one.
@@ -171,22 +172,20 @@ impl Cleaner {
 
     fn char(&mut self, c: char) {
         self.state = match (self.state, c) {
-            (
+            (State::Escape { intermediates: 0 }, '[') => State::Control { chars: 0 },
+            (State::Escape { intermediates: 0 }, ']' | 'P' | 'X' | '^' | '_') => {
+                State::Payload { chars: 0 }
+            }
+            (State::Escape { intermediates: n }, ' '..='/') if n < MAX_CODE_CHARS => {
                 State::Escape {
-                    intermediate: false,
-                },
-                '[',
-            ) => State::Control,
-            (
-                State::Escape {
-                    intermediate: false,
-                },
-                ']' | 'P' | 'X' | '^' | '_',
-            ) => State::Payload { chars: 0 },
-            (State::Escape { .. }, ' '..='/') => State::Escape { intermediate: true },
+                    intermediates: n + 1,
+                }
+            }
             (State::Escape { .. }, '0'..='~') => State::Text,
-            (State::Control, ' '..='?') => State::Control,
-            (State::Control, '@'..='~') => State::Text,
+            (State::Control { chars }, ' '..='?') if chars < MAX_CODE_CHARS => {
+                State::Control { chars: chars + 1 }
+            }
+            (State::Control { .. }, '@'..='~') => State::Text,
             (State::Payload { .. }, '\x07') => State::Text,
             (State::Payload { .. }, '\x1b') => State::PayloadEscape,
             (State::Payload { chars }, c) if c != '\n' && chars < MAX_CODE_CHARS => {
@@ -194,16 +193,12 @@ impl Cleaner {
             }
             (State::PayloadEscape, '\\') => State::Text,
             (State::PayloadEscape, c) => {
-                self.state = State::Escape {
-                    intermediate: false,
-                };
+                self.state = State::Escape { intermediates: 0 };
                 return self.char(c);
             }
             // Text, or a code that breaks off here.
-            (_, '\x1b') => State::Escape {
-                intermediate: false,
-            },
-            (_, '\u{9b}') => State::Control,
+            (_, '\x1b') => State::Escape { intermediates: 0 },
+            (_, '\u{9b}') => State::Control { chars: 0 },
             (_, c) => {
                 self.text(c);
                 State::Text

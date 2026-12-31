@@ -21,6 +21,107 @@ pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
     bsd_info(pid)?.started_at_ms
 }
 
+/// Every process that runs, of every user and also setuid ones, which
+/// `proc_pidinfo` does not describe. Not one that ended and was not waited for.
+pub(super) fn list_running() -> io::Result<Vec<ProcessInfo>> {
+    let raw = kinfo(libc::KERN_PROC_ALL, 0)?;
+    Ok(raw.chunks_exact(KINFO_SIZE).filter_map(running).collect())
+}
+
+/// Start time of one process of [`list_running`]. For a process that
+/// [`start_time_ms`] can read, the same.
+pub(super) fn running_start_ms(pid: u32) -> Option<u64> {
+    let raw = kinfo(libc::KERN_PROC_PID, libc::c_int::try_from(pid).ok()?).ok()?;
+    let info = raw.chunks_exact(KINFO_SIZE).find_map(running)?;
+    info.started_at_ms.filter(|_| info.pid == pid)
+}
+
+/// Another one for each start of the machine.
+pub(super) fn boot_id() -> Option<String> {
+    let mut buf = [0u8; 64];
+    let mut size = buf.len();
+    // SAFETY: `buf` has `size` writable bytes, and the name ends with NUL.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let id = CStr::from_bytes_until_nul(&buf).ok()?.to_str().ok()?;
+    (rc == 0 && !id.is_empty()).then(|| id.to_string())
+}
+
+// `struct kinfo_proc` of `<sys/sysctl.h>`, which libc does not have: its size,
+// and where the fields used here are. The same on arm64 and x86_64.
+const KINFO_SIZE: usize = 648;
+const START_SECONDS: usize = 0;
+const START_MICROS: usize = 8;
+const STATE: usize = 36;
+const PID: usize = 40;
+const NAME: std::ops::Range<usize> = 243..260;
+const PARENT: usize = 560;
+
+/// `None` for a process that ended.
+fn running(raw: &[u8]) -> Option<ProcessInfo> {
+    let number = |at: usize| Some(i32::from_ne_bytes(raw.get(at..at + 4)?.try_into().ok()?));
+    if u32::from(*raw.get(STATE)?) == libc::SZOMB {
+        return None;
+    }
+    let seconds = raw.get(START_SECONDS..START_SECONDS + 8)?.try_into();
+    let seconds = u64::try_from(i64::from_ne_bytes(seconds.ok()?)).ok()?;
+    let micros = u64::try_from(number(START_MICROS)?).ok()?;
+    let name = raw.get(NAME)?.split(|b| *b == 0).next()?;
+    Some(ProcessInfo {
+        pid: u32::try_from(number(PID)?).ok()?,
+        ppid: u32::try_from(number(PARENT)?).ok()?,
+        name: String::from_utf8_lossy(name).into_owned(),
+        argv: Vec::new(),
+        started_at_ms: (seconds > 0).then_some(seconds * 1000 + micros / 1000),
+    })
+}
+
+/// The `kinfo_proc`s of a `KERN_PROC` query, one after the other.
+fn kinfo(query: libc::c_int, arg: libc::c_int) -> io::Result<Vec<u8>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, query, arg];
+    let mut read = |buf: *mut libc::c_void, size: &mut usize| {
+        // SAFETY: `buf` is null, which asks for the size, or has `size`
+        // writable bytes; the kernel stores the real length in `size`.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as libc::c_uint,
+                buf,
+                size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        match rc {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    };
+    // More processes than room, when many began since the size was asked for.
+    for _ in 0..5 {
+        let mut size = 0;
+        read(std::ptr::null_mut(), &mut size)?;
+        size += 64 * KINFO_SIZE;
+        let mut buf = vec![0u8; size];
+        match read(buf.as_mut_ptr().cast(), &mut size) {
+            Ok(()) => {
+                buf.truncate(size);
+                return Ok(buf);
+            }
+            Err(e) if e.raw_os_error() == Some(libc::ENOMEM) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::OutOfMemory.into())
+}
+
 /// Name of one process. `Ok(None)` when it is not running, or not this user's
 /// to inspect, as in [`list_all`].
 pub(super) fn process_name(pid: u32) -> io::Result<Option<String>> {

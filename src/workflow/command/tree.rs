@@ -82,9 +82,10 @@ impl Tree {
                 .is_some_and(|(child, root)| child >= root)
     }
 
-    /// Whether nothing of it runs any more. False when that cannot be told.
+    /// Whether nothing of it runs any more. False when that cannot be told. One
+    /// list can miss a process that began while it was made, so it takes two.
     fn is_gone(&mut self) -> bool {
-        self.look().is_ok() && self.members.is_empty()
+        (0..2).all(|_| self.look().is_ok() && self.members.is_empty())
     }
 
     fn signal(&self, force: bool) {
