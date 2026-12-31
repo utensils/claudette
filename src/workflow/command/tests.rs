@@ -112,7 +112,14 @@ async fn until_gone(pid: u32) {
 }
 
 async fn finish(running: RunningCommand) -> CommandResult {
-    let result = tokio::time::timeout(LONG, send(running.wait(pending())));
+    finish_or_stop(running, pending()).await
+}
+
+async fn finish_or_stop(
+    running: RunningCommand,
+    cancel: impl Future<Output = ()> + Send,
+) -> CommandResult {
+    let result = tokio::time::timeout(LONG, send(running.wait(cancel)));
     let result = result.await.expect("the result does not wait for ever");
     assert!(!result.still_running);
     result
@@ -198,7 +205,7 @@ fn output_is_plain_text_however_it_is_cut_into_pieces() {
 
 #[test]
 fn the_cut_never_splits_a_character() {
-    let text = format!("{}a", "\u{20ac}".repeat(MAX_OUTPUT_BYTES));
+    let text = format!("{}ab", "\u{20ac}".repeat(MAX_OUTPUT_BYTES));
     let output = cleaned(&[text.as_bytes()]);
     assert!(output.text.len() <= MAX_OUTPUT_BYTES && output.text.len() > MAX_OUTPUT_BYTES - 3);
     assert!(output.text.starts_with('\u{20ac}'));
@@ -305,9 +312,8 @@ async fn a_grandchild_that_ignores_the_polite_stop_is_killed() {
     let stop = async {
         f.named().await;
     };
-    let result = running.wait(stop).await;
+    let result = finish_or_stop(running, stop).await;
     assert_eq!(result.outcome, no_result(NoResult::Stopped));
-    assert!(!result.still_running);
     assert!(!runs(f.named().await));
 }
 
@@ -319,7 +325,7 @@ async fn a_stopped_command_may_clean_up_but_never_passes() {
     let stop = async {
         f.named().await;
     };
-    let result = running.wait(stop).await;
+    let result = finish_or_stop(running, stop).await;
     assert_eq!(result.outcome, no_result(NoResult::Stopped));
     assert!(result.output.text.contains("bye"));
 }
