@@ -8,7 +8,7 @@ pub mod codex_app_server;
 mod codex_usage;
 pub mod cyber_access;
 pub mod detached_turn;
-mod environment;
+pub(crate) mod environment;
 pub mod harness;
 pub mod history_seeder;
 pub mod live_tasks;

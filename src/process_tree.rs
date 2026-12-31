@@ -157,9 +157,31 @@ pub fn start_id(pid: u32) -> Option<String> {
     {
         linux::start_id(pid)
     }
-    #[cfg(not(target_os = "linux"))]
+    // Also for a setuid program, which `start_time_ms` cannot read.
+    #[cfg(target_os = "macos")]
+    {
+        macos::running_start_ms(pid).map(|ms| ms.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         start_time_ms(pid).map(|ms| ms.to_string())
+    }
+}
+
+/// Which start of the machine this is: another value after each one. `None`
+/// when it cannot be read, and on Windows.
+pub fn boot_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::boot_id()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::boot_id()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
     }
 }
 
@@ -186,6 +208,62 @@ pub fn start_time_ms(pid: u32) -> Option<u64> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
+        None
+    }
+}
+
+/// Every process running now, without argv. One that ended and that nobody
+/// waited for yet is left out. Unlike [`descendants`] it has those of other
+/// users on macOS too, and is `Err` on an unsupported OS: an empty answer would
+/// say that nothing runs.
+pub fn running() -> std::io::Result<Vec<ProcessInfo>> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::list_running()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::list_running()
+    }
+    #[cfg(windows)]
+    {
+        windows::list_all()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Those of `roots` that are in `all`, and their descendants in it, found as
+/// [`descendants`] does and with its limits for each root.
+pub fn with_descendants(all: &[ProcessInfo], roots: &[u32]) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    for &root in roots {
+        // What is below one that was found is already found too.
+        if all.iter().any(|p| p.pid == root) && found.insert(root) {
+            let below = walk(root, all, |p| {
+                p.started_at_ms.or_else(|| start_time_ms(p.pid))
+            });
+            found.extend(below.iter().map(|p| p.pid));
+        }
+    }
+    found
+}
+
+/// The session a process is in: the pid of the process that began it. That pid
+/// is not given to another process while the session has a member. `None` when
+/// the process is gone, and always on Windows, which has nothing like it.
+pub fn session_of(pid: u32) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        let pid = libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)?;
+        // SAFETY: getsid only reads, and takes any pid.
+        u32::try_from(unsafe { libc::getsid(pid) }).ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
         None
     }
 }
@@ -304,6 +382,36 @@ mod tests {
     fn walk_follows_child_when_start_unknown_or_equal() {
         let all = vec![p(10, 1, Some(100)), p(11, 10, None), p(12, 10, Some(100))];
         assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11, 12]);
+    }
+
+    #[test]
+    fn running_agrees_with_descendants_on_an_ordinary_process() {
+        let own = std::process::id();
+        let all = running().unwrap();
+        let me = all.iter().find(|p| p.pid == own).unwrap();
+        assert_eq!(me.started_at_ms, start_time_ms(own));
+        assert!(me.ppid > 0 && !me.name.is_empty());
+        assert_eq!(start_id(own), start_id(own));
+        assert!(start_id(own).is_some());
+        #[cfg(target_os = "macos")]
+        assert_eq!(start_id(own), start_time_ms(own).map(|ms| ms.to_string()));
+        #[cfg(unix)]
+        assert!(boot_id().is_some() && boot_id() == boot_id());
+    }
+
+    #[test]
+    fn with_descendants_takes_each_root_that_runs_with_all_below_it() {
+        let all = vec![
+            p(10, 1, Some(10)),
+            p(11, 10, Some(11)),
+            p(12, 11, Some(12)),
+            p(20, 1, Some(20)),
+            p(30, 1, Some(30)),
+            // Older than its parent: that one has a reused pid.
+            p(31, 30, Some(5)),
+        ];
+        let found = with_descendants(&all, &[11, 10, 30, 99]);
+        assert_eq!(found, HashSet::from([10, 11, 12, 30]));
     }
 
     #[test]

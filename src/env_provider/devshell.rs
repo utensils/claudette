@@ -21,7 +21,7 @@
 //! never consults direnv (or any other provider's) resolve result.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::ResolvedEnv;
 
@@ -54,7 +54,7 @@ pub fn nix_develop_wrap(worktree: &Path, resolved: &ResolvedEnv) -> Option<Vec<S
     if !devshell_detected(resolved) {
         return None;
     }
-    let nix = crate::env::which_in_enriched_path("nix").ok()?;
+    let nix = nix_program()?;
     Some(build_wrap_argv(&nix, worktree))
 }
 
@@ -77,8 +77,24 @@ pub fn nix_develop_command_wrap(
     if !devshell_detected(resolved) {
         return None;
     }
-    let nix = crate::env::which_in_enriched_path("nix").ok()?;
+    let nix = nix_program()?;
     Some(build_command_wrap_argv(&nix, worktree, program, args))
+}
+
+fn nix_program() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(fake) = FAKE_NIX.with_borrow(Clone::clone) {
+        return Some(fake);
+    }
+    crate::env::which_in_enriched_path("nix").ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the tests on this thread run in place of `nix`. The PATH it is
+    /// looked up on is the same for all of them.
+    pub(crate) static FAKE_NIX: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Did the `env-nix-devshell` provider detect a devshell for this

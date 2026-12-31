@@ -12,6 +12,7 @@
 //!   randomness or I/O.
 //! - [`combine`] joins the reports of a step's reviewers. The engine does not
 //!   call it.
+//! - [`command`] runs one command to its end. It knows nothing of runs.
 //! - `factory_pipeline` is today's factory pipeline as a definition, and
 //!   [`shadow`] compares it with what factories do, which changes nothing.
 //! - [`store`] keeps runs in the database and applies events to them there.
@@ -29,6 +30,7 @@
 pub mod bot_tools;
 pub mod catalog;
 pub mod combine;
+pub mod command;
 pub mod engine;
 pub mod error;
 pub mod event;

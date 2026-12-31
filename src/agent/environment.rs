@@ -106,11 +106,7 @@ pub(crate) async fn build_agent_command(
     // Some control-plane sessions do not resolve workspace providers first.
     // Keep the command builder as the final readiness gate so every harness
     // receives the enriched PATH even when launched immediately at startup.
-    // Workspace resolution records an explicit disabled source, allowing
-    // users who opted out of shell-env forwarding to skip the probe entirely.
-    if !resolved_env.is_some_and(shell_env_is_disabled) {
-        crate::env::wait_for_shell_env_probe().await;
-    }
+    wait_for_shell_env(resolved_env).await;
 
     let trust = crate::code_trust::for_spawn(working_dir, resolved_env);
     // `nix develop` evaluates the worktree's flake.
@@ -150,6 +146,20 @@ pub(crate) async fn build_agent_command(
         command,
         invocation_program,
         invocation_args,
+    }
+}
+
+/// The PATH that [`build_agent_command`] gives a process it does not wrap.
+pub(crate) async fn path_for_command(resolved_env: Option<&ResolvedEnv>) -> OsString {
+    wait_for_shell_env(resolved_env).await;
+    agent_path(resolved_env.and_then(|env| env.vars.get("PATH")))
+}
+
+/// Workspace resolution records an explicit disabled source, allowing users
+/// who opted out of shell-env forwarding to skip the probe entirely.
+async fn wait_for_shell_env(resolved_env: Option<&ResolvedEnv>) {
+    if !resolved_env.is_some_and(shell_env_is_disabled) {
+        crate::env::wait_for_shell_env_probe().await;
     }
 }
 
