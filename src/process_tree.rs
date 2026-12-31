@@ -190,6 +190,62 @@ pub fn start_time_ms(pid: u32) -> Option<u64> {
     }
 }
 
+/// Every process running now, without argv. One that ended and that nobody
+/// waited for yet is left out. Unlike [`descendants`], `Err` on an unsupported
+/// OS: an empty answer would say that nothing runs.
+pub fn running() -> std::io::Result<Vec<ProcessInfo>> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::list_running()
+    }
+    // The kernel does not describe an ended process, so it is not listed.
+    #[cfg(target_os = "macos")]
+    {
+        macos::list_all()
+    }
+    #[cfg(windows)]
+    {
+        windows::list_all()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Those of `roots` that are in `all`, and their descendants in it, found as
+/// [`descendants`] does and with its limits for each root.
+pub fn with_descendants(all: &[ProcessInfo], roots: &[u32]) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    for &root in roots {
+        // What is below one that was found is already found too.
+        if all.iter().any(|p| p.pid == root) && found.insert(root) {
+            let below = walk(root, all, |p| {
+                p.started_at_ms.or_else(|| start_time_ms(p.pid))
+            });
+            found.extend(below.iter().map(|p| p.pid));
+        }
+    }
+    found
+}
+
+/// The session a process is in: the pid of the process that began it. That pid
+/// is not given to another process while the session has a member. `None` when
+/// the process is gone, and always on Windows, which has nothing like it.
+pub fn session_of(pid: u32) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        let pid = libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)?;
+        // SAFETY: getsid only reads, and takes any pid.
+        u32::try_from(unsafe { libc::getsid(pid) }).ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// Select the subtree under `root_pid` from a full process list. `start_of`
 /// supplies a process's start time (lazily, so Windows only opens the
 /// processes it visits). Returned entries carry `started_at_ms` from
@@ -304,6 +360,21 @@ mod tests {
     fn walk_follows_child_when_start_unknown_or_equal() {
         let all = vec![p(10, 1, Some(100)), p(11, 10, None), p(12, 10, Some(100))];
         assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11, 12]);
+    }
+
+    #[test]
+    fn with_descendants_takes_each_root_that_runs_with_all_below_it() {
+        let all = vec![
+            p(10, 1, Some(10)),
+            p(11, 10, Some(11)),
+            p(12, 11, Some(12)),
+            p(20, 1, Some(20)),
+            p(30, 1, Some(30)),
+            // Older than its parent: that one has a reused pid.
+            p(31, 30, Some(5)),
+        ];
+        let found = with_descendants(&all, &[11, 10, 30, 99]);
+        assert_eq!(found, HashSet::from([10, 11, 12, 30]));
     }
 
     #[test]

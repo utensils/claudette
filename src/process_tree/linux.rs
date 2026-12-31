@@ -8,6 +8,21 @@ use super::ProcessInfo;
 /// Every process in `/proc`: pid, ppid, `comm` and start time. argv is
 /// left empty; [`read_argv`] fills it for the processes that matter.
 pub(super) fn list_all() -> io::Result<Vec<ProcessInfo>> {
+    list(|_| true)
+}
+
+/// [`list_all`] without processes that ended and were not waited for yet.
+pub(super) fn list_running() -> io::Result<Vec<ProcessInfo>> {
+    list(|stat| !has_ended(stat))
+}
+
+/// Field 3 of `/proc/<pid>/stat`: a zombie, or dead.
+fn has_ended(stat: &str) -> bool {
+    let after_comm = stat.rfind(')').and_then(|at| stat.get(at + 1..));
+    after_comm.is_some_and(|rest| rest.trim_start().starts_with(['Z', 'X', 'x']))
+}
+
+fn list(wanted: impl Fn(&str) -> bool) -> io::Result<Vec<ProcessInfo>> {
     let clock = Clock::read();
     let mut out = Vec::new();
     for entry in fs::read_dir("/proc")? {
@@ -23,7 +38,9 @@ pub(super) fn list_all() -> io::Result<Vec<ProcessInfo>> {
         let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
             continue;
         };
-        if let Some(info) = parse_stat(pid, &stat, clock) {
+        if wanted(&stat)
+            && let Some(info) = parse_stat(pid, &stat, clock)
+        {
             out.push(info);
         }
     }
@@ -144,6 +161,13 @@ mod tests {
         assert_eq!(p.ppid, 77);
         assert_eq!(start_ticks(stat), Some(250));
         assert_eq!(p.started_at_ms, Some(1_000_000 + 2_500));
+    }
+
+    #[test]
+    fn an_ended_process_is_told_by_its_state_not_its_name() {
+        assert!(has_ended("4242 (sh) Z 1 4242"));
+        assert!(!has_ended("4242 (sh) Z) S 1 4242"));
+        assert!(!has_ended("4242 (Z) R 1 4242"));
     }
 
     #[test]
