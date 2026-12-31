@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createBot, updateBot } from "../../../services/tauri";
 import { useSettingsLeaveGuard } from "../../../hooks/useSettingsLeaveGuard";
+import { useUnsavedEditor } from "../../../hooks/useUnsavedEditor";
 import type { Bot, BotIssue, BotPermission } from "../../../types/bots";
 import type { RecipeAgent } from "../../../types/factory";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
@@ -100,6 +101,7 @@ export function BotEditor({ editing, appHandles, builtinHandles, onSaved, onClos
   }, [saving]);
 
   const isChanged = () => JSON.stringify(draft) !== JSON.stringify(unchanged);
+  useUnsavedEditor(isChanged());
   const ask = (move: (() => void) | null) => {
     if (!askDiscard) beforeAsk.current = document.activeElement;
     heldMove.current = move;

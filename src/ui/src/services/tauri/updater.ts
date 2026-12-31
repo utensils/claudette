@@ -15,8 +15,11 @@ export function checkForUpdatesWithChannel(
   return invoke("check_for_updates_with_channel", { channel });
 }
 
-export function installPendingUpdate(): Promise<void> {
-  return invoke("install_pending_update");
+/** Restarts the app, unless changes are not saved: then nothing is lost and the
+ *  update waits. `automatic` says that nobody asked for it now, and so nobody
+ *  is asked about those changes. */
+export function installPendingUpdate(automatic: boolean): Promise<"held"> {
+  return invoke("install_pending_update", { automatic });
 }
 
 export type BootStage =

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use claudette::workflow::workspace_turn::{Editor, Live, StartedTurn};
+use claudette::workflow::workspace_turn::{Closing, Editor, InUse, Live, StartedTurn};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -68,6 +68,19 @@ pub(crate) async fn begin_observed_turn(
             None
         }
     }
+}
+
+/// Hold back new turns in the workspace if nothing works in it: see
+/// `claudette::workflow::workspace_turn::WorkspaceTurns::close_if_idle`.
+pub(crate) async fn close_if_idle(
+    state: &AppState,
+    workspace_id: &str,
+    working: impl Future<Output = Result<(), InUse>> + Send,
+) -> Result<Closing, InUse> {
+    let turns = &RUNTIME.turns;
+    turns
+        .close_if_idle(&state.db_path, workspace_id, working)
+        .await
 }
 
 /// Waits for the next moment at which a bot may be done.

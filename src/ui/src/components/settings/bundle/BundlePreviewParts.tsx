@@ -1,6 +1,13 @@
 import { useTranslation } from "react-i18next";
 import type { Bot } from "../../../types/bots";
-import type { BotImportPreview, ConflictResolution, NameHolder } from "../../../types/bundle";
+import type {
+  BotImportPreview,
+  ConflictResolution,
+  NameHolder,
+  Renames,
+  SavedAs,
+  WorkflowImportPreview,
+} from "../../../types/bundle";
 import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
 import { revealHidden } from "../../../utils/revealInvisible";
 import styles from "./BundleModals.module.css";
@@ -24,6 +31,46 @@ export function ConflictBadges({ holders }: { holders: readonly NameHolder[] }) 
       {label(h)}
     </span>
   ));
+}
+
+function savedAs(renames: Renames, policy: ConflictResolution): SavedAs | null {
+  return policy === "skip" ? null : renames[policy];
+}
+
+/** The bot as it would be saved. */
+export function savedBot(item: BotImportPreview, policy: ConflictResolution): Bot {
+  const saved = savedAs(item.saved_as, policy);
+  if (!saved) return item.bot;
+  return { ...item.bot, handle: saved.id, name: saved.title ?? item.bot.name };
+}
+
+/** The workflow as it would be saved. */
+export function savedDefinition(
+  item: WorkflowImportPreview,
+  policy: ConflictResolution,
+): WorkflowDefinition {
+  const saved = savedAs(item.saved_as, policy);
+  if (!saved) return item.definition;
+  return { ...item.definition, id: saved.id, ...(saved.title !== null && { title: saved.title }) };
+}
+
+/** Says what an item that gets a new id was called in the bundle. */
+export function RenamedFrom({
+  name,
+  renames,
+  policy,
+}: {
+  name: string;
+  renames: Renames;
+  policy: ConflictResolution;
+}) {
+  const { t } = useTranslation("settings");
+  if (!savedAs(renames, policy)) return null;
+  return (
+    <p className={styles.hint} data-field="renamed-from">
+      {t("bundle_renamed_from", { name: revealHidden(name) })}
+    </p>
+  );
 }
 
 /** Says that the bundle's workflows will not use a bot that gets a new name. */

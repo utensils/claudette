@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AgentStatus, Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { updateFactoryTask } from "../../services/tauri";
+import { useUnsavedEditor } from "../../hooks/useUnsavedEditor";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import {
   TASK_RISKS,
@@ -301,18 +302,21 @@ function TaskEditForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // What saving would change.
+  const patch: TaskPatch = {};
+  if (title.trim() !== task.title) patch.title = title.trim();
+  if (spec !== task.spec) patch.spec = spec;
+  const nextAcceptance = parseLines(acceptance);
+  if (nextAcceptance.join("\n") !== task.acceptance.join("\n")) patch.acceptance = nextAcceptance;
+  if (outOfScope !== task.out_of_scope) patch.out_of_scope = outOfScope;
+  const nextHot = parseLines(hotFiles);
+  if (nextHot.join("\n") !== task.hot_files.join("\n")) patch.hot_files = nextHot;
+  if (risk !== task.risk) patch.risk = risk;
+  useUnsavedEditor(Object.keys(patch).length > 0);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim() || busy) return;
-    const patch: TaskPatch = {};
-    if (title.trim() !== task.title) patch.title = title.trim();
-    if (spec !== task.spec) patch.spec = spec;
-    const nextAcceptance = parseLines(acceptance);
-    if (nextAcceptance.join("\n") !== task.acceptance.join("\n")) patch.acceptance = nextAcceptance;
-    if (outOfScope !== task.out_of_scope) patch.out_of_scope = outOfScope;
-    const nextHot = parseLines(hotFiles);
-    if (nextHot.join("\n") !== task.hot_files.join("\n")) patch.hot_files = nextHot;
-    if (risk !== task.risk) patch.risk = risk;
     if (Object.keys(patch).length === 0) {
       onDone();
       return;

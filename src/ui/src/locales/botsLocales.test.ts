@@ -32,6 +32,21 @@ const FILES: [string, Dict, (key: string) => boolean, [string, Dict][]][] = [
   ],
 ];
 
+/** The text a plural key counts, if English has both of its forms for it. */
+function counted(key: string, english: Dict): string | undefined {
+  const stem = /^(.*)_(one|few|many|other)$/.exec(key)?.[1];
+  return stem && `${stem}_one` in english && `${stem}_other` in english ? stem : undefined;
+}
+
+/** English's keys as `lang` needs them: one for each of its plural forms. */
+function keysFor(lang: string, keys: string[], english: Dict): string[] {
+  const forms = new Intl.PluralRules(lang).resolvedOptions().pluralCategories;
+  return keys.flatMap((key) => {
+    const stem = counted(key, english);
+    return stem ? forms.map((form) => `${stem}_${form}`) : [key];
+  });
+}
+
 describe.each(FILES)("bot, workflow and bundle strings in %s", (_file, base, isBotKey, others) => {
   const botKeys = (dict: Dict) => Object.keys(dict).filter(isBotKey).sort();
 
@@ -39,11 +54,16 @@ describe.each(FILES)("bot, workflow and bundle strings in %s", (_file, base, isB
     expect(botKeys(base).length).toBeGreaterThan(0);
   });
 
-  it.each(others)("%s has exactly the English keys and placeholders", (_lang, dict) => {
-    expect(botKeys(dict)).toEqual(botKeys(base));
-    for (const key of botKeys(base)) {
+  it.each(others)("%s has the English keys, its plural forms and the placeholders", (lang, dict) => {
+    const needed = keysFor(lang, botKeys(base), base);
+    expect(botKeys(dict)).toEqual(expect.arrayContaining(needed));
+    // Besides those, only an English form the language never picks.
+    expect(botKeys(dict).filter((key) => !needed.includes(key) && !(key in base))).toEqual([]);
+    for (const key of botKeys(dict)) {
+      const stem = counted(key, base);
+      const english = base[key] ?? base[`${stem}_other`];
       expect(dict[key].trim(), key).not.toBe("");
-      expect(placeholders(dict[key]), key).toEqual(placeholders(base[key]));
+      expect(placeholders(dict[key]), key).toEqual(placeholders(english));
     }
   });
 });

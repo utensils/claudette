@@ -61,6 +61,18 @@ export type NameHolder =
   | { source: "bundle" }
   | { source: "repository"; repository: string };
 
+/** A bot's handle and name, or a workflow's id and title, as saved. */
+export interface SavedAs {
+  id: string;
+  title: string | null;
+}
+
+/** What an item is saved as where it gets a new id, under each policy that can give it one. */
+export interface Renames {
+  rename: SavedAs | null;
+  overwrite: SavedAs | null;
+}
+
 export interface BotImportPreview {
   handle: string;
   name: string;
@@ -70,15 +82,18 @@ export interface BotImportPreview {
   conflict_with: NameHolder[];
   /** Ids of the bundle's workflows that name this bot. */
   used_by: string[];
+  saved_as: Renames;
   issues: string[];
   bot: Bot;
 }
 
 export interface WorkflowImportPreview {
   id: string;
+  /** Without the end steps. */
   step_count: number;
   conflict: boolean;
   conflict_with: NameHolder[];
+  saved_as: Renames;
   issues: string[];
   definition: WorkflowDefinition;
 }

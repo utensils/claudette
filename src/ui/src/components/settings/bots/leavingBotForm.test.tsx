@@ -24,6 +24,7 @@ vi.mock("../sections/EditorSettings", () => ({ EditorSettings: () => null }));
 vi.mock("../sections/ClaudeCodePluginsSettings", () => ({ ClaudeCodePluginsSettings: () => null }));
 
 import { useAppStore } from "../../../stores/useAppStore";
+import { hasUnsavedWork } from "../../../utils/unsavedWork";
 import type { Bot } from "../../../types/bots";
 import { click, field, flush, mustField, setText } from "../../factory/recipe/recipeTestKit";
 import { SettingsPage } from "../SettingsPage";
@@ -140,8 +141,10 @@ describe("Cancel", () => {
 
   it("closes the form after Discard", async () => {
     await change();
+    expect(hasUnsavedWork(store())).toBe(true);
     await click(mustField("close"));
     await click(mustField("discard.confirm"));
+    expect(hasUnsavedWork(store())).toBe(false);
     expect(field("save")).toBeNull();
     expect(place()).toEqual(HERE);
   });

@@ -27,6 +27,8 @@
 //! transition can have been observed. A merged PR adopted through a branch
 //! name collision satisfies neither.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, NaiveDateTime, Utc};
 
 use super::types::{PrState, PullRequest};
@@ -107,6 +109,55 @@ pub fn evaluate(
                 AutoArchiveVerdict::Unverifiable
             }
         }
+    }
+}
+
+/// Workspaces whose merged pull request authorized the archive while something
+/// still worked in them, with that pull request.
+///
+/// The merge may only be known from its transition, which one poll sees and no
+/// later one can, so the decision is kept here. In memory: after a restart the
+/// merge time decides, as it does without a wait.
+#[derive(Debug, Default)]
+pub struct Waiting(HashMap<String, u64>);
+
+impl Waiting {
+    /// [`evaluate`], or the decision that already waits. Forgets one that no
+    /// longer holds: the branch has another pull request, or none. A lookup
+    /// that failed (`pr` is `None` and `failed`) says nothing about that.
+    pub fn evaluate(
+        &mut self,
+        workspace_id: &str,
+        pr: Option<&PullRequest>,
+        failed: bool,
+        workspace_created_at: &str,
+        previously_observed: Option<&ObservedPr>,
+    ) -> AutoArchiveVerdict {
+        let Some(pr) = pr else {
+            if !failed {
+                self.forget(workspace_id);
+            }
+            return AutoArchiveVerdict::NotMerged;
+        };
+        if self.0.get(workspace_id) == Some(&pr.number) && pr.state == PrState::Merged {
+            return AutoArchiveVerdict::Archive;
+        }
+        self.forget(workspace_id);
+        evaluate(pr, workspace_created_at, previously_observed)
+    }
+
+    /// The archive has to wait. Returns whether that is news, for the log.
+    pub fn wait(&mut self, workspace_id: &str, pr_number: u64) -> bool {
+        self.0.insert(workspace_id.to_string(), pr_number) != Some(pr_number)
+    }
+
+    /// Archived, or no longer wanted.
+    pub fn forget(&mut self, workspace_id: &str) {
+        self.0.remove(workspace_id);
+    }
+
+    pub fn workspaces(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
     }
 }
 
@@ -334,6 +385,63 @@ mod tests {
             parse_timestamp(Some(&ws.created_at)).is_some(),
             "workspaces.created_at {:?} is not a shape parse_timestamp understands",
             ws.created_at
+        );
+    }
+
+    /// The poller records the merge before it decides, so a later poll sees
+    /// merged after merged. Without a merge time only the wait still knows.
+    #[test]
+    fn a_waiting_archive_is_still_authorized_on_later_polls() {
+        let created = "2026-08-07 17:06:00";
+        let merged = pr(7, PrState::Merged, None);
+        let open = ObservedPr::from_pr(&pr(7, PrState::Open, None));
+        let seen_merged = ObservedPr::from_pr(&merged);
+        let mut waiting = Waiting::default();
+        let poll = |waiting: &mut Waiting, prev: &ObservedPr| {
+            waiting.evaluate("w", Some(&merged), false, created, Some(prev))
+        };
+        assert_eq!(poll(&mut waiting, &open), AutoArchiveVerdict::Archive);
+        assert!(waiting.wait("w", 7), "logged the first time");
+        for _ in 0..3 {
+            assert_eq!(
+                poll(&mut waiting, &seen_merged),
+                AutoArchiveVerdict::Archive
+            );
+            assert!(!waiting.wait("w", 7), "and only then");
+        }
+        // A failed lookup in between loses nothing.
+        waiting.evaluate("w", None, true, created, None);
+        assert_eq!(
+            poll(&mut waiting, &seen_merged),
+            AutoArchiveVerdict::Archive
+        );
+        assert_eq!(waiting.workspaces().collect::<Vec<_>>(), ["w"]);
+        waiting.forget("w");
+        assert_eq!(
+            poll(&mut waiting, &seen_merged),
+            AutoArchiveVerdict::Unverifiable
+        );
+    }
+
+    /// The agent goes on in the workspace and opens a second pull request.
+    #[test]
+    fn a_wait_ends_when_the_branch_has_another_pull_request_or_none() {
+        let created = "2026-08-07 17:06:00";
+        let mut waiting = Waiting::default();
+        for (next, failed) in [(Some(pr(8, PrState::Open, None)), false), (None, false)] {
+            waiting.wait("w", 7);
+            assert_eq!(
+                waiting.evaluate("w", next.as_ref(), failed, created, None),
+                AutoArchiveVerdict::NotMerged
+            );
+            assert_eq!(waiting.workspaces().count(), 0);
+        }
+        // Another merged one is decided for itself.
+        waiting.wait("w", 7);
+        let other = pr(8, PrState::Merged, None);
+        assert_eq!(
+            waiting.evaluate("w", Some(&other), false, created, None),
+            AutoArchiveVerdict::Unverifiable
         );
     }
 }

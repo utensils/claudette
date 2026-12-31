@@ -6,6 +6,7 @@ import {
   installWhenIdle,
   dismiss,
   retryInstall,
+  waitsForSaving,
 } from "../../hooks/useAutoUpdater";
 import { openUrl } from "../../services/tauri";
 import styles from "./UpdateBanner.module.css";
@@ -26,6 +27,8 @@ export function UpdateBanner() {
   const updateChannel = useAppStore((s) => s.updateChannel);
   const updateError = useAppStore((s) => s.updateError);
   const setUpdateError = useAppStore((s) => s.setUpdateError);
+  // Said also after "When Idle" put the banner away: only the reader can end it.
+  const waitsForSave = useAppStore(waitsForSaving);
 
   if (updateError) {
     const releaseUrl = RELEASE_URL_BY_CHANNEL[updateChannel];
@@ -58,7 +61,7 @@ export function UpdateBanner() {
     );
   }
 
-  if (!updateAvailable || updateDismissed) return null;
+  if (!updateAvailable || (updateDismissed && !waitsForSave)) return null;
 
   const productLabel =
     updateChannel === "nightly" ? "Claudette Nightly" : "Claudette";
@@ -88,7 +91,7 @@ export function UpdateBanner() {
             />
           </span>
           <span className={styles.idleMessage}>
-            {t("update_install_when_idle")}
+            {t(waitsForSave ? "update_install_when_saved" : "update_install_when_idle")}
           </span>
           <div className={styles.actions}>
             <button className={styles.btnPrimary} onClick={installNow}>

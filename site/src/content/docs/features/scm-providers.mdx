@@ -49,6 +49,21 @@ If the CLI isn't installed or authenticated, the SCM tab shows a helpful status 
 
 Enable [**Settings > General and updates > Archive on merge**](/claudette/features/settings/#general-and-updates) to automatically archive a workspace when its PR is detected as merged. The sidebar cleans itself up without manual intervention.
 
+### A workspace in use is kept
+
+Auto-archive waits for as long as anything still works in the workspace:
+
+- an agent, a sub-agent or a background command that is running, or a turn that is just starting
+- a question, plan or tool approval you haven't answered
+- a queued message
+- a bot or workflow run that isn't over
+
+It archives the workspace shortly after the last of these is done, and no agent is stopped for it. If Claudette can't tell whether the workspace is idle, it waits. The log names the reason once, in a line with `auto-archive waits`.
+
+The wait ends without an archive when the branch gets another pull request that isn't merged, or when you turn the setting off. Uncommitted and unpushed changes don't make it wait. Archiving a workspace yourself works as before.
+
+If you quit Claudette during the wait, it decides again after the next start. For a provider that reports no merge time, that workspace then stays until you archive it.
+
 ### How Claudette decides the merge is yours
 
 A workspace's PR is resolved by **branch name** — and merged PRs keep resolving for their branch forever, so the sidebar badge still renders after a merge. That creates a trap: a brand-new workspace whose branch happens to match an older, already-merged PR would otherwise be archived within a minute of its first prompt. Branch names collide more easily than you'd expect, because the first prompt of a workspace auto-renames its branch to a slug derived from that prompt — ask for something twice and you get the same slug twice.

@@ -11,6 +11,7 @@ import type {
   WorkflowDefinition,
   WorkflowDefinitionError,
 } from "../../../types/workflowDefinitions";
+import { useUnsavedEditor } from "../../../hooks/useUnsavedEditor";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
 import { readableName } from "../../../utils/readableName";
 import { revealHidden } from "../../../utils/revealInvisible";
@@ -155,7 +156,8 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
     if (selected === null) return;
     root.current?.querySelector(`[data-step="${CSS.escape(selected)}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
-  // Closing or reloading the window would lose what is not saved.
+  useUnsavedEditor(dirty);
+  // Reloading the window would lose it too.
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {

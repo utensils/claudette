@@ -497,3 +497,35 @@ fn child_run_param_debug_redacts_the_credential() {
         assert!(debug.contains(REDACTED), "{debug}");
     }
 }
+
+/// A launcher of an earlier app instance still works while its process does. A
+/// later process with its pid must not keep the workspace for ever.
+#[test]
+fn a_run_of_an_earlier_app_counts_only_while_its_own_process_lives() {
+    let f = Fixture::new();
+    let run = f.start(&f.session_a);
+    let registered = chrono::DateTime::parse_from_rfc3339(&run.started_at)
+        .unwrap()
+        .timestamp_millis() as u64;
+    let works = |instance: &str, workspace: &str, alive: bool, started: Option<u64>| {
+        works_in_workspace(&f.db, instance, workspace, |_| alive, |_| started).unwrap()
+    };
+    let own = f.registry.instance_id();
+    let before = Some(registered - 1_000);
+    let reused = Some(registered + 60_000);
+    // This app started it, so its credentials are enough.
+    assert!(works(own, "w1", true, None));
+    assert!(!works(own, "w1", false, before));
+    for lost in [false, true] {
+        if lost {
+            f.db.mark_child_run_lost(&run.id).unwrap().unwrap();
+        }
+        assert!(works("later", "w1", true, before));
+        assert!(!works("later", "another", true, before));
+        assert!(!works("later", "w1", false, before));
+        assert!(!works("later", "w1", true, reused));
+        assert!(!works("later", "w1", true, None));
+    }
+    f.finish(&f.session_a, &run.id, "completed").unwrap();
+    assert!(!works("later", "w1", true, before));
+}

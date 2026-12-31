@@ -3,6 +3,7 @@ import "../../../i18n";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../stores/useAppStore";
+import { hasUnsavedWork } from "../../../utils/unsavedWork";
 import type { WorkflowDefinition, WorkflowDefinitionError } from "../../../types/workflowDefinitions";
 
 const mocks = vi.hoisted(() => ({
@@ -256,6 +257,8 @@ describe("editing a workflow", () => {
     const unload = () => {
       const event = new Event("beforeunload", { cancelable: true });
       window.dispatchEvent(event);
+      // Quitting asks when reloading does.
+      expect(hasUnsavedWork(useAppStore.getState())).toBe(event.defaultPrevented);
       return event.defaultPrevented;
     };
     expect(unload()).toBe(false);
