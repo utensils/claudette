@@ -118,10 +118,8 @@ export function PlanApprovalCard({
               : expanded
                 ? t("plan_approval_hide_plan")
                 : t("plan_approval_view_plan")}
-            {" \u2014 "}
-            {approval.planFilePath
-              ? approval.planFilePath.split("/").slice(-2).join("/")
-              : t("plan_approval_codex_plan")}
+            {directPlanContent === null && approval.planFilePath &&
+              ` — ${approval.planFilePath.split("/").slice(-2).join("/")}`}
           </button>
           <CopyButton
             variant="bare"

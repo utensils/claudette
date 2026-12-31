@@ -131,6 +131,40 @@ afterEach(async () => {
   for (const container of containers.splice(0)) container.remove();
 });
 
+describe("PlanApprovalCard preview labels", () => {
+  it.each([
+    { source: "claude", planFilePath: null },
+    { source: "codex", planFilePath: null },
+    { source: "codex", planFilePath: "/home/me/.claude/plans/earlier.md" },
+  ] as const)("shows only the action for inline content ($source, $planFilePath)", async (input) => {
+    const container = await render(
+      <PlanApprovalCard
+        approval={makeApproval({ ...input, planContent: "Review the changes." })}
+        workspaceId={WS_ID}
+        onRespond={() => {}}
+      />,
+    );
+
+    const toggle = buttonNamed(container, "plan_approval_view_plan");
+    expect(toggle.textContent).toBe("plan_approval_view_plan");
+    await click(toggle);
+    expect(toggle.textContent).toBe("plan_approval_hide_plan");
+  });
+
+  it("keeps the shortened path for a plan file", async () => {
+    const container = await render(
+      <PlanApprovalCard
+        approval={makeApproval({ planFilePath: "/home/me/.claude/plans/review.md" })}
+        workspaceId={WS_ID}
+        onRespond={() => {}}
+      />,
+    );
+
+    expect(buttonNamed(container, "plan_approval_view_plan").textContent)
+      .toBe("plan_approval_view_plan — plans/review.md");
+  });
+});
+
 describe("PlanApprovalCard file links", () => {
   it("opens absolute file paths in Monaco instead of the OS default editor", async () => {
     serviceMocks.readPlanFile.mockResolvedValue(
