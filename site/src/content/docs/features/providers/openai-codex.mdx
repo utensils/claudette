@@ -147,6 +147,24 @@ Codex does not start the Claude Code CLI or the OpenAI gateway. Instead:
 6. Codex notifications are adapted into Claudette chat events for assistant text, reasoning summaries, command execution, MCP tool calls, file changes, token usage, turn completion, failures, and process exit.
 7. Codex app-server approval requests for command execution, file changes, permission escalation, `request_user_input`, and MCP elicitations are answered over JSON-RPC. Denying one of these Codex approvals sends only a decline decision to Codex; freeform denial feedback is reserved for approval flows that can forward it.
 
+### Daybreak
+
+Daybreak is OpenAI's access program for cybersecurity work. Codex reports which models your account can use it with, and for those the composer's **⋯** menu has a **Daybreak** row. Click it to turn Daybreak on or off for the chat, from the next message on. You can't change it while a turn is running.
+
+| Status | Meaning |
+|---|---|
+| **on** / **off** | Your choice for this chat, or the one you saved with `/daybreak` in the Codex CLI if you haven't made one here. |
+| **auto** | No choice in either place. OpenAI decides for each message, which can mean Daybreak is on. |
+| **always on** | The model only runs with Daybreak. |
+| **not enrolled** | Your account would have to enroll before it can use Daybreak with this model. |
+| **not available** | The model doesn't support Daybreak. |
+
+If Daybreak is on and you switch to a model that doesn't support it, such as GPT-6.3 Astra, Claudette turns it off for the chat and says so. It stays off when you switch back, as in the Codex CLI.
+
+The choice also applies to messages sent from the `claudette` CLI, a paired phone and scheduled runs, and a fork keeps it. Claudette never changes the preference saved in Codex. The row isn't shown when Codex doesn't report access for the model (refresh models in **Settings > Models** after updating Codex) or in remote workspaces.
+
+### Permission levels
+
 Permission levels map to Codex approval and sandbox settings:
 
 | Claudette permission | Codex approval | Codex sandbox |

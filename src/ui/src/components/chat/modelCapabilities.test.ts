@@ -49,6 +49,19 @@ describe("isFastSupported", () => {
     expect(isFastSupported("claude-fable-5-2")).toBe(true);
   });
 
+  it("has fast mode on Mythos 5.2 but not Mythos 5.1", () => {
+    expect(isFastSupported("claude-mythos-5-2")).toBe(true);
+    expect(isFastSupported("claude-mythos-5-1")).toBe(false);
+  });
+
+  it("offers every effort level on both Mythos models", () => {
+    for (const id of ["claude-mythos-5-2", "claude-mythos-5-1"]) {
+      expect(isEffortSupported(id), id).toBe(true);
+      expect(isXhighEffortAllowed(id), id).toBe(true);
+      expect(isMaxEffortAllowed(id), id).toBe(true);
+    }
+  });
+
   it("returns false for claude-fable-5 (no fast mode on Fable 5)", () => {
     expect(isFastSupported("claude-fable-5")).toBe(false);
   });

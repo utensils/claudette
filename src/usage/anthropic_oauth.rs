@@ -256,9 +256,9 @@ const USAGE_ERROR_BACKOFF_MS: u64 = 2 * 60 * 1000;
 // ---------------------------------------------------------------------------
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const ANTHROPIC_BETA: &str = "oauth-2025-04-20";
+pub(super) const ANTHROPIC_BETA: &str = "oauth-2025-04-20";
 
-fn now_millis() -> u64 {
+pub(super) fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -297,7 +297,7 @@ pub fn warm_user_agent_cache_sync() {
     let _ = USER_AGENT_CACHE.set(ua);
 }
 
-fn claude_code_user_agent() -> String {
+pub(super) fn claude_code_user_agent() -> String {
     USER_AGENT_CACHE
         .get()
         .cloned()
@@ -319,15 +319,38 @@ const ENV_AUTH_ERROR: &str = "ENV_AUTH:";
 const TOKEN_EXPIRED_ERROR: &str = "Claude Code's access token has expired. \
      Usage updates after your next Claude Code turn renews it.";
 
-#[cfg(target_os = "macos")]
+/// The keychain entry holding the login for `config_dir`. Claude Code keeps
+/// the default config dir's login under a fixed name and appends a hash of
+/// the path when `CLAUDE_CONFIG_DIR` is set.
+#[cfg(any(target_os = "macos", test))]
+fn keychain_service(config_dir: Option<&std::path::Path>) -> String {
+    use sha2::{Digest, Sha256};
+    const SERVICE: &str = "Claude Code-credentials";
+    match config_dir {
+        None => SERVICE.to_string(),
+        Some(dir) => {
+            let hash = Sha256::digest(dir.to_string_lossy().as_bytes());
+            format!("{SERVICE}-{}", hex::encode(&hash[..4]))
+        }
+    }
+}
+
 async fn read_credentials_platform() -> Result<CredentialFile, String> {
+    read_credentials(None).await
+}
+
+/// The stored Claude Code login for `config_dir`, or the default one.
+#[cfg(target_os = "macos")]
+pub(super) async fn read_credentials(
+    config_dir: Option<&std::path::Path>,
+) -> Result<CredentialFile, String> {
     // Claude Code stores credentials under $USER, not a fixed account name.
     let user = std::env::var("USER").unwrap_or_else(|_| "root".to_string());
     let output = crate::process::command("security")
         .args([
             "find-generic-password",
             "-s",
-            "Claude Code-credentials",
+            &keychain_service(config_dir),
             "-a",
             &user,
             "-w",
@@ -353,12 +376,18 @@ async fn read_credentials_platform() -> Result<CredentialFile, String> {
     serde_json::from_str(&json).map_err(|e| format!("Failed to parse credentials: {e}"))
 }
 
+/// The stored Claude Code login for `config_dir`, or the default one.
 #[cfg(not(target_os = "macos"))]
-async fn read_credentials_platform() -> Result<CredentialFile, String> {
-    let path = dirs::home_dir()
-        .ok_or("Cannot determine home directory")?
-        .join(".claude")
-        .join(".credentials.json");
+pub(super) async fn read_credentials(
+    config_dir: Option<&std::path::Path>,
+) -> Result<CredentialFile, String> {
+    let dir = match config_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => dirs::home_dir()
+            .ok_or("Cannot determine home directory")?
+            .join(".claude"),
+    };
+    let path = dir.join(".credentials.json");
 
     let content = tokio::fs::read_to_string(&path).await.map_err(|e| {
         if std::env::var("CLAUDE_CODE_OAUTH_TOKEN").is_ok() {
@@ -376,11 +405,21 @@ async fn read_credentials_platform() -> Result<CredentialFile, String> {
     serde_json::from_str(&content).map_err(|e| format!("Failed to parse credentials: {e}"))
 }
 
+/// The access token, unless it has expired. An expired token is reported,
+/// not refreshed: see [`resolve_token`].
+pub(super) fn unexpired_access_token(credentials: &CredentialFile) -> Result<String, String> {
+    let oauth = &credentials.claude_ai_oauth;
+    if oauth.expires_at <= now_millis() + 60_000 {
+        return Err("Claude Code's login needs renewing. Your next Claude turn does that.".into());
+    }
+    Ok(oauth.access_token.clone())
+}
+
 // ---------------------------------------------------------------------------
 // Shared HTTP client (reuse connections across requests)
 // ---------------------------------------------------------------------------
 
-fn http_client() -> &'static reqwest::Client {
+pub(super) fn http_client() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT.get_or_init(reqwest::Client::new)
 }
@@ -708,7 +747,7 @@ pub(crate) fn other_limit_key_and_label(api_key: &str) -> (String, String) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     // -- Credential parsing --------------------------------------------------
@@ -752,6 +791,44 @@ mod tests {
         let creds: CredentialFile = serde_json::from_str(json).unwrap();
         assert_eq!(creds.claude_ai_oauth.subscription_type, None);
         assert_eq!(creds.claude_ai_oauth.rate_limit_tier, None);
+    }
+
+    #[test]
+    fn only_an_unexpired_token_is_handed_out() {
+        let login = |expires_at: u64| -> CredentialFile {
+            serde_json::from_value(serde_json::json!({"claudeAiOauth": {
+                "accessToken": "tok", "refreshToken": "ref", "expiresAt": expires_at
+            }}))
+            .unwrap()
+        };
+        let now = now_millis();
+        assert_eq!(
+            unexpired_access_token(&login(now + 3_600_000)).unwrap(),
+            "tok"
+        );
+        // About to expire counts as expired.
+        for expires_at in [0, now, now + 30_000] {
+            let err = unexpired_access_token(&login(expires_at)).unwrap_err();
+            assert!(err.contains("needs renewing"), "{err}");
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn reads_the_login_of_the_given_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".credentials.json");
+        std::fs::write(
+            &file,
+            r#"{"claudeAiOauth":{"accessToken":"extra","refreshToken":"r","expiresAt":1}}"#,
+        )
+        .unwrap();
+        let login = read_credentials(Some(dir.path())).await.unwrap();
+        assert_eq!(login.claude_ai_oauth.access_token, "extra");
+
+        std::fs::write(&file, "not json").unwrap();
+        let err = read_credentials(Some(dir.path())).await.unwrap_err();
+        assert!(err.contains("Failed to parse credentials"), "{err}");
     }
 
     // -- Usage data parsing --------------------------------------------------
@@ -1070,6 +1147,17 @@ mod tests {
         assert!(result.unwrap_err().contains("temporarily unavailable"));
     }
 
+    #[test]
+    fn keychain_entry_is_named_after_the_config_dir() {
+        assert_eq!(keychain_service(None), "Claude Code-credentials");
+        // Observed from Claude Code 2.1.358 with CLAUDE_CONFIG_DIR set: the
+        // first 8 hex digits of the path's SHA-256.
+        assert_eq!(
+            keychain_service(Some(std::path::Path::new("/tmp/claude-account"))),
+            "Claude Code-credentials-ae4ef741"
+        );
+    }
+
     /// A remote caller's fetch never reads the keychain or the
     /// credentials file: with nothing cached it reports "not loaded".
     #[test]
@@ -1096,7 +1184,7 @@ mod tests {
 
     /// A one-shot HTTP server on loopback that answers the first request
     /// with `status` and `body`, and hands back the request it read.
-    async fn fake_usage_api(
+    pub(in crate::usage) async fn fake_usage_api(
         status: &'static str,
         body: &'static str,
     ) -> (String, tokio::task::JoinHandle<String>) {

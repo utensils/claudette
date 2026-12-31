@@ -15,6 +15,7 @@ import {
 const NATIVELY_1M_IDS = [
   "opus", "claude-opus-5-5", "claude-opus-5", "sonnet", "claude-sonnet-5-5", "claude-sonnet-5", "haiku",
   "claude-fable-5-2", "claude-fable-5-1",
+  "claude-mythos-5-2", "claude-mythos-5-1",
 ];
 const isNatively1m = (id: string) => NATIVELY_1M_IDS.includes(id);
 
@@ -110,6 +111,14 @@ describe("modelRegistry", () => {
       expect(get1mFallback("claude-fable-5-2")).toBe("claude-fable-5-2");
       expect(get1mFallback("claude-fable-5-1")).toBe("claude-fable-5-1");
       expect(get1mFallback("claude-fable-5[1m]")).toBe("claude-fable-5");
+    });
+
+    it("marks only Mythos as limited access, under More and natively 1M", () => {
+      expect(MODELS.filter((m) => m.limitedAccess).map((m) => [m.id, m.label, m.legacy])).toEqual([
+        ["claude-mythos-5-2", "Mythos 5.2", true],
+        ["claude-mythos-5-1", "Mythos 5.1", true],
+      ]);
+      expect(get1mFallback("claude-mythos-5-2")).toBe("claude-mythos-5-2");
     });
 
     it("returns non-1M models unchanged", () => {

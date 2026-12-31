@@ -114,6 +114,15 @@ pub(super) fn build_codex_app_server_runtime(
         harness: AgentBackendRuntimeHarness::CodexAppServer,
         env: Vec::new(),
         hash: runtime_hash(backend, None, model),
+        cyber_access: model.and_then(|id| {
+            backend
+                .discovered_models
+                .iter()
+                .chain(&backend.manual_models)
+                .find(|candidate| candidate.id == id)?
+                .cyber_access
+                .clone()
+        }),
         ..Default::default()
     }
 }
@@ -156,7 +165,7 @@ pub(super) fn build_acp_runtime(
         acp_command: Some(command.to_string()),
         acp_args: backend.args.clone(),
         acp_label: Some(backend.label.clone()),
-        claude_config_dir: None,
+        ..Default::default()
     })
 }
 
@@ -546,12 +555,14 @@ mod tests {
                 label: "Gemini 4 Neon".to_string(),
                 context_window_tokens: 1_048_576,
                 discovered: true,
+                cyber_access: None,
             },
             AgentBackendModel {
                 id: "gemini-4-carbon".to_string(),
                 label: "Gemini 4 Carbon".to_string(),
                 context_window_tokens: 1_048_576,
                 discovered: true,
+                cyber_access: None,
             },
         ];
         save_backend_configs(&db, &[agy]).expect("save antigravity");

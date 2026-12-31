@@ -134,6 +134,7 @@ describe("composer document pills and mentions", () => {
     mocks.invoke.mockReset().mockImplementation(async (cmd) => {
       if (cmd === "list_workspace_files") return FILES;
       if (cmd === "documents_search") return mocks.searchHits;
+      if (cmd === "get_claude_model_access") return { badges: {}, checked_at_ms: null, error: null };
       // Every other list the composer loads (slash commands, pinned
       // prompts, session directories) starts empty.
       return [];

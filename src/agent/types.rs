@@ -245,6 +245,10 @@ pub enum StreamEvent {
         /// `crate::agent::args::format_redacted_invocation`.
         #[serde(default)]
         command_line: Option<String>,
+        /// Present on `subtype: "model_refusal_fallback"` (Claude Code) and
+        /// `"model_rerouted"` (Codex). See [`crate::agent::model_switch`].
+        #[serde(flatten, default)]
+        model_switch: Option<crate::agent::model_switch::ModelSwitch>,
     },
 
     #[serde(rename = "stream_event")]
@@ -353,11 +357,20 @@ impl StreamEvent {
     }
 
     /// Construct a `command_line` System event carrying the redacted
-    /// invocation string. Centralizes the 13-field initialization so call
-    /// sites in `process.rs` and `session.rs` don't duplicate it.
+    /// invocation string. Shared by the
+    /// call sites in `process.rs` and `session.rs`.
     pub fn system_command_line(line: String) -> Self {
+        let mut event = Self::system("command_line");
+        if let Self::System { command_line, .. } = &mut event {
+            *command_line = Some(line);
+        }
+        event
+    }
+
+    /// A System event with only its subtype set.
+    pub(crate) fn system(subtype: &str) -> Self {
         Self::System {
-            subtype: "command_line".to_string(),
+            subtype: subtype.to_string(),
             session_id: None,
             state: None,
             detail: None,
@@ -372,7 +385,8 @@ impl StreamEvent {
             status: None,
             compact_result: None,
             compact_metadata: None,
-            command_line: Some(line),
+            command_line: None,
+            model_switch: None,
         }
     }
 }

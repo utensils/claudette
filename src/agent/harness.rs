@@ -177,6 +177,14 @@ impl AgentSession {
         }
     }
 
+    /// Choose the Codex access program for the turns sent after this call.
+    /// Other harnesses have none. See [`super::cyber_access`].
+    pub fn set_cyber_access_program(&self, program: Option<String>) {
+        if let Self::CodexAppServer(session) = self {
+            session.set_cyber_access_program(program);
+        }
+    }
+
     pub async fn send_turn_with_uuid(
         &self,
         prompt: &str,

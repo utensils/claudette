@@ -1291,6 +1291,17 @@ pub fn spawn_turn_event_bridge(
                 got_init = true;
             }
 
+            if let AgentEvent::Stream(stream) = &event
+                && let Some(notice) = claudette::agent::model_switch::notice(
+                    stream,
+                    &ws_id,
+                    &chat_session_id_for_stream,
+                    now_iso(),
+                )
+            {
+                post_chat_message(&state, notice);
+            }
+
             // Persist the captured `claude` invocation on first emit.
             // Mirrors the desktop path's `set_session_cli_invocation` Tauri
             // command — the underlying DB helper is first-emit-wins, so a
@@ -1842,6 +1853,10 @@ pub(crate) fn post_system_message(
         scheduled_task_id: None,
         author: None,
     };
+    post_chat_message(state, message);
+}
+
+fn post_chat_message(state: &ServerState, message: ChatMessage) {
     let saved =
         open_db(state).and_then(|db| db.insert_chat_message(&message).map_err(|e| e.to_string()));
     if let Err(e) = saved {

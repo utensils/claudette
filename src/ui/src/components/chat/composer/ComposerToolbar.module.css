@@ -14,3 +14,9 @@
 .extraUsage {
   color: var(--text-dim);
 }
+
+.accessBadge {
+  color: var(--text-muted);
+  font-size: var(--type-micro-size);
+  white-space: nowrap;
+}

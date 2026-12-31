@@ -1087,6 +1087,7 @@ mod tests {
             label: id.to_string(),
             context_window_tokens: 128_000,
             discovered: true,
+            cyber_access: None,
         }
     }
 

@@ -1255,6 +1255,8 @@ pub async fn send_chat_message(
     .await?;
     // Run as the workspace's Claude account (none = the system login).
     claudette::claude_accounts::apply_workspace_account(&db, &workspace_id, &mut backend_runtime)?;
+    // Daybreak on or off for this chat (Codex only).
+    claudette::agent::cyber_access::apply_to_runtime(&db, &chat_session_id, &mut backend_runtime)?;
     // Native `/compact` doesn't take attachments — `start_compact()`
     // ignores them. Reject up-front so attachments never get persisted as
     // orphan rows under the synthesized `/compact` user message (the body
@@ -2386,6 +2388,7 @@ pub async fn send_chat_message(
                 )
                 .await;
         }
+        ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
         let turn_result = if is_native_compact {
             ps.start_compact().await
         } else {
@@ -2555,6 +2558,9 @@ pub async fn send_chat_message(
                     session.remember_local_user_message_uuid(local_user_message_uuid.clone());
                 }
                 child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
+                ps.set_cyber_access_program(
+                    agent_settings.backend_runtime.cyber_access_program.clone(),
+                );
                 let handle = if is_native_compact {
                     ps.start_compact().await?
                 } else {
@@ -2716,6 +2722,7 @@ pub async fn send_chat_message(
             session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         }
         child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
+        ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
         let handle = if is_native_compact {
             ps.start_compact().await?
         } else {
@@ -3110,6 +3117,13 @@ pub async fn send_chat_message(
                     build_compaction_sentinel(&ws_id, &chat_session_id_for_stream, meta, now_iso());
                 let _ = db.insert_chat_message(&msg);
             }
+            super::model_switch::post_notice(
+                &app,
+                &db_path,
+                &event,
+                &ws_id,
+                &chat_session_id_for_stream,
+            );
 
             // Handle control_request: can_use_tool from the CLI's stdio
             // permission prompt protocol. Three branches:

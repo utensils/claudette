@@ -13,6 +13,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { Button, Icon } from "../ui";
 import { cleanClaudeAuthError, useClaudeAuthLogin } from "./claudeAuth";
 import { ClaudeAuthCodeForm } from "./ClaudeAuthCodeForm";
+import { ClaudeModelAccessStatus } from "./ClaudeModelAccessStatus";
 import styles from "../settings/Settings.module.css";
 
 /**
@@ -260,6 +261,7 @@ function ClaudeAccountRow({ account }: { account: ClaudeAccount }) {
         )}
       </div>
       {renderStatus()}
+      {signedIn && <ClaudeModelAccessStatus accountId={account.id} />}
       <div className={styles.inlineControl}>
         {authState.status === "running" ? (
           <Button size="sm" variant="ghost" icon={<Icon name="close" size={14} />} onClick={cancelAuthLogin}>

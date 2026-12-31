@@ -107,6 +107,16 @@ vi.mock("../ModelSelector", async () => {
   };
 });
 
+const modelAccess = vi.hoisted(() => ({
+  current: undefined as
+    | { badges: Record<string, string>; checked_at_ms: number | null; error: string | null }
+    | undefined,
+}));
+
+vi.mock("../useModelAccess", () => ({
+  useModelAccess: () => modelAccess.current,
+}));
+
 vi.mock("../applySelectedModel", () => ({
   applySelectedModel: vi.fn(() => Promise.resolve()),
 }));
@@ -202,6 +212,7 @@ beforeEach(() => {
   appStore.selectedModel = { s1: "opus" };
   appStore.selectedModelProvider = { s1: "anthropic" };
   appStore.planMode = { s1: false };
+  modelAccess.current = undefined;
 });
 
 afterEach(async () => {
@@ -308,6 +319,29 @@ describe("formatComposerModelLabel", () => {
 });
 
 describe("ComposerToolbar model pill label", () => {
+  const cvp = {
+    badges: { "claude-opus-5-6": "CVP: Defense Access" },
+    checked_at_ms: 1,
+    error: null,
+  };
+
+  it("adds the access program to the Claude model it covers", async () => {
+    modelAccess.current = cvp;
+    const { container } = await renderToolbar({});
+    expect(buttonByText(container, "Opus").textContent).toContain("CVP");
+  });
+
+  it("shows no program for another model or another provider", async () => {
+    modelAccess.current = { ...cvp, badges: { "claude-sonnet-5-6": "CVP: Defense Access" } };
+    const claude = await renderToolbar({});
+    expect(buttonByText(claude.container, "Opus").textContent).not.toContain("CVP");
+
+    modelAccess.current = cvp;
+    appStore.selectedModelProvider = { s1: "openai-1" };
+    const other = await renderToolbar({});
+    expect(other.container.textContent).not.toContain("CVP");
+  });
+
   it("renders Antigravity model labels without the provider prefix", async () => {
     appStore.selectedModel = { s1: "gemini-4-neon" };
     appStore.selectedModelProvider = { s1: "antigravity" };

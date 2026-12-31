@@ -173,6 +173,15 @@
   white-space: nowrap;
 }
 
+.accessBadge {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: var(--type-micro-size);
+  flex-shrink: 0;
+  white-space: nowrap;
+  cursor: help;
+}
+
 .check {
   margin-left: 4px;
   color: var(--accent-primary);

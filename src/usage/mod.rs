@@ -15,6 +15,7 @@
 
 pub mod anthropic_oauth;
 pub mod antigravity_account;
+pub mod claude_model_access;
 pub mod codex_account;
 pub mod local_aggregate;
 pub mod openrouter;
