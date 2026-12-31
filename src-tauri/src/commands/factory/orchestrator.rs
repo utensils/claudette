@@ -352,6 +352,14 @@ pub(super) fn plan_spawning_by<'a>(
         runtime,
         run_id: run.id.clone(),
     };
+    // Whose it is, before anything of it starts.
+    let recorded = open(host).and_then(|db| {
+        claudette::remote_work::run_planned(&db, &run.id)
+            .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
+    });
+    if let Err(e) = recorded {
+        return Err(fail_spawn(host, &run, e, None));
+    }
     Ok(Some((run, guard)))
 }
 
@@ -369,6 +377,7 @@ pub(super) fn fail_spawn(
         error.push_str(&format!(" ({what} left for inspection)"));
     }
     match open(host).and_then(|db| {
+        claudette::remote_work::run_failed(&db, &run.id);
         Ok(runs::settle_run(
             &db,
             &run.id,
@@ -1661,14 +1670,14 @@ pub(crate) async fn as_ipc_caller<F: std::future::Future>(
     params: &serde_json::Value,
     fut: F,
 ) -> F::Output {
-    let from_an_agent = params
+    let agent = params
         .get(super::ipc::CALLER_PARAM)
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
-    if from_an_agent {
-        not_the_owner(fut).await
-    } else {
-        fut.await
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match agent {
+        Some(chat) => not_the_owner(super::started_by::for_agent(chat, fut)).await,
+        None => fut.await,
     }
 }
 

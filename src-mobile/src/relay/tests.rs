@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::*;
 
-const ORIGIN: &str = "https://relay.example.com";
+pub(crate) const ORIGIN: &str = "https://relay.example.com";
 const LINK: &str = "https://relay.example.com/enrol#v=1&s=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&d=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 fn identity() -> DeviceIdentity {
@@ -765,7 +765,8 @@ async fn a_malformed_answer_ends_the_sign_in() {
     ));
 }
 
-fn enrolled(path: &Path) {
+/// Make the phone an enrolled one.
+pub(crate) fn enrolled(path: &Path) {
     save_settings(path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
     pin(path, true);
 }

@@ -47,6 +47,7 @@
   "automation_disabled_reason_workspace_archived": "Espace de travail archivé",
   "automation_disabled_reason_workspace_unavailable": "Espace de travail indisponible",
   "automation_disabled_reason_terminal_dispatch_error": "Impossible de lancer l'envoi",
+  "automation_disabled_reason_starter_removed": "La personne qui l'a configurée a perdu l'accès",
   "automation_last_error": "Dernière erreur",
   "cli_title": "Interface en ligne de commande",
   "cli_install_label": "Installer `claudette` dans le PATH",

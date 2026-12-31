@@ -73,6 +73,7 @@
   "status_done": "Hecha",
   "status_disabled_workspace": "Desactivada · sin espacio",
   "status_disabled_error": "Desactivada · error de envío",
+  "status_disabled_starter_removed": "Desactivada · su autor perdió el acceso",
   "status_disabled": "Desactivada",
   "backend_badge_title": "Backend y modelo con los que se ejecuta el turno",
   "open_session": "Abrir sesión",

@@ -73,6 +73,7 @@
   "status_done": "Done",
   "status_disabled_workspace": "Off · workspace gone",
   "status_disabled_error": "Off · dispatch error",
+  "status_disabled_starter_removed": "Off · creator lost access",
   "status_disabled": "Off",
   "backend_badge_title": "Backend and model the fired turn runs on",
   "open_session": "Open session",

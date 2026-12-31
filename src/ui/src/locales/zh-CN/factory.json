@@ -52,7 +52,7 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}}(估算)",
     "capacity": "工作者",
-    "paused_starter_removed": "已暂停，因为启动此工厂的人不再有权访问这台机器。恢复后即可继续。",
+    "paused_starter_removed": "已暂停，因为启动此工厂的人失去了对这台机器的访问权限。恢复后即可继续。",
     "wakes_held": "你已停止负责人；在你给负责人发消息或恢复之前，唤醒会被暂缓。",
     "budget_held": "已达到预算(已花费 {{spent}},预算 {{budget}})。新工作不会开始,负责人也不再被唤醒。如需继续,请在终端中提高预算:",
     "budget_held_clear": "或用以下参数取消预算:",

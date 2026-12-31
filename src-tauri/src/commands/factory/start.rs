@@ -16,7 +16,7 @@ use claudette::factory::lead::{self, DraftStartOutcome};
 use claudette::factory::recipe;
 use claudette::factory::setup::{self, SetupCheck, SetupIssue};
 use claudette::factory::{FactoryError, journal, state};
-use claudette::model::{Factory, RoleKind, RunStatus};
+use claudette::model::{Factory, FactoryStatus, RoleKind, RunStatus};
 
 use super::manage::{
     CmdResult, CommandError, CreateFactoryInput, DEFAULT_MAX_WORKERS, FactoryHost, LEAD_PERMISSION,
@@ -172,6 +172,40 @@ fn first_brief(db: &Database, factory: &Factory) -> Result<FirstBrief, String> {
     })
 }
 
+/// Send the lead its first brief, unless whoever started the factory was
+/// removed since and it is paused: then its next resume sends it. When they
+/// are removed while the brief is on its way, the lead is stopped.
+pub(super) async fn deliver_first_brief<H: FactoryHost>(
+    host: &H,
+    factory_id: &str,
+    session_id: &str,
+    text: String,
+    agent: &claudette::model::RecipeAgent,
+    source_chat: Option<&str>,
+) -> Result<(), String> {
+    let may_be_sent = open_db(host.db_path())
+        .and_then(|db| Ok(lead::first_brief_may_be_sent(&db, factory_id, source_chat)?))
+        .map_err(|e| e.to_string())?;
+    if !may_be_sent {
+        tracing::info!(target: "claudette::factory", factory_id, "the factory was paused before its first brief was sent");
+        return Ok(());
+    }
+    host.send_prompt(session_id, text, agent, LEAD_PERMISSION)
+        .await?;
+    let removed = open_db(host.db_path()).and_then(|db| {
+        Ok(
+            state::get_factory(&db, factory_id)?.status == FactoryStatus::Paused
+                && claudette::factory::starter::pause_reason(&db, factory_id)?.is_some(),
+        )
+    });
+    if matches!(removed, Ok(true))
+        && let Err(error) = host.stop_session(session_id).await
+    {
+        tracing::warn!(target: "claudette::factory", factory_id, %error, "could not stop the lead of a removed person's factory");
+    }
+    Ok(())
+}
+
 /// Send a just-started draft's first brief. Never fails the start: a brief
 /// that cannot be built or sent fails the lead run and opens an owner
 /// action, as at creation.
@@ -226,8 +260,15 @@ async fn send_first_brief<H: FactoryHost>(host: &H, factory_id: &str) {
         Ok(prompt) => {
             let text = with_source_chat(host, prompt.text, brief.source_chat.as_deref());
             let agent = brief.role.agents.first().cloned().unwrap_or_default();
-            host.send_prompt(&brief.session_id, text, &agent, LEAD_PERMISSION)
-                .await
+            deliver_first_brief(
+                host,
+                factory_id,
+                &brief.session_id,
+                text,
+                &agent,
+                brief.source_chat.as_deref(),
+            )
+            .await
         }
         Err(e) => Err(e.to_string()),
     };

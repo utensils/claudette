@@ -5,6 +5,7 @@
 
 use claudette::factory::starter::{ResumedBy, Starter};
 use claudette::remote_access::CallerContext;
+use claudette::remote_work::StartedBy;
 
 use super::manage::CmdResult;
 
@@ -12,6 +13,14 @@ tokio::task_local! {
     /// The remote caller the current call runs for, set by
     /// `orchestrator::as_remote_caller` around every remote call.
     static REMOTE_CALLER: CallerContext;
+    /// The chat of the agent on this machine that makes the current call,
+    /// set by `orchestrator::as_ipc_caller` (the D34 hint).
+    static AGENT_CHAT: String;
+}
+
+/// Run `fut` as a call of the agent in `chat_session_id`.
+pub(super) async fn for_agent<F: std::future::Future>(chat_session_id: &str, fut: F) -> F::Output {
+    AGENT_CHAT.scope(chat_session_id.to_string(), fut).await
 }
 
 /// Run `fut` as `caller`'s own call.
@@ -47,4 +56,25 @@ pub(super) fn resumed_by(from_agent: bool) -> CmdResult<ResumedBy> {
         None if from_agent => Ok(ResumedBy::Agent),
         None => Ok(ResumedBy::Starter(Starter::Local)),
     }
+}
+
+/// Whose the agent or routine is that starts now (`claudette::remote_work`).
+/// What the app does by itself counts as an agent's.
+pub(crate) fn started_by() -> Result<StartedBy, String> {
+    if let Ok(remote) = REMOTE_CALLER.try_with(StartedBy::caller) {
+        return remote;
+    }
+    let agent = AGENT_CHAT.try_with(String::clone).ok();
+    Ok(if agent.is_some() || !super::orchestrator::by_the_owner() {
+        StartedBy::Agent {
+            chat_session_id: agent,
+        }
+    } else {
+        StartedBy::Owner
+    })
+}
+
+/// Whether the current call is the owner's own at this machine.
+pub(crate) fn is_the_local_owner() -> bool {
+    REMOTE_CALLER.try_with(|_| ()).is_err() && started_by() == Ok(StartedBy::Owner)
 }

@@ -176,17 +176,19 @@ export function submitAgentAnswer(
   toolUseId: string,
   answers: Record<string, string>,
   connectionId?: string | null,
+  optionId?: string,
 ): Promise<void> {
   return viaSession(
     sessionId,
     "submit_agent_answer",
-    { tool_use_id: toolUseId, answers, annotations: null },
+    { tool_use_id: toolUseId, answers, annotations: null, ...(optionId ? { option_id: optionId } : {}) },
     () =>
       invoke("submit_agent_answer", {
         sessionId,
         toolUseId,
         answers,
         annotations: null,
+        ...(optionId ? { optionId } : {}),
       }),
     connectionId,
   );

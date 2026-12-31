@@ -194,3 +194,22 @@ pub(super) fn clear_row(pins: &PinStore, team_id: Uuid) {
         tracing::warn!(target: "claudette::relay", team = %team_id, error = %e, "could not clear a settled team leave");
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two leaves of one team: the first went unconfirmed, the second is
+    /// still under way. A list that has the team settles the first, but its
+    /// row belongs to the second too, and must stay for it.
+    #[test]
+    fn settling_a_leave_keeps_the_row_another_one_still_needs() {
+        let (team, stayed, gone) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut leaves = Leaves::default();
+        leaves.unconfirmed.extend([team, stayed, gone]);
+        let second = leaves.send(team);
+        let listed = HashSet::from([team, stayed]);
+        assert_eq!(leaves.settle(&listed), (vec![gone], vec![stayed]));
+        assert_eq!(leaves.answered(second), Some(team), "still under way");
+    }
+}

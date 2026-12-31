@@ -68,6 +68,8 @@ export function statusLabel(task: ScheduledTask, status: TaskStatus, t: TFunctio
           return t("status_disabled_workspace");
         case "terminal_dispatch_error":
           return t("status_disabled_error");
+        case "starter_removed":
+          return t("status_disabled_starter_removed");
         default:
           return t("status_disabled");
       }

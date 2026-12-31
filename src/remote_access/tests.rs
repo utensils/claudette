@@ -1391,3 +1391,44 @@ fn only_methods_that_take_files_have_them_checked() {
     let call = super::check_attachments(call).unwrap();
     assert_eq!(call.params(), &bad);
 }
+
+/// An answer that may cover later requests is an approval: below Approver it
+/// is refused, chosen by id or by name. Any other answer stays open to a
+/// Collaborator, and this machine's own user may give every one.
+#[test]
+fn only_an_approver_answers_with_an_option_that_may_last() {
+    let input = json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": [
+            { "optionId": "once", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "always", "name": "Always", "kind": "allow_always" },
+            { "optionId": "odd", "name": "Go on", "kind": "something_new" },
+            { "optionId": "no", "name": "Deny", "kind": "reject_always" },
+        ],
+    });
+    let answers = |a: &str| std::collections::HashMap::from([("q".to_string(), a.to_string())]);
+    let ok = |role, name: &str, id| check_answer(role, &input, &answers(name), id).is_ok();
+    for (name, lasts) in [
+        ("Allow", false),
+        ("Deny", false),
+        ("something else", false),
+        ("Always", true),
+        ("odd", true),
+    ] {
+        assert_eq!(ok(Some(Role::Collaborator), name, None), !lasts, "{name}");
+        assert!(ok(Some(Role::Approver), name, None), "{name}");
+        assert!(ok(None, name, None), "{name}");
+    }
+    // The id decides, not the name sent beside it.
+    assert!(!ok(Some(Role::Collaborator), "Allow", Some("always")));
+    let refused = check_answer(Some(Role::Collaborator), &input, &answers("Always"), None);
+    let refused = refused.unwrap_err();
+    assert!(refused.starts_with("Forbidden: ") && refused.contains("Approver role"));
+    assert!(
+        refused.ends_with("this device is a Collaborator"),
+        "{refused}"
+    );
+    // A question without permission options is anyone's to answer.
+    let plain = json!({ "questions": [{ "question": "q" }] });
+    assert!(check_answer(Some(Role::Collaborator), &plain, &answers("Always"), None).is_ok());
+}

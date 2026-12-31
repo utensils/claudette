@@ -977,6 +977,9 @@ fn main() {
             // Start the native agent scheduler. It rehydrates persisted
             // wakeups/routines on boot and dispatches overdue rows through
             // the same chat-send path as user-entered prompts.
+            // Before the scheduler, which must find removed people's routines
+            // disabled.
+            commands::remote_work::start(app.handle());
             commands::scheduling::start_scheduler(app.handle().clone());
             commands::factory::supervisor::start(app.handle());
             commands::workflow::start_supervisor(app.handle());

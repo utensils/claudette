@@ -210,6 +210,17 @@ pub fn never_started(db: &Database, factory_id: &str) -> Result<bool> {
     Ok(draft_info(db, factory_id)?.is_some_and(|d| !d.started))
 }
 
+/// Whether the first brief of a just started factory may be sent now. If it
+/// was paused meanwhile (its starter was removed, #1487), it is a draft that
+/// never started again, and its next resume sends the brief.
+pub fn first_brief_may_be_sent(
+    db: &Database,
+    factory_id: &str,
+    source_chat_session_id: Option<&str>,
+) -> Result<bool> {
+    Ok(db.first_brief_may_be_sent(factory_id, source_chat_session_id)?)
+}
+
 /// What [`start_draft`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftStartOutcome {

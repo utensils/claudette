@@ -73,6 +73,7 @@
   "status_done": "已完成",
   "status_disabled_workspace": "已停用 · 工作区不可用",
   "status_disabled_error": "已停用 · 派发错误",
+  "status_disabled_starter_removed": "已停用 · 创建者失去访问权限",
   "status_disabled": "已停用",
   "backend_badge_title": "触发时使用的后端和模型",
   "open_session": "打开会话",

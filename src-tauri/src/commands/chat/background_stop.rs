@@ -27,6 +27,9 @@ use crate::state::{AgentSessionState, AppState, ClaudeRemoteControlStatus, Teard
 /// How long the processes get to end by themselves.
 const GRACE_MS: u64 = 500;
 
+/// How long a killed process gets to disappear.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// How soon to look again whether somebody else's kill is over.
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -169,14 +172,34 @@ pub(crate) fn agent_pids(session: &AgentSessionState) -> Vec<u32> {
     pids
 }
 
+/// Which of the processes still run a moment after they were killed.
+async fn survivors(mut pids: Vec<u32>) -> Vec<u32> {
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    loop {
+        let all = pids.clone();
+        let look = tokio::task::spawn_blocking(move || {
+            pids.retain(|pid| crate::subprocess_cleanup::is_running(*pid));
+            pids
+        });
+        // Not looked at: they may all run.
+        pids = look.await.unwrap_or(all);
+        if pids.is_empty() || tokio::time::Instant::now() >= deadline {
+            return pids;
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+    }
+}
+
 /// What a session ran, taken from it to be killed. Drop it after the kill.
 pub(super) struct Taken {
     roots: Vec<u32>,
     tasks: Vec<String>,
     mid_turn: bool,
     session_id: String,
-    _process: Option<Arc<AgentSession>>,
-    _bridge: Option<Arc<claudette::agent_mcp::bridge::McpBridgeSession>>,
+    turn: Option<u32>,
+    monitor: Option<u32>,
+    process: Option<Arc<AgentSession>>,
+    bridge: Option<Arc<claudette::agent_mcp::bridge::McpBridgeSession>>,
     guard: TeardownGuard,
 }
 
@@ -192,14 +215,29 @@ impl Taken {
         let taken = Self {
             roots: agent_pids(session),
             tasks: session.running_background_tasks.iter().cloned().collect(),
-            mid_turn: session.active_pid.take().is_some(),
+            mid_turn: session.active_pid.is_some(),
             session_id: session.session_id.clone(),
-            _process: session.persistent_session.take(),
-            _bridge: session.mcp_bridge.take(),
+            turn: session.active_pid.take(),
+            monitor: session.claude_remote_control_monitor_pid.take(),
+            process: session.persistent_session.take(),
+            bridge: session.mcp_bridge.take(),
             guard,
         };
         drop_process(session);
         Some(taken)
+    }
+
+    /// The processes could not be killed: the session has them again, and
+    /// counts as working, so that the next stop finds them. Not in place of a
+    /// turn that began in it meanwhile.
+    fn put_back(self, session: &mut AgentSessionState) {
+        drop(self.guard);
+        if session.persistent_session.is_none() && session.active_pid.is_none() {
+            session.persistent_session = self.process;
+            session.active_pid = self.turn;
+            session.claude_remote_control_monitor_pid = self.monitor;
+            session.mcp_bridge = self.bridge;
+        }
     }
 
     /// The processes are gone, so the session no longer counts as working.
@@ -308,6 +346,55 @@ pub(crate) async fn end_process(app: &AppHandle, chat_session_id: &str, pid: u32
     let events = end_process_of(&state, chat_session_id, pid).await;
     show_stopped(app, events);
     crate::tray::rebuild_tray(app);
+}
+
+/// End whatever the session runs, a turn in flight included, with everything
+/// it started: the person it ran for was removed. The conversation is kept,
+/// and a turn that somebody else began in it meanwhile goes on. `Err` when a
+/// process still runs: the session keeps it.
+pub(crate) async fn end_all(app: &AppHandle, chat_session_id: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let ended = end_all_of(&state, chat_session_id, kill_trees).await;
+    let result = ended.map(|events| show_stopped(app, events));
+    crate::tray::rebuild_tray(app);
+    result
+}
+
+async fn end_all_of(
+    state: &AppState,
+    chat_session_id: &str,
+    kill: impl AsyncFnOnce(Vec<u32>) -> Result<(), String>,
+) -> Result<Vec<AgentBackgroundTaskEvent>, String> {
+    let taken = loop {
+        {
+            let mut agents = state.agents.write().await;
+            let Some(session) = agents.get_mut(chat_session_id) else {
+                return Ok(Vec::new());
+            };
+            if agent_pids(session).is_empty() && !session.teardown.is_running() {
+                return Ok(Vec::new());
+            }
+            if let Some(taken) = Taken::from(session) {
+                break taken;
+            }
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+    };
+    let killed = kill(taken.roots.clone()).await;
+    let left = survivors(taken.roots.clone()).await;
+    if !left.is_empty() {
+        if let Some(session) = state.agents.write().await.get_mut(chat_session_id) {
+            taken.put_back(session);
+        }
+        let why = killed.err().unwrap_or_default();
+        return Err(format!("processes {left:?} of the agent still run {why}"));
+    }
+    let chat = vec![(chat_session_id.to_string(), taken)];
+    Ok(
+        forget_ended(state, chat, Ending::MayGoOn, &|_| EndReason::Stopped)
+            .await
+            .0,
+    )
 }
 
 async fn end_process_of(
@@ -472,41 +559,55 @@ async fn end_sessions(
         if let Err(e) = kill_trees(roots).await {
             tracing::warn!(target: "claudette::chat", error = %e, "could not end an agent's processes");
         }
-        for (id, taken) in &taken {
-            events.extend(mark_stopped(state, id, &taken.tasks));
-        }
-        let mut ended = Vec::new();
-        {
-            let mut agents = state.agents.write().await;
-            for (id, taken) in taken {
-                let of_session = (id.clone(), taken.session_id.clone(), taken.mid_turn);
-                let Some(session) = agents.get_mut(&id) else {
-                    ended.push(of_session);
-                    continue;
-                };
-                if taken.finish(session) {
-                    super::send::turn_usage::forget([&id]);
-                    agents.remove(&id);
-                } else if ending == Ending::Closed {
-                    sessions.push(id);
-                } else {
-                    // A new turn goes on in this session. Its questions and its
-                    // audit row are its own.
-                    continue;
-                }
-                ended.push(of_session);
-            }
-        }
-        for (id, ..) in &ended {
-            state.drain_mcp_replies_for_session(id).await;
-        }
-        if let Ok(db) = Database::open(&state.db_path) {
-            for (_, session_id, mid_turn) in ended.iter().filter(|(_, sid, _)| !sid.is_empty()) {
-                let _ = db.end_agent_session(session_id, reason(*mid_turn));
-            }
-        }
+        let (of_these, again) = forget_ended(state, taken, ending, &reason).await;
+        events.extend(of_these);
+        sessions.extend(again);
     }
     events
+}
+
+/// The processes of these sessions are gone, and so are the sessions, unless a
+/// new turn began in one. Returns those that must be ended again for that.
+async fn forget_ended(
+    state: &AppState,
+    taken: Vec<(String, Taken)>,
+    ending: Ending,
+    reason: &impl Fn(bool) -> EndReason,
+) -> (Vec<AgentBackgroundTaskEvent>, Vec<String>) {
+    let (mut events, mut again, mut ended) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, taken) in &taken {
+        events.extend(mark_stopped(state, id, &taken.tasks));
+    }
+    {
+        let mut agents = state.agents.write().await;
+        for (id, taken) in taken {
+            let of_session = (id.clone(), taken.session_id.clone(), taken.mid_turn);
+            let Some(session) = agents.get_mut(&id) else {
+                ended.push(of_session);
+                continue;
+            };
+            if taken.finish(session) {
+                super::send::turn_usage::forget([&id]);
+                agents.remove(&id);
+            } else if ending == Ending::Closed {
+                again.push(id);
+            } else {
+                // A new turn goes on in this session. Its questions and its
+                // audit row are its own.
+                continue;
+            }
+            ended.push(of_session);
+        }
+    }
+    for (id, ..) in &ended {
+        state.drain_mcp_replies_for_session(id).await;
+    }
+    if let Ok(db) = Database::open(&state.db_path) {
+        for (_, session_id, mid_turn) in ended.iter().filter(|(_, sid, _)| !sid.is_empty()) {
+            let _ = db.end_agent_session(session_id, reason(*mid_turn));
+        }
+    }
+    (events, again)
 }
 
 #[cfg(test)]
@@ -682,6 +783,57 @@ pub(crate) mod tests {
             "background_stop::mark_stopped(",
         ] {
             from += stop[from..].find(step).unwrap_or_else(|| panic!("{step}"));
+        }
+    }
+
+    /// The person an ordinary chat ran for was removed: its agent ends in the
+    /// middle of a turn and with what it runs in the background, so that
+    /// nothing starts it again.
+    #[tokio::test]
+    async fn a_removed_persons_agent_ends_with_all_it_started() {
+        for mid_turn in [true, false] {
+            let (mut agent, command) = agent_with_command().await;
+            let (state, _dir) = state_with(&mut agent).await;
+            if mid_turn {
+                let mut agents = state.agents.write().await;
+                agents.get_mut("chat").unwrap().active_pid = agent.id();
+            }
+            end_all_of(&state, "chat", kill_trees).await.unwrap();
+            assert!(gone(&mut agent, command).await);
+            assert!(!state.agents.read().await.contains_key("chat"));
+        }
+    }
+
+    /// The kill does not work the first time: that is not an end, and the
+    /// session still has what the next try has to kill.
+    #[tokio::test]
+    async fn an_agent_that_survives_a_removal_is_ended_at_the_next_try() {
+        for mid_turn in [true, false] {
+            let (mut agent, command) = agent_with_command().await;
+            let (state, _dir) = state_with(&mut agent).await;
+            let pid = agent.id();
+            if mid_turn {
+                let mut agents = state.agents.write().await;
+                agents.get_mut("chat").unwrap().active_pid = pid;
+            }
+            // Also when the kill says that it worked.
+            for said in [Err("Access is denied".to_string()), Ok(())] {
+                let err = end_all_of(&state, "chat", async |_| said).await;
+                assert!(err.unwrap_err().contains(&pid.unwrap().to_string()));
+                let agents = state.agents.read().await;
+                let session = &agents["chat"];
+                assert!(session.persistent_session.is_some());
+                assert_eq!(session.active_pid, pid.filter(|_| mid_turn));
+                assert!(session.running_background_tasks.contains("task"));
+                assert!(!session.teardown.is_running());
+                drop(agents);
+                assert!(!idle(&state).await && alive(command));
+            }
+            end_all_of(&state, "chat", kill_trees).await.unwrap();
+            assert!(gone(&mut agent, command).await);
+            assert!(!state.agents.read().await.contains_key("chat"));
+            // Nothing left to end.
+            end_all_of(&state, "chat", kill_trees).await.unwrap();
         }
     }
 

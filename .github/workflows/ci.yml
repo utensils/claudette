@@ -249,7 +249,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # Installs and launches the APK, then fails unless the app's screen
       # shows, its QR scanner opens and nothing crashes (scripts/android.sh
-      # smoke).
+      # smoke). Then the app without its Keystore key: it offers to clear the
+      # lost secrets and works again (smoke-lost-key).
       - name: Smoke test on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -258,7 +259,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: make RUN= android-smoke ARGS=release
+          script: |
+            make RUN= android-smoke ARGS=release
+            make RUN= android-smoke-lost-key ARGS=release
 
   test:
     name: Test

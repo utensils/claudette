@@ -15,13 +15,20 @@ use crate::factory::starter::{
 };
 use crate::model::{FactoryEventKind, FactoryStatus};
 
-/// Whether `s` (a `factory_starters` row) is a person whose grant does not
-/// give the identity that started the factory the whole machine now. The
-/// role is left out on purpose: lowering an Owner pauses nothing (D102).
-const LOST_ACCESS_SQL: &str = "s.kind = 'person' AND NOT EXISTS (
+/// Whether `s` (a `factory_starters` or `remote_work` row) is of somebody who
+/// was removed: a person whose grant does not give the identity that started
+/// the work the whole machine now, or who has another identity since, or a
+/// paired device that is no longer paired. The role is left out on purpose:
+/// lowering an Owner pauses nothing (D102).
+pub(in crate::db) const LOST_ACCESS_SQL: &str = "((s.kind = 'person' AND (NOT EXISTS (
     SELECT 1 FROM relay_person_grants g
      WHERE g.relay_origin = s.relay_origin AND g.account_id = s.account_id
-       AND g.account_fingerprint = s.account_fingerprint AND g.whole_machine = 1)";
+       AND g.account_fingerprint = s.account_fingerprint AND g.whole_machine = 1)
+    OR EXISTS (SELECT 1 FROM relay_replaced_identities i
+     WHERE i.relay_origin = s.relay_origin AND i.account_id = s.account_id
+       AND i.account_fingerprint = s.account_fingerprint)))
+  OR (s.kind = 'paired_device' AND EXISTS (SELECT 1 FROM paired_sessions p
+     WHERE p.session_id = s.device_id AND p.ended_at IS NOT NULL)))";
 
 fn starter_lost_access_in(conn: &Connection, factory_id: &str) -> rusqlite::Result<bool> {
     conn.query_row(
@@ -64,23 +71,20 @@ pub(in crate::db) fn record_starter_in(
     Ok(!starter_lost_access_in(conn, factory_id)?)
 }
 
-/// Pause every active factory whose latest starter is this account and has
-/// no whole-machine grant any more, after its grant changed in the same
-/// transaction. Returns their ids. Reads and writes no more of a factory
-/// than its status, so one that cannot be read never blocks a removal.
+/// Pause every active factory whose latest starter was removed, after an
+/// access changed in the same transaction. Returns their ids. Reads and
+/// writes no more of a factory than its status, so one that cannot be read
+/// never blocks a removal.
 pub(in crate::db) fn pause_factories_without_access_in(
     conn: &Connection,
-    relay_origin: &str,
-    account_id: &str,
 ) -> rusqlite::Result<Vec<String>> {
     let ids: Vec<String> = conn
         .prepare(&format!(
             "SELECT f.id FROM factories f JOIN factory_starters s ON s.factory_id = f.id
-             WHERE s.relay_origin = ?1 AND s.account_id = ?2 AND f.status = 'active'
-               AND {LOST_ACCESS_SQL}
+             WHERE f.status = 'active' AND {LOST_ACCESS_SQL}
              ORDER BY f.created_at, f.id"
         ))?
-        .query_map([relay_origin, account_id], |r| r.get(0))?
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in &ids {
         conn.execute(
@@ -122,14 +126,25 @@ impl Database {
             if current.status != FactoryStatus::Paused {
                 return Ok(FactoryStatusOutcome::Unchanged(current));
             }
-            let has_access = match by {
-                ResumedBy::Starter(starter) => record_starter_in(&tx, factory_id, starter)?,
-                ResumedBy::Agent => !starter_lost_access_in(&tx, factory_id)?,
+            let kept = match by {
+                ResumedBy::Starter(_) => None,
+                ResumedBy::Agent if starter_lost_access_in(&tx, factory_id)? => {
+                    return Ok(FactoryStatusOutcome::StarterWithoutAccess);
+                }
+                ResumedBy::Agent => self.factory_starter(factory_id)?,
             };
-            if !has_access {
+            // Becoming active forgets the stored starter (a trigger, for
+            // versions that do not write one), so it is written after that.
+            let changed = change_status_in(&tx, factory_id, current.status, FactoryStatus::Active)?;
+            let starter = match by {
+                ResumedBy::Starter(starter) => Some(starter),
+                ResumedBy::Agent => kept.as_ref(),
+            };
+            if let Some(starter) = starter
+                && !record_starter_in(&tx, factory_id, starter)?
+            {
                 return Ok(FactoryStatusOutcome::StarterWithoutAccess);
             }
-            let changed = change_status_in(&tx, factory_id, current.status, FactoryStatus::Active)?;
             tx.commit()?;
             Ok(FactoryStatusOutcome::Changed(changed))
         })

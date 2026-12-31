@@ -37,6 +37,7 @@
   "automation_disabled_reason_workspace_archived": "ワークスペースはアーカイブ済みです",
   "automation_disabled_reason_workspace_unavailable": "ワークスペースを利用できません",
   "automation_disabled_reason_terminal_dispatch_error": "ディスパッチを開始できません",
+  "automation_disabled_reason_starter_removed": "設定した人がアクセス権を失いました",
   "automation_last_error": "前回のエラー",
   "general_title": "一般",
   "general_app_version": "アプリのバージョン",

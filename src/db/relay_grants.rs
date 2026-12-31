@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::Database;
-use super::factory::starter_ops::pause_factories_without_access_in;
+use super::remote_work::remove_without_access_in;
 
 /// What a grant that is not whole-machine covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -95,7 +95,8 @@ fn proposal_row(
 impl Database {
     /// Insert or replace the grant for `(relay_origin, account_id)` and its
     /// targets, in one transaction, which also pauses the factories the
-    /// person started if it leaves them without the whole machine (#1210).
+    /// person started (#1210), disables their routines and asks for the stop
+    /// of their agents (#1487) if it leaves them without the whole machine.
     /// Returns the paused factories' ids.
     pub fn relay_grant_put(&self, grant: &PersonGrantRow) -> Result<Vec<String>, rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
@@ -129,9 +130,10 @@ impl Database {
                 params![grant.relay_origin, grant.account_id, kind.as_str(), id],
             )?;
         }
-        let paused =
-            pause_factories_without_access_in(&tx, &grant.relay_origin, &grant.account_id)?;
+        let removed = remove_without_access_in(&tx)?;
         tx.commit()?;
+        let paused = removed.factories.clone();
+        crate::remote_work::access_changed(removed);
         Ok(paused)
     }
 
@@ -150,7 +152,8 @@ impl Database {
     }
 
     /// Remove a grant and its targets and, in the same transaction, pause
-    /// the factories the person started (#1210). Returns whether a grant
+    /// the factories the person started (#1210), disable their routines and
+    /// ask for the stop of their agents (#1487). Returns whether a grant
     /// existed, and the paused factories' ids.
     pub fn relay_grant_delete(
         &self,
@@ -167,8 +170,10 @@ impl Database {
             "DELETE FROM relay_person_grants WHERE relay_origin = ?1 AND account_id = ?2",
             params![relay_origin, account_id],
         )?;
-        let paused = pause_factories_without_access_in(&tx, relay_origin, account_id)?;
+        let removed = remove_without_access_in(&tx)?;
         tx.commit()?;
+        let paused = removed.factories.clone();
+        crate::remote_work::access_changed(removed);
         Ok((n > 0, paused))
     }
 

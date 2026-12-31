@@ -37,6 +37,7 @@
   "automation_disabled_reason_workspace_archived": "Workspace arquivado",
   "automation_disabled_reason_workspace_unavailable": "Workspace indisponível",
   "automation_disabled_reason_terminal_dispatch_error": "O envio não pode iniciar",
+  "automation_disabled_reason_starter_removed": "A pessoa que configurou perdeu o acesso",
   "automation_last_error": "Último erro",
   "general_title": "Geral",
   "general_app_version": "Versão do app",

@@ -174,7 +174,7 @@ While a factory is active or paused, its lead workspace cannot be archived or de
 
 ### When the person who started it loses access
 
-If you let [another person onto this machine](/claudette/features/relay/#sharing-a-machine-with-other-people) as an Owner of the whole machine, they can create and resume factories. When you remove that person, or narrow their grant to chosen workspaces or repositories, every active factory they created or were the last to resume pauses, before the runs they started are stopped. The header says why, and so does `claudette factory show`. Resume the factory to carry on; it then counts as yours. The removed person can't resume it, and neither can an agent on this machine that runs `claudette factory resume` (`starter_without_access`).
+If you let [another person onto this machine](/claudette/features/relay/#sharing-a-machine-with-other-people) as an Owner of the whole machine, they can create and resume factories. When you remove that person, or narrow their grant to chosen workspaces or repositories, every active factory they created or were the last to resume pauses, before the runs they started are stopped. The header says why, and so does `claudette factory show`. Revoking a [paired device](/claudette/features/remote-workspaces/) does the same to the factories it started. If this happens before the lead got its first brief, the brief isn't sent; whoever resumes the factory sends it. Resume the factory to carry on; it then counts as yours. The removed person can't resume it, and neither can an agent on this machine that runs `claudette factory resume` (`starter_without_access`).
 
 Only the last person to create or resume a factory counts. A factory you started or resumed, from this machine or from your own devices, never pauses for this, and neither does one last started before Claudette recorded who starts a factory. An agent that resumes a factory doesn't change who started it. Lowering the person's role while they keep the whole machine pauses nothing.
 
@@ -333,7 +333,7 @@ For implement and fix runs the lead answers approval requests itself, so you are
 - Reading credentials: `~/.ssh`, `~/.aws`, `~/.config/gh`, `gh auth token`, or `env` or `printenv` with no filter.
 - A command Claudette cannot read with confidence (a pipe into a shell, `eval`, command substitution) that also touches any of the above.
 - A file write or edit outside the worktree. A Codex file-change approval is always on the list, because the request does not name the files.
-- An "always allow" grant, or a request for more permissions than the session has.
+- An "always allow" grant, also when the worker asks for the permission as a question, or a request for more permissions than the session has.
 
 When the lead tries to approve one of these, nothing is sent to the worker and the request stays pending. It shows under **Needs you** at once, with one notification, and the lead is told to deny it or leave it to you. The lead can still deny it.
 

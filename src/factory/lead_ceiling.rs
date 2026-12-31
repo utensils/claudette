@@ -25,7 +25,8 @@
 //! 2. A file write or edit whose path is outside the worktree, or that
 //!    does not say which file it writes.
 //! 3. A grant wider than the one call: a Codex permissions request, or an
-//!    ACP request whose only "allow" option is an "always" one.
+//!    ACP request whose only "allow" option is an "always" one, or an answer
+//!    that picks an option which may last ([`lead_may_answer`]).
 //!
 //! Paths are judged lexically against the worktree, never on disk: a
 //! symlink inside the worktree that points out of it is not followed.
@@ -35,6 +36,7 @@ use std::path::{Component, Path, PathBuf};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
+use crate::agent::AcpAnswer;
 use crate::agent::codex_app_server::{
     CODEX_COMMAND_APPROVAL_TOOL, CODEX_FILE_CHANGE_APPROVAL_TOOL, CODEX_PERMISSIONS_APPROVAL_TOOL,
 };
@@ -154,6 +156,23 @@ pub fn lead_may_approve(
         }
     }
     Ok(())
+}
+
+/// [`lead_may_approve`] for a permission the agent asked as a question, which
+/// the lead's `answer` would grant.
+pub fn lead_may_answer(
+    tool_name: &str,
+    input: &Value,
+    answer: AcpAnswer<'_>,
+    scope: &ApprovalScope,
+) -> std::result::Result<(), OwnerOnly> {
+    match answer {
+        AcpAnswer::NoOption | AcpAnswer::Declines(_) => Ok(()),
+        AcpAnswer::AllowsOnce(_) => lead_may_approve(tool_name, input, scope),
+        AcpAnswer::MayLast(_) => Err(OwnerOnly::new(
+            "the option it chose can cover later requests too, not just this one",
+        )),
+    }
 }
 
 /// The shape of a pending approval, across harnesses.
