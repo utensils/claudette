@@ -60,6 +60,16 @@ describe("DeleteWorkspaceModal", () => {
     return btn;
   }
 
+  it("says that a kept worktree stays on disk, for an archived workspace only", async () => {
+    await act(async () => root.render(<DeleteWorkspaceModal />));
+    expect(document.body.textContent).toContain("delete_workspace_kept_note");
+
+    mocks.loadDiffFiles.mockReturnValue(new Promise(() => {}));
+    useAppStore.setState({ modalData: { wsId: "ws-1", wsName: "sidekick-xml", checkLoss: true } });
+    await act(async () => root.render(<DeleteWorkspaceModal />));
+    expect(document.body.textContent).not.toContain("delete_workspace_kept_note");
+  });
+
   it("closes immediately on confirm without waiting for deleteWorkspace to finish", async () => {
     let resolveDelete!: () => void;
     mocks.deleteWorkspace.mockReturnValue(

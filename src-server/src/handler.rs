@@ -2036,7 +2036,7 @@ async fn handle_create_workspace(
     }))
 }
 
-async fn handle_archive_workspace(
+pub async fn handle_archive_workspace(
     state: &ServerState,
     workspace_id: &str,
     delete_branch_override: Option<bool>,
@@ -2079,7 +2079,7 @@ async fn handle_archive_workspace(
             .as_deref()
             == Some("true")
     });
-    let _ = ops_workspace::archive(
+    let out = ops_workspace::archive(
         &mut db,
         &NoopHooks,
         ops_workspace::ArchiveParams {
@@ -2090,7 +2090,12 @@ async fn handle_archive_workspace(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(json!(null))
+    // Older hosts answer `null`; these are what the client has to show.
+    Ok(json!({
+        "branch_deleted": out.branch_deleted,
+        "workspace_deleted": out.workspace_deleted,
+        "kept_worktree_path": out.kept_worktree_path,
+    }))
 }
 
 async fn handle_read_plan_file(path: String) -> Result<serde_json::Value, String> {

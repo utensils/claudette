@@ -167,6 +167,8 @@
   "child_processes_show_all": "すべてのプロセスを表示 (他 {{count}} 件)",
   "child_processes_show_agents": "エージェントのみ表示",
   "archive_workspace_failed": "ワークスペースをアーカイブできませんでした: {{error}}",
+  "archive_kept_files": "「{{name}}」のコミットされていないファイルは {{path}} に残されています。ワークスペースを復元すると再び使えます。",
+  "restore_workspace_failed": "ワークスペースを復元できませんでした: {{error}}",
   "factory_collapse_aria": "ファクトリー {{name}} を折りたたむ",
   "factory_expand_aria": "ファクトリー {{name}} を展開",
   "factory_running_pill_one": "{{count}} 件実行中",

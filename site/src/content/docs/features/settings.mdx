@@ -180,7 +180,7 @@ Native agent wakeups and routines are managed by the scheduler described in [Age
 
 #### Auto-Delete on Archive
 
-When enabled, archiving a workspace deletes its local branch, including commits that aren't merged anywhere, and removes the workspace instead of keeping it as archived, so it can't be restored. A branch Claudette didn't create is kept, but the workspace is still removed. The sidebar menu shows **Archive and delete branch** in red while this is on.
+When enabled, archiving a workspace deletes its local branch, including commits that aren't merged anywhere, and removes the workspace instead of keeping it as archived, so it can't be restored. A branch Claudette didn't create is kept, but the workspace is still removed. If the worktree has [uncommitted or untracked files](/claudette/features/git-worktrees/#uncommitted-work), it is kept, and the workspace is only archived, with its branch, so you can restore it. The sidebar menu shows **Archive and delete branch** in red while this is on.
 
 #### CI Auto-Fix
 
@@ -219,7 +219,7 @@ Per-repository settings (setup and archive scripts, branch overrides, Claude CLI
 | Rescan | Re-runs the orphan scan and refreshes every per-repo size. | — |
 | Repository card | One unified row per repository showing: icon + name, a **total** on-disk badge, and meta pills for `active X`, `archived Y · N archived`, and `orphaned Z · N orphaned` (only the pills that apply). | — |
 | Per-workspace breakdown chevron | Expands a repo card to list every workspace under it (with per-workspace size + active/archived status) **and** every orphaned worktree dir attributed to that repo (with size + path + per-row trash). | — |
-| Clean up… (per row) | Permanently deletes selected archived workspaces for that repo — worktree, branch, chat history. Lifetime metrics are preserved in `deleted_workspace_summaries`. Only rendered when the repo has at least one archived workspace. | — |
+| Clean up… (per row) | Permanently deletes selected archived workspaces for that repo — worktree, branch, chat history. Lifetime metrics are preserved in `deleted_workspace_summaries`. A worktree that was kept because of uncommitted files stays on disk with its branch. Only rendered when the repo has at least one archived workspace. | — |
 | Per-orphan trash icon | Inline destructive action on an expanded card. Opens a sticky confirm box at the bottom of the page, then permanently removes the orphan directory via `std::fs::remove_dir_all`. Refuses anything not strictly under the workspace base or still claimed by a workspace row. | — |
 | Bulk orphan delete: Cancel | While a per-repo or "Delete all N orphans" purge is running, the Cancel button signals cooperative cancellation. The currently-running `remove_dir_all` finishes (the OS call can't be safely interrupted partway), then the loop stops and every remaining orphan is preserved. The confirm box stays open with a partial-progress summary so the user can re-run on what's left. | — |
 | Unknown repository card | Synthetic card at the top of the list grouping orphans whose parent-dir slug doesn't match any registered repository. Styled to call attention (red border, alert icon). Same per-orphan trash interaction as known-repo cards. | — |

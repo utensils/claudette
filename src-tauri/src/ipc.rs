@@ -1874,6 +1874,8 @@ async fn handle_archive_workspace(
         "repository_id": out.repository_id,
         "delete_branch": out.delete_branch,
         "archive_result": out.archive_result,
+        "kept_worktree_path": out.kept_worktree_path,
+        "workspace_deleted": out.workspace_deleted,
     }))
 }
 

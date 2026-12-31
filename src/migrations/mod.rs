@@ -519,4 +519,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261230174640_relay_unconfirmed_leaves.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261230193418_workspace_kept_worktree",
+        sql: include_str!("20261230193418_workspace_kept_worktree.sql"),
+        legacy_version: None,
+    },
 ];

@@ -16,6 +16,7 @@ import {
 import { deriveScmCiState } from "./utils/scmChecks";
 import { KEYBINDING_SETTING_PREFIX } from "./hotkeys/bindings";
 import type { WorkspaceOrderModeByRepo } from "./utils/workspaceOrdering";
+import { useKeptWorktreeToast } from "./hooks/useKeptWorktreeToast";
 import { useCiAutoFixSession } from "./hooks/useCiAutoFixSession";
 import { useMcpStatus } from "./hooks/useMcpStatus";
 import { useChatSessionCreatedEvent } from "./hooks/useChatSessionCreatedEvent";
@@ -134,6 +135,7 @@ function App() {
   useRemoteConnectionLifecycle();
   useLocalServerPairing();
   useCiAutoFixSession();
+  useKeptWorktreeToast();
   useAppSettingSync();
 
   useEffect(() => {

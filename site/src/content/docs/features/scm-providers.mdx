@@ -60,7 +60,7 @@ Claudette therefore archives only when at least one of these holds:
 
 Either signal is enough, which keeps the feature working in both directions: providers that report no merge timestamp are covered by the observed transition, and merges that happened while the app was closed are covered by the timestamp. A merged PR inherited purely through a branch-name collision satisfies neither, so the workspace is left alone and a `declining auto-archive` line is written to the log.
 
-This matters most when [**Settings > Git and branches > Auto-delete branch on archive**](/claudette/features/settings/#git-and-branches) is also on, since that upgrades the archive into a hard delete of the workspace record, worktree, and local branch.
+This matters most when [**Settings > Git and branches > Auto-delete branch on archive**](/claudette/features/settings/#git-and-branches) is also on, since that upgrades the archive into a hard delete of the workspace record, worktree, and local branch. If the worktree has [uncommitted or untracked files](/claudette/features/git-worktrees/#uncommitted-work), the workspace is only archived, with its worktree and branch.
 
 Custom SCM plugins should return `merged_at` (RFC 3339) on merged pull requests so the timestamp check applies. Plugins that omit it still work — they just fall back to the observed-transition check.
 

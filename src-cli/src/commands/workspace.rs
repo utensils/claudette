@@ -22,7 +22,11 @@ pub enum Action {
         /// Workspace name. Letters, numbers, and hyphens only.
         name: String,
     },
-    /// Archive a workspace. Worktree is removed; chat history is preserved.
+    /// Archive a workspace. Its chat history is preserved and its worktree
+    /// is removed. If the worktree has uncommitted or untracked files, it
+    /// stays on disk (`kept_worktree_path` in the output), only files git
+    /// ignores (build output, `.env`) are deleted from it, and restoring the
+    /// workspace reopens it.
     Archive {
         /// Workspace ID.
         id: String,
@@ -30,6 +34,8 @@ pub enum Action {
         /// GUI's `git_delete_branch_on_archive` setting). Pair: pass
         /// `--no-delete-branch` to force the branch to stay even when
         /// the GUI setting is on. Omit both to defer to the GUI setting.
+        /// Has no effect when the worktree is kept: the workspace is then
+        /// archived with its branch, so it can be restored.
         #[arg(long, overrides_with = "no_delete_branch")]
         delete_branch: bool,
         #[arg(
@@ -51,6 +57,10 @@ pub enum Action {
     /// branches, and chat history; lifetime metrics are preserved in
     /// `deleted_workspace_summaries`. Active workspaces are never
     /// touched — the IPC handler rejects any non-Archived ID.
+    ///
+    /// A worktree that archiving kept because of uncommitted files is not
+    /// deleted, nor is its branch: its path is printed (`kept_worktrees` with `--json`), and
+    /// after the purge no workspace leads back to it.
     Purge {
         /// Restrict the purge to workspaces in this repository ID. Get
         /// one from `claudette repo list`.
@@ -120,6 +130,12 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             }
             let value = ipc::call(&info, "archive_workspace", params).await?;
             output::print_json(&value)?;
+            if let Some(path) = value["kept_worktree_path"].as_str() {
+                eprintln!(
+                    "The worktree has uncommitted or untracked files and was kept at {path}. \
+                     Restore the workspace to get back to them."
+                );
+            }
         }
         Action::AllowCode { id } => {
             refuse_method_inside_agent(ALLOW_CODE_METHOD, |key| std::env::var_os(key).is_some())?;
@@ -201,10 +217,26 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                         println!("  {id}: {err}");
                     }
                 }
+                if let Some(note) = kept_worktrees_note(&value) {
+                    println!("{note}");
+                }
             }
         }
     }
     Ok(())
+}
+
+/// What a purge left on disk, or `None` (also from an app that doesn't say).
+fn kept_worktrees_note(result: &serde_json::Value) -> Option<String> {
+    let kept = result["kept_worktrees"].as_array()?;
+    let paths: Vec<&str> = kept.iter().filter_map(|k| k["path"].as_str()).collect();
+    if paths.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "kept on disk, with their branches, because of uncommitted files:\n  {}",
+        paths.join("\n  ")
+    ))
 }
 
 const ALLOW_CODE_METHOD: &str = "allow_workspace_code";
@@ -429,8 +461,21 @@ fn render_workspace_table(value: &serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        active_workspaces, parse_created_at, refuse_inside_agent, refuse_method_inside_agent,
+        active_workspaces, kept_worktrees_note, parse_created_at, refuse_inside_agent,
+        refuse_method_inside_agent,
     };
+
+    #[test]
+    fn purge_names_the_worktrees_it_left() {
+        let kept = serde_json::json!({ "kept_worktrees": [{ "id": "w1", "path": "/wt/a" }] });
+        assert!(kept_worktrees_note(&kept).unwrap().contains("/wt/a"));
+        for nothing in [
+            serde_json::json!({ "kept_worktrees": [] }),
+            serde_json::json!({ "deleted": ["w1"] }),
+        ] {
+            assert_eq!(kept_worktrees_note(&nothing), None);
+        }
+    }
 
     #[test]
     fn allow_code_is_refused_for_agents_and_untrusted_shells() {

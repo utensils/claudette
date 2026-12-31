@@ -169,6 +169,8 @@
   "child_processes_show_all": "Alle Prozesse anzeigen ({{count}} weitere)",
   "child_processes_show_agents": "Nur Agenten anzeigen",
   "archive_workspace_failed": "Workspace konnte nicht archiviert werden: {{error}}",
+  "archive_kept_files": "Nicht committete Dateien in „{{name}}“ wurden unter {{path}} behalten. Stelle den Workspace wieder her, um sie zurückzubekommen.",
+  "restore_workspace_failed": "Workspace konnte nicht wiederhergestellt werden: {{error}}",
   "factory_collapse_aria": "Fabrik {{name}} einklappen",
   "factory_expand_aria": "Fabrik {{name}} ausklappen",
   "factory_running_pill_one": "{{count}} läuft",

@@ -41,6 +41,17 @@ impl TauriHooks {
 }
 
 impl OpsHooks for TauriHooks {
+    /// The app shows this as a toast, whoever archived the workspace: the
+    /// user, the CLI, a factory or a merged pull request.
+    fn worktree_kept(&self, workspace_id: &str, workspace_name: &str, path: &str) {
+        let payload = serde_json::json!({
+            "workspace_id": workspace_id,
+            "workspace_name": workspace_name,
+            "path": path,
+        });
+        let _ = self.app.emit("workspace-worktree-kept", payload);
+    }
+
     fn workspace_changed(&self, workspace_id: &str, kind: WorkspaceChangeKind) {
         rebuild_tray(&self.app);
 

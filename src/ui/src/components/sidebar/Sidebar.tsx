@@ -469,10 +469,11 @@ export const Sidebar = memo(function Sidebar() {
       updateWorkspace(wsId, { status: "Active", worktree_path: path });
     } catch (e) {
       console.error("Failed to restore workspace:", e);
+      addToast(t("restore_workspace_failed", { error: String(e) }));
     } finally {
       restoringRef.current.delete(wsId);
     }
-  }, [updateWorkspace]);
+  }, [updateWorkspace, addToast, t]);
 
   const handleRenameSubmit = useCallback(async (wsId: string, value: string) => {
     const trimmed = value.trim();

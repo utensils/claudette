@@ -23,6 +23,7 @@ import {
   ageBucket,
   filterByAge,
   groupByRepository,
+  keptPaths,
   parseCreatedAt,
 } from "./BulkCleanupArchivedModal.helpers";
 
@@ -482,6 +483,8 @@ export function BulkCleanupArchivedModal() {
       for (const id of result.deleted) {
         removeWorkspace(id);
       }
+      const paths = keptPaths(result.kept_worktrees);
+      if (paths) addToast(t("bulk_cleanup_kept", { paths }));
       const succeeded = result.deleted.length;
       const failed = result.failed.length;
       const skipped = result.cancelled.length;

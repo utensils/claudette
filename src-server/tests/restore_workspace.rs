@@ -13,7 +13,7 @@ use claudette::model::Repository;
 use claudette::ops::NoopHooks;
 use claudette::ops::workspace::{self as ops_workspace, ArchiveParams, CreateParams};
 use claudette::plugin_runtime::PluginRegistry;
-use claudette_server::handler::handle_restore_workspace;
+use claudette_server::handler::{handle_archive_workspace, handle_restore_workspace};
 use claudette_server::ws::ServerState;
 
 /// Build a real git repo + DB + `ServerState` so a restore test can
@@ -210,4 +210,47 @@ async fn restore_workspace_errors_when_workspace_already_active() {
     // versions. The contract under test is just "the call fails
     // rather than silently no-op'ing".
     assert!(!err.is_empty(), "error message must be non-empty");
+}
+
+/// A client can only tell its user that files were kept, and where, from
+/// this reply; restoring over the server gives them back.
+#[tokio::test]
+async fn archive_replies_where_it_kept_a_worktree_with_uncommitted_files() {
+    let (_repo_dir, _state_dir, state, repo) = setup().await;
+    let worktree_base = state.worktree_base_dir.read().await.clone();
+    let mut db = Database::open(&state.db_path).unwrap();
+    let params = CreateParams {
+        repo_id: &repo.id,
+        name: "feature",
+        branch_prefix: "test/",
+        input_values: None,
+        base_branch_override: None,
+        branch_name_override: None,
+        code_trust: claudette::model::CodeTrust::Trusted,
+    };
+    let created = ops_workspace::create(&mut db, &NoopHooks, &worktree_base, params)
+        .await
+        .unwrap();
+    drop(db);
+    let notes = Path::new(&created.worktree_path).join("notes.txt");
+    std::fs::write(&notes, "untracked").unwrap();
+    let id = &created.workspace.id;
+
+    let reply = handle_archive_workspace(&state, id, Some(true))
+        .await
+        .unwrap();
+
+    assert_eq!(reply["kept_worktree_path"], created.worktree_path.as_str());
+    assert_eq!(reply["workspace_deleted"], false);
+    assert_eq!(reply["branch_deleted"], false);
+
+    let restored = handle_restore_workspace(&state, id).await.unwrap();
+    assert_eq!(restored["worktree_path"], created.worktree_path.as_str());
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "untracked");
+
+    std::fs::remove_file(&notes).unwrap();
+    let reply = handle_archive_workspace(&state, id, Some(false))
+        .await
+        .unwrap();
+    assert!(reply["kept_worktree_path"].is_null());
 }
