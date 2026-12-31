@@ -66,6 +66,7 @@ fn codex_review_turn_keeps_the_readonly_policy_and_sandbox() {
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
+            cyber_access_program: None,
             attachments: &[],
         })
         .params

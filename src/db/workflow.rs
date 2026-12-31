@@ -829,7 +829,7 @@ mod tests {
 
     /// Added to `MIGRATIONS` since v0.30.0, the last release before the
     /// workflow tables, which has every other one.
-    const AFTER_V0_30_0: [&str; 15] = [
+    const AFTER_V0_30_0: [&str; 16] = [
         "20261125184433_turn_usage",
         "20261125184434_factories",
         "20261127224927_usage_and_factory_lookup_indexes",
@@ -844,6 +844,7 @@ mod tests {
         "20261210011606_document_decisions",
         "20261217020516_claude_accounts",
         "20261218194012_factory_task_roles",
+        "20261230144200_remote_work",
         WORKFLOW_RUNS,
     ];
     const WORKFLOW_RUNS: &str = "20261222232738_workflow_runs";

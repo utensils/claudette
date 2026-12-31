@@ -907,7 +907,7 @@ fn show_adds_a_health_line_and_keeps_every_old_line_in_order() {
 
 #[test]
 fn show_says_a_factory_paused_because_its_starter_lost_access() {
-    const LINE: &str = "Paused: the person who started this factory no longer has access\n";
+    const LINE: &str = "Paused: the person who started this factory lost access\n";
     let old = render(Render::Show, &snapshot(), false);
     assert!(!old.contains("Paused: "), "{old}");
     let mut snap = snapshot();

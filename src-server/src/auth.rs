@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use claudette::remote_access::{CallerContext, Role};
+use claudette::remote_work::session_revoked;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -264,7 +265,9 @@ impl ServerConfig {
     /// New pairing token; revokes every session.
     pub fn regenerate_token(&mut self) {
         self.auth.pairing_token = generate_token();
-        self.sessions.clear();
+        for session in self.sessions.drain(..) {
+            session_revoked(session.id());
+        }
     }
 
     /// New pairing token, so a connection string handed out earlier can no
@@ -332,7 +335,7 @@ impl ServerConfig {
     pub fn revoke_session(&mut self, session_token: &str) -> bool {
         match self.session_index(session_token) {
             Some(i) => {
-                self.sessions.remove(i);
+                session_revoked(self.sessions.remove(i).id());
                 true
             }
             None => false,
@@ -410,6 +413,7 @@ impl ServerConfig {
         let i = self.device_index(id)?;
         let device = self.paired_devices().swap_remove(i);
         self.sessions.remove(i);
+        session_revoked(device.id.clone());
         Ok(device)
     }
 }

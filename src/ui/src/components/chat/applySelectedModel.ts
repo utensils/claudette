@@ -3,7 +3,9 @@ import {
   resetAgentSession,
   setAppSetting,
 } from "../../services/tauri";
+import i18n from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { daybreakSettingKey, modelDaybreakSupport } from "./daybreak";
 import {
   isEffortSupported,
   isFastSupported,
@@ -136,6 +138,18 @@ export async function applySelectedModel(
   if (prevFastMode && !supportsFast) {
     store.setFastMode(sessionId, false);
     await setAppSetting(`fast_mode:${sessionId}`, "false");
+  }
+
+  // Like the Codex CLI: moving to a model without Daybreak turns it off for
+  // the chat, and says so, instead of leaving a setting that does nothing.
+  const support = modelDaybreakSupport(selectedEntry);
+  const daybreakOn = store.daybreak[sessionId] ?? store.codexDaybreakDefault ?? false;
+  if (daybreakOn && (support === "unsupported" || support === "not-enrolled")) {
+    store.setDaybreak(sessionId, false);
+    await setAppSetting(daybreakSettingKey(sessionId), "false");
+    store.addToast(
+      i18n.t("chat:daybreak_turned_off", { model: selectedEntry?.label ?? model }),
+    );
   }
 
   const prevEffort = store.effortLevel[sessionId] ?? "auto";

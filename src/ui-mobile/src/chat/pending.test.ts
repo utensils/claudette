@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acpOptionsOf, requestOf } from "./pending";
+import { acpOptionsOf, questionsOf, requestOf } from "./pending";
 
 describe("requestOf", () => {
   it("shows a Bash request's command uncut", () => {
@@ -31,5 +31,15 @@ describe("acpOptionsOf", () => {
   it("leaves an option's id as the agent sent it, and skips a blank one", () => {
     const acpOptions = [{ optionId: " a ", kind: "allow_once" }, { optionId: " ", kind: "allow_once" }];
     expect(acpOptionsOf({ acpOptions })).toEqual([{ optionId: " a ", kind: "allow_once", name: null }]);
+  });
+});
+
+describe("questionsOf", () => {
+  it("reads an option's id and kind from an ACP agent only", () => {
+    const options = [{ label: "Go", optionId: "a", kind: "allow_always" }];
+    const input = { questions: [{ question: "Go on?", options }] };
+    const plain = { label: "Go", description: null };
+    expect(questionsOf(input)[0].options).toEqual([plain]);
+    expect(questionsOf({ ...input, acpMethod: "m" })[0].options).toEqual([{ ...plain, optionId: "a", kind: "allow_always" }]);
   });
 });

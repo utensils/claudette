@@ -8,6 +8,7 @@ use claudette::chat::{
 };
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole};
+use claudette::remote_access::Role;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::json;
 
@@ -154,17 +155,9 @@ pub async fn dispatch(
             )
             .await
         }
-        "submit_agent_answer" => {
-            let chat_session_id = param_chat_session_id(&params);
-            let tool_use_id = param_str(&params, "tool_use_id");
-            let answers: std::collections::HashMap<String, String> = params
-                .get("answers")
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            let annotations = params.get("annotations").cloned();
-            handle_submit_agent_answer(state, &chat_session_id, &tool_use_id, answers, annotations)
-                .await
-        }
+        // The host serves this with its caller's role; without a caller, with
+        // the least role that may answer at all.
+        "submit_agent_answer" => submit_agent_answer(state, &params, Role::Collaborator).await,
         "submit_plan_approval" => {
             let chat_session_id = param_chat_session_id(&params);
             let tool_use_id = param_str(&params, "tool_use_id");
@@ -252,7 +245,8 @@ pub async fn dispatch(
         "reset_agent_session" => {
             let chat_session_id = param_chat_session_id(&params);
             let mut agents = state.agents.write().await;
-            agents.remove(&chat_session_id);
+            let why = Some("the agent session was reset");
+            crate::queued::drop_session(state, &mut agents, &chat_session_id, why);
             Ok(json!(null))
         }
         "list_repositories" => {
@@ -514,7 +508,7 @@ pub(crate) fn reset_for_new_env(
     session.session_resolved_env = Default::default();
     session.persistent_session = None;
     session.pending_permissions.clear();
-    let queued: Vec<_> = session.pending_message_queue.drain(..).collect();
+    let queued = crate::queued::take_all(state, session);
     let why = "the agent was restarted because the environment changed";
     crate::queued::tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
 }
@@ -548,7 +542,7 @@ fn signature_bypasses_approval(signature: &str) -> Option<bool> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_signature(
+pub(crate) fn spawn_signature(
     permission_level: &str,
     model: Option<&str>,
     fast_mode: Option<bool>,
@@ -917,6 +911,7 @@ async fn handle_send_chat_message(
     if let Some(session) = agents.get_mut(&chat_session_id)
         && crate::queued::waits(session)
     {
+        claudette::remote_work::saving(&db, &chat_session_id)?;
         session.pending_message_queue.push_back(QueuedMessage {
             content: content.to_string(),
             message_id: Some(message_id),
@@ -925,6 +920,8 @@ async fn handle_send_chat_message(
         return Ok(json!(null));
     }
 
+    // Whose the chat is follows the order of its messages.
+    claudette::remote_work::saving(&db, &chat_session_id)?;
     // Save user message.
     let user_msg = ChatMessage {
         id: message_id,
@@ -1159,7 +1156,8 @@ async fn handle_send_chat_message(
             {
                 Ok(ps) => ps,
                 Err(e) => {
-                    agents.remove(&chat_session_id);
+                    let why = Some("the agent could not be started");
+                    crate::queued::drop_session(state, &mut agents, &chat_session_id, why);
                     return Err(e);
                 }
             };
@@ -1198,7 +1196,8 @@ async fn handle_send_chat_message(
         Ok(handle) => handle,
         Err(e) => {
             let mut agents = state.agents.write().await;
-            agents.remove(&chat_session_id);
+            let why = Some("the agent process ended");
+            crate::queued::drop_session(state, &mut agents, &chat_session_id, why);
             return Err(e);
         }
     };
@@ -1290,6 +1289,17 @@ pub fn spawn_turn_event_bridge(
                 && subtype == "init"
             {
                 got_init = true;
+            }
+
+            if let AgentEvent::Stream(stream) = &event
+                && let Some(notice) = claudette::agent::model_switch::notice(
+                    stream,
+                    &ws_id,
+                    &chat_session_id_for_stream,
+                    now_iso(),
+                )
+            {
+                post_chat_message(&state, notice);
             }
 
             // Persist the captured `claude` invocation on first emit.
@@ -1476,6 +1486,29 @@ fn server_turn_context(
     }
 }
 
+/// Kill the process of a chat that no longer has it. When that fails while it
+/// still runs, the chat has it again, so that a later stop finds it.
+async fn kill_with<F>(
+    state: &ServerState,
+    chat_session_id: &str,
+    pid: u32,
+    kill: impl FnOnce(u32) -> F,
+) -> Result<(), String>
+where
+    F: Future<Output = Result<(), String>>,
+{
+    let Err(error) = kill(pid).await else {
+        return Ok(());
+    };
+    if !agent::is_running(pid).await {
+        return Ok(());
+    }
+    if let Some(session) = state.agents.write().await.get_mut(chat_session_id) {
+        session.active_pid.get_or_insert(pid);
+    }
+    Err(error)
+}
+
 async fn handle_stop_agent(
     state: &ServerState,
     chat_session_id: &str,
@@ -1491,20 +1524,22 @@ async fn handle_stop_agent(
     // Capture the pid and drop the persistent session under the lock, then
     // run the async kill outside it. Dropping `persistent_session` here
     // ensures the next `send_chat_message` starts a fresh CLI instead of
-    // trying to write to a stdin attached to a process we just killed.
+    // trying to write to a stdin attached to a process we just killed. An
+    // idle process is killed too: with commands in the background it would
+    // go on, and nobody could find it any more.
     let pid_to_stop = {
         let mut agents = state.agents.write().await;
         if let Some(session) = agents.get_mut(&chat_session_id) {
-            session.persistent_session = None;
+            let process = session.persistent_session.take().map(|ps| ps.pid());
             session.pending_permissions.clear();
-            session.pending_message_queue.clear();
-            session.active_pid.take()
+            crate::queued::take_all(state, session);
+            session.active_pid.take().or(process)
         } else {
             None
         }
     };
     if let Some(pid) = pid_to_stop {
-        agent::stop_agent(pid).await?;
+        kill_with(state, &chat_session_id, pid, agent::stop_agent).await?;
     }
 
     let msg = ChatMessage {
@@ -1528,6 +1563,29 @@ async fn handle_stop_agent(
     Ok(json!(null))
 }
 
+/// `submit_agent_answer`, for a caller that holds `role`: it decides which
+/// answers are theirs to give ([`claudette::remote_access::check_answer`]).
+pub async fn submit_agent_answer(
+    state: &ServerState,
+    params: &serde_json::Value,
+    role: Role,
+) -> Result<serde_json::Value, String> {
+    let answers = params
+        .get("answers")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    handle_submit_agent_answer(
+        state,
+        &param_chat_session_id(params),
+        &param_str(params, "tool_use_id"),
+        answers,
+        params.get("annotations").cloned(),
+        params.get("option_id").and_then(|v| v.as_str()),
+        role,
+    )
+    .await
+}
+
 /// Resolve a pending `AskUserQuestion` request. Mirrors the desktop's
 /// `submit_agent_answer` in `src-tauri/src/commands/chat/interaction.rs`:
 /// look up the pending entry by `tool_use_id`, verify it's an
@@ -1540,6 +1598,8 @@ pub async fn handle_submit_agent_answer(
     tool_use_id: &str,
     answers: std::collections::HashMap<String, String>,
     annotations: Option<serde_json::Value>,
+    option_id: Option<&str>,
+    role: Role,
 ) -> Result<serde_json::Value, String> {
     let (pending, ps) = {
         let mut agents = state.agents.write().await;
@@ -1562,7 +1622,14 @@ pub async fn handle_submit_agent_answer(
                     p.tool_name
                 ));
             }
-            _ => {}
+            Some(p) => {
+                claudette::remote_access::check_answer(
+                    Some(role),
+                    &p.original_input,
+                    &answers,
+                    option_id,
+                )?;
+            }
         }
         let pending = session
             .pending_permissions
@@ -1746,8 +1813,10 @@ pub async fn handle_steer_queued_chat_message(
     if content.trim().is_empty() {
         return Err("Cannot steer an empty message".into());
     }
+    let db = open_db(state)?;
     let mut agents = state.agents.write().await;
     let session = agents.get_mut(chat_session_id).ok_or("Session not found")?;
+    claudette::remote_work::saving(&db, chat_session_id)?;
     session.pending_message_queue.push_back(QueuedMessage {
         content: content.to_string(),
         message_id,
@@ -1784,6 +1853,10 @@ pub(crate) fn post_system_message(
         scheduled_task_id: None,
         author: None,
     };
+    post_chat_message(state, message);
+}
+
+fn post_chat_message(state: &ServerState, message: ChatMessage) {
     let saved =
         open_db(state).and_then(|db| db.insert_chat_message(&message).map_err(|e| e.to_string()));
     if let Err(e) = saved {
@@ -1963,7 +2036,7 @@ async fn handle_create_workspace(
     }))
 }
 
-async fn handle_archive_workspace(
+pub async fn handle_archive_workspace(
     state: &ServerState,
     workspace_id: &str,
     delete_branch_override: Option<bool>,
@@ -1988,7 +2061,8 @@ async fn handle_archive_workspace(
             .collect();
         to_remove
             .into_iter()
-            .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
+            .filter_map(|key| crate::queued::drop_session(state, &mut agents, &key, None))
+            .filter_map(|session| session.active_pid)
             .collect()
     };
     for pid in pids_to_stop {
@@ -2005,7 +2079,7 @@ async fn handle_archive_workspace(
             .as_deref()
             == Some("true")
     });
-    let _ = ops_workspace::archive(
+    let out = ops_workspace::archive(
         &mut db,
         &NoopHooks,
         ops_workspace::ArchiveParams {
@@ -2016,7 +2090,12 @@ async fn handle_archive_workspace(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(json!(null))
+    // Older hosts answer `null`; these are what the client has to show.
+    Ok(json!({
+        "branch_deleted": out.branch_deleted,
+        "workspace_deleted": out.workspace_deleted,
+        "kept_worktree_path": out.kept_worktree_path,
+    }))
 }
 
 async fn handle_read_plan_file(path: String) -> Result<serde_json::Value, String> {
@@ -2415,9 +2494,8 @@ async fn handle_archive_chat_session(
     // Capture the PID under the lock, then drop the lock before the async stop.
     let pid_to_stop = {
         let mut agents = state.agents.write().await;
-        agents
-            .remove(chat_session_id)
-            .and_then(|mut agent| agent.active_pid.take())
+        crate::queued::drop_session(state, &mut agents, chat_session_id, None)
+            .and_then(|session| session.active_pid)
     };
     if let Some(pid) = pid_to_stop {
         let _ = agent::stop_agent(pid).await;
@@ -2887,5 +2965,79 @@ mod tests {
                 "{sid}"
             );
         }
+    }
+
+    /// Whose a chat is follows the order of its messages, which the lock of
+    /// the agents decides: for one that is saved, queued or steered.
+    #[test]
+    fn a_messages_place_decides_whose_the_chat_is() {
+        let src = include_str!("handler.rs");
+        let queue = ".pending_message_queue.push_back(";
+        for (name, places) in [
+            (
+                "async fn handle_send_chat_message(",
+                [queue, "db.insert_chat_message(&user_msg)"].as_slice(),
+            ),
+            ("async fn handle_steer_queued_chat_message(", &[queue]),
+        ] {
+            let body = &src[src.find(name).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let mut from = body.find("state.agents.write().await;").unwrap();
+            for place in places {
+                let at = from + body[from..].find(place).unwrap();
+                let before = &body[from..at];
+                assert!(
+                    before.contains("remote_work::saving(&db, "),
+                    "{name} {place}"
+                );
+                from = at;
+            }
+        }
+    }
+
+    /// A process that could not be killed goes back to its chat, so that the
+    /// next stop finds it. One that is gone does not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_that_cannot_be_killed_stays_with_its_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = ServerState::new(dir.path().join("t.db"), dir.path().join("worktrees"));
+        state.agents.write().await.insert(
+            "chat".into(),
+            crate::ws::AgentSessionState {
+                workspace_id: "ws".into(),
+                session_id: "sid".into(),
+                turn_count: 1,
+                active_pid: None,
+                custom_instructions: None,
+                session_resolved_env: Default::default(),
+                persistent_session: None,
+                pending_permissions: Default::default(),
+                pending_message_queue: Default::default(),
+                queue_ticket: None,
+                spawn_signature: String::new(),
+                session_allowed_tools: Vec::new(),
+                session_plan_mode: false,
+                session_exited_plan: false,
+            },
+        );
+        let mut child = claudette::process::command("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let pid = child.id().unwrap();
+        let failed = |_| async { Err("not today".to_string()) };
+        assert!(kill_with(&state, "chat", pid, failed).await.is_err());
+        assert_eq!(state.agents.read().await["chat"].active_pid, Some(pid));
+        state
+            .agents
+            .write()
+            .await
+            .get_mut("chat")
+            .unwrap()
+            .active_pid = None;
+        child.kill().await.unwrap();
+        assert!(kill_with(&state, "chat", pid, failed).await.is_ok());
+        assert_eq!(state.agents.read().await["chat"].active_pid, None);
     }
 }

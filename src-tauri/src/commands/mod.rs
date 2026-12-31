@@ -16,6 +16,7 @@ pub mod chat;
 pub mod claude_accounts;
 pub mod claude_flags;
 pub mod cli;
+pub mod codex_daybreak;
 pub mod community;
 pub mod data;
 #[cfg(debug_assertions)]
@@ -46,6 +47,7 @@ pub mod relay_shares;
 pub mod relay_stats;
 pub mod relay_teams;
 pub mod remote;
+pub(crate) mod remote_work;
 pub mod repo_web;
 pub mod repository;
 pub mod review_settings;

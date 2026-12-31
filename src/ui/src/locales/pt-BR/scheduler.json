@@ -73,6 +73,7 @@
   "status_done": "Concluída",
   "status_disabled_workspace": "Desligada · sem workspace",
   "status_disabled_error": "Desligada · erro de envio",
+  "status_disabled_starter_removed": "Desligada · quem criou perdeu o acesso",
   "status_disabled": "Desligada",
   "backend_badge_title": "Backend e modelo usados no turno disparado",
   "open_session": "Abrir sessão",

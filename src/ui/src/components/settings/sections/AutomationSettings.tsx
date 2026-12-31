@@ -29,6 +29,8 @@ function formatDisabledReason(reason: string | null, t: TFunction<"settings">): 
       return t("automation_disabled_reason_workspace_unavailable");
     case "terminal_dispatch_error":
       return t("automation_disabled_reason_terminal_dispatch_error");
+    case "starter_removed":
+      return t("automation_disabled_reason_starter_removed");
     case null:
       return null;
     default:

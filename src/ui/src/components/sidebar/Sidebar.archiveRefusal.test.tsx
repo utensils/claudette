@@ -7,6 +7,7 @@ import type { Repository } from "../../types";
 
 const mocks = vi.hoisted(() => ({
   archiveWorkspace: vi.fn(),
+  restoreWorkspace: vi.fn(),
   getRepoConfig: vi.fn(),
 }));
 
@@ -107,6 +108,20 @@ describe("Sidebar archive refusal", () => {
     expect(messages[0]).toContain("archive_workspace_failed");
     expect(messages[0]).toContain('factory \\"Ship\\"');
     expect(useAppStore.getState().workspaces.find((w) => w.id === "lead")?.status).toBe("Active");
+  });
+
+  it("tells the owner why a restore failed", async () => {
+    mocks.restoreWorkspace.mockRejectedValue("the worktree left at /wt/a is on `mine`, not `a`");
+    const archived = makeWorkspace("a", { name: "old", status: "Archived", worktree_path: null });
+    useAppStore.setState({ workspaces: [archived], sidebarShowArchived: true });
+    await act(async () => root.render(<Sidebar />));
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[title="restore_workspace"]')!.click();
+    });
+
+    const [toast] = useAppStore.getState().toasts;
+    expect(toast.message).toContain("restore_workspace_failed");
+    expect(toast.message).toContain("/wt/a is on `mine`, not `a`");
   });
 
   it("asks about the archive script, except for untrusted code, where it won't run", async () => {

@@ -16,8 +16,10 @@ use std::sync::Arc;
 
 use claudette::attribution::ClaimError;
 use claudette::db::Database;
+use claudette::factory::starter::Starter;
 use claudette::remote_access::scope::{self, ScopeEnv};
 use claudette::remote_access::{self, AccessDenied, AuthorizedCall, CallerContext};
+use claudette::remote_work::{ChatStart, StartedBy, starting_runs};
 
 use tokio::sync::broadcast;
 
@@ -86,6 +88,43 @@ pub trait RpcHost: Send + Sync + 'static {
     fn started_runs(&self, method: &str, result: &serde_json::Value) -> Vec<String> {
         let _ = (method, result);
         Vec::new()
+    }
+
+    /// Which program this is in `remote_work`: the desktop app and the
+    /// standalone server can share a database, and each stops only the
+    /// agents it runs.
+    fn work_host(&self) -> &'static str {
+        "server"
+    }
+
+    /// Whether the chat has an agent process, or messages waiting for one.
+    async fn has_live_agent(&self, chat_session_id: &str) -> bool {
+        let _ = chat_session_id;
+        true
+    }
+
+    /// Whether an agent is being started in the chat by something that is not
+    /// a prompt of its own ([`claudette::remote_work::is_starting`]), such as
+    /// a factory's brief. That can take minutes, and a stop would wait for it.
+    async fn is_starting_agent(&self, chat_session_id: &str) -> bool {
+        let _ = chat_session_id;
+        false
+    }
+
+    /// End the chat's agent process, with a turn in flight and everything it
+    /// runs in the background, after its last person was removed. Nothing of
+    /// it may start the agent again. `Ok` only when it is gone: the work is
+    /// then forgotten. The default is for a host whose `stop_agent` ends the
+    /// process. Also asked when it has none: what listens for the chat ends.
+    async fn end_agent(&self, chat_session_id: &str) -> Result<(), String> {
+        let _ = chat_session_id;
+        Ok(())
+    }
+
+    /// Removing people paused their factories and disabled their routines:
+    /// tell the window. Must not block.
+    fn people_removed(&self, removed: &claudette::remote_work::Removed) {
+        let _ = removed;
     }
 
     /// `caller` disconnected for good (a paired socket closed, a relayed
@@ -158,7 +197,7 @@ pub async fn authorize_session_call(
     // a verdict there carries no note. A host with no database serves no
     // factories.
     let call = match host.db_path() {
-        Some(db_path) => remote_access::factory_sessions::confine_factory_call(call, &db_path)?,
+        Some(db_path) => remote_access::closed_chats::confine_factory_call(call, &db_path)?,
         None => call,
     };
     if method != "steer_queued_chat_message" && !remote_access::is_prompt_method(method) {
@@ -197,6 +236,10 @@ pub async fn authorize_session_call(
 ///
 /// Files the call carries are checked first (D104), so neither host ever sees
 /// one from another device that is not what it says.
+///
+/// Agents and factory runs the call starts are recorded as the caller's
+/// ([`claudette::remote_work`]), so they stop when the caller is removed. A
+/// prompt whose caller was removed meanwhile is refused.
 pub async fn dispatch_attributed(
     host: &dyn RpcHost,
     call: AuthorizedCall,
@@ -233,16 +276,78 @@ pub async fn dispatch_attributed(
         }
         _ => None,
     };
-    let result = host.dispatch_rpc(call).await;
+    let start = match begin_prompt(host, &call).await {
+        Ok(start) => start,
+        Err(message) => {
+            if let Some(pending) = pending {
+                pending.finish(false);
+            }
+            return Err(claudette::rpc::RpcError {
+                code: -1,
+                message,
+                data: None,
+            });
+        }
+    };
+    let result = match start {
+        Some(start) => {
+            let result = start.deliver(host.dispatch_rpc(call)).await;
+            start.finish(result.is_ok());
+            result
+        }
+        None => match Starter::from_caller(call.caller()) {
+            Ok(starter) if RUN_METHODS.contains(&call.method()) => {
+                let host_name = host.work_host();
+                starting_runs(host_name, starter, host.dispatch_rpc(call)).await
+            }
+            _ => host.dispatch_rpc(call).await,
+        },
+    };
     if let Some(pending) = pending {
         pending.finish(result.is_ok());
     }
     result
 }
 
+/// The methods that start factory runs. A host whose factories they are calls
+/// [`claudette::remote_work::run_planned`] for each run.
+pub const RUN_METHODS: [&str; 3] = [
+    "factory_run_spawn",
+    "factory_run_resume",
+    "factory_review_spawn",
+];
+
+/// Whether `method` hands a chat's agent something to do.
+pub(crate) fn prompts(method: &str) -> bool {
+    method == "steer_queued_chat_message" || remote_access::is_prompt_method(method)
+}
+
+/// Record a prompt's chat as the caller's, before it is delivered. `None` for
+/// every other call.
+async fn begin_prompt(
+    host: &dyn RpcHost,
+    call: &AuthorizedCall,
+) -> Result<Option<ChatStart>, String> {
+    if !prompts(call.method()) {
+        return Ok(None);
+    }
+    let chat = host.prompted_chat(call.method(), call.params());
+    let (Some(db_path), Some(chat)) = (host.db_path(), chat) else {
+        return Ok(None);
+    };
+    // Without the relay it came through (an acceptor with no person grants) a
+    // person cannot be named; their session still tracks the chat itself.
+    let Ok(by) = StartedBy::caller(call.caller()) else {
+        return Ok(None);
+    };
+    ChatStart::begin(&db_path, host.work_host(), &chat, by.into())
+        .await
+        .map(Some)
+}
+
 /// The chat an attributed call acts on, read as `host` reads it.
 fn attributed_chat(host: &dyn RpcHost, method: &str, params: &serde_json::Value) -> Option<String> {
-    if method == "steer_queued_chat_message" || remote_access::is_prompt_method(method) {
+    if prompts(method) {
         host.prompted_chat(method, params)
     } else {
         chat_id_preferring(params, "chat_session_id", "session_id")
@@ -290,6 +395,9 @@ impl RpcHost for StandaloneHost {
                     &params,
                 )
             }
+            "submit_agent_answer" => {
+                crate::handler::submit_agent_answer(&self.state, &params, caller.role).await
+            }
             _ => crate::handler::dispatch(&self.state, &method, params).await,
         }
     }
@@ -304,6 +412,15 @@ impl RpcHost for StandaloneHost {
 
     fn db_path(&self) -> Option<PathBuf> {
         Some(self.state.db_path.clone())
+    }
+
+    async fn has_live_agent(&self, chat_session_id: &str) -> bool {
+        let agents = self.state.agents.read().await;
+        agents.get(chat_session_id).is_some_and(|s| {
+            s.persistent_session.is_some()
+                || s.active_pid.is_some()
+                || !s.pending_message_queue.is_empty()
+        })
     }
 
     fn caller_left(&self, caller: &CallerContext) {
@@ -449,7 +566,7 @@ mod tests {
     /// The check every acceptor runs refuses a prompt, a steer and an
     /// answer into a factory's session from anyone but the owner, whatever
     /// the session's level, and strips a verdict's note there
-    /// (`claudette::remote_access::factory_sessions`), for a running and a
+    /// (`claudette::remote_access::closed_chats`), for a running and a
     /// paused factory; other chats and other methods are as before.
     #[tokio::test]
     async fn only_the_owner_prompts_a_factory_session() {
@@ -459,7 +576,7 @@ mod tests {
         use claudette::factory::state::NewFactory;
         use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
         use claudette::remote_access::AccessDenied;
-        use claudette::remote_access::factory_sessions::{
+        use claudette::remote_access::closed_chats::{
             FACTORY_PROMPT_METHODS, FACTORY_VERDICT_METHODS,
         };
 

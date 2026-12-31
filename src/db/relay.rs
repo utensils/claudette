@@ -169,8 +169,13 @@ impl Database {
     }
 
     /// Replace a pin outright. Only for an identity change the user has
-    /// explicitly re-verified (§6.7).
-    pub fn relay_pin_replace(&self, pin: &RelayPinRow) -> Result<(), rusqlite::Error> {
+    /// explicitly re-verified (§6.7). `fingerprint` is the new identity's:
+    /// what any other one started stops in the same transaction (#1487).
+    pub fn relay_pin_replace(
+        &self,
+        pin: &RelayPinRow,
+        fingerprint: &str,
+    ) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "DELETE FROM relay_pin_entries WHERE relay_origin = ?1 AND account_id = ?2",
@@ -195,7 +200,15 @@ impl Database {
             ],
         )?;
         insert_entries(&tx, &pin.relay_origin, &pin.account_id, &pin.entries)?;
-        tx.commit()
+        let removed = super::remote_work::replace_identity_in(
+            &tx,
+            &pin.relay_origin,
+            &pin.account_id,
+            fingerprint,
+        )?;
+        tx.commit()?;
+        crate::remote_work::access_changed(removed);
+        Ok(())
     }
 
     /// Delete a pin and its entries.
@@ -369,7 +382,10 @@ mod tests {
 
         // A replaced pin (another root, fewer entries) is no mix either.
         let replaced = row(0, "other root");
-        assert_eq!(load(&|| writer.relay_pin_replace(&replaced).unwrap()), new);
+        assert_eq!(
+            load(&|| writer.relay_pin_replace(&replaced, "fp").unwrap()),
+            new
+        );
         assert_eq!(load(&|| {}), replaced);
     }
 }

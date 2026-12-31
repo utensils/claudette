@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { setRemoteRoutingResolver } from "./remoteRouting";
-import { prepareCrossHarnessMigration, submitAgentApproval, submitPlanApproval } from "./chat";
+import { prepareCrossHarnessMigration, submitAgentAnswer, submitAgentApproval, submitPlanApproval } from "./chat";
 import { createChatSession } from "./chatSessions";
 import { closePty, spawnPty, writePty } from "./pty";
 import { loadCommitFileDiff } from "./diff";
@@ -54,6 +54,18 @@ describe("remote routing", () => {
     await submitAgentApproval("remote-session", "child-2", false, undefined, null);
     expect(invoke).toHaveBeenCalledWith("submit_agent_approval", {
       sessionId: "remote-session", toolUseId: "child-2", approved: false, reason: null,
+    });
+  });
+
+  it("sends the chosen option's id with an answer, here and to another machine", async () => {
+    const answers = { "Go on?": "Go" };
+    await submitAgentAnswer("remote-session", "q", answers, undefined, "a");
+    expect(sendRemoteCommand).toHaveBeenCalledWith("conn-1", "submit_agent_answer", {
+      chat_session_id: "remote-session", tool_use_id: "q", answers, annotations: null, option_id: "a",
+    });
+    await submitAgentAnswer("local-session", "q", answers, undefined, "a");
+    expect(invoke).toHaveBeenCalledWith("submit_agent_answer", {
+      sessionId: "local-session", toolUseId: "q", answers, annotations: null, optionId: "a",
     });
   });
 

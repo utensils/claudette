@@ -48,6 +48,7 @@ tracing = "0.1"
 async-trait = "0.1"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 claudette = { path = "..", features = ["relay-test-support"] }
 # Writes the rows of a working bot, which only the app's executor can.
 rusqlite = "0.34"

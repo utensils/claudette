@@ -7,11 +7,13 @@
 //! the review turn, and records what was reviewed when that turn ends.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Instant;
 
 use async_trait::async_trait;
 use claudette::agent::AgentEvent;
+use claudette::attribution;
 use claudette::db::Database;
 use claudette::model::{CodeTrust, Repository, Workspace};
 use claudette::ops::code_trust::StopSessions;
@@ -215,19 +217,24 @@ async fn create_inner(
             .prompt(&template.text, request.note.as_deref())
             .ok_or("The pull request was not looked up")?;
         REVIEWS.begin(session, &out.workspace.id, head);
-        super::scheduling::dispatch_prompt_with(
-            app.clone(),
-            session.to_string(),
-            prompt,
-            super::scheduling::DispatchOptions {
-                backend_id,
-                model,
-                effort: request.effort,
-                permission_level: Some("review".to_string()),
-                ..Default::default()
-            },
-        )
-        .await?;
+        let send = sent_for_caller(&state.db_path, session, |message_id| {
+            super::scheduling::dispatch_prompt_with(
+                app.clone(),
+                session.to_string(),
+                prompt,
+                super::scheduling::DispatchOptions {
+                    backend_id,
+                    model,
+                    effort: request.effort,
+                    permission_level: Some("review".to_string()),
+                    message_id: Some(message_id),
+                    ..Default::default()
+                },
+            )
+        });
+        // Whoever asked for the review started its agent.
+        let by = super::factory::started_by::started_by()?;
+        super::remote_work::send_for(&state.db_path, session, by.into(), send).await?;
     }
     if let Some(launch) = launch {
         launch.launched();
@@ -247,6 +254,26 @@ async fn create_inner(
         model,
         backend_id,
     })
+}
+
+/// Send the prompt of a review under a new message id. When another device
+/// asked for the review, the prompt is recorded as sent by it.
+async fn sent_for_caller<F: Future<Output = Result<(), String>>>(
+    db_path: &Path,
+    session: &str,
+    send: impl FnOnce(String) -> F,
+) -> Result<(), String> {
+    let message_id = uuid::Uuid::new_v4().to_string();
+    let claimed = super::factory::started_by::remote_caller()
+        .map(|caller| attribution::claim_sent_for(db_path, &caller, session, &message_id))
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    let sent = send(message_id).await;
+    if let Some(claimed) = claimed {
+        claimed.finish(sent.is_ok());
+    }
+    sent
 }
 
 /// Make this the session's agent. Harnesses can't resume each other's

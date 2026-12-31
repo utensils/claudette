@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use super::auto_archive::Outcome;
 use claudette::db::{Database, WorkspaceScmLinkRow};
 use claudette::mcp_supervisor::McpSupervisor;
+use claudette::ops::workspace as ops_workspace;
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::scm::auto_archive::{AutoArchiveVerdict, ObservedPr, Waiting};
 use claudette::scm::current_user::CURRENT_USER_OPERATION;
@@ -2217,11 +2218,6 @@ fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
 struct ArchiveInfo {
     ws_id: String,
     ws_name: String,
-    repo_id: String,
-    branch_name: String,
-    created_branch: Option<String>,
-    worktree_path: Option<String>,
-    repo_path: Option<String>,
     delete_record: bool,
     resolved: crate::tray::ResolvedSound,
 }
@@ -2265,12 +2261,6 @@ async fn auto_archive_workspace(
         if !auto_archive_allowed(&db, &ws.id) {
             return Outcome::Settled;
         }
-        let repo_path = db
-            .get_repository(&ws.repository_id)
-            .ok()
-            .flatten()
-            .map(|r| r.path);
-
         let delete_record = db
             .get_app_setting("git_delete_branch_on_archive")
             .ok()
@@ -2287,11 +2277,6 @@ async fn auto_archive_workspace(
         ArchiveInfo {
             ws_id: ws.id.clone(),
             ws_name: ws.name.clone(),
-            repo_id: ws.repository_id.clone(),
-            branch_name: ws.branch_name.clone(),
-            created_branch: db.workspace_created_branch(&ws.id).ok().flatten(),
-            worktree_path: ws.worktree_path.clone(),
-            repo_path,
             delete_record,
             resolved,
         }
@@ -2314,11 +2299,6 @@ async fn remove_merged_workspace(
     let ArchiveInfo {
         ws_id,
         ws_name,
-        repo_id,
-        branch_name,
-        created_branch,
-        worktree_path: wt_path,
-        repo_path,
         delete_record,
         resolved,
     } = info;
@@ -2360,79 +2340,44 @@ async fn remove_merged_workspace(
         }
     }
 
-    // Remove worktree (async — must happen outside the DB block)
-    if let (Some(wt_path), Some(repo_path)) = (&wt_path, &repo_path) {
-        let _ = claudette::git::remove_worktree(repo_path, wt_path, false).await;
-    }
-
-    // Delete the local branch when the setting is enabled and Claudette made it.
-    if delete_record && let Some(repo_path) = &repo_path {
-        let _ = claudette::git::delete_created_branch(
-            repo_path,
-            created_branch.as_deref(),
-            &branch_name,
+    // The same archive as by hand: it keeps a worktree with uncommitted files
+    // and then only archives, whatever the "delete branch" setting says.
+    // On failure no event is sent: nothing changed in the database.
+    let archived = match Database::open(&app_state.db_path) {
+        Ok(mut db) => ops_workspace::archive(
+            &mut db,
+            crate::ops_hooks::TauriHooks::new(handle.clone()).as_ref(),
+            ops_workspace::ArchiveParams {
+                workspace_id: &ws_id,
+                delete_branch: delete_record,
+            },
         )
-        .await;
-    }
-
-    // Now that async cleanup is done, persist the archive/delete mutation.
-    // Check the result so we don't emit frontend events for a state change
-    // that didn't actually land in the DB.
-    let mutation_ok = Database::open(&app_state.db_path)
-        .ok()
-        .map(|db| {
-            if delete_record {
-                db.delete_workspace_with_summary(&ws_id).is_ok()
-            } else {
-                let _ = db.delete_terminal_tabs_for_workspace(&ws_id);
-                let _ = db.delete_scm_status_cache(&ws_id);
-                let archived = db
-                    .update_workspace_status(
-                        &ws_id,
-                        &claudette::model::WorkspaceStatus::Archived,
-                        None,
-                    )
-                    .is_ok();
-                // Reclaim checkpoint file/blob bytes only *after* the row is
-                // actually Archived — archived workspaces never prune again on
-                // their own (#1002). Purging before a status flip that then
-                // fails would strip an Active workspace of its file-restore
-                // snapshots. Keeps the conversation; drops only file snapshots.
-                if archived {
-                    let _ = db.purge_workspace_checkpoint_files(&ws_id);
-                }
-                archived
-            }
-        })
-        .unwrap_or(false);
-
-    if !mutation_ok {
-        tracing::warn!(
-            target: "claudette::scm",
-            workspace_id = %ws_id,
-            workspace_name = %ws_name,
-            "DB mutation failed while auto-archiving workspace"
-        );
-        return;
-    }
-
-    let deleted = delete_record;
+        .await
+        .map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    let out = match archived {
+        Ok(out) => out,
+        Err(e) => {
+            tracing::warn!(
+                target: "claudette::scm",
+                workspace_id = %ws_id,
+                workspace_name = %ws_name,
+                error = %e,
+                "auto-archiving a workspace failed"
+            );
+            return;
+        }
+    };
+    let deleted = out.workspace_deleted;
 
     // If the workspace record was fully deleted and no workspaces remain for this
     // repo, clean up MCP supervisor state.
-    if deleted {
+    if deleted && out.was_last_workspace {
         let supervisor = handle.state::<Arc<McpSupervisor>>();
-        let remaining = Database::open(&app_state.db_path)
-            .map(|db| db.list_workspaces().unwrap_or_default())
-            .unwrap_or_default();
-        if !remaining.iter().any(|w| w.repository_id == repo_id) {
-            supervisor.remove_repo(&repo_id).await;
-            let _ = handle.emit("mcp-status-cleared", &repo_id);
-        }
+        supervisor.remove_repo(&out.repository_id).await;
+        let _ = handle.emit("mcp-status-cleared", &out.repository_id);
     }
-
-    // Rebuild tray and notify frontend
-    crate::tray::rebuild_tray(handle);
 
     let verb = if deleted { "deleted" } else { "archived" };
     let body = match pr_number {
@@ -2440,6 +2385,10 @@ async fn remove_merged_workspace(
             format!("Workspace \u{2018}{ws_name}\u{2019} {verb} \u{2014} PR #{num} merged")
         }
         None => format!("Workspace \u{2018}{ws_name}\u{2019} {verb} \u{2014} PR merged"),
+    };
+    let body = match &out.kept_worktree_path {
+        Some(path) => format!("{body}. Uncommitted files kept at {path}"),
+        None => body,
     };
     crate::tray::send_notification(
         handle,

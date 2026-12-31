@@ -77,6 +77,8 @@ impl RpcHost for Recording {
             "factory_run_spawn" => {
                 let id = format!("run-{}", call.params()["task_id"].as_str().unwrap());
                 let caller = call.caller().clone();
+                let db = Database::open(&self.inner.db_path().unwrap()).unwrap();
+                claudette::remote_work::run_planned(&db, &id)?;
                 self.spawn_callers.lock().unwrap().push(caller);
                 let _starting = self.spawning.lock().await;
                 return Ok(json!({"run": {"id": id}}));
@@ -696,14 +698,24 @@ async fn a_guest_granted_one_workspace_cannot_see_or_call_another() {
         "workspaces-changed",
         json!({"workspace_id": "wb", "kind": "SECRET-B"}),
     );
+    // A's row, without what the listing keeps from a guest either.
+    w.emit(
+        "workspaces-changed",
+        json!({"workspace_id": "wa", "kind": "created", "workspace":
+            {"id": "wa", "name": "alpha", "input_values": {"TOKEN": "SECRET-B"}}}),
+    );
     w.emit(
         "agent-stream",
         json!({"workspace_id": "wa", "chat_session_id": w.chat_a, "session_id": w.chat_a, "event": "marker-a"}),
     );
+    let mut row = Value::Null;
     let seen: ServerEvent = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let e = events.recv().await.unwrap();
             assert!(!e.payload.to_string().contains("SECRET-B"), "leaked {e:?}");
+            if e.event == "workspaces-changed" {
+                row = e.payload["workspace"].clone();
+            }
             if e.event == "agent-stream" {
                 return e;
             }
@@ -712,6 +724,7 @@ async fn a_guest_granted_one_workspace_cannot_see_or_call_another() {
     .await
     .expect("A's event");
     assert_eq!(seen.payload["event"], "marker-a");
+    assert_eq!(row, json!({"id": "wa", "name": "alpha"}));
 }
 
 #[tokio::test]

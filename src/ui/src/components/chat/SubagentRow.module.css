@@ -385,6 +385,10 @@
   --swatch: color-mix(in srgb, var(--accent-warning) 45%, var(--text-muted));
 }
 
+.modelChip[data-family="mythos"] {
+  --swatch: color-mix(in srgb, var(--accent-tertiary) 45%, var(--text-muted));
+}
+
 .modelSwatch {
   display: block;
   width: 6px;

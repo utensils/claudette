@@ -435,3 +435,55 @@ async fn the_review_ceiling_comes_first_and_is_unchanged() {
     assert!(f.notes(LEAD_APPROVAL_REFUSED).is_empty());
     assert!(f.replies().is_empty());
 }
+
+/// A permission an agent asks as a question meets the ceiling too: the lead may
+/// decline it or allow it once, a choice that may last goes to the owner, and an
+/// answer that fits two options is sent back.
+#[tokio::test]
+async fn an_answer_that_grants_is_judged_as_an_approval() {
+    let option =
+        |id: &str, name: &str, kind: &str| json!({ "optionId": id, "name": name, "kind": kind });
+    let input = json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": [
+            option("once", "Allow", "allow_once"),
+            option("always", "Always", "allow_always"),
+            option("no", "Deny", "reject_once"),
+            option("a", "Same", "allow_once"),
+            option("b", "Same", "allow_always"),
+        ],
+        "questions": [{ "question": "Go on?" }],
+    });
+    for (answer, refused) in [
+        ("Allow", None),
+        ("Deny", None),
+        ("Always", Some(codes::OWNER_ONLY_APPROVAL)),
+        ("Same", Some("invalid")),
+    ] {
+        let f = fx();
+        let run = f.implement_waiting(SessionPendingPrompt {
+            request_id: "req-1".into(),
+            tool_name: "AskUserQuestion".into(),
+            input: input.clone(),
+        });
+        let answers = HashMap::from([("Go on?".to_string(), answer.to_string())]);
+        let reply = f.respond(&run, "req-1", None, Some(answers)).await;
+        assert_eq!(
+            reply.err().map(|e| e.code),
+            refused.map(Into::into),
+            "{answer}"
+        );
+        assert_eq!(
+            f.replies().len(),
+            usize::from(refused.is_none()),
+            "{answer}"
+        );
+        assert_eq!(f.still_pending("req-1"), refused.is_some(), "{answer}");
+        let escalated = refused == Some(codes::OWNER_ONLY_APPROVAL);
+        assert_eq!(
+            f.notes(PROMPT_ESCALATED).len(),
+            usize::from(escalated),
+            "{answer}"
+        );
+    }
+}

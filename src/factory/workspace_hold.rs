@@ -3,7 +3,7 @@
 //! between, which can take minutes. A [`WorkspaceHold`] covers that time,
 //! so the new chat is the factory's from the moment it exists
 //! (`Database::is_factory_chat`) and nobody but the owner can prompt it
-//! remotely (`remote_access::factory_sessions`).
+//! remotely (`remote_access::closed_chats`).
 
 use std::path::{Path, PathBuf};
 

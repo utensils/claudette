@@ -954,6 +954,9 @@ fn main() {
             // Start the native agent scheduler. It rehydrates persisted
             // wakeups/routines on boot and dispatches overdue rows through
             // the same chat-send path as user-entered prompts.
+            // Before the scheduler, which must find removed people's routines
+            // disabled.
+            commands::remote_work::start(app.handle());
             commands::scheduling::start_scheduler(app.handle().clone());
             commands::factory::supervisor::start(app.handle());
             commands::workflow::start_supervisor(app.handle());
@@ -1393,6 +1396,7 @@ fn main() {
             commands::agent_backends::refresh_agent_backend_models,
             commands::agent_backends::test_agent_backend,
             commands::agent_backends::launch_codex_login,
+            commands::codex_daybreak::get_codex_daybreak_default,
             commands::agent_backends::launch_antigravity_login,
             // Claude flags
             commands::claude_flags::list_claude_flags,
@@ -1531,6 +1535,7 @@ fn main() {
             commands::claude_accounts::set_repository_claude_accounts,
             commands::claude_accounts::get_workspace_claude_account,
             commands::claude_accounts::set_workspace_claude_account,
+            commands::claude_accounts::get_claude_model_access,
             commands::auth::claude_auth_login,
             commands::auth::submit_claude_auth_code,
             commands::auth::cancel_claude_auth_login,

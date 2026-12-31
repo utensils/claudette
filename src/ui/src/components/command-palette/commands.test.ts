@@ -238,6 +238,12 @@ describe("buildModelCommands — extraUsage icon and description", () => {
     expect(opus46_1m.icon).toBe("generate");
   });
 
+  it("says that Mythos needs an account Anthropic has verified", () => {
+    const mythos = cmds.find((c) => c.id === "model:claude-mythos-5-2")!;
+    expect(mythos.description).toContain("verified");
+    expect(mythos.icon).toBe("generate");
+  });
+
   it("selected model gets checkmark in name", () => {
     const selected = cmds.find((c) => c.id === "model:opus")!;
     expect(selected.name).toContain("✓");

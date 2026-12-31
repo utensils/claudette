@@ -194,6 +194,11 @@ pub(crate) async fn respond_with(
                     "this pending request is a question; pass `answers` keyed by question text",
                 ));
             };
+            // The owner may not grant it to a review run either (the review
+            // ceiling refuses it when it is sent), so it is not escalated.
+            if !matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview) {
+                super::lead_ceiling::check_lead_answer(host, &run, &pending, &answers)?;
+            }
             PromptReply::Answer { answers }
         }
         PendingRequestKind::Plan | PendingRequestKind::Approval => {
@@ -351,6 +356,8 @@ pub(crate) async fn tauri_respond_to_request(
                 chat_session_id,
                 request_id,
                 answers,
+                None,
+                None,
                 None,
                 false,
             )

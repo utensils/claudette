@@ -71,6 +71,14 @@ impl SessionLocks {
         }
     }
 
+    /// Whether a send into the session is in flight.
+    pub fn is_sending(&self, chat_session_id: &str) -> bool {
+        let sends = self.sends.lock().unwrap_or_else(|e| e.into_inner());
+        sends
+            .get(chat_session_id)
+            .is_some_and(|lock| lock.try_lock().is_err())
+    }
+
     /// Every session that has a lock.
     pub fn known(&self) -> HashSet<String> {
         let mut known = HashSet::new();

@@ -154,6 +154,9 @@ export interface BulkDeleteResult {
    * Empty when the run finished naturally.
    */
   cancelled: string[];
+  /** Worktrees that archiving kept because of uncommitted files. Deleting
+   *  the workspace leaves them on disk, and nothing leads to them any more. */
+  kept_worktrees: { id: string; path: string }[];
 }
 
 /**

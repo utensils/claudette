@@ -174,7 +174,11 @@ export function buildModelCommands(
   return models.map((m) => ({
     id: `model:${m.providerQualifiedId ?? m.id}`,
     name: `${m.providerLabel ? `${m.providerLabel} / ` : ""}${m.label}${m.id === selectedModel && (m.providerId ?? "anthropic") === selectedProvider ? " ✓" : ""}`,
-    description: m.extraUsage ? i18n.t("palette_extra_usage") : undefined,
+    description: m.extraUsage
+      ? i18n.t("palette_extra_usage")
+      : m.limitedAccess
+        ? i18n.t("chat:model_limited_access_tip")
+        : undefined,
     category: "agent" as const,
     icon: m.extraUsage ? "cost" : "generate",
     keywords: ["model", ...m.label.toLowerCase().split(/\s+/)],

@@ -30,13 +30,16 @@ use claudette::relay::session::{
 use claudette::relay::session::{GuestAccess, JoinApprovals};
 use claudette::relay::{RelayClient, RelayDeps, RelayError, RelaySettings};
 use claudette::remote_access::scope::Scope;
-use claudette::remote_access::{self, CallerContext, Role};
+use claudette::remote_access::{self, Role};
+use claudette::remote_work::Work;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 
 use crate::handler;
 use crate::host::{RpcHost, authorize_session_call, scoped_result};
 use crate::relay_direct::{DirectListener, DirectListenerConfig};
+pub use crate::remote_work::run_stop_params;
+use crate::remote_work::stop_started_by;
 
 /// The error a host answers `authenticate` and `revoke_session` with
 /// inside a relayed session: the Noise session is the authentication, and
@@ -94,62 +97,19 @@ impl SessionServer for RpcSessionServer {
     }
 }
 
-/// Why a factory run stopped, as its history and its lead read it.
-const RUN_STOP_REASON: &str = "the person who started this run no longer has access";
-
-/// The `factory_run_stop` params that stop `run_id` after its person lost
-/// access. Public so the desktop's tests send its handler exactly these.
-pub fn run_stop_params(run_id: &str) -> Value {
-    json!({ "run_id": run_id, "reason": RUN_STOP_REASON })
-}
-
-/// Stop the factory runs a session started, once it lost access (#1210).
-/// Run as the session's [`LogicalSession::cleanup_caller`], which never
-/// counts as the factory's owner. A run that already ended is left as it is.
-/// All at once: one can wait minutes for its agent to start.
+/// Stop the factory runs a session started, once it lost access (#1210), as
+/// far as they are still its person's ([`stop_started_by`]).
 async fn stop_session_runs(host: &dyn RpcHost, session: &LogicalSession, runs: Vec<String>) {
-    let caller = session.cleanup_caller(Role::Owner);
-    let stops = runs.iter().map(|run| stop_run(host, &caller, run));
-    futures_util::future::join_all(stops).await;
-}
-
-async fn stop_run(host: &dyn RpcHost, caller: &CallerContext, run: &str) {
-    let params = run_stop_params(run);
-    match authorize_session_call(host, caller, "factory_run_stop", params, &|_| false).await {
-        // `dispatch_rpc`: the desktop serves factory methods only there.
-        Ok(call) => {
-            if let Err(error) = host.dispatch_rpc(call).await {
-                tracing::warn!(target: "claudette::relay", %run, error = %error.message, "could not stop a relayed session's factory run");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(target: "claudette::relay", %run, error = %e, "could not stop a relayed session's factory run");
-        }
-    }
+    let runs: Vec<Work> = runs.into_iter().map(Work::Run).collect();
+    stop_started_by(host, &session.caller(), &runs).await;
 }
 
 /// Stop the agents of chats a session prompted, and drop their queued
 /// prompts (`stop_agent` does both), once the session lost access to them
-/// (#1126). Run as the session's [`LogicalSession::cleanup_caller`]. All at
-/// once, as in [`stop_session_runs`]: a factory chat's stop waits too.
+/// (#1126), as far as they are still its person's ([`stop_started_by`]).
 async fn stop_session_agents(host: &dyn RpcHost, session: &LogicalSession, chats: Vec<String>) {
-    let caller = session.cleanup_caller(Role::Approver);
-    let stops = chats.iter().map(|chat| stop_chat(host, &caller, chat));
-    futures_util::future::join_all(stops).await;
-}
-
-async fn stop_chat(host: &dyn RpcHost, caller: &CallerContext, chat: &str) {
-    let params = json!({ "chat_session_id": chat });
-    match authorize_session_call(host, caller, "stop_agent", params, &|_| false).await {
-        Ok(call) => {
-            if let Err(error) = host.dispatch(call).await {
-                tracing::debug!(target: "claudette::relay", %chat, %error, "could not stop a relayed session's agent");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(target: "claudette::relay", %chat, error = %e, "could not stop a relayed session's agent");
-        }
-    }
+    let chats: Vec<Work> = chats.into_iter().map(Work::Chat).collect();
+    stop_started_by(host, &session.caller(), &chats).await;
 }
 
 /// The repository of workspace `id` on `host`, `None` when unknown.
@@ -492,6 +452,7 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                         &|id| session.owns_pty(id),
                         &envelope,
                     ) => {
+                    let envelope = claudette::remote_access::scope::project_event(&session.scope(), &envelope);
                     match link.try_event(&envelope) {
                         Ok(()) => {}
                         // Presence heals itself; no resync for it.

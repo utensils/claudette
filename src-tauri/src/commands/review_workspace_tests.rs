@@ -130,6 +130,47 @@ fn a_turn_dropped_before_its_end_gives_the_review_up() {
     assert_eq!(state(), ReviewRunState::Failed);
 }
 
+/// The review's prompt is recorded as sent by the device that asked for it,
+/// and a review that did not start leaves nothing behind.
+#[tokio::test]
+async fn a_review_another_device_starts_is_recorded_as_its_own() {
+    use crate::commands::factory::orchestrator::as_remote_caller;
+    use claudette::remote_access::{CallerContext, Role};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claudette.db");
+    let db = Database::open(&path).unwrap();
+    let repo = crate::ipc::tests::make_repo("r");
+    db.insert_repository(&repo).unwrap();
+    let workspace = crate::ipc::tests::make_workspace("w", "r");
+    db.insert_workspace(&workspace).unwrap();
+    let chat = &db.create_chat_session("w").unwrap().id;
+    let phone = CallerContext::paired_session("pairing", "Phone", Role::Owner);
+    let start =
+        |sent: Result<(), String>| sent_for_caller(&path, chat, move |_| async move { sent });
+    // The local user's has no row.
+    start(Ok(())).await.unwrap();
+    as_remote_caller(&phone, start(Err("no agent".into())))
+        .await
+        .unwrap_err();
+    assert!(db.chat_attributions(chat).unwrap().is_empty());
+    as_remote_caller(&phone, start(Ok(()))).await.unwrap();
+    let rows = db.chat_attributions(chat).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&*rows[0].action, &*rows[0].device_name),
+        ("prompt", "Phone")
+    );
+    assert!(rows[0].owner_acting && rows[0].message_id.is_some());
+    // `create_inner` needs a running app.
+    let src = include_str!("review_workspace.rs");
+    let sends = src.matches("dispatch_prompt_with(").count();
+    assert_eq!(
+        (sends, src.matches("sent_for_caller(&state.db_path").count()),
+        (1, 1)
+    );
+}
+
 /// The parts of a launch that need a running app, checked in the source: the
 /// listener is in place before a review shows as running, and an unusable
 /// model is refused before that.

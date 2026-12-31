@@ -93,6 +93,7 @@
 .option {
   display: flex;
   flex-direction: column;
+  overflow-wrap: anywhere;
   gap: 2px;
   padding: 10px 14px;
   background: var(--hover-bg-subtle);

@@ -6,12 +6,14 @@ mod binary;
 mod claude_subagents;
 pub mod codex_app_server;
 mod codex_usage;
+pub mod cyber_access;
 pub mod detached_turn;
 mod environment;
 pub mod harness;
 pub mod history_seeder;
 pub mod live_tasks;
 pub mod model_aliases;
+pub mod model_switch;
 mod naming;
 mod process;
 mod provider_subagents;
@@ -28,10 +30,10 @@ use crate::agent_backend::AgentBackendRuntime;
 
 pub use crate::model::SubagentRunUpdate;
 pub use acp::{
-    AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AcpSlashCommand,
-    acp_allow_once_id, acp_approval_response_allows, acp_option_grants,
-    acp_user_input_response_allows, build_acp_approval_response_payload,
-    build_acp_user_input_response_payload, check_acp_approval, is_acp_control_input,
+    AcpAnswer, AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AcpSlashCommand,
+    acp_allow_once_id, acp_answer, acp_approval_response_allows, acp_option_grants,
+    build_acp_approval_response_payload, build_acp_user_input_response_payload, check_acp_approval,
+    is_acp_control_input,
 };
 pub use antigravity_acp::{
     AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
@@ -62,7 +64,7 @@ pub use naming::{
     generate_session_name, generate_session_name_with_target, persist_claude_custom_title,
     resolve_naming_model, sanitize_branch_name, workspace_naming_model_setting_key,
 };
-pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_graceful};
+pub use process::{AgentEvent, TurnHandle, is_running, run_turn, stop_agent, stop_agent_graceful};
 pub use provider_subagents::{
     ChildControlReplay, strip_subagent_run_id, strip_subagent_run_id_in_place,
 };

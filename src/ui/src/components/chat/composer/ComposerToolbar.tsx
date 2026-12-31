@@ -8,6 +8,8 @@ import { isMacHotkeyPlatform } from "../../../hotkeys/platform";
 import { ModelSelector, is1mContextModel, get1mFallback } from "../ModelSelector";
 import { findModelInRegistry, type Model } from "../modelRegistry";
 import { useModelRegistry } from "../useModelRegistry";
+import { useModelAccess } from "../useModelAccess";
+import { modelAccessBadge, shortAccessBadge } from "../modelAccess";
 import { isFastSupported, isEffortSupported } from "../modelCapabilities";
 import {
   normalizeReasoningLevel,
@@ -98,6 +100,7 @@ export function ComposerToolbar({
   const disable1mContext = useAppStore((s) => s.disable1mContext);
   const planMode = useAppStore((s) => s.planMode[sessionId] ?? false);
   const modelSelectorOpen = useAppStore((s) => s.modelSelectorOpen);
+  const modelAccess = useModelAccess(workspaceId, repoId, modelSelectorOpen);
   const keybindings = useAppStore((s) => s.keybindings);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
   const setFastMode = useAppStore((s) => s.setFastMode);
@@ -215,6 +218,11 @@ export function ComposerToolbar({
     (m) => m.id === selectedModel && (m.providerId ?? "anthropic") === selectedProvider,
   );
   const modelLabel = formatComposerModelLabel(currentModel, selectedModel);
+  const accessBadge =
+    selectedProvider === "anthropic" ? modelAccessBadge(selectedModel, modelAccess) : null;
+  const changeModelTitle = accessBadge
+    ? t("change_model_access", { badge: accessBadge })
+    : t("change_model");
   const isExtraUsage = currentModel?.extraUsage ?? false;
   const isMac = isMacHotkeyPlatform();
 
@@ -230,14 +238,18 @@ export function ComposerToolbar({
           onClick={() => setModelSelectorOpen(!modelSelectorOpen)}
           ariaExpanded={modelSelectorOpen}
           disabled={mutationDisabled}
-          title={isExtraUsage ? t("change_model_extra_usage") : t("change_model")}
+          title={isExtraUsage ? t("change_model_extra_usage") : changeModelTitle}
         >
+          {accessBadge && (
+            <span className={styles.accessBadge}>{shortAccessBadge(accessBadge)}</span>
+          )}
           {isExtraUsage && <Icon name="cost" size={14} className={styles.extraUsage} />}
         </ToolbarPill>
         {modelSelectorOpen && (
           <ModelSelector
             selected={selectedModel}
             selectedProvider={selectedProvider}
+            modelAccess={modelAccess}
             onSelect={handleModelSelect}
             onClose={() => setModelSelectorOpen(false)}
           />

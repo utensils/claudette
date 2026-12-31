@@ -576,8 +576,13 @@ fn copy_claude_session(
 /// `src/ui/src/components/chat/applySelectedModel.ts` — keep them in
 /// sync if a new per-session toolbar control is added. Order is not
 /// significant; we copy whichever keys exist.
-const FORK_COPIED_SESSION_SETTING_PREFIXES: &[&str] =
-    &["model:", "model_provider:", "fast_mode:", "effort_level:"];
+const FORK_COPIED_SESSION_SETTING_PREFIXES: &[&str] = &[
+    "model:",
+    "model_provider:",
+    "fast_mode:",
+    "effort_level:",
+    crate::agent::cyber_access::SESSION_SETTING_PREFIX,
+];
 
 /// Copy every `app_settings` row whose key matches `<prefix><source>`
 /// for any prefix in [`FORK_COPIED_SESSION_SETTING_PREFIXES`] to the
@@ -1472,6 +1477,8 @@ mod tests {
             .unwrap();
         db.set_app_setting(&format!("effort_level:{src}"), "high")
             .unwrap();
+        db.set_app_setting(&format!("daybreak:{src}"), "true")
+            .unwrap();
 
         copy_per_session_settings(&db, src, dst).unwrap();
 
@@ -1491,6 +1498,10 @@ mod tests {
         assert_eq!(
             db.get_app_setting(&format!("effort_level:{dst}")).unwrap(),
             Some("high".into()),
+        );
+        assert_eq!(
+            db.get_app_setting(&format!("daybreak:{dst}")).unwrap(),
+            Some("true".into()),
         );
         // Source must remain intact — the fork is additive, not a move.
         assert_eq!(

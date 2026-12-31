@@ -682,7 +682,9 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             &task_ids,
         )),
         Call::RunSpawn(input) => to_json(orch(orchestrator::spawn_run_with(oh, input).await)),
-        Call::RunResume(input) => to_json(orch(orchestrator::resume_run_with(oh, input).await)),
+        Call::RunResume(input) => to_json(orch(
+            crate::commands::remote_work::resume_run(oh, input).await,
+        )),
         Call::RunStop { run_id, reason } => {
             orch(orchestrator::stop_run_with(oh, &run_id, reason).await).map(settled)
         }

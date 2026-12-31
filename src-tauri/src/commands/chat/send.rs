@@ -1010,6 +1010,12 @@ pub async fn steer_queued_chat_message(
     app_sent: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
+    let take_over = crate::commands::remote_work::owner_prompt(
+        &state.db_path,
+        &session_id,
+        app_sent == Some(true),
+    )
+    .await?;
     let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
@@ -1085,7 +1091,9 @@ pub async fn steer_queued_chat_message(
     let prompt =
         claudette::attribution::with_agent_context(&db, &prepared_user_send.user_msg.id, prompt);
 
-    if let Err(e) = persist_user_send(&db, &prepared_user_send) {
+    let saved = crate::commands::remote_work::saving(&db, &chat_session_id, take_over.as_ref())
+        .and_then(|()| persist_user_send(&db, &prepared_user_send));
+    if let Err(e) = saved {
         cleanup_failed_steer_persistence(
             &db,
             &pre_steer_checkpoint_id,
@@ -1105,6 +1113,9 @@ pub async fn steer_queued_chat_message(
             "stdin write failure",
         );
         return Err(e);
+    }
+    if let Some(take_over) = take_over {
+        take_over.finish(true);
     }
     Ok(Some(pre_steer_checkpoint))
 }
@@ -1157,6 +1168,12 @@ pub async fn send_chat_message(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let quiet_completion = quiet_completion.unwrap_or(false);
+    let take_over = crate::commands::remote_work::owner_prompt(
+        &state.db_path,
+        &session_id,
+        app_sent == Some(true) || scheduled_task_id.is_some(),
+    )
+    .await?;
     let startup = state.session_startup.acquire(&session_id).await;
     // Before anything is saved: a refused message leaves no trace. Held until
     // `active_pid` says that the turn runs.
@@ -1238,6 +1255,8 @@ pub async fn send_chat_message(
     .await?;
     // Run as the workspace's Claude account (none = the system login).
     claudette::claude_accounts::apply_workspace_account(&db, &workspace_id, &mut backend_runtime)?;
+    // Daybreak on or off for this chat (Codex only).
+    claudette::agent::cyber_access::apply_to_runtime(&db, &chat_session_id, &mut backend_runtime)?;
     // Native `/compact` doesn't take attachments — `start_compact()`
     // ignores them. Reject up-front so attachments never get persisted as
     // orphan rows under the synthesized `/compact` user message (the body
@@ -1272,7 +1291,11 @@ pub async fn send_chat_message(
         &factory_session,
         prepared_user_send.user_msg.scheduled_task_id.is_some() || prepared_user_send.app_sent,
     );
+    crate::commands::remote_work::saving(&db, &chat_session_id, take_over.as_ref())?;
     persist_user_send(&db, &prepared_user_send)?;
+    if let Some(take_over) = take_over {
+        take_over.finish(true);
+    }
     let user_msg = prepared_user_send.user_msg.clone();
     let image_attachments = prepared_user_send.cli_atts;
 
@@ -2365,6 +2388,7 @@ pub async fn send_chat_message(
                 )
                 .await;
         }
+        ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
         let turn_result = if is_native_compact {
             ps.start_compact().await
         } else {
@@ -2534,6 +2558,9 @@ pub async fn send_chat_message(
                     session.remember_local_user_message_uuid(local_user_message_uuid.clone());
                 }
                 child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
+                ps.set_cyber_access_program(
+                    agent_settings.backend_runtime.cyber_access_program.clone(),
+                );
                 let handle = if is_native_compact {
                     ps.start_compact().await?
                 } else {
@@ -2695,6 +2722,7 @@ pub async fn send_chat_message(
             session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         }
         child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
+        ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
         let handle = if is_native_compact {
             ps.start_compact().await?
         } else {
@@ -3089,6 +3117,13 @@ pub async fn send_chat_message(
                     build_compaction_sentinel(&ws_id, &chat_session_id_for_stream, meta, now_iso());
                 let _ = db.insert_chat_message(&msg);
             }
+            super::model_switch::post_notice(
+                &app,
+                &db_path,
+                &event,
+                &ws_id,
+                &chat_session_id_for_stream,
+            );
 
             // Handle control_request: can_use_tool from the CLI's stdio
             // permission prompt protocol. Three branches:

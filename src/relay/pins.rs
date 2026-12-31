@@ -272,8 +272,11 @@ impl PinStore {
         display_name: Option<&str>,
     ) -> Result<Pin, RelayError> {
         let db = self.open()?;
-        db.relay_pin_replace(&pin_row(&self.origin, log, is_own, display_name))
-            .map_err(|e| RelayError::Db(e.to_string()))?;
+        db.relay_pin_replace(
+            &pin_row(&self.origin, log, is_own, display_name),
+            &log.account_fingerprint(),
+        )
+        .map_err(|e| RelayError::Db(e.to_string()))?;
         Ok(Pin::new(log.clone(), is_own))
     }
 

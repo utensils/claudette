@@ -73,6 +73,7 @@
   "status_done": "Erledigt",
   "status_disabled_workspace": "Aus · Workspace fehlt",
   "status_disabled_error": "Aus · Sendefehler",
+  "status_disabled_starter_removed": "Aus · Ersteller entfernt",
   "status_disabled": "Aus",
   "backend_badge_title": "Backend und Modell, mit denen der Turn läuft",
   "open_session": "Sitzung öffnen",

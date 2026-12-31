@@ -178,12 +178,27 @@ impl Storage {
 
     /// The app's store.
     pub fn for_app(app: &tauri::AppHandle) -> Result<Self, String> {
+        Ok(Self::new(Self::app_path(app)?, platform_backend()?))
+    }
+
+    /// The app's records alone, for when the secret store does not open
+    /// ([`crate::secret_storage`]): it never touches that store.
+    pub fn records_only(app: &tauri::AppHandle) -> Result<Self, String> {
+        Ok(Self::new(Self::app_path(app)?, SecretBackend::File))
+    }
+
+    /// A file next to the records.
+    pub fn sibling(&self, name: &str) -> PathBuf {
+        self.path.with_file_name(name)
+    }
+
+    fn app_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         let dir = app
             .path()
             .app_local_data_dir()
             .map_err(|e| format!("app_local_data_dir: {e}"))?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("create app data dir: {e}"))?;
-        Ok(Self::new(dir.join("connections.json"), platform_backend()?))
+        Ok(dir.join("connections.json"))
     }
 
     fn tmp_path(&self) -> PathBuf {
@@ -339,6 +354,33 @@ impl Storage {
                 .map_err(|e| format!("delete the keychain item: {e}"))?;
         }
         Ok(())
+    }
+}
+
+impl Storage {
+    /// The records whose secrets are not in the file, so are in the secret
+    /// store.
+    pub fn without_inline_secrets(&self) -> Result<Vec<SavedConnection>, String> {
+        let mut store = self.load()?;
+        store.connections.retain(|c| c.inline_secrets().is_none());
+        Ok(store.connections)
+    }
+
+    /// Remove those records and return their ids. One that still has its
+    /// secrets in the file (its move to the secret store never succeeded)
+    /// works without the store, so it stays.
+    pub fn remove_without_inline_secrets(&self) -> Result<Vec<String>, String> {
+        let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut store = self.load_locked()?;
+        let (keep, lost): (Vec<_>, Vec<_>) = store
+            .connections
+            .into_iter()
+            .partition(|c| c.inline_secrets().is_some());
+        store.connections = keep;
+        if !lost.is_empty() {
+            self.write_locked(&store)?;
+        }
+        Ok(lost.into_iter().map(|c| c.id).collect())
     }
 }
 

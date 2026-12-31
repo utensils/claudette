@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AgentStatus, Icon } from "../ui";
 import { useAppStore } from "../../stores/useAppStore";
 import { agentStatusState } from "../../utils/agentStatusState";
+import { keptWorktreePath } from "../../utils/keptWorktree";
 import { generateWorkspaceName, sendRemoteCommand } from "../../services/tauri";
 import type { RemoteConnectionInfo } from "../../types/remote";
 import type { Workspace } from "../../types/workspace";
@@ -259,9 +260,12 @@ export function RemoteConnectionGroup({
     if (archivingRef.current.has(wsId)) return;
     archivingRef.current.add(wsId);
     try {
-      await sendRemoteCommand(conn.id, "archive_workspace", {
+      const reply = await sendRemoteCommand(conn.id, "archive_workspace", {
         workspace_id: wsId,
       });
+      const path = keptWorktreePath(reply);
+      const name = remoteWorkspaces.find((ws) => ws.id === wsId)?.name ?? wsId;
+      if (path) addToast(t("archive_kept_files", { name, path }));
       updateWorkspace(wsId, {
         status: "Archived",
         worktree_path: null,
@@ -273,7 +277,7 @@ export function RemoteConnectionGroup({
     } finally {
       archivingRef.current.delete(wsId);
     }
-  }, [addToast, conn.id, selectedWorkspaceId, selectWorkspace, t, updateWorkspace]);
+  }, [addToast, conn.id, remoteWorkspaces, selectedWorkspaceId, selectWorkspace, t, updateWorkspace]);
 
   const workspaceContextMenuItems = useMemo<ContextMenuItem[]>(() => {
     if (!workspaceContextMenu) return [];

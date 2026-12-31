@@ -365,6 +365,7 @@ mod tests {
             label: id.to_uppercase(),
             context_window_tokens: 1000,
             discovered: false,
+            cyber_access: None,
         }
     }
 

@@ -179,6 +179,8 @@
   "child_processes_show_all": "Show all processes ({{count}} more)",
   "child_processes_show_agents": "Show agents only",
   "archive_workspace_failed": "Couldn't archive workspace: {{error}}",
+  "archive_kept_files": "Files that aren't committed in “{{name}}” were kept at {{path}}. Restore the workspace to get back to them.",
+  "restore_workspace_failed": "Couldn't restore workspace: {{error}}",
   "factory_collapse_aria": "Collapse factory {{name}}",
   "factory_expand_aria": "Expand factory {{name}}",
   "factory_running_pill_one": "{{count}} running",

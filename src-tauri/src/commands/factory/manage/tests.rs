@@ -146,6 +146,8 @@ struct TestHost {
     /// At each checkpoint: whether a paired Collaborator's prompt into the
     /// new lead workspace's chat was refused.
     remote_prompt_refused: Mutex<Vec<(CreateStep, bool)>>,
+    /// Remove this account while the next prompt is on its way.
+    removed_by_send: Mutex<Option<(&'static str, &'static str)>>,
 }
 
 impl TestHost {
@@ -229,6 +231,10 @@ impl FactoryHost for TestHost {
         agent: &RecipeAgent,
         permission: &str,
     ) -> Result<(), String> {
+        if let Some((origin, account)) = self.removed_by_send.lock().unwrap().take() {
+            let db = Database::open(&self.db_path).unwrap();
+            db.relay_grant_delete(origin, account).unwrap();
+        }
         self.sent.lock().unwrap().push((
             session_id.to_string(),
             prompt,
@@ -288,7 +294,7 @@ impl FactoryHost for TestHost {
                 .list_chat_sessions_for_workspace(workspace_id, false)
                 .unwrap()
                 .remove(0);
-            let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+            let refused = claudette::remote_access::closed_chats::check_factory_prompt(
                 &claudette::remote_access::CallerContext::paired_session(
                     "s",
                     "phone",
@@ -1280,7 +1286,7 @@ async fn a_remote_prompt_during_the_lead_workspaces_setup_is_refused() {
     // Still closed afterwards: the lead run names the chat now.
     let lead = lead_run(&fx.db(), &factory).chat_session_id.unwrap();
     assert!(
-        claudette::remote_access::factory_sessions::factory_closure(&fx.db(), &lead)
+        claudette::remote_access::closed_chats::factory_closure(&fx.db(), &lead)
             .unwrap()
             .is_some()
     );

@@ -105,6 +105,23 @@ pub fn lookup(model_id: &str) -> Option<ModelPricing> {
                 cache_write_per_mtok_usd: Some(2.50),
             });
         }
+        // llm-prices lists Mythos only under resellers, which `billed_row` skips.
+        if candidate.eq_ignore_ascii_case("claude-mythos-5-2") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 8.00,
+                completion_per_mtok_usd: 40.00,
+                cache_read_per_mtok_usd: Some(0.20),
+                cache_write_per_mtok_usd: Some(10.00),
+            });
+        }
+        if candidate.eq_ignore_ascii_case("claude-mythos-5-1") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 10.00,
+                completion_per_mtok_usd: 50.00,
+                cache_read_per_mtok_usd: Some(0.25),
+                cache_write_per_mtok_usd: Some(12.50),
+            });
+        }
         // Use OpenAI's standard short-context rates until llm-prices adds this model.
         // https://developers.openai.com/api/docs/models/gpt-6.3-astra
         if candidate.eq_ignore_ascii_case("gpt-6.3-astra") {
@@ -199,6 +216,8 @@ mod tests {
         assert_rates("claude-fable-5-2", 8.00, 40.00);
         assert_rates("claude-fable-5-1", 10.00, 50.00);
         assert_rates("claude-fable-5", 10.00, 50.00);
+        assert_rates("claude-mythos-5-2", 8.00, 40.00);
+        assert_rates("claude-mythos-5-1", 10.00, 50.00);
         assert_rates("claude-opus-5-6", 4.00, 20.00);
         assert_rates("claude-opus-5-5", 4.00, 20.00);
         assert_rates("claude-opus-5", 5.00, 25.00);
@@ -309,6 +328,10 @@ mod tests {
             cached_only > 0.0 && cached_only < gpt54.prompt_per_mtok_usd,
             "expected discounted cache read rate, got {cached_only}"
         );
+
+        let mythos = lookup("claude-mythos-5-2").unwrap();
+        assert_eq!(mythos.cache_read_per_mtok_usd, Some(0.20));
+        assert_eq!(mythos.cache_write_per_mtok_usd, Some(10.00));
 
         let sonnet = lookup("claude-sonnet-5-6").unwrap();
         assert_eq!(sonnet.cache_read_per_mtok_usd, Some(0.10));

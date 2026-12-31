@@ -181,8 +181,8 @@ export function InboxScreen({ machine, onPairAgain, onOpenChat, onReviewPlan }: 
           open
           questions={sheet.questions}
           onClose={() => setSheet(null)}
-          onSubmit={async (answers) => {
-            const failed = await answer(sheet, { kind: "question", answers }, true);
+          onSubmit={async (answers, optionId) => {
+            const failed = await answer(sheet, { kind: "question", answers, optionId }, true);
             if (failed === null) setSheet(null);
             return failed;
           }}

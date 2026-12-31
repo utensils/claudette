@@ -100,3 +100,13 @@ describe("parseAskUserQuestion", () => {
     expect(result[1].optional).toBe(true);
   });
 });
+
+describe("parseAskUserQuestion, a permission asked as a question", () => {
+  it("keeps the id and the kind, from an ACP agent only", () => {
+    const option = { label: "Go", description: "a", optionId: "a", kind: "allow_always" };
+    const questions = [{ question: "Go on?", options: [option] }];
+    const acp = parseAskUserQuestion({ acpMethod: "session/request_permission", questions });
+    expect(acp[0].options).toEqual([option]);
+    expect(parseAskUserQuestion({ questions })[0].options).toEqual([{ label: "Go", description: "a" }]);
+  });
+});

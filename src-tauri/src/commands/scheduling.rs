@@ -11,9 +11,11 @@ use claudette::scheduling::{
     cron_to_human, resume_fire_time,
 };
 
+use claudette::remote_work::PromptBy;
 use claudette::scheduling_calendar::{ScheduleCalendar, build_calendar, parse_range};
 use claudette::workflow::workspace_turn::is_workspace_busy;
 
+use super::remote_work::{fired_for, schedule, send_for};
 use crate::state::AppState;
 
 /// Frontend event fired whenever the set of scheduled tasks — or any task's
@@ -191,8 +193,8 @@ pub async fn schedule_wakeup(
     let fire_at = resolve_fire_at(delay_seconds, fire_at.as_deref())?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     validate_new_workspace_target(&db, &target)?;
-    let task = db
-        .create_agent_wakeup(
+    let task = schedule(&db, None, |db| {
+        db.create_agent_wakeup(
             &target,
             fire_at,
             prompt.trim(),
@@ -200,7 +202,8 @@ pub async fn schedule_wakeup(
             backend_id.as_deref(),
             model.as_deref(),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+    })?;
     notify_schedules_changed(&app);
     post_creation_note(
         &app,
@@ -245,8 +248,8 @@ pub async fn create_cron_routine(
     let cron_expr = cron_expr.trim().to_string();
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     validate_new_workspace_target(&db, &target)?;
-    let task = db
-        .create_agent_cron_task(
+    let task = schedule(&db, None, |db| {
+        db.create_agent_cron_task(
             &target,
             name.as_deref(),
             &cron_expr,
@@ -255,7 +258,8 @@ pub async fn create_cron_routine(
             backend_id.as_deref(),
             model.as_deref(),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+    })?;
     notify_schedules_changed(&app);
     post_creation_note(
         &app,
@@ -307,20 +311,20 @@ pub async fn update_scheduled_routine(
     };
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     validate_new_workspace_target(&db, &target)?;
-    let task = db.update_agent_scheduled_task(
-        &id,
-        &ScheduledTaskUpdate {
-            target: &target,
-            kind,
-            name: name.as_deref(),
-            prompt: prompt.trim(),
-            fire_at,
-            cron_expr: cron_expr.as_deref(),
-            recurring: recurring.unwrap_or(true),
-            backend_id: backend_id.as_deref(),
-            model: model.as_deref(),
-        },
-    )?;
+    let update = ScheduledTaskUpdate {
+        target: &target,
+        kind,
+        name: name.as_deref(),
+        prompt: prompt.trim(),
+        fire_at,
+        cron_expr: cron_expr.as_deref(),
+        recurring: recurring.unwrap_or(true),
+        backend_id: backend_id.as_deref(),
+        model: model.as_deref(),
+    };
+    let task = schedule(&db, Some(&id), |db| {
+        db.update_agent_scheduled_task(&id, &update)
+    })?;
     notify_schedules_changed(&app);
     Ok(ScheduledTaskView::with_last_run(task, &db))
 }
@@ -381,10 +385,11 @@ pub async fn resume_scheduled_routine(
         .ok_or_else(|| format!("scheduled routine not found: {id}"))?;
     let now = Utc::now();
     let next = resume_fire_time(&task, now)?;
-    let task = db
-        .resume_agent_scheduled_task(&task.id, next, now)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("scheduled routine not found: {id}"))?;
+    let task = schedule(&db, Some(&task.id), |db| {
+        db.resume_agent_scheduled_task(&task.id, next, now)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("scheduled routine not found: {id}"))
+    })?;
     notify_schedules_changed(&app);
     Ok(ScheduledTaskView::with_last_run(task, &db))
 }
@@ -659,6 +664,10 @@ async fn dispatch_task_prompt_inner(
     source: &str,
 ) -> (Option<String>, Option<String>, Result<(), String>) {
     let prompt = build_dispatch_prompt(&task, source);
+    let by = match fired_for(&task, source == SCHEDULED) {
+        Ok(by) => by,
+        Err(e) => return (None, None, Err(e)),
+    };
     // Resolve where this fire lands:
     //  1. `create_new_workspace`: allocate a fresh git worktree + default chat
     //     session in `repository_id` on every fire.
@@ -708,7 +717,7 @@ async fn dispatch_task_prompt_inner(
             prompt,
             task.backend_id,
             task.model,
-            Some(task.id),
+            Some((task.id, by)),
             // Announce the workspace's default session so the frontend store
             // tracks live `agent_status` before the user opens the workspace.
             session,
@@ -753,7 +762,7 @@ async fn dispatch_task_prompt_inner(
             prompt,
             task.backend_id,
             task.model,
-            Some(task.id),
+            Some((task.id, by)),
             // Announce the fresh session to the frontend so its tab appears
             // before the live `chat-message` lands.
             Some(session),
@@ -785,7 +794,7 @@ async fn dispatch_task_prompt_inner(
             prompt,
             task.backend_id,
             task.model,
-            Some(task.id),
+            Some((task.id, by)),
             None,
         )
         .await;
@@ -823,10 +832,14 @@ async fn dispatch_prompt_to_session_inner(
     prompt: String,
     backend_id: Option<String>,
     model: Option<String>,
-    scheduled_task_id: Option<String>,
+    // The routine this fires, and on whose behalf.
+    fired: Option<(String, PromptBy)>,
     announce_session: Option<claudette::model::ChatSession>,
 ) -> Result<(), String> {
-    dispatch_prompt_with(
+    let (scheduled_task_id, by) = fired.unzip();
+    let db_path = app.state::<AppState>().db_path.clone();
+    let chat = chat_session_id.clone();
+    let send = dispatch_prompt_with(
         app,
         chat_session_id,
         prompt,
@@ -837,8 +850,11 @@ async fn dispatch_prompt_to_session_inner(
             announce_session,
             ..DispatchOptions::default()
         },
-    )
-    .await
+    );
+    match by {
+        Some(by) => send_for(&db_path, &chat, by, send).await,
+        None => send.await,
+    }
 }
 
 /// Per-send overrides for [`dispatch_prompt_with`]. `None` keeps the app
@@ -859,6 +875,8 @@ pub(crate) struct DispatchOptions {
     pub quiet_completion: bool,
     /// Refuse the send when the workspace is asleep, instead of waking it.
     pub never_wakes: bool,
+    /// The id the message is saved under (`None`: a new one).
+    pub message_id: Option<String>,
 }
 
 /// The scheduler's dispatch path with every override exposed, for other
@@ -880,9 +898,10 @@ pub(crate) async fn dispatch_prompt_with(
         announce_session,
         quiet_completion,
         never_wakes,
+        message_id,
     } = opts;
     let state = app.state::<AppState>();
-    let message_id = uuid::Uuid::new_v4().to_string();
+    let message_id = message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
     // App-originated: never the owner's message (it must not release a
     // hold on the lead's wakes).
@@ -924,7 +943,7 @@ pub(crate) async fn dispatch_prompt_with(
         if let Ok(db) = Database::open(&app.state::<AppState>().db_path)
             && let Ok(Some(session)) = db.get_chat_session(&chat_session_id)
         {
-            let user_msg = ChatMessage {
+            let mut user_msg = ChatMessage {
                 id: message_id,
                 workspace_id: session.workspace_id,
                 chat_session_id,
@@ -941,6 +960,7 @@ pub(crate) async fn dispatch_prompt_with(
                 scheduled_task_id,
                 author: None,
             };
+            claudette::attribution::attach_authors(&db, std::slice::from_mut(&mut user_msg));
             let _ = app.emit("chat-message", &user_msg);
         }
     }

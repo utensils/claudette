@@ -53,6 +53,16 @@ describe("errorMessage", () => {
   });
 });
 
+describe("the phone's own storage errors", () => {
+  it("are shown in the app's words, whatever wraps them", () => {
+    const wrapped = "write the keychain item: keychain error: the change could not be saved to the phone's storage";
+    expect(errorMessage(wrapped)).toBe("The phone could not save this. Free some space, then try again.");
+    expect(errorMessage("Android's secure storage did not answer: Java exception was thrown")).toBe(
+      "The phone's secure storage did not answer. Try again.",
+    );
+  });
+});
+
 describe("roles", () => {
   it("learns the role from either refusal text", () => {
     expect(parseRoleRefusal("Forbidden: stop_agent needs the Approver role; this device is a Collaborator")).toEqual({

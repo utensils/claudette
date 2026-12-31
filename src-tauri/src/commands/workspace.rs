@@ -12,6 +12,7 @@ use claudette::git;
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{AgentStatus, ChatMessage, ChatRole, Workspace, WorkspaceStatus};
 use claudette::names::NameGenerator;
+use claudette::ops::kept_worktree::{KeptLookup, KeptLookups};
 use claudette::ops::workspace::{self as ops_workspace, CreateParams, SetupResult};
 use claudette::ops::{NoopHooks, NotificationEvent, OpsHooks, WorkspaceChangeKind};
 // Windows fallback terminal launchers intentionally allocate a visible
@@ -760,11 +761,11 @@ pub async fn archive_workspace(
         &supervisor,
     )
     .await?;
-    Ok(out.delete_branch)
+    Ok(out.workspace_deleted)
 }
 
 /// Result of the shared archive helper. Tauri command discards everything
-/// except `delete_branch`; the IPC handler returns the full struct so
+/// except `workspace_deleted`; the IPC handler returns the full struct so
 /// CLI clients see the same response shape they'd get from the WS server.
 pub(crate) struct ArchiveWorkspaceOutput {
     pub delete_branch: bool,
@@ -773,6 +774,8 @@ pub(crate) struct ArchiveWorkspaceOutput {
     pub worktree_path: Option<String>,
     pub repository_id: String,
     pub archive_result: Option<SetupResult>,
+    pub kept_worktree_path: Option<String>,
+    pub workspace_deleted: bool,
 }
 
 /// Shared implementation of the GUI's `archive_workspace` command.
@@ -971,7 +974,7 @@ pub(crate) async fn archive_workspace_inner(
     // repo is gone. Only relevant when the workspace row was hard-deleted
     // (delete_branch path) — Archived rows keep the repo "alive" for
     // potential restore.
-    if delete_branch && out.was_last_workspace {
+    if out.workspace_deleted && out.was_last_workspace {
         supervisor.remove_repo(&out.repository_id).await;
         let _ = app.emit("mcp-status-cleared", &out.repository_id);
     }
@@ -983,6 +986,8 @@ pub(crate) async fn archive_workspace_inner(
         worktree_path: out.worktree_path,
         repository_id: out.repository_id,
         archive_result,
+        kept_worktree_path: out.kept_worktree_path,
+        workspace_deleted: out.workspace_deleted,
     })
 }
 
@@ -1008,7 +1013,6 @@ pub async fn restore_workspace(
         .find(|w| w.id == id)
         .ok_or("Workspace not found")?;
     let branch_name = ws.branch_name.clone();
-    let workspace_name = ws.name.clone();
     let repository_id = ws.repository_id.clone();
     let code_trust = ws.code_trust;
 
@@ -1018,7 +1022,8 @@ pub async fn restore_workspace(
         .find(|r| r.id == repository_id)
         .ok_or("Repository not found")?;
     let repo_path = repo.path.clone();
-    let path_slug = repo.path_slug.clone();
+    let worktree_base = state.worktree_base_dir.read().await.clone();
+    let lookup = KeptLookup::load(&db, &worktree_base, ws, repo).map_err(|e| e.to_string())?;
 
     // Atomically claim the row out of Archived BEFORE the async git
     // restore. Bulk delete's `try_delete_archived_workspace_with_summary`
@@ -1046,42 +1051,47 @@ pub async fn restore_workspace(
         return Err("Workspace is not archived (already restored or deleted)".to_string());
     }
 
-    let worktree_base = state.worktree_base_dir.read().await;
-    let worktree_path: PathBuf = worktree_base.join(&path_slug).join(&workspace_name);
-    let worktree_path_str = worktree_path.to_string_lossy().to_string();
-
     // Run git restore. On failure roll the status back to Archived so a
     // partial restore doesn't leave the user with an Active row that
     // has no worktree. The rollback window is tiny (one sync UPDATE)
     // and the failure path matches the pre-fix behavior the user
     // expects.
-    let actual_path =
-        match git::restore_worktree(&repo_path, &branch_name, &worktree_path_str, code_trust).await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                // Roll the status back so a partial restore doesn't
-                // leave an Active row with no worktree. If the
-                // rollback itself fails (e.g. transient SQLITE_BUSY)
-                // the row would stay Active with worktree_path: None
-                // indefinitely while the user only sees the git error
-                // — log so the inconsistency is at least visible in
-                // `~/.claudette/logs/`.
-                if let Err(rollback_err) =
-                    db.update_workspace_status(&id, &WorkspaceStatus::Archived, None)
-                {
-                    tracing::error!(
-                        target: "claudette::workspace",
-                        workspace_id = %id,
-                        git_error = %e,
-                        rollback_error = %rollback_err,
-                        "restore_workspace: failed to roll back status to Archived after \
-                         git restore failure; row left as Active with no worktree_path",
-                    );
-                }
-                return Err(e.to_string());
+    let restored = async {
+        let path = lookup.restore_path().await.map_err(|e| e.to_string())?;
+        git::restore_worktree(
+            &repo_path,
+            &branch_name,
+            &path.to_string_lossy(),
+            code_trust,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    };
+    let actual_path = match restored.await {
+        Ok(p) => p,
+        Err(e) => {
+            // Roll the status back so a partial restore doesn't
+            // leave an Active row with no worktree. If the
+            // rollback itself fails (e.g. transient SQLITE_BUSY)
+            // the row would stay Active with worktree_path: None
+            // indefinitely while the user only sees the git error
+            // — log so the inconsistency is at least visible in
+            // `~/.claudette/logs/`.
+            if let Err(rollback_err) =
+                db.update_workspace_status(&id, &WorkspaceStatus::Archived, None)
+            {
+                tracing::error!(
+                    target: "claudette::workspace",
+                    workspace_id = %id,
+                    git_error = %e,
+                    rollback_error = %rollback_err,
+                    "restore_workspace: failed to roll back status to Archived after \
+                     git restore failure; row left as Active with no worktree_path",
+                );
             }
-        };
+            return Err(e);
+        }
+    };
 
     // Persist the resolved worktree path. The claim already set status
     // to Active; this only fills in the path that the git call just
@@ -1121,6 +1131,15 @@ pub struct BulkDeleteResult {
     pub deleted: Vec<String>,
     pub failed: Vec<BulkDeleteFailure>,
     pub cancelled: Vec<String>,
+    /// Deleted workspaces whose worktree archive had kept because of
+    /// uncommitted files. It is still on disk and no workspace owns it now.
+    pub kept_worktrees: Vec<KeptWorktree>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct KeptWorktree {
+    pub id: String,
+    pub path: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1226,6 +1245,7 @@ pub(crate) async fn delete_workspaces_bulk_inner(
             deleted: Vec::new(),
             failed: Vec::new(),
             cancelled: Vec::new(),
+            kept_worktrees: Vec::new(),
         });
     }
 
@@ -1360,6 +1380,9 @@ async fn delete_workspaces_bulk_body(
     let mut deleted: Vec<String> = Vec::with_capacity(ids.len());
     let mut failed: Vec<BulkDeleteFailure> = Vec::new();
     let mut cancelled: Vec<String> = Vec::new();
+    let mut kept_worktrees: Vec<KeptWorktree> = Vec::new();
+    let worktree_base = state.worktree_base_dir.read().await.clone();
+    let kept = KeptLookups::load(&db, &worktree_base).map_err(|e| e.to_string())?;
     let mut affected_repos: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut env_cleanup_paths: Vec<String> = Vec::new();
     // Orphan-blob GC + incremental vacuum owed by the rows deleted below,
@@ -1410,6 +1433,7 @@ async fn delete_workspaces_bulk_body(
         // into `owed_housekeeping`, then run once after the loop — see
         // `try_delete_archived_workspace_deferring_housekeeping`.
         let created_branch = db.workspace_created_branch(id).ok().flatten();
+        let kept_path = kept.path_of(id).await;
         match db.try_delete_archived_workspace_deferring_housekeeping(id) {
             Ok(Some(work)) => owed_housekeeping.merge(work), // fall through to cleanup
             Ok(None) => {
@@ -1479,6 +1503,10 @@ async fn delete_workspaces_bulk_body(
 
         affected_repos.insert(repo_id_for_row);
         deleted.push(id.clone());
+        if let Some(path) = kept_path {
+            let id = id.clone();
+            kept_worktrees.push(KeptWorktree { id, path });
+        }
         emit_progress(id, "deleted", None);
     }
 
@@ -1543,6 +1571,7 @@ async fn delete_workspaces_bulk_body(
         deleted,
         failed,
         cancelled,
+        kept_worktrees,
     })
 }
 
@@ -1714,6 +1743,7 @@ pub async fn discover_worktrees(
         .await
         .map_err(|e| e.to_string())?;
 
+    let kept = kept_paths(&state).await?;
     // Build sets of already-tracked paths and branches for filtering.
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
     let tracked_paths: std::collections::HashSet<String> = workspaces
@@ -1767,7 +1797,10 @@ pub async fn discover_worktrees(
         // Skip worktrees already claimed by a Claudette workspace row — the
         // user already imported them once. Match by canonical path OR by
         // branch name so a manually-checked-out duplicate is also filtered.
-        if tracked_paths.contains(&wt_canon) || tracked_branches.contains(branch.as_str()) {
+        if tracked_paths.contains(&wt_canon)
+            || kept.contains(&wt_canon)
+            || tracked_branches.contains(branch.as_str())
+        {
             continue;
         }
 
@@ -1807,6 +1840,19 @@ pub async fn discover_worktrees(
 }
 
 use crate::commands::path_util::canon_or_raw;
+
+/// The worktrees that belong to archived workspaces because they hold
+/// uncommitted files. Their rows have no `worktree_path`, so every check of
+/// what a workspace owns has to add these.
+pub(crate) async fn kept_paths(
+    state: &AppState,
+) -> Result<std::collections::HashSet<String>, String> {
+    let base = state.worktree_base_dir.read().await.clone();
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    let kept = KeptLookups::load(&db, &base).map_err(|e| e.to_string())?;
+    drop(db);
+    Ok(kept.paths().await)
+}
 
 /// Pure validation logic for `purge_stray_worktree`. Extracted from the
 /// Tauri command so it can be tested with tempdir + handcrafted inputs
@@ -1900,10 +1946,11 @@ pub async fn purge_stray_worktree(
         .await
         .map_err(|e| e.to_string())?;
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
-    let workspace_paths: Vec<String> = workspaces
+    let mut workspace_paths: Vec<String> = workspaces
         .iter()
         .filter_map(|w| w.worktree_path.clone())
         .collect();
+    workspace_paths.extend(kept_paths(&state).await?);
 
     validate_purge_target(&path, &repo.path, &worktrees, &workspace_paths)?;
 
@@ -1979,6 +2026,7 @@ pub async fn import_worktrees(
         })
         .collect();
 
+    let kept = kept_paths(&state).await?;
     let mut created = Vec::new();
 
     for imp in &imports {
@@ -1993,6 +2041,12 @@ pub async fn import_worktrees(
         if !valid_worktree_paths.contains(&canon_str) {
             return Err(format!(
                 "'{}' is not a linked worktree of this repository",
+                imp.path
+            ));
+        }
+        if kept.contains(&canon_str) {
+            return Err(format!(
+                "'{}' holds the uncommitted files of an archived workspace; restore that instead",
                 imp.path
             ));
         }

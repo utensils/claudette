@@ -82,6 +82,57 @@ pub fn apply_pinned_model_aliases(cmd: &mut Command, alternative_backend: bool) 
     }
 }
 
+/// Variables that make Claude Code authenticate with something other than its
+/// stored Claude login.
+const LOGIN_OVERRIDES: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+/// The variable, if any, that stops Claude Code from using its stored login
+/// on the Anthropic API: a third-party provider, a custom endpoint or another
+/// credential, set in the user's environment or in a settings file. A
+/// workspace's own env isn't seen. `account` is true for one of Claudette's
+/// extra accounts, which run with `ANTHROPIC_API_KEY` removed.
+pub fn anthropic_login_blocker(config_dir: Option<&Path>, account: bool) -> Option<&'static str> {
+    let shell = crate::env::enriched_env();
+    let default_dir = dirs::home_dir().map(|home| home.join(".claude"));
+    let settings_env = settings_files(config_dir.or(default_dir.as_deref()), None)
+        .iter()
+        .flat_map(|path| read_settings_env(path))
+        .collect::<Vec<_>>();
+    login_blocker(|key| {
+        let mut values: Vec<OsString> = settings_env
+            .iter()
+            .filter(|(name, _)| name == key)
+            .map(|(_, value)| OsString::from(value))
+            .collect();
+        let inherited = match shell.vars.get(key) {
+            Some(value) => value.as_ref().map(OsString::from),
+            None => std::env::var_os(key),
+        };
+        if !(account && key == "ANTHROPIC_API_KEY") {
+            values.extend(inherited);
+        }
+        values
+    })
+}
+
+fn login_blocker(values_of: impl Fn(&str) -> Vec<OsString>) -> Option<&'static str> {
+    let set = |key: &str| {
+        values_of(key)
+            .iter()
+            .any(|v| !v.to_string_lossy().trim().is_empty())
+    };
+    THIRD_PARTY_PROVIDER_FLAGS
+        .iter()
+        .find(|key| values_of(key).iter().any(|v| is_enabled(Some(v))))
+        .or_else(|| LOGIN_OVERRIDES.iter().find(|key| set(key)))
+        .copied()
+        .or_else(|| set(BASE_URL).then_some(BASE_URL))
+}
+
 /// Whether any value seen for a provider flag or the base URL routes the CLI
 /// away from the Anthropic API.
 fn skip_pinning(values_of: impl Fn(&str) -> Vec<OsString>) -> bool {
@@ -318,6 +369,46 @@ mod tests {
         assert_eq!(
             env_of(&cmd, "ANTHROPIC_DEFAULT_OPUS_MODEL").as_deref(),
             Some("claude-opus-5-6")
+        );
+    }
+
+    #[test]
+    fn login_blocker_reads_the_config_dirs_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}"#,
+        )
+        .unwrap();
+        for account in [false, true] {
+            assert_eq!(
+                anthropic_login_blocker(Some(dir.path()), account),
+                Some("CLAUDE_CODE_USE_BEDROCK")
+            );
+        }
+    }
+
+    #[test]
+    fn login_blocker_names_what_replaces_the_login() {
+        let with = |name: &'static str, value: &'static str| {
+            login_blocker(move |key| {
+                (key == name)
+                    .then(|| OsString::from(value))
+                    .into_iter()
+                    .collect()
+            })
+        };
+        assert_eq!(login_blocker(|_| Vec::new()), None);
+        assert_eq!(
+            with("CLAUDE_CODE_USE_BEDROCK", "1"),
+            Some("CLAUDE_CODE_USE_BEDROCK")
+        );
+        assert_eq!(with("CLAUDE_CODE_USE_BEDROCK", "0"), None);
+        assert_eq!(with("ANTHROPIC_API_KEY", "k"), Some("ANTHROPIC_API_KEY"));
+        assert_eq!(with("ANTHROPIC_API_KEY", " "), None);
+        assert_eq!(
+            with("ANTHROPIC_BASE_URL", "http://x"),
+            Some("ANTHROPIC_BASE_URL")
         );
     }
 

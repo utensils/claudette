@@ -1,3 +1,5 @@
+import type { ModelCyberAccess } from "../../services/tauri/agentBackends";
+
 /**
  * Model registry — the canonical list of models the UI exposes.
  *
@@ -13,6 +15,11 @@ export type Model = {
   /** Demoted out of the primary list: Claude Code models hidden behind
    *  the global "More" disclosure. */
   readonly legacy?: boolean;
+  /** Anthropic serves this model only to accounts it has verified; anyone
+   *  else's turn fails with "you may not have access to it". The picker
+   *  says so up front instead of hiding the row, because Claude Code
+   *  leaves these models out of its own list even for verified accounts. */
+  readonly limitedAccess?: boolean;
   readonly providerId?: string;
   readonly providerLabel?: string;
   readonly providerKind?: string;
@@ -28,6 +35,8 @@ export type Model = {
   readonly supportsThinking?: boolean;
   readonly supportsEffort?: boolean;
   readonly supportsFastMode?: boolean;
+  /** Access programs (Daybreak) Codex offers for the model. */
+  readonly cyberAccess?: ModelCyberAccess;
   /** Maximum total tokens this model can hold across input + cache + output.
    *  Used by the context meter (SegmentedMeter) to compute utilization as a percentage. */
   readonly contextWindowTokens: number;
@@ -78,6 +87,11 @@ export const MODELS: readonly Model[] = [
   // It stays natively 1M (single row, no `[1m]` variant) and keeps the effort support it
   // had; it never had fast mode, and does not gain it from Fable 5.2.
   { id: "claude-fable-5-1", label: "Fable 5.1", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 1_000_000 },
+  // Mythos matches the Fable release of the same number (native 1M window, same efforts;
+  // fast mode from 5.2 on) but Anthropic serves it only to verified accounts, so both rows
+  // sit under "More" and carry `limitedAccess`. Not older generations: see that field.
+  { id: "claude-mythos-5-2", label: "Mythos 5.2", group: "Claude Code", extraUsage: false, legacy: true, limitedAccess: true, contextWindowTokens: 1_000_000 },
+  { id: "claude-mythos-5-1", label: "Mythos 5.1", group: "Claude Code", extraUsage: false, legacy: true, limitedAccess: true, contextWindowTokens: 1_000_000 },
   // Fable 5 demoted to the "More" disclosure when Fable 5.1 became the current Fable.
   // Both context sizes stay pinned (Fable 5 defaults to 200K and needs the `[1m]`
   // suffix for its 1M window) so the ids survive the promotion.
@@ -114,6 +128,7 @@ export interface BackendRegistryModel {
   id: string;
   label: string;
   context_window_tokens: number;
+  cyber_access?: ModelCyberAccess;
 }
 
 export interface BackendRegistrySource {
@@ -450,6 +465,7 @@ function collectFlatBackendModels(
       supportsEffort: isNativeCodex || backend.capabilities.effort,
       supportsFastMode: isNativeCodex || backend.capabilities.fast_mode,
       contextWindowTokens: model.context_window_tokens,
+      cyberAccess: model.cyber_access,
     });
   }
 }

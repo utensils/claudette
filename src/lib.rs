@@ -55,6 +55,7 @@ pub mod process_tree;
 pub mod process_watch;
 pub mod relay;
 pub mod remote_access;
+pub mod remote_work;
 pub mod rpc;
 pub mod scheduling;
 pub mod scheduling_calendar;

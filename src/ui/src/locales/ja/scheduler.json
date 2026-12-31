@@ -73,6 +73,7 @@
   "status_done": "完了",
   "status_disabled_workspace": "無効 · ワークスペースなし",
   "status_disabled_error": "無効 · 送信エラー",
+  "status_disabled_starter_removed": "無効 · 設定者がアクセス権を喪失",
   "status_disabled": "無効",
   "backend_badge_title": "実行時に使用されるバックエンドとモデル",
   "open_session": "セッションを開く",

@@ -684,3 +684,21 @@ fn an_item_from_an_older_host_reads_with_defaults() {
     assert!(item.permission_options.is_none());
     assert!(!item.questions.unwrap()[0].optional);
 }
+
+/// The options of a permission asked as a question carry the id to answer with
+/// and the kind; another agent's question never does, whatever its input says.
+#[test]
+fn a_permission_asked_as_a_question_names_its_options() {
+    let option =
+        json!({"label": "Go", "description": "a", "optionId": "a", "kind": "allow_always"});
+    let mut input = json!({"questions": [{"question": "Go on?", "options": [option]}]});
+    let shown = |input: &Value| {
+        one_item("AskUserQuestion", input.clone())["questions"][0]["options"][0].clone()
+    };
+    assert_eq!(shown(&input), json!({"label": "Go", "description": "a"}));
+    input["acpMethod"] = json!("session/request_permission");
+    assert_eq!(
+        shown(&input),
+        json!({"label": "Go", "description": "a", "option_id": "a", "kind": "allow_always"})
+    );
+}
