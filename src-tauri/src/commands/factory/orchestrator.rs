@@ -1802,8 +1802,10 @@ pub(crate) fn release_on_owner_send(
 /// Bound to its session ([`Self::for_session`]), it also records the
 /// session's last activity in memory for stall detection: no database work
 /// on the stream path, and none at all for a session in no factory.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TurnObserver {
+    /// When the turn began, or a moment later.
+    began: std::time::Instant,
     result_ok: Option<bool>,
     session: Option<String>,
     /// When this turn last recorded activity, to record at most once per
@@ -1813,7 +1815,23 @@ pub(crate) struct TurnObserver {
     review: Option<crate::commands::review_workspace::ReviewTurn>,
 }
 
+impl Default for TurnObserver {
+    fn default() -> Self {
+        Self {
+            began: std::time::Instant::now(),
+            result_ok: None,
+            session: None,
+            last_noted: None,
+            review: None,
+        }
+    }
+}
+
 impl TurnObserver {
+    pub(crate) fn began(&self) -> std::time::Instant {
+        self.began
+    }
+
     /// An observer for a turn in `chat_session_id`. The turn starting is
     /// activity: a turn whose first event is slow is not silent.
     pub(crate) fn for_session(chat_session_id: &str) -> Self {

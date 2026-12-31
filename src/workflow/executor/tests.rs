@@ -259,6 +259,12 @@ fn executor(host: &Arc<FakeAgentHost>, env: &Arc<TestEnv>) -> Executor {
 }
 
 impl Executor {
+    /// A turn that began just now ended.
+    async fn on_turn_end(&self, session: &str, end: TurnEnd) {
+        self.on_end_of_turn(session, std::time::Instant::now(), end)
+            .await;
+    }
+
     /// One look at every workspace where a bot has or waits for a turn.
     async fn settle_turns(&self, now: DateTime<Utc>) {
         let in_use = self.turns().in_use();

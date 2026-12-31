@@ -54,7 +54,8 @@ pub(super) fn committing_step<'r>(run: &'r LoadedRun, step: &str) -> Option<&'r 
     }
 }
 
-fn open_chat(db: &Database, session: &str) -> rusqlite::Result<bool> {
+/// Whether the chat is there and open.
+pub(super) fn open_chat(db: &Database, session: &str) -> rusqlite::Result<bool> {
     let chat = db.get_chat_session(session)?;
     Ok(chat.is_some_and(|chat| chat.status == SessionStatus::Active))
 }
@@ -190,6 +191,7 @@ impl Executor {
             run_id: run_id.into(),
             action_id: action.id.clone(),
             bot: copy.session_name(),
+            goes_on: false,
         };
         let taking = match self.take_turn(&turn).await? {
             Ok(taking) => taking,

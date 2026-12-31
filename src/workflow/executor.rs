@@ -33,6 +33,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -545,23 +546,25 @@ impl Executor {
             return Ok(());
         }
 
-        let turn = copy.edits_files().then(|| Turn {
+        let mut turn = Turn {
             workspace_id: run.workspace_id.clone(),
             run_id: run_id.into(),
             action_id: action.id.clone(),
             bot: copy.session_name(),
-        });
+            goes_on: false,
+        };
         // Looked at before the bot gets a tab, and again when it is sent to.
-        if let Some(turn) = &turn
-            && let Err(blocked) = self.take_turn(turn).await?
+        if copy.edits_files()
+            && let Err(blocked) = self.take_turn(&turn).await?
         {
-            return self.wait_for(turn, &blocked);
+            return self.wait_for(&turn, &blocked);
         }
 
         let (chat, mut prompt) = self.task(&run, &stored, &row, &copy, &place).await?;
         if self.commit_moved(run_id, action, &row, &place).await? {
             return Ok(());
         }
+        turn.goes_on = chat.is_some();
         let mut created = false;
         let session = match (&row.chat_session_id, chat) {
             (Some(session), _) => {
@@ -592,8 +595,7 @@ impl Executor {
             let deadline = deadline.as_deref();
             store::set_agent_session(db, run_id, &action.id, me, &session, deadline)
         };
-        let turn = turn.as_ref();
-        let sent = self.send_if(&session, &prompt, &copy, turn, record).await;
+        let sent = self.send_if(&session, &prompt, &copy, &turn, record).await;
         if !matches!(sent, Ok(Sent::Yes)) && created {
             // Nothing is in the new tab unless the send itself was tried.
             if !matches!(sent, Ok(Sent::Failed(_)))
@@ -605,9 +607,7 @@ impl Executor {
         match sent? {
             Sent::Refused => return Ok(()),
             Sent::NotTrusted(why) => return self.fail(run_id, &action.id, why),
-            Sent::Blocked(blocked) => {
-                return turn.map_or(Ok(()), |turn| self.wait_for(turn, &blocked));
-            }
+            Sent::Blocked(blocked) => return self.wait_for(&turn, &blocked),
             Sent::Failed(e) => {
                 self.fail(run_id, &action.id, &e)?;
                 self.stop_session(&session).await;
@@ -627,7 +627,7 @@ impl Executor {
         Ok(())
     }
 
-    /// The turn, for a bot that edits files, or what it has to wait for.
+    /// The workspace's turn, for a bot that edits files, or what it has to wait for.
     async fn take_turn(&self, turn: &Turn) -> Done<Result<Taking, Blocked>> {
         let taken = self.runtime.turns.take(
             self.host.db_path(),
@@ -736,8 +736,9 @@ impl Executor {
     /// send lock is held from that check until the turn has begun, so a stop
     /// either comes first and is seen, or waits and finds the agent.
     ///
-    /// A bot that edits files comes with its `turn`, and `may_send` is only
-    /// asked once the workspace is free.
+    /// A bot that goes on in the chat of an earlier step waits until no turn
+    /// runs there, whoever began it. A bot that edits files also needs the workspace's turn. `may_send`
+    /// is only asked after that.
     ///
     /// The trust a repository's bot needs is read last, so that the wait for
     /// the lock or the turn cannot make it stale.
@@ -746,15 +747,23 @@ impl Executor {
         session: &str,
         prompt: &str,
         copy: &BotCopy,
-        turn: Option<&Turn>,
+        turn: &Turn,
         may_send: impl FnOnce(&Database) -> Done<bool>,
     ) -> Done<Sent> {
         let lock = self.host.session_locks().send_lock(session);
         let _sending = lock.lock().await;
+        let live = self.host.session(session);
+        let turns = &self.runtime.turns;
+        if turn.goes_on
+            && let Some(blocked) = turns.taken(&turn.workspace_id, session, live).await
+        {
+            return Ok(Sent::Blocked(blocked));
+        }
         let mut not_trusted = None;
         let may_send = |db: &Database| {
-            // It went to sleep during the wait, and the send would wake it.
-            if asleep(db, session)? {
+            // During the wait it was closed, or its workspace went to sleep,
+            // which the send would wake.
+            if !commit::open_chat(db, session)? || asleep(db, session)? {
                 return Ok(false);
             }
             not_trusted = trust::refusal_in(db, copy, session);
@@ -763,9 +772,16 @@ impl Executor {
             }
             may_send(db)
         };
-        let may_send = match turn {
-            None => may_send(&self.open()?)?,
-            Some(turn) => {
+        let may_send = match copy.edits_files() {
+            false => {
+                let db = self.open()?;
+                let may_send = may_send(&db)?;
+                if may_send {
+                    db.set_workflow_run_waiting(&turn.run_id, None)?;
+                }
+                may_send
+            }
+            true => {
                 let taking = match self.take_turn(turn).await? {
                     Ok(taking) => taking,
                     Err(blocked) => return Ok(Sent::Blocked(blocked)),
@@ -785,11 +801,12 @@ impl Executor {
         if !may_send {
             return Ok(not_trusted.map_or(Sent::Refused, Sent::NotTrusted));
         }
-        if let Some(turn) = turn {
+        if copy.edits_files() {
             self.env.turn_changed(&turn.workspace_id);
         }
         let spec = copy.send_spec();
         self.env.bind_selection(session, &spec);
+        self.runtime.begins(&turn.run_id, &turn.action_id, session);
         Ok(match self.host.send_prompt(session, prompt, &spec).await {
             Ok(()) => Sent::Yes,
             Err(e) => Sent::Failed(e),
@@ -942,25 +959,26 @@ impl Executor {
         }
     }
 
-    /// A turn ended in `session`. Does nothing, and reads nothing, for a
-    /// session no bot worked in.
-    pub async fn on_turn_end(&self, session: &str, end: TurnEnd) {
+    /// A turn that began at `began` ended in `session`. Does nothing, and reads
+    /// nothing, for a session no bot worked in.
+    pub async fn on_end_of_turn(&self, session: &str, began: Instant, end: TurnEnd) {
         if !self.runtime.may_be_bot(session) {
             return;
         }
-        if let Err(e) = self.turn_ended(session, end).await {
+        self.runtime.turn_over(session, began);
+        if let Err(e) = self.turn_ended(session, began, end).await {
             warn(session, "could not act on a turn end", &e);
         }
     }
 
-    async fn turn_ended(&self, session: &str, end: TurnEnd) -> Done {
+    async fn turn_ended(&self, session: &str, began: Instant, end: TurnEnd) -> Done {
         let lock = self.host.session_locks().turn_end_lock(session);
         let _acting = lock.lock().await;
         // Before anything is written: a reminder counts as given once claimed.
         if self.env.closing() {
             return Ok(());
         }
-        let (row, run) = {
+        let row = {
             let db = self.open()?;
             let Some(row) = db.working_workflow_agent(session)? else {
                 return Ok(());
@@ -976,16 +994,16 @@ impl Executor {
                 self.drive(Some(&row.run_id)).await;
                 return Ok(());
             }
-            let run = db.get_workflow_run(&row.run_id)?;
-            (row, run)
+            row
         };
-        // Somebody wrote in the bot's tab while it waits to go on after a
-        // restart. That turn was not the bot's, however it ended. Only a Stop
-        // is meant for the bot.
-        if !end.stopped_by_user && run.is_some_and(|r| r.waiting_for.is_some()) {
+        let (run_id, action) = (&row.run_id, &row.action_id);
+        // A turn from before the bot's own: of the step that worked in this
+        // chat last, or of somebody who wrote there while the bot waits to go
+        // on. It says nothing about the bot, however it ended. Only a Stop is
+        // meant for the bot.
+        if !end.stopped_by_user && !self.runtime.is_of(run_id, action, began) {
             return Ok(());
         }
-        let (run_id, action) = (&row.run_id, &row.action_id);
         match turn::decide_turn_end(RunPhase::Running, end).action {
             // The session asks its question itself, through the ordinary
             // attention notification.
@@ -1021,12 +1039,16 @@ impl Executor {
             Err(e) => return Ok(Some(e)),
         };
         let run = self.open()?.get_workflow_run(&row.run_id)?;
-        let turn = run.filter(|_| copy.edits_files()).map(|run| Turn {
+        let Some(run) = run else {
+            return Ok(Some(reason::MISSING_REPORT.into()));
+        };
+        let turn = Turn {
             workspace_id: run.workspace_id,
             run_id: row.run_id.clone(),
             action_id: row.action_id.clone(),
             bot: copy.session_name(),
-        });
+            goes_on: false,
+        };
         let finish = copy.finish();
         let first_time = |db: &Database| {
             Ok(db.claim_workflow_agent_note(&row.run_id, &row.action_id, REMINDED)?)
@@ -1034,7 +1056,7 @@ impl Executor {
         let prompt = turn::report_reminder(&finish);
         Ok(
             match self
-                .send_if(session, &prompt, &copy, turn.as_ref(), first_time)
+                .send_if(session, &prompt, &copy, &turn, first_time)
                 .await?
             {
                 Sent::Yes => None,
@@ -1180,19 +1202,21 @@ impl Executor {
     }
 }
 
-/// What a bot that edits files asks the workspace's turn with.
+/// What an agent asks for a turn with.
 struct Turn {
     workspace_id: String,
     run_id: String,
     action_id: String,
     /// Its name, for people.
     bot: String,
+    /// Whether it goes on in the chat of an earlier step.
+    goes_on: bool,
 }
 
 /// How a send went.
 enum Sent {
     Yes,
-    /// Somebody else works in the workspace. Nothing was sent.
+    /// Somebody else works in the session or the workspace. Nothing was sent.
     Blocked(Blocked),
     /// The agent is over, or was told already. Nothing was sent.
     Refused,

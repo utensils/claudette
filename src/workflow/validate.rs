@@ -12,6 +12,7 @@ use super::format::{
     Report, Step,
 };
 use super::text::{self, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS};
+use crate::bots::model::handle_key;
 use crate::model::factory_review_loop::MAX_AUTO_ROUNDS;
 
 /// Highest `max_rounds` and `retry`: the same bound factory review loops have.
@@ -314,7 +315,7 @@ pub(super) fn check_roster(
         return Err(DefinitionError::NoAgents { step: name.into() });
     }
     let mut seen = BTreeSet::new();
-    if let Some(agent) = agents.iter().find(|a| !seen.insert(a.as_str())) {
+    if let Some(agent) = agents.iter().find(|a| !seen.insert(handle_key(a))) {
         return Err(DefinitionError::DuplicateAgent {
             step: name.into(),
             agent: agent.clone(),

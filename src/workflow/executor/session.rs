@@ -2,8 +2,8 @@
 
 use super::super::format::Step;
 use super::super::store::LoadedRun;
-use super::Done;
 use super::bot::BotCopy;
+use super::{Done, session_bot};
 use crate::bots::model::handle_key;
 use crate::db::Database;
 use crate::model::SessionStatus;
@@ -37,8 +37,8 @@ pub(super) fn recorded(rows: &[WorkflowRunAgent], row: &WorkflowRunAgent) -> Opt
 /// - the chat was closed;
 /// - an earlier try of this visit failed there. The chat itself may be what is
 ///   wrong, and would be again;
-/// - the bot may do less now than it could there. Its live agent would keep the
-///   higher level for a while.
+/// - the bot may do less now than whoever worked there last, in any step. The
+///   live agent can keep the higher level, for as long as Remote Control is on.
 pub(super) fn earlier(
     db: &Database,
     run: &LoadedRun,
@@ -61,10 +61,7 @@ pub(super) fn earlier(
         .iter()
         .filter(finished)
         .filter(|r| Some(r.visit) == latest && handle_key(&r.bot) == handle_key(&row.bot));
-    let Some((then, session)) = there
-        .next_back()
-        .and_then(|r| Some((r, r.chat_session_id.clone()?)))
-    else {
+    let Some(session) = there.next_back().and_then(|r| r.chat_session_id.clone()) else {
         return Ok(None);
     };
     let failed = |r: &WorkflowRunAgent| {
@@ -72,10 +69,10 @@ pub(super) fn earlier(
             && r.action_id != row.action_id
             && r.chat_session_id.as_ref() == Some(&session)
     };
-    let could = BotCopy::read(&then.bot_config).map(|then| then.bot.permission);
+    let had = session_bot(db, &session)?;
     let chat = db.get_chat_session(&session)?;
     if rows.iter().any(failed)
-        || could.is_ok_and(|could| could > copy.bot.permission)
+        || had.is_some_and(|had| had > copy.bot.permission)
         || chat.is_none_or(|chat| chat.status != SessionStatus::Active)
     {
         return Ok(None);

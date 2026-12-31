@@ -129,14 +129,12 @@ impl WorkflowEnv for AppEnv {
     }
 
     async fn command_env(&self, workspace: &Workspace, repo_path: &str) -> ResolvedEnv {
-        let mut env = claudette::env::enriched_env();
+        // As an agent gets it: the shell's variables only while the owner has
+        // that provider on.
         let state = self.app.state::<AppState>();
         let app = Some(&self.app);
         let own = resolve_env_for_workspace(&state, workspace, repo_path, app).await;
-        if let Some(own) = own {
-            env.vars.extend(own.vars);
-            env.sources.extend(own.sources);
-        }
+        let mut env = own.unwrap_or_default();
         let path = match env.vars.get("PATH") {
             Some(Some(path)) => claudette::env::merge_path_with_enriched(path),
             _ => claudette::env::enriched_path(),
@@ -310,13 +308,14 @@ pub(crate) fn on_turn_end(app: &AppHandle, chat_session_id: &str, turn: &TurnObs
     let executor = executor(app);
     let session = chat_session_id.to_string();
     let end: TurnEnd = turn.turn_end(false);
+    let began = turn.began();
     tauri::async_runtime::spawn(async move {
         let live = host.session(&session).await;
         let end = TurnEnd {
             needs_attention: live.is_some_and(|s| s.needs_attention),
             ..end
         };
-        executor.on_turn_end(&session, end).await;
+        executor.on_end_of_turn(&session, began, end).await;
     });
 }
 
