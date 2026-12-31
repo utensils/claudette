@@ -5236,6 +5236,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn model_reroute_notification_reaches_the_chat_as_a_notice() {
+        let session = CodexAppServerSession::new_for_test(4321);
+        let mut rx = session.subscribe();
+        session.publish_notification_event(decode_notification(JsonRpcNotification {
+            method: "model/rerouted".to_string(),
+            params: Some(json!({
+                "threadId": "thread-1",
+                "turnId": "turn-1",
+                "fromModel": "gpt-6.3-astra",
+                "toModel": "gpt-6-sol",
+                "reason": "highRiskCyberActivity"
+            })),
+        }));
+
+        let AgentEvent::Stream(event) = rx.recv().await.expect("event published") else {
+            panic!("expected a stream event");
+        };
+        let notice =
+            crate::agent::model_switch::notice(&event, "ws", "chat", "now".into()).unwrap();
+        assert!(
+            notice.content.contains("possible cybersecurity work")
+                && notice
+                    .content
+                    .contains("`gpt-6-sol` is answering instead of `gpt-6.3-astra`"),
+            "{}",
+            notice.content
+        );
+    }
+
+    #[test]
+    fn access_program_can_change_during_a_session() {
+        use crate::agent::AgentSession;
+        let session = AgentSession::CodexAppServer(CodexAppServerSession::new_for_test(4321));
+        let AgentSession::CodexAppServer(codex) = &session else {
+            unreachable!()
+        };
+        assert_eq!(codex.cyber_access_program(), None);
+        for program in [Some("daybreakBlue"), Some("standard"), None] {
+            session.set_cyber_access_program(program.map(str::to_string));
+            assert_eq!(codex.cyber_access_program().as_deref(), program);
+        }
+    }
+
+    #[tokio::test]
     async fn codex_interrupt_requires_started_thread() {
         let session = CodexAppServerSession::new_for_test(4321);
 

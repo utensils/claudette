@@ -90,6 +90,16 @@ pub async fn get_model_access(
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from),
     };
+    access_for_login(db_path, account_id, config_dir, refresh).await
+}
+
+/// [`get_model_access`] for the login kept in `config_dir`.
+async fn access_for_login(
+    db_path: &Path,
+    account_id: Option<&str>,
+    config_dir: Option<PathBuf>,
+    refresh: AccessRefresh,
+) -> Result<ClaudeModelAccess, String> {
     let blocker = crate::agent::model_aliases::anthropic_login_blocker(
         config_dir.as_deref(),
         account_id.is_some(),
@@ -272,6 +282,7 @@ fn badges_from_bootstrap(body: &serde_json::Value) -> Result<BTreeMap<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::usage::anthropic_oauth::tests::fake_usage_api;
     use serde_json::json;
 
     fn badges(text: &str) -> BTreeMap<String, String> {
@@ -391,6 +402,97 @@ mod tests {
         assert_eq!(again.error.as_deref(), Some("down"));
         let (forced, asked) = get(&db, key, "a", AccessRefresh::Force, Ok(badges("x"))).await;
         assert!(asked && forced.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn asks_anthropic_with_the_claude_login() {
+        let (url, served) = fake_usage_api(
+            "200 OK",
+            r#"{"program_badge_models": [
+                {"id": "claude-opus-5-6", "program_badge": {"message": "Tier 1"}}]}"#,
+        )
+        .await;
+        assert_eq!(fetch_badges(&url, "tok").await.unwrap(), badges("Tier 1"));
+        let request = served.await.unwrap().to_ascii_lowercase();
+        assert!(request.contains("authorization: bearer tok"), "{request}");
+        assert!(request.contains("user-agent: claude-code/"), "{request}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_answer_is_an_error_without_its_body() {
+        let (url, _served) = fake_usage_api("403 Forbidden", r#"{"email":"a@b.c"}"#).await;
+        let err = fetch_badges(&url, "tok").await.unwrap_err();
+        assert!(err.contains("403") && !err.contains("a@b.c"), "{err}");
+
+        let (url, _served) = fake_usage_api("200 OK", "<html>").await;
+        let err = fetch_badges(&url, "tok").await.unwrap_err();
+        assert!(err.contains("not valid JSON"), "{err}");
+
+        // A port that was just closed.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let err = fetch_badges(&format!("http://{address}/"), "tok")
+            .await
+            .unwrap_err();
+        assert!(err.contains("Couldn't reach Anthropic"), "{err}");
+        assert!(!err.contains(&address.to_string()), "{err}");
+    }
+
+    /// Without a Claude login in use, stored badges would be about the wrong
+    /// credential, so access is unknown and nothing is asked.
+    #[tokio::test]
+    async fn a_login_that_is_not_used_reports_unknown() {
+        let (_dir, db) = temp_db();
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(
+            config.path().join("settings.json"),
+            r#"{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}"#,
+        )
+        .unwrap();
+        get(
+            &db,
+            &setting_key(Some("acct")),
+            &identity(Some(config.path())),
+            AccessRefresh::Force,
+            Ok(badges("Tier 1")),
+        )
+        .await;
+
+        let access = access_for_login(
+            &db,
+            Some("acct"),
+            Some(config.path().to_path_buf()),
+            AccessRefresh::Force,
+        )
+        .await
+        .unwrap();
+        assert!(access.badges.is_empty());
+        assert_eq!(access.checked_at_ms, None);
+        let error = access.error.unwrap();
+        assert!(error.contains("CLAUDE_CODE_USE_BEDROCK"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn removing_an_account_forgets_only_its_badges() {
+        let (_dir, db) = temp_db();
+        let (one, two) = (setting_key(Some("one")), setting_key(Some("two")));
+        for key in [&one, &two] {
+            get(&db, key, "a", AccessRefresh::Force, Ok(badges("Tier 1"))).await;
+        }
+        forget_account(&Database::open(&db).unwrap(), "one").unwrap();
+        assert!(load(&db, &one, "a").unwrap().is_none());
+        assert!(load(&db, &two, "a").unwrap().is_some());
+    }
+
+    #[test]
+    fn identity_is_read_from_the_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(identity(Some(dir.path())), "", "never signed in");
+        let profile = r#"{"oauthAccount":{"accountUuid":"one","organizationUuid":"org"}}"#;
+        std::fs::write(dir.path().join(".claude.json"), profile).unwrap();
+        assert_eq!(identity(Some(dir.path())), identity_of(profile));
+        assert_ne!(identity_of(profile), "");
     }
 
     #[test]

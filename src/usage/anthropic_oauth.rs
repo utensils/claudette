@@ -747,7 +747,7 @@ pub(crate) fn other_limit_key_and_label(api_key: &str) -> (String, String) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     // -- Credential parsing --------------------------------------------------
@@ -791,6 +791,44 @@ mod tests {
         let creds: CredentialFile = serde_json::from_str(json).unwrap();
         assert_eq!(creds.claude_ai_oauth.subscription_type, None);
         assert_eq!(creds.claude_ai_oauth.rate_limit_tier, None);
+    }
+
+    #[test]
+    fn only_an_unexpired_token_is_handed_out() {
+        let login = |expires_at: u64| -> CredentialFile {
+            serde_json::from_value(serde_json::json!({"claudeAiOauth": {
+                "accessToken": "tok", "refreshToken": "ref", "expiresAt": expires_at
+            }}))
+            .unwrap()
+        };
+        let now = now_millis();
+        assert_eq!(
+            unexpired_access_token(&login(now + 3_600_000)).unwrap(),
+            "tok"
+        );
+        // About to expire counts as expired.
+        for expires_at in [0, now, now + 30_000] {
+            let err = unexpired_access_token(&login(expires_at)).unwrap_err();
+            assert!(err.contains("needs renewing"), "{err}");
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn reads_the_login_of_the_given_config_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".credentials.json");
+        std::fs::write(
+            &file,
+            r#"{"claudeAiOauth":{"accessToken":"extra","refreshToken":"r","expiresAt":1}}"#,
+        )
+        .unwrap();
+        let login = read_credentials(Some(dir.path())).await.unwrap();
+        assert_eq!(login.claude_ai_oauth.access_token, "extra");
+
+        std::fs::write(&file, "not json").unwrap();
+        let err = read_credentials(Some(dir.path())).await.unwrap_err();
+        assert!(err.contains("Failed to parse credentials"), "{err}");
     }
 
     // -- Usage data parsing --------------------------------------------------
@@ -1146,7 +1184,7 @@ mod tests {
 
     /// A one-shot HTTP server on loopback that answers the first request
     /// with `status` and `body`, and hands back the request it read.
-    async fn fake_usage_api(
+    pub(in crate::usage) async fn fake_usage_api(
         status: &'static str,
         body: &'static str,
     ) -> (String, tokio::task::JoinHandle<String>) {

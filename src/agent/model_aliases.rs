@@ -373,6 +373,22 @@ mod tests {
     }
 
     #[test]
+    fn login_blocker_reads_the_config_dirs_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}"#,
+        )
+        .unwrap();
+        for account in [false, true] {
+            assert_eq!(
+                anthropic_login_blocker(Some(dir.path()), account),
+                Some("CLAUDE_CODE_USE_BEDROCK")
+            );
+        }
+    }
+
+    #[test]
     fn login_blocker_names_what_replaces_the_login() {
         let with = |name: &'static str, value: &'static str| {
             login_blocker(move |key| {
