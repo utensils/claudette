@@ -84,6 +84,7 @@ const serviceMocks = vi.hoisted(() => ({
         return "codex_app_server" as const;
       case "antigravity":
         return "antigravity_acp" as const;
+      case "grok":
       case "custom_acp":
         return "acp" as const;
     }
@@ -101,6 +102,7 @@ const serviceMocks = vi.hoisted(() => ({
         return ["codex_app_server"] as const;
       case "antigravity":
         return ["antigravity_acp"] as const;
+      case "grok":
       case "custom_acp":
         return ["acp"] as const;
     }
@@ -120,6 +122,7 @@ const serviceMocks = vi.hoisted(() => ({
         return "codex_app_server" as const;
       case "antigravity":
         return "antigravity_acp" as const;
+      case "grok":
       case "custom_acp":
         return "acp" as const;
     }
@@ -287,6 +290,31 @@ describe("ModelSettings", () => {
     for (const container of mountedContainers.splice(0)) {
       container.remove();
     }
+  });
+
+  it("offers Grok CLI discovery without endpoint, credential or custom command fields", async () => {
+    const grok = backend({
+      id: "grok", label: "Grok Build", kind: "grok", enabled: false,
+      default_model: "default", model_discovery: true,
+    });
+    appStore.agentBackends = [grok];
+    serviceMocks.listAgentBackends.mockResolvedValueOnce({
+      backends: [grok], default_backend_id: "anthropic", warnings: [],
+    });
+    const container = await renderModelSettings();
+    expect(container.textContent).toContain("Grok Build");
+    expect(container.textContent).toContain("models_backend_grok_setup");
+    expect(container.textContent).toContain("models_backend_refresh");
+    expect(container.textContent).not.toContain("models_backend_base_url");
+    expect(container.textContent).not.toContain("models_backend_secret");
+    expect(container.textContent).not.toContain("models_acp_remove");
+    expect(container.textContent).not.toContain("models_acp_command_label");
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === "models_backend_test",
+    );
+    expect(button).toBeDefined();
+    await act(async () => { button?.click(); });
+    expect(serviceMocks.testAgentBackend).toHaveBeenCalledWith("grok");
   });
 
   it("lists the Antigravity card on its own switch while Agent providers is off", async () => {

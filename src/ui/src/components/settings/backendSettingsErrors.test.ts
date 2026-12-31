@@ -40,6 +40,11 @@ describe("formatBackendError", () => {
     );
   });
 
+  it("explains how to set up a missing Grok CLI", () => {
+    const message = formatBackendError("MISSING_CLI:grok", backend({ id: "grok", kind: "grok" }));
+    expect(message).toContain("grok login");
+  });
+
   it("preserves authentication errors without hiding the action", () => {
     const message = formatBackendError(
       "OpenAI API backend requires an API key in Settings -> Models",

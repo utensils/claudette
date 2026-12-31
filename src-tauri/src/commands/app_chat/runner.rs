@@ -13,7 +13,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use claudette::agent::{
-    self, AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AgentEvent, AgentSession,
+    self, AcpPermissionLevel, AcpSession, AcpSessionOptions, AgentEvent, AgentSession,
     AgentSettings, AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     ClaudeCodeHarness, CodexAppServerOptions, CodexAppServerSession, CodexPermissionLevel,
     ControlRequestInner, Delta, InnerStreamEvent, PersistentSessionStart, StartContentBlock,
@@ -194,7 +194,7 @@ async fn start_app_chat_session(
                 AcpSessionOptions {
                     program,
                     args: settings.backend_runtime.acp_args.clone(),
-                    dialect: AcpDialect::Generic,
+                    dialect: settings.backend_runtime.acp_dialect,
                     agent_label: settings.backend_runtime.acp_label.clone(),
                     harness_name: Some("acp".to_string()),
                     model: settings.model.clone(),

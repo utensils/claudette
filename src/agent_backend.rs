@@ -10,6 +10,7 @@ pub enum AgentBackendKind {
     CodexSubscription,
     CodexNative,
     Antigravity,
+    Grok,
     CustomAnthropic,
     #[serde(rename = "custom_openai")]
     CustomOpenAi,
@@ -46,7 +47,7 @@ impl AgentBackendKind {
             | Self::CustomOpenAi => AgentBackendRuntimeHarness::ClaudeCode,
             Self::CodexNative => AgentBackendRuntimeHarness::CodexAppServer,
             Self::Antigravity => AgentBackendRuntimeHarness::AntigravityAcp,
-            Self::CustomAcp => AgentBackendRuntimeHarness::Acp,
+            Self::Grok | Self::CustomAcp => AgentBackendRuntimeHarness::Acp,
         }
     }
 
@@ -63,7 +64,7 @@ impl AgentBackendKind {
             | Self::CustomOpenAi => &[AgentBackendRuntimeHarness::ClaudeCode],
             Self::CodexNative => &[AgentBackendRuntimeHarness::CodexAppServer],
             Self::Antigravity => &[AgentBackendRuntimeHarness::AntigravityAcp],
-            Self::CustomAcp => &[AgentBackendRuntimeHarness::Acp],
+            Self::Grok | Self::CustomAcp => &[AgentBackendRuntimeHarness::Acp],
         }
     }
 }
@@ -412,6 +413,41 @@ impl AgentBackendConfig {
         }
     }
 
+    pub fn builtin_grok() -> Self {
+        // Grok Build uses "default" for Auto. The
+        // account's actual catalog replaces this seed on successful discovery.
+        Self {
+            id: "grok".to_string(),
+            label: "Grok Build".to_string(),
+            kind: AgentBackendKind::Grok,
+            base_url: None,
+            enabled: false,
+            default_model: Some("default".to_string()),
+            manual_models: vec![AgentBackendModel {
+                id: "default".to_string(),
+                label: "Auto".to_string(),
+                context_window_tokens: 200_000,
+                discovered: false,
+                cyber_access: None,
+            }],
+            discovered_models: Vec::new(),
+            auth_ref: Some("grok-cli".to_string()),
+            capabilities: AgentBackendCapabilities {
+                effort: false,
+                ..AgentBackendCapabilities::acp()
+            },
+            context_window_default: 200_000,
+            model_discovery: true,
+            has_secret: false,
+            runtime_harness: None,
+            hidden_models: Vec::new(),
+            api_protocol: None,
+            detected_api_protocol: None,
+            command: None,
+            args: Vec::new(),
+        }
+    }
+
     pub fn builtin_antigravity() -> Self {
         Self {
             id: "antigravity".to_string(),
@@ -472,6 +508,9 @@ pub struct AgentBackendRuntime {
     /// Arguments for [`AgentBackendRuntimeHarness::Acp`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acp_args: Vec<String>,
+    /// Stdio handshake selected by the resolver, independent of the display label.
+    #[serde(default, skip_serializing_if = "crate::agent::AcpDialect::is_generic")]
+    pub acp_dialect: crate::agent::AcpDialect,
     /// Display label for [`AgentBackendRuntimeHarness::Acp`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_label: Option<String>,
@@ -611,6 +650,7 @@ mod tests {
                 AgentBackendKind::CustomOpenAi,
                 AgentBackendRuntimeHarness::ClaudeCode,
             ),
+            (AgentBackendKind::Grok, AgentBackendRuntimeHarness::Acp),
             (AgentBackendKind::CustomAcp, AgentBackendRuntimeHarness::Acp),
         ];
         for (kind, expected) in cases {
@@ -707,6 +747,7 @@ mod tests {
             AgentBackendKind::Antigravity => "antigravity",
             AgentBackendKind::CustomAnthropic => "custom_anthropic",
             AgentBackendKind::CustomOpenAi => "custom_openai",
+            AgentBackendKind::Grok => "grok",
             AgentBackendKind::CustomAcp => "custom_acp",
         }
     }
@@ -729,6 +770,7 @@ mod tests {
             AgentBackendKind::Antigravity,
             AgentBackendKind::CustomAnthropic,
             AgentBackendKind::CustomOpenAi,
+            AgentBackendKind::Grok,
             AgentBackendKind::CustomAcp,
         ];
 
@@ -809,6 +851,7 @@ mod tests {
             AgentBackendConfig::builtin_codex_subscription(),
             AgentBackendConfig::builtin_codex_native(),
             AgentBackendConfig::builtin_antigravity(),
+            AgentBackendConfig::builtin_grok(),
         ];
         for backend in builtins {
             assert!(

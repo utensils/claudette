@@ -5,6 +5,7 @@ function backendBaseUrl(backend: AgentBackendConfig): string | null {
   if (
     backend.kind === "codex_subscription" ||
     backend.kind === "codex_native" ||
+    backend.kind === "grok" ||
     backend.kind === "antigravity"
   ) {
     return null;
@@ -17,6 +18,9 @@ function backendBaseUrl(backend: AgentBackendConfig): string | null {
 
 export function formatBackendError(error: unknown, backend: AgentBackendConfig): string {
   const message = String(error).replace(/^Error:\s*/, "").trim();
+  if (backend.kind === "grok" && message.startsWith("MISSING_CLI:grok")) {
+    return i18n.t("settings:models_backend_grok_setup");
+  }
   const lower = message.toLowerCase();
   const baseUrl = backendBaseUrl(backend);
   if (

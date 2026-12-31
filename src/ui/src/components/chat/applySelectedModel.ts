@@ -84,7 +84,7 @@ export async function applySelectedModel(
   // Decide whether to fire the cross-harness migration path:
   //
   // - **Both harnesses known + different** → migrate. Same as before.
-  // - **Both harnesses known + same** → skip migration (same-harness
+  // - **Both harnesses known + same provider protocol and session store** → skip migration (same-harness
   //   swap; the persistent subprocess respawns on `--model` drift and
   //   the existing session id resumes the prior transcript).
   // - **No prior selection** (`prevModel` undefined) → skip migration
@@ -107,6 +107,9 @@ export async function applySelectedModel(
     if (!nextHarness) return false;
     if (!prevModel) return false;
     if (!prevHarness) return true;
+    // ACP providers share a protocol, but their session IDs are private
+    // to each CLI. A Grok session cannot be resumed by another ACP agent.
+    if (prevHarness === "acp" && nextHarness === "acp") return prevProvider !== nextProvider;
     return prevHarness !== nextHarness;
   })();
 
