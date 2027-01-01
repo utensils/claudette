@@ -995,7 +995,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "claudette"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "claudette-cli"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "claudette-mobile"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "claudette-server"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "claudette-tauri"
-version = "0.30.0"
+version = "0.31.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
