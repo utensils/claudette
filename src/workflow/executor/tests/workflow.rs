@@ -13,6 +13,8 @@ use crate::workflow::command::{CommandOutput, CommandResult, Outcome};
 mod access;
 mod action;
 mod answer;
+#[cfg(unix)]
+mod command;
 mod commit;
 mod progress;
 mod prompt;
@@ -103,6 +105,8 @@ pub(super) fn ended(exit_code: i32, text: &str) -> CommandResult {
         },
         duration_ms: 5,
         still_running: false,
+        changed_files: None,
+        changed_branch: None,
     }
 }
 

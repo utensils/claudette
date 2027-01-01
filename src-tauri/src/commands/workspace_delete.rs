@@ -200,6 +200,7 @@ async fn run_background_cleanup(app: AppHandle, plan: DeleteCleanupPlan) {
     end_workspace_sessions(&state, &plan.workspace_id).await;
     crate::commands::workflow::wait_for_sends(&app, &plan.session_ids).await;
     end_workspace_sessions(&state, &plan.workspace_id).await;
+    crate::commands::workflow::wait_for_commands(&app, &plan.workspace_id).await;
     crate::commands::workflow::forget_deleted(&app).await;
     // Re-sync tray icon now that any running agent entries for this
     // workspace have been evicted from `state.agents`.

@@ -65,7 +65,30 @@ Every step has a `type`, a `stage` and, if you like, a `title` of up to 80 chara
 - **Commits**: when the bot of a `write` step is done, Claudette commits everything in the worktree that git does not ignore, as you, with your hooks and signing. The message comes from the step's title and your request. If git cannot commit, the changes stay and the run asks you; `retry` only commits again, and what you write with it reaches the next bot. A git repository or worktree that lies untracked inside the worktree is not committed: the run asks you and names it. Changes inside a submodule stay there; only a new commit in it is recorded.
 - **`session`** names an earlier step. The bot goes on in that step's chat if it is the same bot, the chat is still open and nobody who may do more than this step allows worked there last. Otherwise it begins in a new one. If a turn still runs in that chat, yours included, the run waits for it to end.
 
-`timeout_minutes` is checked and saved, but has no effect yet, because Claudette does not run command steps yet.
+## How a command runs
+
+- **No shell.** `run` is the program and its arguments, used as written: no `&&`, pipes, `$VARIABLES` or `*`. Put those in a script and run that. The program is looked up on the workspace's `PATH`, or starts at the root of the worktree if it is a path, such as `./scripts/check.sh`.
+- **Environment.** The command gets the variables an agent in this workspace gets: your shell's, the workspace's `CLAUDETTE_*` variables, and those of your environment providers. In a Nix dev shell it runs inside the shell. It has no input and no terminal, so it cannot ask for anything.
+- **Alone.** It waits until no chat's agent and no bot that edits files is working in the workspace. Bots that only read do not hold it up. While it runs, messages and bots that edit files wait for it.
+- **Time limit.** After `timeout_minutes`, or 30 minutes without it, the command is stopped.
+- **Nothing stays behind.** When the command ends or is stopped, whatever it started and left running is stopped too.
+
+| How it ends | What the run does |
+|-------------|-------------------|
+| Exit code 0 | Takes `passed` |
+| Another exit code | Takes `failed`. If the next step has a bot, it is told the command, the exit code and the last 16 KB of output |
+| It could not start, ran out of time or was killed | Asks you |
+| It changed files that git tracks | Asks you, and names the files. Nobody has looked at those changes, so no later step may rest on them. New files that git does not track are fine |
+| It switched to another branch, or to none | Asks you, and names both branches |
+| Somebody committed while it ran | Runs it again on the new commit, a limited number of times. If it also left changed files that are not in the commit, asks you instead |
+
+Changed files and another branch are also named when the command ran out of time, was killed, or was cut off because Claudette quit. Claudette cannot tell who changed a file: one that you edit while the command runs is named too. Once you were told, your answer decides, and the next attempt starts from the files as they are.
+
+Output is kept as plain text, standard output and errors together, up to the last 256 KB. It can hold whatever the command prints, secrets included, and a bot that has to fix a failure reads the end of it. If a command could not start, only you are shown why, not the bots.
+
+If you stop the run, take back your trust in the workspace, put it to sleep or archive it, the command is stopped. Quitting Claudette stops it too. The next time you open Claudette, the run asks you whether to run it again, because the command may already have done something. It is never repeated without your answer.
+
+Before a command, Claudette may enter your Nix dev shell or run another environment provider. If you stop the run during that, the workspace stays taken until the provider is done or reaches its time limit. If Claudette quits or crashes right then, or the provider runs out of time, a background process that your shell hook started can keep running.
 
 ## Commands need your approval
 
@@ -95,18 +118,19 @@ Claudette checks everything before it starts a workflow, and names every problem
 
 - the workspace is [not trusted](/claudette/features/untrusted-code/), or Claudette cannot tell
 - another workflow is running in the workspace, also one that waits for you
-- a step writes and the workspace has changes that are not committed, or is for [reviewing a pull request](/claudette/features/project-view-issues-prs/#review-workspaces)
+- a step writes and the workspace has changes that are not committed
+- a step writes or runs a command, and the workspace is for [reviewing a pull request](/claudette/features/project-view-issues-prs/#review-workspaces): the command would run what somebody else's branch makes of it
 - the workflow is not valid, or changed since you opened it
 - its commands need your approval
 - a bot does not exist, needs your approval, cannot run its agent, or may only read in a step that writes
 - the plugin a step chooses its bots with is missing or turned off
-- it has a kind of step this version cannot run
+- it has a source control (`scm`) step, which this version cannot run yet
 
 When you start one, you can give your own command for each step with `needs_approval: false`, for example `bun test` instead of `make check`. It is used for that run only. Claudette offers your last one for the same step and repository the next time.
 
-A run works with its own copies of the workflow and its bots. What you edit or delete later changes nothing in it.
+A run works with its own copies of the workflow, its commands and its bots. What you edit or delete later changes nothing in it.
 
-If you put the workspace to sleep while the run waits for you, the run stays, and your answer wakes the workspace. If something is at work, sleep stops the run. Archiving the workspace or closing the run's chat always stops it. Quitting Claudette does not.
+If you put the workspace to sleep while the run waits for you, the run stays, and your answer wakes the workspace. If something is at work, sleep stops the run. Archiving the workspace or closing the run's chat always stops it. Quitting Claudette does not, but it ends [a command that runs](#how-a-command-runs).
 
 ## Titles and descriptions
 

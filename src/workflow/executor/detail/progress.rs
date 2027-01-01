@@ -78,7 +78,36 @@ pub struct StepVisit {
     /// For a gate: what the owner was shown.
     pub shown: Option<Shown>,
     /// For a command step that ended.
-    pub command: Option<CommandResult>,
+    pub command: Option<CommandShown>,
+}
+
+/// How much of a command's output is in a [`StepVisit`].
+pub const SHOWN_OUTPUT_BYTES: usize = 16 * 1024;
+
+/// A command's result, with the end of what it printed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CommandShown {
+    /// Its `output.dropped_bytes` counts all that is not in `output.text`.
+    #[serde(flatten)]
+    pub result: CommandResult,
+    /// More of the output is kept: [`super::command_output`] has it.
+    pub more_output: bool,
+    /// What to ask for it with.
+    pub action_id: String,
+}
+
+impl CommandShown {
+    fn new(result: CommandResult, action_id: String) -> Self {
+        let more_output = result.output.text.len() > SHOWN_OUTPUT_BYTES;
+        Self {
+            result: CommandResult {
+                output: result.output.end(SHOWN_OUTPUT_BYTES),
+                ..result
+            },
+            more_output,
+            action_id,
+        }
+    }
 }
 
 /// What a gate lays before the owner.
@@ -136,7 +165,8 @@ pub(super) fn history(
     for visit in &mut visits {
         if matches!(steps.get(&visit.step), Some(Step::Command(_))) {
             let action = format!("{}/{}/run/1", visit.visit, visit.step);
-            visit.command = output::of_action(db, &run.id, &action)?;
+            let result = output::of_action(db, &run.id, &action)?;
+            visit.command = result.map(|result| CommandShown::new(result, action));
         }
     }
     Ok(visits)

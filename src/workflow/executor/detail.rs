@@ -4,12 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use super::super::catalog::WorkflowSource;
 use super::super::combine::{CombineOptions, CombinedReview, ReviewerResult, combine};
+use super::super::command::CommandOutput;
 use super::super::format::{Definition, RETRY, STOP, Step};
 use super::super::routing::Choice;
 use super::super::state::{Position, Problem};
 use super::super::store;
 use super::bot::BotCopy;
-use super::{Done, warn};
+use super::{Done, output, warn};
 use crate::bots::AnswerFormat;
 use crate::db::Database;
 use crate::model::ReviewerReport;
@@ -89,6 +90,14 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
     };
     add_workflow(db, &mut detail)?;
     Ok(detail)
+}
+
+/// Everything kept of what a command printed. `action_id` is the one of its
+/// [`progress::CommandShown`]. `None` when there is no such command, or nothing
+/// of it is kept.
+pub fn command_output(db: &Database, run_id: &str, action_id: &str) -> Done<Option<CommandOutput>> {
+    let result = output::of_action(db, run_id, action_id)?;
+    Ok(result.map(|result| result.output))
 }
 
 /// Nothing is added to a run that cannot be read: its agents, and why it ended,

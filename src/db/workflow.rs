@@ -16,6 +16,8 @@ use crate::model::workflow::{
 use super::{Database, retry_on_busy};
 
 mod active;
+mod command;
+pub(crate) use command::CommandAtWork;
 mod record;
 
 const RUN_COLUMNS: &str = "id, workspace_id, origin_kind, origin_session_id, origin_message_id, message, quote, status, waiting_for, end_reason, error, created_at, updated_at, ended_at";

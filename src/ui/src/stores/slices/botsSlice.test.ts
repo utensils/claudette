@@ -3,7 +3,7 @@ import { run, session, workspace } from "../../components/chat/bots/fixtures";
 import { useAppStore } from "../useAppStore";
 
 const store = () => useAppStore.getState();
-const EDITOR = { run_id: "run-1", session_id: "tab-fixer", bot: "Fixer" };
+const EDITOR = { run_id: "run-1", session_id: "tab-fixer", bot: "Fixer", kind: "bot" as const };
 const kept = () => ({
   runs: Object.keys(store().workflowRuns),
   failed: Object.keys(store().workflowRunsFailed),

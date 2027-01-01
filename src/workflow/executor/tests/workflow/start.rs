@@ -35,6 +35,12 @@ fn check_step(needs_approval: bool) -> Value {
            "needs_approval": needs_approval, "on": {"passed": "done", "failed": "done"}})
 }
 
+/// A pull request, which this version cannot make.
+fn pull_request() -> Value {
+    json!({"type": "scm", "stage": "in_flight", "action": "create_pull_request",
+           "needs_approval": false, "on": {"created": "done"}})
+}
+
 /// [`agents_only`] and then a check.
 fn with_check() -> Value {
     let mut steps = agents_only();

@@ -5,6 +5,7 @@
 // a bot. The composer, the queue and its drain are real; only the Tauri IPC
 // and the parts of the panel around them are replaced.
 
+import type { WorkspaceEditor } from "../../../types/workflowRuns";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../../i18n";
@@ -33,8 +34,8 @@ vi.mock("../OverlayScrollbar", () => ({ OverlayScrollbar: () => null }));
 const REVIEWER = { handle: "reviewer", name: "Reviewer" };
 let startBot: (args: Args) => Promise<unknown>;
 /** The bot that edits files, as the backend knows it. */
-let editor: { run_id: string; session_id: string; bot: string } | null;
-const FIXER = { run_id: "run-9", session_id: "tab-fixer", bot: "Fixer" };
+let editor: WorkspaceEditor | null;
+const FIXER = { run_id: "run-9", session_id: "tab-fixer", bot: "Fixer", kind: "bot" as const };
 const setEditor = (next: typeof editor) =>
   act(async () => {
     editor = next;

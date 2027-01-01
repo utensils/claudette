@@ -20,7 +20,9 @@ use claudette::model::workflow::WorkflowRun;
 use claudette::model::{RecipeAgent, Workspace};
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::workflow::bot_tools::{self, REPORT_TOOL};
+use claudette::workflow::command::CommandOutput;
 use claudette::workflow::event::Ignored;
+use claudette::workflow::executor::detail::command_output;
 use claudette::workflow::executor::{
     Executor, ReportError, RunDetail, StartBots, WorkflowEnv, WorkflowRuntime, run_detail,
 };
@@ -163,6 +165,13 @@ pub(crate) fn shut_down() {
     RUNTIME.turns.close();
 }
 
+/// Wait until the commands that [`shut_down`] stops are gone. Takes a few
+/// seconds at most.
+pub(crate) fn end_commands(app: &AppHandle) {
+    let executor = executor(app);
+    tauri::async_runtime::block_on(executor.end_commands_to_quit());
+}
+
 /// Pick up what the last run of the app left, then look every 30 s, until the
 /// app shuts down. Call once from app setup.
 pub(crate) fn start_supervisor(app: &AppHandle) {
@@ -289,6 +298,20 @@ pub async fn get_workflow_run(run_id: String, state: State<'_, AppState>) -> Cmd
     read_run(&state, &run_id)
 }
 
+/// Everything kept of what the command of a step printed, for a `command` in
+/// the run's `history` with `more_output`. At most 256 KB.
+#[tauri::command]
+pub async fn get_workflow_command_output(
+    run_id: String,
+    action_id: String,
+    state: State<'_, AppState>,
+) -> CmdResult<CommandOutput> {
+    let db = Database::open(&state.db_path).map_err(internal)?;
+    let output = command_output(&db, &run_id, &action_id)
+        .map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    output.ok_or_else(|| CommandError::new("not_found", "no output of this command is kept"))
+}
+
 #[tauri::command]
 pub async fn list_workflow_runs(
     workspace_id: String,
@@ -362,6 +385,12 @@ pub(crate) async fn wait_for_sends(app: &AppHandle, sessions: &[String]) {
     let host = TauriHost::for_app(app);
     let locks = host.session_locks();
     futures::future::join_all(sessions.iter().map(|s| locks.wait_for_send(s))).await;
+}
+
+/// A workspace is being deleted, and its runs were settled: wait until no
+/// command of them runs in it.
+pub(crate) async fn wait_for_commands(app: &AppHandle, workspace_id: &str) {
+    executor(app).wait_for_commands(workspace_id).await;
 }
 
 /// Whether a send into the session is on its way, and may be starting its
@@ -697,6 +726,7 @@ mod tests {
             all,
             "wait_for_sends(",
             all,
+            "wait_for_commands(",
             "forget_deleted(",
             "remove_worktree_and",
         ];

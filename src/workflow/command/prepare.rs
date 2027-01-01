@@ -2,13 +2,16 @@
 //! it, and the environment.
 
 use std::ffi::{OsStr, OsString};
+use std::future::Future;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use tempfile::TempPath;
 use tokio::process::Command;
 
-use super::{CommandSpec, Limits, NoResult, Outcome, could_not_start, launch};
+use super::{
+    CommandSpec, Limits, NoResult, NotStarted, Outcome, StartedCommand, could_not_start, launch,
+};
 use crate::agent::environment::{build_agent_command, path_for_command};
 use crate::env::WorkspaceEnv;
 use crate::env_provider::nix_develop_command_wrap;
@@ -44,13 +47,18 @@ pub(super) fn check_trust(spec: &CommandSpec<'_>) -> Result<(), NoResult> {
     }
 }
 
-/// `at` is when the time of the command began.
-pub(super) async fn prepare(spec: &CommandSpec<'_>, at: Instant) -> Result<Prepared, NoResult> {
+/// `at` is when the time of the command began. For the others see
+/// [`super::start`].
+pub(super) async fn prepare(
+    spec: &CommandSpec<'_>,
+    at: Instant,
+    cancel: impl Future<Output = ()>,
+    started: &mut impl FnMut(&StartedCommand) -> bool,
+) -> Result<Prepared, NotStarted> {
     if !spec.dir.is_dir() {
-        return Err(could_not_start(format!(
-            "The folder {} is missing",
-            spec.dir.display()
-        )));
+        return Err(
+            could_not_start(format!("The folder {} is missing", spec.dir.display())).into(),
+        );
     }
     // Entering a devshell already runs code of the folder.
     check_trust(spec)?;
@@ -69,7 +77,7 @@ pub(super) async fn prepare(spec: &CommandSpec<'_>, at: Instant) -> Result<Prepa
     // program's. So ask it first what it can find, and have it say when it
     // starts the program.
     let program = match is_name(spec.program) {
-        true => find_program(spec, &devshell_path(spec, at).await?)?,
+        true => find_program(spec, &devshell_path(spec, at, cancel, started).await?)?,
         false => find_program(spec, OsStr::new(""))?,
     };
     let began = tempfile::NamedTempFile::new().map_err(could_not_start)?;
@@ -114,7 +122,12 @@ fn find_program(spec: &CommandSpec<'_>, path: &OsStr) -> Result<PathBuf, NoResul
 
 /// Ask for the PATH in the devshell. The one the env provider reports can be
 /// the host's, when it could not read it.
-async fn devshell_path(spec: &CommandSpec<'_>, at: Instant) -> Result<OsString, NoResult> {
+async fn devshell_path(
+    spec: &CommandSpec<'_>,
+    at: Instant,
+    cancel: impl Future<Output = ()>,
+    started: &mut impl FnMut(&StartedCommand) -> bool,
+) -> Result<OsString, NotStarted> {
     let args = ["-c", PRINT_PATH, PATH_WORD].map(String::from);
     let ask = Prepared {
         cmd: command(spec, OsStr::new("sh"), &args).await,
@@ -126,22 +139,36 @@ async fn devshell_path(spec: &CommandSpec<'_>, at: Instant) -> Result<OsString, 
         ..spec.limits
     };
     let asked = launch(ask, &CommandSpec { limits, ..*spec }, Instant::now())?;
-    let answer = asked.wait(std::future::pending()).await;
-    match answer.outcome {
-        Outcome::Passed => {}
+    let answer = match started(asked.started()) {
+        true => asked.wait(cancel).await,
+        false => asked.wait(std::future::ready(())).await,
+    };
+    let reason = match answer.outcome {
+        Outcome::Passed if !answer.still_running => None,
+        // What the hook started goes on, and the command would run beside it.
+        Outcome::Passed => Some(could_not_start(
+            "something that the devshell started could not be stopped",
+        )),
         Outcome::NoResult {
             reason: NoResult::TimedOut { .. },
-        } => {
-            return Err(NoResult::TimedOut {
-                after_seconds: spec.limits.timeout.as_secs(),
-            });
-        }
-        _ => return Err(could_not_start(nix_error(&answer.output.text))),
+        } => Some(NoResult::TimedOut {
+            after_seconds: spec.limits.timeout.as_secs(),
+        }),
+        Outcome::NoResult {
+            reason: NoResult::Stopped,
+        } => Some(NoResult::Stopped),
+        _ => Some(could_not_start(nix_error(&answer.output.text))),
+    };
+    if let Some(reason) = reason {
+        return Err(NotStarted {
+            reason,
+            still_running: answer.still_running,
+        });
     }
     let mut lines = answer.output.text.lines().rev();
     let path = lines.find_map(|line| line.strip_prefix(PATH_WORD));
     path.map(OsString::from)
-        .ok_or_else(|| could_not_start("`nix develop` did not run a command"))
+        .ok_or_else(|| could_not_start("`nix develop` did not run a command").into())
 }
 
 /// Without what a shell hook printed.

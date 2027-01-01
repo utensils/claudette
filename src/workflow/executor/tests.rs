@@ -41,6 +41,11 @@ struct TestEnv {
     command_env: Mutex<ResolvedEnv>,
     /// Runs once, while the environment of a command is made.
     on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Making that environment does not end while this is set.
+    slow_command_env: AtomicBool,
+    /// Each runs once, the last one when somebody next asks whether the app
+    /// quits.
+    on_closing: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for TestEnv {
@@ -56,6 +61,8 @@ impl Default for TestEnv {
             asked: Mutex::default(),
             command_env: Mutex::default(),
             on_command_env: Mutex::default(),
+            slow_command_env: AtomicBool::default(),
+            on_closing: Mutex::default(),
         }
     }
 }
@@ -85,6 +92,10 @@ impl WorkflowEnv for TestEnv {
         Ok(())
     }
     fn closing(&self) -> bool {
+        let once = self.on_closing.lock().unwrap().pop();
+        if let Some(once) = once {
+            once();
+        }
         self.closing.load(Ordering::SeqCst)
     }
     async fn plugins(&self) -> Arc<PluginRegistry> {
@@ -94,6 +105,9 @@ impl WorkflowEnv for TestEnv {
         let once = self.on_command_env.lock().unwrap().take();
         if let Some(once) = once {
             once();
+        }
+        while self.slow_command_env.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         self.command_env.lock().unwrap().clone()
     }

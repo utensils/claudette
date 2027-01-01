@@ -64,7 +64,7 @@ async fn a_run_shows_every_step_round_and_answer() {
     assert_eq!(gate.plan.as_deref(), Some("1. Add a switch."));
     assert_eq!(done.history[2].commit.as_deref(), Some(built.as_str()));
     let failed = done.history[3].command.as_ref().unwrap();
-    assert_eq!(failed.output.text, "1 test failed");
+    assert_eq!(failed.result.output.text, "1 test failed");
     let checks = done.steps.iter().find(|s| s.step == "checks").unwrap();
     assert_eq!((checks.round, checks.status), (2, S::Done));
     assert!(done.history.iter().all(|v| v.finished_at.is_some()));
@@ -118,6 +118,9 @@ async fn a_step_that_gave_nothing_is_a_problem_the_owner_is_asked_about() {
     let run = f.building().await;
     f.write_file("app.txt", "two\n");
     f.reports(&run, "builder", &worked("completed")).await;
+    f.db()
+        .set_workspace_code_trust("w1", crate::model::CodeTrust::Untrusted)
+        .unwrap();
     f.executor.drive(Some(&run)).await;
     let shown = f.shown(&run);
     assert_eq!(f.step_status(&run, "checks"), S::NeedsOwner);

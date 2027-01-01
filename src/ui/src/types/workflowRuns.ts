@@ -156,7 +156,7 @@ export interface WorkflowStepVisit {
   /** For a gate: what the owner was shown. */
   shown: WorkflowGateShown | null;
   /** For a command step that ended. */
-  command: WorkflowCommandResult | null;
+  command: WorkflowVisitCommand | null;
 }
 
 /** What a gate lays before the owner. */
@@ -178,17 +178,55 @@ export interface WorkflowStepResult {
   visit: number;
 }
 
+/** The end of what a command printed, as plain text. Show it as the output of a
+ *  program: anybody may have written it. */
+export interface WorkflowCommandOutput {
+  text: string;
+  /** How many bytes came before it. Above 0 the output is cut. */
+  dropped_bytes: number;
+}
+
+/** Why nothing can be said about what a command checks. Mirrors `NoResult` in
+ *  `src/workflow/command.rs`; a later version can have more codes. */
+export type WorkflowCommandNoResult =
+  | { code: "not_trusted" }
+  | { code: "program_not_found"; program: string }
+  /** `error` can be what Nix said. */
+  | { code: "could_not_start"; error: string }
+  | { code: "signal"; signal: number }
+  | { code: "timed_out"; after_seconds: number }
+  | { code: "stopped" }
+  | { code: "unknown"; error: string }
+  /** It ended by itself: `changed_files` of the result has the files. */
+  | { code: "changed_files" }
+  /** It ended by itself: `changed_branch` of the result has both branches. */
+  | { code: "changed_branch" }
+  /** The app quit or crashed while it ran, so it may have taken effect. */
+  | { code: "interrupted" };
+
+/** The result in a visit, with the last 16 KB of the output. */
+export interface WorkflowVisitCommand extends WorkflowCommandResult {
+  /** `getWorkflowCommandOutput` has more of it, up to 256 KB. */
+  more_output: boolean;
+  /** What to ask for it with. */
+  action_id: string;
+}
+
 /** Mirrors `CommandResult` in `src/workflow/command.rs`. */
 export interface WorkflowCommandResult {
   outcome:
     | { type: "passed" }
     | { type: "failed"; exit_code: number }
-    | { type: "no_result"; reason: { code: string } };
-  /** The end of what it printed. */
-  output: { text: string; dropped_bytes: number };
+    | { type: "no_result"; reason: WorkflowCommandNoResult };
+  output: WorkflowCommandOutput;
   duration_ms: number;
   /** Something it started could not be stopped. */
   still_running: boolean;
+  /** Files git tracks that are not as they were when it began, whatever the
+   *  outcome: some of them, and how many. Name them when the run asks. */
+  changed_files: { files: string[]; count: number } | null;
+  /** It ended on another branch than it began on. Null for no branch. */
+  changed_branch: { from: string | null; to: string | null } | null;
 }
 
 /** Mirrors `Choice` in `src/workflow/routing.rs`. */
@@ -216,7 +254,11 @@ export interface WorkflowRunProblem {
   why: string;
   /** For `agents_failed`: each bot without an answer, and its reason. */
   agents?: Record<string, string>;
-  /** For `choice_failed`: what went wrong, after the plugin's name. */
+  /** For `choice_failed`: what went wrong, after the plugin's name. For
+   *  `action_failed` of a command: `no_result: <code>` (the visit's `command`
+   *  says more), `workspace_not_trusted`, `command_changed`, `interrupted` (the
+   *  app quit while it ran; it may have taken effect), or
+   *  `interrupted: may_still_run`. */
   reason?: string;
 }
 
@@ -372,12 +414,15 @@ export type WorkflowRunEnding =
   | { kind: "archive"; workspace_id: string }
   | { kind: "close_chat"; chat_session_id: string };
 
-/** The bot that edits files in a workspace now. Nothing else starts there. */
+/** Who has a workspace now. Nothing else starts there. */
 export interface WorkspaceEditor {
   run_id: string;
+  /** Empty for a command. */
   session_id: string;
-  /** Its name. */
+  /** The bot's name, or the step of a command. */
   bot: string;
+  /** A bot that edits files, or the command of a workflow's step. */
+  kind: "bot" | "command";
 }
 
 /** The `workspace-turn-changed` event. */

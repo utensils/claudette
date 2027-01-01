@@ -5,6 +5,7 @@ import type {
   StartBotRunInput,
   StartedWorkflow,
   StartWorkflowInput,
+  WorkflowCommandOutput,
   WorkflowPreflight,
   WorkflowRunDetail,
   WorkflowRunEnding,
@@ -63,6 +64,14 @@ export function answerWorkflowRun(
 
 export function getWorkflowRun(runId: string): Promise<WorkflowRunDetail> {
   return invoke("get_workflow_run", { runId });
+}
+
+/** Everything kept of what a command printed, for one with `more_output`. */
+export function getWorkflowCommandOutput(
+  runId: string,
+  actionId: string,
+): Promise<WorkflowCommandOutput> {
+  return invoke("get_workflow_command_output", { runId, actionId });
 }
 
 export function listWorkflowRuns(workspaceId: string): Promise<WorkflowRunDetail[]> {

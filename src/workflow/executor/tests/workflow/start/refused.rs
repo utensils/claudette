@@ -122,7 +122,14 @@ fn refusals() -> Vec<(&'static str, Setup)> {
             set(s, f, "checked", "plan", with_check());
         }),
         (code::STEP_NOT_SUPPORTED, |f, s| {
-            set(s, f, "checked", "plan", with_check());
+            let mut steps = with_check();
+            steps["checks"] = pull_request();
+            set(s, f, "checked", "plan", steps);
+        }),
+        // Its command would run what somebody else's branch makes of it.
+        (code::REVIEW_WORKSPACE, |f, s| {
+            link_to_pull_request(&f.db(), &f.chat);
+            only_check(s, f);
         }),
         (code::BOT_UNKNOWN, |f, s| one_bot(f, s, "nobody")),
         (code::BOT_INVALID, |f, s| {
@@ -266,6 +273,23 @@ async fn only_a_preflight_may_come_without_a_chat() {
     assert_eq!(f.run_count(), 0);
 }
 
+fn only_check(start: &mut StartWorkflow, f: &Fixture) {
+    let done = json!({"type": "end", "stage": "done"});
+    let steps = json!({"checks": check_step(false), "done": done});
+    set(start, f, "check", "checks", steps);
+}
+
+/// A command is no reason to refuse changes that are not committed: only a
+/// step that writes would commit them.
+#[tokio::test]
+async fn a_workflow_with_only_a_command_may_start_beside_changes() {
+    let f = Fixture::ready();
+    let mut start = f.typed("plan", agents_only());
+    only_check(&mut start, &f);
+    f.write_file("new", "x");
+    assert_eq!(f.checked(&start).await, []);
+}
+
 /// Everything at once, each with its step and bot.
 #[tokio::test]
 async fn all_problems_come_in_one_list() {
@@ -277,6 +301,8 @@ async fn all_problems_come_in_one_list() {
         let mut steps = with_check();
         steps["plan"]["use"] = json!(["nobody"]);
         steps["checks"]["run"] = json!(["curl", "evil"]);
+        steps["checks"]["on"]["passed"] = json!("propose");
+        steps["propose"] = pull_request();
         steps
     });
     catalog::save(&f.db(), "ship", Expected::Anything, &changed).unwrap();
@@ -290,7 +316,7 @@ async fn all_problems_come_in_one_list() {
         [
             (code::COMMANDS_NEED_APPROVAL, None, None),
             (code::UNCOMMITTED_CHANGES, Some("build"), None),
-            (code::STEP_NOT_SUPPORTED, Some("checks"), None),
+            (code::STEP_NOT_SUPPORTED, Some("propose"), None),
             (code::BOT_UNKNOWN, Some("plan"), Some("nobody")),
         ]
     );

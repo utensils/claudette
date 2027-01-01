@@ -114,7 +114,6 @@ async fn editing_or_deleting_the_workflow_and_its_bots_changes_nothing_in_a_run(
     assert_eq!(f.shown(&run).workflow.unwrap(), before);
 }
 
-/// What a start with a check would save, once such a step can run.
 #[tokio::test]
 async fn the_owners_command_is_in_the_runs_copy_only_and_is_offered_again() {
     let f = Fixture::ready();
@@ -122,17 +121,15 @@ async fn the_owners_command_is_in_the_runs_copy_only_and_is_offered_again() {
     let bun = vec!["bun".to_string(), "test".into()];
     start.commands.insert("checks".into(), bun.clone());
 
+    f.write_file("new", "x");
     let refused = f.executor.start_workflow(start.clone()).await;
     assert!(refused.is_err());
     assert_eq!(f.remembered(), []);
+    f.git(&["clean", "-f"]);
 
     let (found, ready) = f.executor.check_workflow(&start).await.unwrap();
     // Typed by the owner, so there is nothing to approve.
-    let left = codes(&found.problems);
-    assert!(
-        left.is_subset(&BTreeSet::from([code::STEP_NOT_SUPPORTED])),
-        "{left:?}"
-    );
+    assert_eq!(found.problems, []);
     let own = vec!["make".to_string(), "check".into()];
     assert_eq!(found.check_commands.len(), 1);
     assert_eq!(found.check_commands[0].run, own);

@@ -277,6 +277,7 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "revoke_repository_bot_approval",
     "stop_workflow_run",
     "get_workflow_run",
+    "get_workflow_command_output",
     "list_workflow_runs",
     "list_active_workflow_runs",
     "list_workflow_runs_ended_by",

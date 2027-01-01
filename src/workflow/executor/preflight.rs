@@ -60,7 +60,7 @@ pub mod code {
     /// It is archived or has no files.
     pub const WORKSPACE_UNAVAILABLE: &str = "workspace_unavailable";
     pub const WORKSPACE_NOT_TRUSTED: &str = "workspace_not_trusted";
-    /// It was made to review a pull request, and the step writes.
+    /// It was made to review a pull request, and a step writes or runs a command.
     pub const REVIEW_WORKSPACE: &str = "review_workspace";
     /// A step writes, so these would end up in its commit.
     pub const UNCOMMITTED_CHANGES: &str = "uncommitted_changes";
@@ -173,8 +173,8 @@ pub(super) struct Ready {
 /// it. When a kind of step can run, answer `true` for it here.
 fn supported(step: &Step) -> bool {
     match step {
-        Step::Agents(_) | Step::Gate(_) | Step::End(_) => true,
-        Step::Command(_) | Step::Scm(_) => false,
+        Step::Agents(_) | Step::Gate(_) | Step::Command(_) | Step::End(_) => true,
+        Step::Scm(_) => false,
     }
 }
 
@@ -198,16 +198,9 @@ impl Executor {
             return Ok((found, None));
         };
 
+        self.check_review(start, &definition, &mut found)?;
         let writes = definition.steps.iter().find(|(_, step)| step.writes());
         if let Some((step, _)) = writes {
-            if self.open()?.review_link_row(&start.workspace_id)?.is_some() {
-                found.about(
-                    code::REVIEW_WORKSPACE,
-                    Some(step),
-                    None,
-                    "the step edits files, and this workspace is for reviewing a pull request",
-                );
-            }
             match has_uncommitted_changes(&place.worktree).await {
                 Ok(false) => {}
                 Ok(true) => found.about(
@@ -244,6 +237,35 @@ impl Executor {
             bots,
         });
         Ok((found, ready))
+    }
+
+    /// What a workflow may not do in a workspace for somebody else's pull
+    /// request: edit files, or run a command, which runs what their branch
+    /// makes of it.
+    fn check_review(
+        &self,
+        start: &StartWorkflow,
+        definition: &Definition,
+        found: &mut Preflight,
+    ) -> Done {
+        if self.open()?.review_link_row(&start.workspace_id)?.is_none() {
+            return Ok(());
+        }
+        let mut steps = definition.steps.iter();
+        let about = steps.find_map(|(name, step)| match step {
+            step if step.writes() => Some((name, "the step edits files")),
+            Step::Command(_) => Some((name, "the step runs a command")),
+            _ => None,
+        });
+        if let Some((step, does)) = about {
+            found.about(
+                code::REVIEW_WORKSPACE,
+                Some(step),
+                None,
+                format!("{does}, and this workspace is for reviewing a pull request"),
+            );
+        }
+        Ok(())
     }
 
     /// The workspace and the chat.

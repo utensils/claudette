@@ -17,6 +17,12 @@ const LIMITS: Limits = Limits {
     output_end: LONG,
 };
 
+/// [`super::start`] for nobody who saves or cancels anything.
+async fn start(spec: CommandSpec<'_>) -> Result<RunningCommand, NoResult> {
+    let started = super::start(spec, pending(), |_| true).await;
+    started.map_err(|e| e.reason)
+}
+
 /// A folder to run in. A script may write the pid of one process that could be
 /// left behind to `child` there; it is killed with the fixture.
 struct Fixture {
@@ -661,6 +667,18 @@ END
         args: &[&str],
         limits: Limits,
     ) -> Result<RunningCommand, NoResult> {
+        let started = self.start_until(program, args, limits, pending(), |_| true);
+        started.await.map_err(|e| e.reason)
+    }
+
+    async fn start_until(
+        &self,
+        program: &str,
+        args: &[&str],
+        limits: Limits,
+        cancel: impl Future<Output = ()> + Send,
+        began: impl FnMut(&StartedCommand) -> bool + Send,
+    ) -> Result<RunningCommand, NotStarted> {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let spec = CommandSpec {
             program,
@@ -670,7 +688,7 @@ END
             workspace_env: None,
             limits,
         };
-        let started = tokio::time::timeout(LONG, send(start(spec))).await;
+        let started = tokio::time::timeout(LONG, send(super::start(spec, cancel, began))).await;
         started.expect("a slow nix is not waited for for ever")
     }
 }
@@ -750,6 +768,41 @@ async fn a_slow_nix_ends_with_the_timeout_or_when_nobody_waits() {
         pid = nix.f.named() => pid,
     };
     until_gone(pid).await;
+}
+
+/// Entering the devshell runs code of the folder, so whoever starts a command
+/// has to know that process too, and when it is gone.
+#[tokio::test]
+async fn looking_up_the_program_is_named_and_gone_when_it_is_cancelled() {
+    let nix = NixFixture::new();
+    nix.set("slow");
+    let mut named = Vec::new();
+    let cancel = async {
+        nix.f.named().await;
+    };
+    let began = |process: &StartedCommand| {
+        named.push(process.clone());
+        true
+    };
+    let stopped = nix.start_until("tool", &[], LIMITS, cancel, began).await;
+    assert_eq!(stopped.err(), Some(NoResult::Stopped.into()));
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].pid, nix.f.named().await);
+    assert!(named[0].start_id.is_some() && !runs(named[0].pid));
+
+    // Both are named, and one that cannot be saved does not go on.
+    for known in [0, 1] {
+        let nix = NixFixture::new();
+        let mut asked = 0;
+        let began = |_: &StartedCommand| {
+            asked += 1;
+            asked <= known
+        };
+        let args = ["-c", "sleep 600"];
+        let stopped = nix.start_until("tool", &args, LIMITS, pending(), began);
+        assert_eq!(stopped.await.err(), Some(NoResult::Stopped.into()));
+        assert_eq!(asked, known + 1);
+    }
 }
 
 #[test]

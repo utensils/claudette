@@ -10,9 +10,8 @@
 //!   killed. That also happens when a [`RunningCommand`] is dropped.
 //! - **Only an exit code is a result.** Everything else is a [`NoResult`].
 //!
-//! Between [`start`] and [`RunningCommand::wait`] the caller saves the
-//! [`StartedCommand`]. After a restart, [`stop_leftover`] recognises the process
-//! by it.
+//! The caller saves the [`StartedCommand`] of every process when [`start`] names
+//! it. After a restart, [`stop_leftover`] recognises the process by it.
 //!
 //! Output and environment are never logged, and no `Debug` here shows them. Only
 //! what Nix itself says went wrong is in [`NoResult::CouldNotStart`].
@@ -118,6 +117,29 @@ pub struct CommandResult {
     pub duration_ms: u64,
     /// Something it started could not be stopped, so the workspace is not free.
     pub still_running: bool,
+    /// The files that git tracks and that are not as they were when it began.
+    /// This and the next are never from here: the workflow run looks, whatever
+    /// the outcome.
+    #[serde(default)]
+    pub changed_files: Option<ChangedFiles>,
+    /// It ended on another branch than it began on.
+    #[serde(default)]
+    pub changed_branch: Option<ChangedBranch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFiles {
+    /// Some of them.
+    pub files: Vec<String>,
+    /// All of them.
+    pub count: usize,
+}
+
+/// `None` is no branch: git calls it a detached HEAD.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedBranch {
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +183,46 @@ pub enum NoResult {
     Unknown {
         error: String,
     },
+    /// It ended by itself, and left [`CommandResult::changed_files`]. Nobody saw
+    /// those changes, so nothing may rest on them. This and the next ones are
+    /// never from here: the workflow run says so.
+    ChangedFiles,
+    /// It ended by itself, and left [`CommandResult::changed_branch`].
+    ChangedBranch,
+    /// The app ended while it ran, or while it was about to.
+    Interrupted,
+}
+
+impl NoResult {
+    /// The name serde gives it.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotTrusted => "not_trusted",
+            Self::ProgramNotFound { .. } => "program_not_found",
+            Self::CouldNotStart { .. } => "could_not_start",
+            Self::Signal { .. } => "signal",
+            Self::TimedOut { .. } => "timed_out",
+            Self::Stopped => "stopped",
+            Self::Unknown { .. } => "unknown",
+            Self::ChangedFiles => "changed_files",
+            Self::ChangedBranch => "changed_branch",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
+impl CommandResult {
+    /// Of a command that did not run.
+    pub fn not_run(reason: NoResult) -> Self {
+        Self {
+            outcome: no_result(reason),
+            output: CommandOutput::default(),
+            duration_ms: 0,
+            still_running: false,
+            changed_files: None,
+            changed_branch: None,
+        }
+    }
 }
 
 /// A command that runs. Dropping it stops the command.
@@ -177,13 +239,47 @@ pub struct RunningCommand {
     limits: Limits,
 }
 
-/// Start the command. On `Err` nothing runs. Dropping this future stops what it
-/// may have started to look up the program, which can take a while with Nix and
-/// counts for the time limit.
-pub async fn start(spec: CommandSpec<'_>) -> Result<RunningCommand, NoResult> {
+/// Why there is no [`RunningCommand`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStarted {
+    pub reason: NoResult,
+    /// Something that was started to look up the program could not be stopped.
+    pub still_running: bool,
+}
+
+impl From<NoResult> for NotStarted {
+    fn from(reason: NoResult) -> Self {
+        Self {
+            reason,
+            still_running: false,
+        }
+    }
+}
+
+/// Start the command.
+///
+/// With Nix, a devshell is entered first to look up the program. That runs code
+/// of the folder, can take long and counts for the time limit. It ends when
+/// `cancel` is ready; dropping this future only asks it to.
+///
+/// `began` is told of each process right after its start, to save it. If it
+/// answers no, the process is stopped.
+pub async fn start(
+    spec: CommandSpec<'_>,
+    cancel: impl Future<Output = ()>,
+    mut began: impl FnMut(&StartedCommand) -> bool,
+) -> Result<RunningCommand, NotStarted> {
     let at = Instant::now();
-    let prepared = prepare(&spec, at).await?;
-    launch(prepared, &spec, at)
+    let prepared = prepare(&spec, at, cancel, &mut began).await?;
+    let running = launch(prepared, &spec, at)?;
+    if began(&running.started) {
+        return Ok(running);
+    }
+    let result = running.wait(std::future::ready(())).await;
+    Err(NotStarted {
+        reason: NoResult::Stopped,
+        still_running: result.still_running,
+    })
 }
 
 /// Nothing is awaited here, so what was checked last still holds.
@@ -241,7 +337,6 @@ fn could_not_start(error: impl std::fmt::Display) -> NoResult {
 }
 
 impl RunningCommand {
-    /// Save this before [`Self::wait`].
     pub fn started(&self) -> &StartedCommand {
         &self.started
     }
@@ -294,6 +389,8 @@ impl RunningCommand {
             output,
             duration_ms,
             still_running: !stopped,
+            changed_files: None,
+            changed_branch: None,
         }
     }
 }
