@@ -112,6 +112,7 @@ impl TeamsState {
             };
             st.epoch += 1;
             st.list.teams.retain(|t| t.team_id != team_id);
+            st.drop_unconfirmed(team_id);
             st.presence.remove(&team_id);
             st.live.remove(&team_id);
             st.closed.remove(&team_id);

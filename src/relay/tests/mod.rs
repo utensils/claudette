@@ -40,6 +40,7 @@ mod socket_join;
 mod teams;
 mod teams_invites;
 mod teams_leave;
+mod teams_unconfirmed;
 mod teams_withheld;
 mod tokens;
 mod vectors;

@@ -1501,6 +1501,7 @@ fn main() {
             commands::relay_teams::relay_team_create,
             commands::relay_teams::relay_team_rename,
             commands::relay_teams::relay_team_leave,
+            commands::relay_teams::relay_team_confirm,
             commands::relay_teams::relay_team_remove_member,
             commands::relay_teams::relay_team_share_device,
             commands::relay_teams::relay_team_invite_link,

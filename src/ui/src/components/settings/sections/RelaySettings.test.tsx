@@ -10,6 +10,8 @@ const services = vi.hoisted(() => ({
   getRelayStatus: vi.fn(),
   startRelay: vi.fn(() => Promise.resolve()),
   setRelayEnabled: vi.fn(() => Promise.resolve()),
+  relayConfirmTeams: vi.fn((): Promise<void> => Promise.resolve()),
+  relayLeaveTeam: vi.fn(() => Promise.resolve()),
   setRelayUrl: vi.fn(() => Promise.resolve()),
   setRelayDirectConnections: vi.fn(() => Promise.resolve()),
   clearRelayError: vi.fn(() => Promise.resolve()),
@@ -112,6 +114,20 @@ describe("RelaySettings", () => {
   it("starts the client once when opened with the relay on", async () => {
     await render(makeStatus({ phase: "not_started" }));
     expect(services.startRelay).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a team to confirm only while enrolled, and says when confirming it failed", async () => {
+    const waiting = { team_id: "t1", name: "Platform", owner_name: "Sean", owned: false, only_member: false };
+    const teams = { ...makeStatus().teams, available: true, unconfirmed: [waiting] };
+    const off = await render(makeStatus({ enabled: false, phase: "off", teams }));
+    expect(off.textContent).not.toContain("Platform");
+    await cleanupUi();
+
+    services.relayConfirmTeams.mockRejectedValueOnce({ code: "team_not_waiting", message: "gone" });
+    const c = await render(makeStatus({ teams }));
+    expect(c.textContent).toContain("Platform");
+    await actUi(() => button(c, "relay_unconfirmed_confirm").click());
+    expect(c.querySelector("[role='alert']")?.textContent).toContain("relay_error_team_not_waiting");
   });
 
   it("offers invite and single sign-on when the relay has them", async () => {

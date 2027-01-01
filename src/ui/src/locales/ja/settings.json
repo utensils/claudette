@@ -942,5 +942,21 @@
   "bundle_bot_renamed": "このボットには新しい名前が付きます。このバンドル内で @{{handle}} を使うワークフロー（{{workflows}}）は、このボットではなく、すでにその名前を持つボットを使います。",
   "bundle_unreadable_repositories": "次のリポジトリのボットまたはワークフローを読み取れなかったため、同じ名前の項目に印が付いていない場合があります: {{repositories}}",
   "bundle_preview_updating": "バンドルを確認中…",
-  "bundle_command_no_approval": "承認なしで実行"
+  "bundle_command_no_approval": "承認なしで実行",
+  "relay_unconfirmed_group": "確認が必要なチーム",
+  "relay_unconfirmed_title": "このデバイスで参加していないチーム",
+  "relay_unconfirmed_desc": "リレーはこれらのチームをあなたのアカウントのものとして示していますが、このデバイスは認識していません。別のデバイスで参加した可能性があります。チームを確認するまで、メンバー、そのデバイス、共有された内容はここに表示されず、そのチームには何も共有されません。心当たりのないチームからは退出してください。あなたのアカウントはすべてのデバイスでそのチームから外れます。",
+  "relay_unconfirmed_owner": "リレーが示す所有者: {{owner}}",
+  "relay_unconfirmed_no_owner": "リレーは所有者を示していません",
+  "relay_unconfirmed_own": "リレーによると、このチームの所有者はあなたです。退出すると、最も古くからのメンバーに引き継がれます。",
+  "relay_unconfirmed_own_alone": "リレーによると、このチームの所有者はあなたで、メンバーはあなただけです。退出すると、チームは削除されます。",
+  "relay_unconfirmed_confirm": "確認",
+  "relay_unconfirmed_confirm_aria": "{{name}} を確認",
+  "relay_unconfirmed_leave": "退出",
+  "relay_unconfirmed_leave_aria": "{{name}} から退出",
+  "relay_unconfirmed_all_title": "このデバイスでの最初のチーム",
+  "relay_unconfirmed_all_desc": "まとめて確認: {{names}}",
+  "relay_unconfirmed_confirm_all": "すべて確認",
+  "relay_error_team_unconfirmed": "先にこのデバイスの「設定 › リレー」でこのチームを確認してください。",
+  "relay_error_team_not_waiting": "このチームは確認待ちではなくなりました。"
 }

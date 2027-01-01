@@ -1555,5 +1555,21 @@
   "bundle_bot_renamed": "This bot gets a new name. Workflows in this bundle that use @{{handle}} ({{workflows}}) will use the bot that already has that name, not this one.",
   "bundle_unreadable_repositories": "Bots or workflows in these repositories couldn't be read, so items with the same name as theirs may not be marked: {{repositories}}.",
   "bundle_preview_updating": "Checking bundle…",
-  "bundle_command_no_approval": "Runs without approval"
+  "bundle_command_no_approval": "Runs without approval",
+  "relay_unconfirmed_group": "Teams to confirm",
+  "relay_unconfirmed_title": "Not joined on this device",
+  "relay_unconfirmed_desc": "The relay lists these teams for your account, but this device doesn't recognize them. You may have joined them on another device. Until you confirm a team, its members, their devices and what they share stay hidden here, and nothing is shared with it. If you don't know a team, leave it: that takes your account out of it on all your devices.",
+  "relay_unconfirmed_owner": "Owner, according to the relay: {{owner}}",
+  "relay_unconfirmed_no_owner": "The relay names no owner",
+  "relay_unconfirmed_own": "The relay says you own this team. If you leave, it goes to the member who has been in it longest.",
+  "relay_unconfirmed_own_alone": "The relay says you own this team and are its only member. If you leave, the team is deleted.",
+  "relay_unconfirmed_confirm": "Confirm",
+  "relay_unconfirmed_confirm_aria": "Confirm {{name}}",
+  "relay_unconfirmed_leave": "Leave",
+  "relay_unconfirmed_leave_aria": "Leave {{name}}",
+  "relay_unconfirmed_all_title": "Your first teams on this device",
+  "relay_unconfirmed_all_desc": "Confirm all of these at once: {{names}}",
+  "relay_unconfirmed_confirm_all": "Confirm all",
+  "relay_error_team_unconfirmed": "Confirm this team in Settings › Relay on this device first.",
+  "relay_error_team_not_waiting": "This team is no longer waiting to be confirmed."
 }

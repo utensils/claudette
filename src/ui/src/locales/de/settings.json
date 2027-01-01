@@ -1076,5 +1076,21 @@
   "bundle_bot_renamed": "Dieser Bot erhält einen neuen Namen. Workflows in diesem Paket, die @{{handle}} verwenden ({{workflows}}), nutzen den Bot, der diesen Namen bereits hat, nicht diesen.",
   "bundle_unreadable_repositories": "Bots oder Workflows in diesen Repositorys konnten nicht gelesen werden. Elemente mit demselben Namen sind daher möglicherweise nicht markiert: {{repositories}}.",
   "bundle_preview_updating": "Paket wird geprüft…",
-  "bundle_command_no_approval": "Läuft ohne Freigabe"
+  "bundle_command_no_approval": "Läuft ohne Freigabe",
+  "relay_unconfirmed_group": "Zu bestätigende Teams",
+  "relay_unconfirmed_title": "Nicht auf diesem Gerät beigetreten",
+  "relay_unconfirmed_desc": "Das Relay führt diese Teams für dein Konto auf, aber dieses Gerät erkennt sie nicht. Vielleicht bist du ihnen auf einem anderen Gerät beigetreten. Bis du ein Team bestätigst, bleiben seine Mitglieder, ihre Geräte und was sie teilen hier verborgen, und es wird nichts mit ihm geteilt. Wenn du ein Team nicht kennst, verlasse es: Dein Konto ist dann auf allen deinen Geräten nicht mehr darin.",
+  "relay_unconfirmed_owner": "Inhaber laut Relay: {{owner}}",
+  "relay_unconfirmed_no_owner": "Das Relay nennt keinen Inhaber",
+  "relay_unconfirmed_own": "Laut Relay gehört dieses Team dir. Wenn du es verlässt, geht es an das Mitglied über, das am längsten dabei ist.",
+  "relay_unconfirmed_own_alone": "Laut Relay gehört dieses Team dir und du bist das einzige Mitglied. Wenn du es verlässt, wird das Team gelöscht.",
+  "relay_unconfirmed_confirm": "Bestätigen",
+  "relay_unconfirmed_confirm_aria": "{{name}} bestätigen",
+  "relay_unconfirmed_leave": "Verlassen",
+  "relay_unconfirmed_leave_aria": "{{name}} verlassen",
+  "relay_unconfirmed_all_title": "Deine ersten Teams auf diesem Gerät",
+  "relay_unconfirmed_all_desc": "Alle auf einmal bestätigen: {{names}}",
+  "relay_unconfirmed_confirm_all": "Alle bestätigen",
+  "relay_error_team_unconfirmed": "Bestätige dieses Team zuerst auf diesem Gerät unter Einstellungen › Relay.",
+  "relay_error_team_not_waiting": "Dieses Team wartet nicht mehr auf eine Bestätigung."
 }

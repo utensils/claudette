@@ -942,5 +942,21 @@
   "bundle_bot_renamed": "此机器人将获得新名称。此包中使用 @{{handle}} 的工作流（{{workflows}}）将使用已有该名称的机器人，而不是此机器人。",
   "bundle_unreadable_repositories": "无法读取以下仓库中的机器人或工作流，因此与其同名的项目可能未被标记：{{repositories}}。",
   "bundle_preview_updating": "正在检查包…",
-  "bundle_command_no_approval": "无需批准即可运行"
+  "bundle_command_no_approval": "无需批准即可运行",
+  "relay_unconfirmed_group": "待确认的团队",
+  "relay_unconfirmed_title": "并非在此设备上加入",
+  "relay_unconfirmed_desc": "中继将这些团队列在您的账户下，但此设备无法识别它们。您可能是在其他设备上加入的。在您确认团队之前，其成员、他们的设备以及他们共享的内容都不会在此显示，也不会与该团队共享任何内容。如果您不认识某个团队，请退出：您的账户将在所有设备上退出该团队。",
+  "relay_unconfirmed_owner": "中继给出的所有者：{{owner}}",
+  "relay_unconfirmed_no_owner": "中继未给出所有者",
+  "relay_unconfirmed_own": "中继显示您是此团队的所有者。如果您退出，团队将转给加入时间最长的成员。",
+  "relay_unconfirmed_own_alone": "中继显示您是此团队的所有者，也是唯一成员。如果您退出，团队将被删除。",
+  "relay_unconfirmed_confirm": "确认",
+  "relay_unconfirmed_confirm_aria": "确认 {{name}}",
+  "relay_unconfirmed_leave": "退出",
+  "relay_unconfirmed_leave_aria": "退出 {{name}}",
+  "relay_unconfirmed_all_title": "此设备上的首批团队",
+  "relay_unconfirmed_all_desc": "一次确认全部：{{names}}",
+  "relay_unconfirmed_confirm_all": "全部确认",
+  "relay_error_team_unconfirmed": "请先在此设备的“设置 › 中继”中确认此团队。",
+  "relay_error_team_not_waiting": "此团队已不再等待确认。"
 }

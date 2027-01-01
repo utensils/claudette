@@ -460,7 +460,7 @@ async fn a_link_fingerprint_binds_a_first_use_pin_through_the_team() {
         .unwrap()
         .members
         .push(kim_id);
-    b.client.refresh_teams();
+    confirm(&b, team).await;
     let s = wait_teams(&b, "Sean refused", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
     })
@@ -551,6 +551,37 @@ pub(super) fn unbind(d: &Device, account: Uuid) {
         .unwrap();
 }
 
+/// A team the relay lists that none of `members`' devices here created or
+/// joined. The first one owns it.
+pub(super) fn joined_elsewhere(phoenix: &FakePhoenix, name: &str, members: &[Uuid]) -> Uuid {
+    let id = Uuid::new_v4();
+    let team = super::fake_teams::FakeTeam {
+        name: name.into(),
+        owner: members[0],
+        members: members.to_vec(),
+        shared: Vec::new(),
+    };
+    phoenix.relay.lock().teams_fake.teams.insert(id, team);
+    id
+}
+
+/// The relay lists `team`, and the user confirms it on `d` (D105).
+pub(super) async fn confirm(d: &Device, team: Uuid) {
+    d.client.refresh_teams();
+    wait_teams(d, "the team to confirm", |s| {
+        s.unconfirmed.iter().any(|t| t.team_id == team)
+    })
+    .await;
+    d.client.confirm_teams(&[team]).unwrap();
+}
+
+/// `team` is known on `d`, as if another process on its database had
+/// confirmed it.
+pub(super) fn know(d: &Device, team: Uuid) {
+    let team = std::collections::HashSet::from([team]);
+    d.client.inner.pins.remember_teams(&team).unwrap();
+}
+
 pub(super) fn add_member(phoenix: &FakePhoenix, team: Uuid, account: Uuid) {
     phoenix
         .relay
@@ -615,7 +646,7 @@ async fn a_rewritten_redeem_reply_cannot_redirect_the_link_fingerprint() {
     // substituted key.
     b.client.inner.pins.unquarantine(team).unwrap();
     add_member(&phoenix, team, kim_id);
-    b.client.refresh_teams();
+    confirm(&b, team).await;
     wait_teams(&b, "Sean refused", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
     })
@@ -830,7 +861,7 @@ async fn refusals_and_quarantine_survive_a_restart() {
     let other = a.client.create_team("Infra").await.unwrap();
     add_member(&phoenix, other, kim_id);
     add_member(&phoenix, team, kim_id);
-    b.client.refresh_teams();
+    confirm(&b, other).await;
     let s = wait_teams(&b, "Sean refused after the restart", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
     })
@@ -1198,6 +1229,7 @@ async fn no_first_use_pin_while_a_redeem_runs() {
         .unwrap()
         .members
         .push(kim_id);
+    know(&b, team);
     b.client.refresh_teams();
     wait_teams(&b, "Sean waiting", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Unavailable { .. }))
