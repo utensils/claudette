@@ -448,6 +448,7 @@ mod tests {
         let f = fx().await;
         // With this tag `git branch --format=%(refname:short)` prints
         // `heads/factory/worker`, and `rev-parse --abbrev-ref HEAD` too.
+        git_in(f.repo_dir.path(), &["config", "tag.gpgsign", "false"]).await;
         git_in(f.repo_dir.path(), &["tag", "factory/worker", "main"]).await;
         f.archive().await;
         let back = f.restore().await.unwrap();

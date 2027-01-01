@@ -1295,6 +1295,9 @@ mod tests {
         run_git(path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
 
         // Create an initial commit so HEAD exists.
         let readme = dir.path().join("README.md");
@@ -1627,6 +1630,9 @@ mod tests {
         run_git(path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
         let readme = dir.path().join("README.md");
         std::fs::write(&readme, "# test").unwrap();
         run_git(path, &["add", "-A"]).await.unwrap();
@@ -1673,6 +1679,9 @@ mod tests {
         run_git(clone_path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(clone_path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
 
         // Push an initial commit.
         let file = clone_dir.path().join("a.txt");
@@ -1701,6 +1710,9 @@ mod tests {
             .await
             .unwrap();
         run_git(pusher_path, &["config", "user.name", "Test"])
+            .await
+            .unwrap();
+        run_git(pusher_path, &["config", "commit.gpgsign", "false"])
             .await
             .unwrap();
         std::fs::write(pusher.path().join("b.txt"), "v2").unwrap();
@@ -2157,6 +2169,7 @@ mod blob_at_revision_tests {
         git_cmd(dir, &["init", "-q", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "t@t"]);
         git_cmd(dir, &["config", "user.name", "t"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
     }
 
     #[tokio::test]

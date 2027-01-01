@@ -199,6 +199,9 @@ mod tests {
         run_git(repo_path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(repo_path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
         std::fs::write(repo.path().join("README.md"), "hello\n").unwrap();
         run_git(repo_path, &["add", "."]).await.unwrap();
         run_git(repo_path, &["commit", "-m", "initial"])

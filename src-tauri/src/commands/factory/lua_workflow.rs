@@ -948,6 +948,7 @@ mod tests {
         run(&["init", "-b", "main"]);
         run(&["config", "user.email", "test@claudette.local"]);
         run(&["config", "user.name", "Claudette Test"]);
+        run(&["config", "commit.gpgsign", "false"]);
         std::fs::write(dir.join("README.md"), "# repo\n").unwrap();
         run(&["add", "."]);
         run(&["commit", "-m", "initial"]);

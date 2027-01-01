@@ -1211,6 +1211,7 @@ mod tests {
         must(&["init", "-b", "main"]);
         must(&["config", "user.email", "fork-test@example.com"]);
         must(&["config", "user.name", "Fork Test"]);
+        must(&["config", "commit.gpgsign", "false"]);
         std::fs::write(path.join("README.md"), "# fork test\n").unwrap();
         must(&["add", "-A"]);
         must(&["commit", "-m", "initial"]);
