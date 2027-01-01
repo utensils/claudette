@@ -1,6 +1,7 @@
 //! What a screen is told of a run: where it is, and the way it took.
 
 use super::super::super::detail::progress::{StepStatus as S, StepVisit, VisitKind};
+use super::super::super::detail::run_detail;
 use super::*;
 
 impl Fixture {
@@ -135,6 +136,51 @@ async fn a_step_that_gave_nothing_is_a_problem_the_owner_is_asked_about() {
     f.executor.stop_run(&run).await.unwrap();
     assert_eq!(f.step_status(&run, "checks"), S::Problem);
     assert_eq!(f.way(&run).last().unwrap().2, S::Stopped);
+}
+
+/// Two reviewers with one problem have one finding, also once the fix began
+/// and `combined` is about that.
+#[tokio::test]
+async fn each_visit_keeps_what_its_reviewers_found() {
+    let f = Fixture::with_git();
+    let run = f.building().await;
+    f.write_file("app.txt", "two\n");
+    f.reports(&run, "builder", &worked("completed")).await;
+    f.command_ends(&run, "passed", &ended(0, "ok")).await;
+    let found = reviewed(Some(("app.txt", 1, "it breaks")));
+    f.reports(&run, "critic", &found).await;
+    let at_review = f.shown(&run).history.pop().unwrap();
+    assert_eq!(at_review.combined, None, "one is still at work");
+    f.reports(&run, "guard", &found).await;
+    let shown = f.shown(&run);
+    assert_eq!(shown.current_step.as_deref(), Some("fix"));
+    assert_eq!(shown.combined, None);
+    let with_one: Vec<_> = (shown.history.iter())
+        .filter_map(|v| Some((v.step.as_str(), v.combined.as_ref()?)))
+        .collect();
+    let [("review", combined)] = with_one.as_slice() else {
+        panic!("{with_one:?}");
+    };
+    assert_eq!(combined.findings.len(), 1);
+    assert_eq!(combined.findings[0].raised_by, ["critic", "guard"]);
+}
+
+/// Reading it ends it, and that is what the reader is told.
+#[tokio::test]
+async fn a_run_that_cannot_be_read_is_shown_as_it_ended() {
+    let f = Fixture::with_git();
+    let run = f.start(&workflow("plan", steps()), &cast()).await;
+    f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
+        .await;
+    let waiting = f.db().get_workflow_run(&run).unwrap().unwrap();
+    assert_eq!(waiting.status, R::NeedsOwner);
+    f.db()
+        .execute_batch("UPDATE workflow_runs SET state_json = '{}'")
+        .unwrap();
+    let shown = run_detail(&f.db(), waiting).unwrap();
+    assert_eq!(shown.run.status, R::Failed);
+    assert!(shown.run.ended_at.is_some() && shown.question.is_none());
+    assert!(shown.workflow.is_none());
 }
 
 #[tokio::test]

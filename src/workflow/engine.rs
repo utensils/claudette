@@ -74,6 +74,35 @@ enum By {
     Person,
 }
 
+/// Whether `step` may begin as the run stands, or a person has to answer about
+/// the commit first.
+fn may_begin(step: &Step, state: &RunState) -> bool {
+    !step.needs_approval() || state.decision.as_ref().is_some_and(|d| state.stands(d))
+}
+
+/// Whether a person is certain to be asked about the commit before the run
+/// gets to a source control step from where it is. `None` if it cannot get to
+/// one, or is over.
+///
+/// `false` says that it may get there without a question, not that it will:
+/// what is written on the way ends the approval that stands now.
+pub(super) fn asks_before_push(def: &Definition, state: &RunState) -> Option<bool> {
+    let now = match &state.position {
+        Position::NotStarted => def.start.as_str(),
+        _ if state.is_over() => return None,
+        _ => state.step()?,
+    };
+    let pushes = |name: &&str| matches!(def.steps.get(*name), Some(Step::Scm(_)));
+    let follow = def.can_follow(now, false);
+    let pushes: Vec<&str> = follow.into_iter().filter(pushes).collect();
+    let unasked = def.can_follow(now, true);
+    let asks = |name: &&str| match &def.steps[*name] {
+        step if step.needs_approval() => !may_begin(step, state),
+        _ => !unasked.contains(name),
+    };
+    (!pushes.is_empty()).then(|| pushes.iter().all(asks))
+}
+
 struct Run<'a> {
     def: &'a Definition,
     state: RunState,
@@ -201,10 +230,10 @@ impl<'a> Run<'a> {
     /// begins while it stands is one that answer led to, and there are no
     /// exceptions: not for a retry, nor for another way to the step.
     fn undecided(&self, name: &str) -> Handled<Option<String>> {
-        let latest = self.state.decision.as_ref();
-        if !self.step(name)?.needs_approval() || latest.is_some_and(|d| self.state.stands(d)) {
+        if may_begin(self.step(name)?, &self.state) {
             return Ok(None);
         }
+        let latest = self.state.decision.as_ref();
         // Ask where an answer can start it, the latest answered first.
         let latest = latest.map(|d| d.gate.as_str());
         let gates: Vec<&str> = latest.into_iter().chain(self.def.commit_gates()).collect();

@@ -4,15 +4,20 @@
 //! that is how the way a run took is found. Nothing else stores it, and no
 //! screen has to guess it from agents and commits.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
+use super::super::super::combine::CombinedReview;
 use super::super::super::command::CommandResult;
 use super::super::super::engine::apply;
 use super::super::super::event::{Action, ActionKind, Event};
-use super::super::super::format::{Definition, Step, outcome};
-use super::super::super::state::{Position, Problem, RunState};
+use super::super::super::format::{APPROVE, ASK_OWNER, Definition, Step, outcome};
+use super::super::super::state::{Position, Problem, RunState, Why, WorkStatus};
 use super::super::super::store::LoadedRun;
+use super::super::super::validate::check_roster;
 use super::super::{Done, context, output};
+use super::combined_review;
 use crate::db::Database;
 use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
 
@@ -39,11 +44,22 @@ pub struct StepState {
     pub status: StepStatus,
     /// How often it began. 0 when it was not reached.
     pub round: u32,
+    /// For a step with `max_rounds`. `round` can be higher: one that begins
+    /// again because the commit moved spends none.
+    pub rounds: Option<Rounds>,
     /// Its last result, or the owner's last answer at a gate.
     pub outcome: Option<String>,
     pub commit: Option<String>,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+}
+
+/// As the engine counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Rounds {
+    pub used: u32,
+    /// `max_rounds`, and what the owner allowed beyond it.
+    pub limit: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,9 +82,17 @@ pub struct StepVisit {
     /// 1 the first time the step began.
     pub round: u32,
     pub status: StepStatus,
-    /// The result or the owner's answer. With the step, it names the line of
-    /// the definition the run took from here.
+    /// The result or the owner's answer.
     pub outcome: Option<String>,
+    /// Where the run went from here: a step, or `ask_owner`. `None` while it
+    /// is here, and when it stopped here. Not always where the definition
+    /// sends the outcome: a step that needs an approval first leads to its
+    /// gate, and one out of rounds to its `exhausted`.
+    pub next: Option<String>,
+    /// `false` for an approval that did not count, because a result was
+    /// missing or nobody knew the commit. The run took the outcome's line only
+    /// if it counted and `next` is where the line goes.
+    pub counted: bool,
     /// Where the branch was when the visit ended, or is now.
     pub commit: Option<String>,
     pub started_at: String,
@@ -77,6 +101,8 @@ pub struct StepVisit {
     pub problem: Option<Problem>,
     /// For a gate: what the owner was shown.
     pub shown: Option<Shown>,
+    /// What its reviewers found, as `RunDetail::combined` but for this visit.
+    pub combined: Option<CombinedReview>,
     /// For a command step that ended.
     pub command: Option<CommandResult>,
 }
@@ -102,29 +128,28 @@ pub struct StepResult {
     pub visit: u32,
 }
 
-/// Every visit of the run, oldest first. Ends early at an event this version
-/// cannot read.
+/// Every visit of the run, oldest first. `None` if the events do not lead to
+/// the state the run has: a way it did not take is worse than none.
 pub(super) fn history(
     db: &Database,
     run: &WorkflowRun,
     loaded: &LoadedRun,
     agents: &[WorkflowRunAgent],
-) -> Done<Vec<StepVisit>> {
-    // The commit the run began at is kept nowhere but here.
+) -> Done<Option<Vec<StepVisit>>> {
+    // The commit the run began at is kept nowhere but here. Without an action
+    // it never moved.
     let first = db.first_workflow_action(&run.id)?.and_then(Result::ok);
     let first = first.and_then(|text| serde_json::from_str::<Action>(&text).ok());
-    let mut walk = Walk {
-        loaded,
-        agents,
-        state: RunState::new(first.and_then(|action| action.commit)),
-        visits: Vec::new(),
-    };
+    let began = first.map_or_else(|| loaded.state.commit.clone(), |action| action.commit);
+    let mut events = Vec::new();
     for (event, at) in db.workflow_events_with_time(&run.id)? {
         let event = event.ok().and_then(|text| serde_json::from_str(&text).ok());
-        let Some(event) = event else { break };
-        walk.take(&event, &at);
+        let Some(event) = event else { return Ok(None) };
+        events.push((event, at));
     }
-    let mut visits = walk.visits;
+    let Some(mut visits) = replay(loaded, agents, began, &events) else {
+        return Ok(None);
+    };
     if let (Some(ended), Some(last)) = (&run.ended_at, visits.last_mut())
         && last.finished_at.is_none()
     {
@@ -134,12 +159,31 @@ pub(super) fn history(
     }
     let steps = &loaded.workflow.definition().steps;
     for visit in &mut visits {
+        visit.combined = combined_review(agents, visit.visit);
         if matches!(steps.get(&visit.step), Some(Step::Command(_))) {
             let action = format!("{}/{}/run/1", visit.visit, visit.step);
             visit.command = output::of_action(db, &run.id, &action)?;
         }
     }
-    Ok(visits)
+    Ok(Some(visits))
+}
+
+fn replay(
+    loaded: &LoadedRun,
+    agents: &[WorkflowRunAgent],
+    began: Option<String>,
+    events: &[(Event, String)],
+) -> Option<Vec<StepVisit>> {
+    let mut walk = Walk {
+        loaded,
+        agents,
+        state: RunState::new(began),
+        visits: Vec::new(),
+    };
+    for (event, at) in events {
+        walk.take(event, at);
+    }
+    (walk.state == loaded.state).then_some(walk.visits)
 }
 
 struct Walk<'a> {
@@ -163,7 +207,13 @@ impl Walk<'_> {
         {
             open.commit = commit;
             if moved || self.state.is_over() {
-                close(open, event, &before, &self.state);
+                close(
+                    self.loaded.workflow.definition(),
+                    open,
+                    event,
+                    &before,
+                    &self.state,
+                );
                 open.finished_at = Some(at.into());
             }
         }
@@ -205,11 +255,14 @@ impl Walk<'_> {
             round: u32::try_from(round).unwrap_or(u32::MAX),
             status,
             outcome: None,
+            next: None,
+            counted: true,
             commit: self.state.commit.clone(),
             started_at: at.into(),
             finished_at: self.state.is_over().then(|| at.into()),
             problem,
             shown,
+            combined: None,
             command: None,
         });
     }
@@ -238,43 +291,133 @@ impl Walk<'_> {
 }
 
 /// How `visit` ended with `event`, which took the run from `before` to `after`.
-fn close(visit: &mut StepVisit, event: &Event, before: &RunState, after: &RunState) {
-    if let Event::Answered { answer, .. } = event {
-        visit.status = StepStatus::Done;
-        visit.outcome = Some(answer.clone());
-        return;
+/// Read from the event: `after.problem` may already be about the next step.
+fn close(
+    def: &Definition,
+    visit: &mut StepVisit,
+    event: &Event,
+    before: &RunState,
+    after: &RunState,
+) {
+    visit.next = match &after.position {
+        Position::AskOwner { .. } => Some(ASK_OWNER.into()),
+        Position::Stopped { .. } => None,
+        _ => after.step().map(str::to_string),
+    };
+    let why = match event {
+        Event::Answered { answer, .. } => {
+            visit.status = StepStatus::Done;
+            visit.outcome = Some(answer.clone());
+            visit.counted = counts(def, &visit.step, answer, before);
+            return;
+        }
+        Event::Stop => {
+            visit.status = StepStatus::Stopped;
+            return;
+        }
+        Event::Finished { commit, .. } => {
+            let result = after.evidence.get(&visit.step);
+            if let Some(result) = result.filter(|e| e.visit == visit.visit) {
+                visit.status = of_outcome(&result.outcome);
+                visit.outcome = Some(result.outcome.clone());
+                return;
+            }
+            if commit.is_some() && *commit != before.commit {
+                visit.status = StepStatus::Replaced;
+                return;
+            }
+            // The last one to finish, after another gave nothing.
+            Why::AgentsFailed {
+                agents: failed(before, None),
+            }
+        }
+        Event::Failed { action, reason } => why_failed(before, action, reason),
+        Event::CommitFailed { reason, .. } => Why::CommitFailed {
+            reason: reason.clone(),
+        },
+        Event::AgentsChosen { agents, .. } => {
+            let Some(Step::Agents(step)) = def.steps.get(&visit.step) else {
+                return;
+            };
+            match check_roster(&visit.step, step, agents) {
+                Ok(()) => return,
+                Err(e) => Why::ChoiceFailed {
+                    reason: e.to_string(),
+                },
+            }
+        }
+        Event::CommitChanged { .. } | Event::ChooseAgain { .. } => {
+            visit.status = StepStatus::Replaced;
+            return;
+        }
+        Event::Start | Event::Unknown => return,
+    };
+    visit.status = StepStatus::Problem;
+    visit.problem = Some(Problem {
+        step: visit.step.clone(),
+        why,
+    });
+}
+
+fn of_outcome(result: &str) -> StepStatus {
+    match result {
+        outcome::BLOCKING | outcome::FAILED | outcome::BLOCKED | outcome::NEEDS_DECISION => {
+            StepStatus::Problem
+        }
+        _ => StepStatus::Done,
     }
-    if *event == Event::Stop {
-        visit.status = StepStatus::Stopped;
-        return;
+}
+
+/// Whether the engine took `answer` at `gate` for what it says. An approval of
+/// a commit does not count while the commit is unknown or a result is missing.
+fn counts(def: &Definition, gate: &str, answer: &str, before: &RunState) -> bool {
+    let approves = matches!(before.position, Position::Gate { .. })
+        && answer == APPROVE
+        && matches!(def.steps.get(gate), Some(Step::Gate(gate)) if gate.approves_commit());
+    let has = |step: &String| before.current_evidence(step).is_some();
+    !approves || (before.commit.is_some() && def.approval_needs(gate).iter().all(has))
+}
+
+fn why_failed(before: &RunState, action: &str, reason: &str) -> Why {
+    let reason = reason.to_string();
+    let Position::Working { work, .. } = &before.position else {
+        return Why::ChoiceFailed { reason };
+    };
+    let agent = work.iter().find(|w| w.action == action);
+    match agent.and_then(|w| w.agent.clone()) {
+        Some(agent) => Why::AgentsFailed {
+            agents: failed(before, Some((agent, reason))),
+        },
+        None => Why::ActionFailed { reason },
     }
-    let result = after.evidence.get(&visit.step);
-    if let Some(result) = result.filter(|e| e.visit == visit.visit) {
-        let bad = [
-            outcome::BLOCKING,
-            outcome::FAILED,
-            outcome::BLOCKED,
-            outcome::NEEDS_DECISION,
-        ];
-        visit.status = match bad.contains(&result.outcome.as_str()) {
-            true => StepStatus::Problem,
-            false => StepStatus::Done,
-        };
-        visit.outcome = Some(result.outcome.clone());
-        return;
-    }
-    if after.problem != before.problem
-        && let Some(problem) = after.problem.as_ref().filter(|p| p.step == visit.step)
-    {
-        visit.status = StepStatus::Problem;
-        visit.problem = Some(problem.clone());
-        return;
-    }
-    visit.status = StepStatus::Replaced;
+}
+
+/// The agents of the step that gave nothing, each with its reason.
+fn failed(before: &RunState, last: Option<(String, String)>) -> BTreeMap<String, String> {
+    let Position::Working { work, .. } = &before.position else {
+        return last.into_iter().collect();
+    };
+    let earlier = work.iter().filter_map(|w| match &w.status {
+        WorkStatus::Failed { reason } => Some((w.agent.clone()?, reason.clone())),
+        _ => None,
+    });
+    earlier.chain(last).collect()
 }
 
 /// How each step of the definition stands after `history`.
-pub(super) fn steps(definition: &Definition, history: &[StepVisit]) -> Vec<StepState> {
+pub(super) fn steps(
+    definition: &Definition,
+    state: &RunState,
+    history: &[StepVisit],
+) -> Vec<StepState> {
+    let count = |of: &BTreeMap<String, u32>, step: &str| of.get(step).copied().unwrap_or(0);
+    let rounds = |step: &String| {
+        let (max, _) = definition.steps.get(step)?.limit()?;
+        Some(Rounds {
+            used: count(&state.rounds, step),
+            limit: max.saturating_add(count(&state.extra_rounds, step)),
+        })
+    };
     let of_step = |step: &String| {
         let mut visits = history.iter().rev().filter(|v| v.step == *step);
         let asking = visits.clone().next().filter(|v| {
@@ -290,6 +433,7 @@ pub(super) fn steps(definition: &Definition, history: &[StepVisit]) -> Vec<StepS
                 (None, None) => StepStatus::NotReached,
             },
             round: last.map_or(0, |v| v.round),
+            rounds: rounds(step),
             outcome: last.and_then(|v| v.outcome.clone()),
             commit: last.and_then(|v| v.commit.clone()),
             started_at: last.map(|v| v.started_at.clone()),
@@ -298,3 +442,6 @@ pub(super) fn steps(definition: &Definition, history: &[StepVisit]) -> Vec<StepS
     };
     definition.steps.keys().map(of_step).collect()
 }
+
+#[cfg(test)]
+mod tests;

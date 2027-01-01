@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::catalog::WorkflowSource;
 use super::super::combine::{CombineOptions, CombinedReview, ReviewerResult, combine};
+use super::super::engine;
 use super::super::format::{Definition, RETRY, STOP, Step};
 use super::super::routing::Choice;
 use super::super::state::{Position, Problem};
@@ -44,7 +45,13 @@ pub struct RunDetail {
     /// Where the run is now: the step at work, the gate, or the step the run
     /// asks about. `None` once it is over.
     pub current_step: Option<String>,
-    /// Every step of the definition, also those not reached.
+    /// Whether the owner is certain to be asked before the run gets to a source
+    /// control step, from where it is now. `false` when it may get there
+    /// without asking, such as while an approval stands for the commit. `None`
+    /// when it cannot get to one, or is over.
+    pub asks_before_push: Option<bool>,
+    /// Every step of the definition, also those not reached. Empty, as is
+    /// `history`, if the events of the run do not add up.
     pub steps: Vec<StepState>,
     /// Every time the run was at a step, oldest first.
     pub history: Vec<StepVisit>,
@@ -77,13 +84,14 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
     };
     let mut detail = RunDetail {
         question,
-        combined: combined_review(&agents),
+        combined: newest_combined(&agents),
         choice: choice(db, &run.id)?,
         answers: db.list_workflow_answers(&run.id)?,
         agents,
         run,
         workflow: None,
         current_step: None,
+        asks_before_push: None,
         steps: Vec::new(),
         history: Vec::new(),
     };
@@ -94,24 +102,43 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
 /// Nothing is added to a run that cannot be read: its agents, and why it ended,
 /// are still worth showing.
 fn add_workflow(db: &Database, detail: &mut RunDetail) -> Done {
-    let loaded = match store::load(db, &detail.run.id) {
+    let mut loaded = match store::load(db, &detail.run.id) {
         Ok(loaded) => loaded,
         Err(e) => {
             warn(&detail.run.id, "could not read a run's workflow", &e);
+            // That may just have ended it.
+            if let Some(now) = db.get_workflow_run(&detail.run.id)? {
+                detail.question = detail.question.take().filter(|_| now.ended_at.is_none());
+                detail.agents = db.list_workflow_run_agents(&now.id)?;
+                detail.run = now;
+            }
             return Ok(());
         }
     };
-    let Some(origin) = &loaded.origin else {
+    let Some(source) = loaded.origin.as_ref().map(|o| o.source) else {
         return Ok(());
     };
+    let mut history = progress::history(db, &detail.run, &loaded, &detail.agents)?;
+    if history.is_none() {
+        // It may have gone on between the two reads.
+        loaded = store::load(db, &detail.run.id)?;
+        history = progress::history(db, &detail.run, &loaded, &detail.agents)?;
+    }
     let definition = loaded.workflow.definition();
-    detail.history = progress::history(db, &detail.run, &loaded, &detail.agents)?;
-    detail.steps = progress::steps(definition, &detail.history);
+    if let Some(history) = history {
+        detail.steps = progress::steps(definition, &loaded.state, &history);
+        detail.history = history;
+    } else {
+        let message = "its events do not lead to its state".into();
+        let error = store::StoreError::Inconsistent { message };
+        warn(&detail.run.id, "a run has no history to show", &error);
+    }
     if detail.run.ended_at.is_none() {
+        detail.asks_before_push = engine::asks_before_push(definition, &loaded.state);
         detail.current_step = loaded.state.step().map(str::to_string);
     }
     detail.workflow = Some(RunWorkflow {
-        source: origin.source,
+        source,
         id: definition.id.clone(),
         title: definition.title.clone(),
         definition: definition.clone(),
@@ -152,13 +179,17 @@ fn question(db: &Database, run_id: &str) -> Option<Question> {
 }
 
 /// The combined findings of the step the run is at or ended with.
+fn newest_combined(agents: &[WorkflowRunAgent]) -> Option<CombinedReview> {
+    combined_review(agents, agents.iter().map(|a| a.visit).max()?)
+}
+
+/// The combined findings of the agents of one visit.
 ///
 /// Only when there are several reviewers and every one of them answered, all
 /// about one commit that had not moved when they did. A missing review could be
 /// the one with the finding, and an answer about an earlier commit says nothing
 /// about this one.
-fn combined_review(agents: &[WorkflowRunAgent]) -> Option<CombinedReview> {
-    let visit = agents.iter().map(|a| a.visit).max()?;
+fn combined_review(agents: &[WorkflowRunAgent], visit: u32) -> Option<CombinedReview> {
     let mut newest: Vec<&WorkflowRunAgent> = Vec::new();
     for agent in agents.iter().filter(|a| a.visit == visit) {
         match newest.iter_mut().find(|a| a.bot == agent.bot) {

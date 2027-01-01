@@ -83,6 +83,35 @@ impl Definition {
         self.reach(vec![&self.start], Moves::All, not_asked)
     }
 
+    /// `name`, and every step that can run after it, also where the engine
+    /// leaves the definition's own lines: a step that needs an approval can lead
+    /// to any commit gate, and a commit gate begins what it misses before it
+    /// asks. With `until_asked`, only those that can run before a person
+    /// answers about a commit.
+    pub(super) fn can_follow<'a>(&'a self, name: &'a str, until_asked: bool) -> BTreeSet<&'a str> {
+        let mut found = BTreeSet::from([name]);
+        let mut open = vec![name];
+        while let Some(name) = open.pop() {
+            let Some(step) = self.steps.get(name) else {
+                continue;
+            };
+            let mut next = Vec::new();
+            if !(until_asked && is_commit_gate(step)) {
+                next.extend(self.targets(name, Moves::All));
+            }
+            if step.needs_approval() {
+                next.extend(self.commit_gates());
+            }
+            let needs = self.approval_needs(name);
+            let known = needs
+                .iter()
+                .filter_map(|need| self.steps.get_key_value(need));
+            next.extend(known.map(|(need, _)| need.as_str()));
+            open.extend(next.into_iter().filter(|step| found.insert(step)));
+        }
+        found
+    }
+
     pub(super) fn commit_gates(&self) -> impl Iterator<Item = &str> {
         let gates = self.steps.iter().filter(|(_, step)| is_commit_gate(step));
         gates.map(|(name, _)| name.as_str())

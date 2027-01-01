@@ -3,6 +3,9 @@
 
 use super::oracle::{Marks, Walk};
 use super::*;
+use crate::workflow::engine::asks_before_push;
+use crate::workflow::format::Step;
+use crate::workflow::state::Position;
 
 /// xorshift64*: small, and the same everywhere.
 struct Random(u64);
@@ -93,6 +96,48 @@ fn definition(random: &mut Random) -> Value {
     })
 }
 
+/// What [`asks_before_push`] said on the way, held against what came.
+#[derive(Default)]
+struct Promise {
+    asks: bool,
+    never: bool,
+    /// How often an scm step came, and how often after the answer it promised.
+    pushes: usize,
+    kept: usize,
+    answered: bool,
+}
+
+impl Promise {
+    fn step(&mut self, workflow: &Workflow, before: &Walk, after: &Walk) -> Result<(), String> {
+        let def = workflow.definition();
+        let at = match &before.state.position {
+            Position::Gate { step, .. } => def.steps.get(step),
+            _ => None,
+        };
+        let about_commit = matches!(at, Some(Step::Gate(gate)) if gate.approves_commit());
+        if about_commit && matches!(after.trail.last(), Some(Event::Answered { .. })) {
+            self.answered |= self.asks;
+            self.asks = false;
+        }
+        let is_new = |a: &&Action| !before.open.iter().any(|old| old.id == a.id);
+        let is_push = |a: &Action| matches!(a.kind, ActionKind::RunScm { .. });
+        if after.open.iter().filter(is_new).any(is_push) {
+            if self.asks || self.never {
+                return Err(format!(
+                    "pushes, asks: {}, never: {}",
+                    self.asks, self.never
+                ));
+            }
+            self.pushes += 1;
+            self.kept += usize::from(std::mem::take(&mut self.answered));
+        }
+        let said = asks_before_push(def, &after.state);
+        self.asks |= said == Some(true);
+        self.never |= said.is_none();
+        Ok(())
+    }
+}
+
 /// How many valid definitions to try, the walks through each, and the events
 /// in a walk. About three seconds in a debug build.
 const DEFINITIONS: usize = 400;
@@ -135,6 +180,7 @@ fn settle(
 fn no_generated_workflow_gets_around_a_gate() {
     let mut random = Random(0x5EED);
     let (mut valid, mut judged) = (0, 0);
+    let (mut pushes, mut kept) = (0, 0);
     while valid < DEFINITIONS {
         let def = definition(&mut random);
         let Ok(workflow) = Workflow::from_value(def.clone()) else {
@@ -144,6 +190,7 @@ fn no_generated_workflow_gets_around_a_gate() {
         let marks = Marks::new(&def);
         for _ in 0..WALKS {
             let mut walk = Walk::start(&workflow, &marks).unwrap();
+            let mut promise = Promise::default();
             for n in 0..EVENTS {
                 if walk.state.is_over() {
                     break;
@@ -158,7 +205,10 @@ fn no_generated_workflow_gets_around_a_gate() {
                     events.retain(goes_on);
                 }
                 let event = random.pick(&events).clone();
-                if let Err(why) = walk.step(&workflow, &marks, event) {
+                let before = walk.clone();
+                let went = walk.step(&workflow, &marks, event);
+                let went = went.and_then(|()| promise.step(&workflow, &before, &walk));
+                if let Err(why) = went {
                     panic!("{why}: {}", describe(&def, &walk));
                 }
             }
@@ -166,8 +216,11 @@ fn no_generated_workflow_gets_around_a_gate() {
                 panic!("{why}: {}", describe(&def, &walk));
             }
             judged += walk.judged;
+            pushes += promise.pushes;
+            kept += promise.kept;
         }
     }
     // Enough steps that need approval started for this to mean something.
     assert!(judged > 1_500, "{judged}");
+    assert!(pushes > 500 && kept > 100, "{pushes} {kept}");
 }
