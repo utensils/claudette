@@ -131,7 +131,6 @@ export function SessionTabs({ workspaceId }: Props) {
   const revealedTerminalTabIds = useAppStore(
     (s) => s.revealedTerminalTabIds[workspaceId] ?? EMPTY_TAB_IDS,
   );
-  const claudetteTerminalEnabled = useAppStore((s) => s.claudetteTerminalEnabled);
   const activeTerminalTabId = useAppStore(
     (s) => s.activeTerminalTabId[workspaceId] ?? null,
   );
@@ -144,8 +143,8 @@ export function SessionTabs({ workspaceId }: Props) {
   const selectTerminalTab = useAppStore((s) => s.selectTerminalTab);
   const terminalTabs = useMemo(
     () =>
-      stripTerminalTabs(allTerminalTabs, revealedTerminalTabIds, claudetteTerminalEnabled),
-    [allTerminalTabs, revealedTerminalTabIds, claudetteTerminalEnabled],
+      stripTerminalTabs(allTerminalTabs, revealedTerminalTabIds),
+    [allTerminalTabs, revealedTerminalTabIds],
   );
   const terminalTabById = useMemo(
     () => new Map(terminalTabs.map((tab) => [tab.id, tab])),

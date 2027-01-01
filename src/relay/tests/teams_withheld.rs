@@ -2,7 +2,8 @@
 //! an invite named out of a list does not save it from quarantine, creating a team
 //! waits until none is pending, sharing treats a pending one like a
 //! quarantined one, and an invite the rate limit left unchecked is checked
-//! again.
+//! again. Also what waits meanwhile: the next invite, and items from people
+//! who are not pinned yet.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,9 +13,12 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::client::Device;
+#[cfg(not(windows))]
+use super::client::wait_until;
 use super::fake::FakePhoenix;
 use super::teams::{
-    add_member, contact, enable_teams, kim, platform, restart_kim, sean, wait_teams,
+    add_member, confirm, contact, enable_teams, joined_elsewhere, kim, know, platform, restart_kim,
+    sean, wait_teams,
 };
 use super::teams_invites::{arrived, hold_reply};
 use super::teams_leave::{garble_redeems, hide, known, link, lists, quarantined, sync};
@@ -39,6 +43,13 @@ fn redeems(p: &FakePhoenix) -> usize {
     (st.pushes.iter())
         .filter(|(_, e, _)| e == "team_invite_redeem")
         .count()
+}
+
+/// How often the relay was asked for `event` on `topic`.
+pub(super) fn frames(p: &FakePhoenix, topic: &str, event: &str) -> usize {
+    let st = p.relay.lock();
+    let is = |f: &&serde_json::Value| f[2] == json!(topic) && f[3] == json!(event);
+    st.frames.iter().filter(is).count()
 }
 
 /// The relay garbles the reply to Kim's accept and leaves the team out of
@@ -84,7 +95,8 @@ async fn a_refused_accept_does_not_quarantine_the_invite_s_team() {
     assert!(!quarantined(&b, team));
     b.client.inner.teams.synced().await;
     add_member(&phoenix, team, kim_id);
-    sync(&b).await;
+    confirm(&b, team).await;
+    b.client.inner.teams.synced().await;
     assert!(lists(&b.client.teams_snapshot(), team));
     a.client.shutdown().await;
     b.client.shutdown().await;
@@ -365,7 +377,7 @@ async fn an_item_from_a_pending_team_that_is_fine_is_delivered() {
 /// mistake its team for what the link joined. The same the other way round.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_redeem_does_not_quarantine_what_another_one_joined() {
-    for link_fails in [true, false] {
+    for (link_fails, link_first) in [(true, true), (false, false), (true, false), (false, true)] {
         let phoenix = FakePhoenix::start().await;
         let (a, _sean_id, b, kim_id, invited, invite) = invited(&phoenix).await;
         let linked = a.client.create_team("Linked").await.unwrap();
@@ -389,7 +401,7 @@ async fn a_failed_redeem_does_not_quarantine_what_another_one_joined() {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             reply.release.notify_one();
         };
-        let (failed, passed) = if link_fails {
+        let (linked, accepted) = if link_first {
             let second = async {
                 arrived(&reply).await;
                 tokio::join!(accept(), release).0
@@ -400,7 +412,12 @@ async fn a_failed_redeem_does_not_quarantine_what_another_one_joined() {
                 arrived(&reply).await;
                 tokio::join!(redeem(), release).0
             };
-            tokio::join!(accept(), second)
+            let (accepted, linked) = tokio::join!(accept(), second);
+            (linked, accepted)
+        };
+        let (failed, passed) = match link_fails {
+            true => (linked, accepted),
+            false => (accepted, linked),
         };
         failed.unwrap_err();
         assert_eq!(passed.unwrap().team_id, good);
@@ -446,4 +463,451 @@ async fn a_verified_team_is_known_before_a_sync_lists_it() {
     assert!(!quarantined(&b, team), "a team whose invite was verified");
     a.client.shutdown().await;
     b.client.shutdown().await;
+}
+
+/// A failed redeem lets go of the lock before it leaves
+/// what appeared, so a relay that answers no leave holds up the next accept
+/// by one of them at most.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_many_teams_does_not_hold_up_the_next_accept() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, _sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let bad = a.client.create_team("Bad").await.unwrap();
+    let extra = a.client.create_team("Extra").await.unwrap();
+    let good = a.client.create_team("Good").await.unwrap();
+    let pasted = link(&a, bad).await;
+    let invite = a.client.create_targeted_invite(good, kim_id, None);
+    let invite = invite.await.unwrap().invite_id;
+    sync(&b).await;
+    let bad_id = json!(bad.to_string());
+    phoenix.relay.lock().teams_fake.tamper_redeem = Some(Box::new(move |r| {
+        if r["team_id"] == bad_id {
+            r["team_id"] = json!("not-a-uuid");
+        }
+    }));
+    // A sync leaves them too, and would take the held replies.
+    b.client.inner.teams.stop_worker();
+    let redeem = hold_reply(&phoenix, "team_invite_redeem");
+    let all_left = AtomicBool::new(false);
+    let failing = async {
+        let failed = b.client.redeem_invite_link(&pasted).await;
+        all_left.store(true, Ordering::SeqCst);
+        failed
+    };
+    let (failed, joined) = tokio::join!(failing, async {
+        arrived(&redeem).await;
+        // The relay slips in another team, so there are two to leave.
+        add_member(&phoenix, extra, kim_id);
+        let first = hold_reply(&phoenix, "team_leave");
+        redeem.release.notify_one();
+        arrived(&first).await;
+        let (joined, second) = tokio::join!(b.client.accept_team_invite(invite), async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let second = hold_reply(&phoenix, "team_leave");
+            first.release.notify_one();
+            second
+        });
+        assert!(!all_left.load(Ordering::SeqCst), "waited for every leave");
+        second.release.notify_one();
+        joined
+    });
+    failed.unwrap_err();
+    assert_eq!(joined.unwrap().team_id, good);
+    assert!(quarantined(&b, bad) && quarantined(&b, extra) && !quarantined(&b, good));
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// Two quarantined teams Kim is in, and what leaves them, one after the
+/// other: her client after a failed redeem, or a sync.
+async fn leaving_two(by_a_sync: bool) {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (b, kim_id) = kim(&phoenix).await;
+    let inner = &b.client.inner;
+    // No sync leaves one before both are quarantined.
+    let hold = inner.teams.begin_redeem();
+    if !by_a_sync {
+        inner.teams.stop_worker();
+    }
+    let both = HashSet::from([
+        joined_elsewhere(&phoenix, "One", &[kim_id]),
+        joined_elsewhere(&phoenix, "Two", &[kim_id]),
+    ]);
+    for t in &both {
+        inner.pins.quarantine(*t).unwrap();
+    }
+    let is_in = |t: &Uuid| {
+        let st = phoenix.relay.lock();
+        (st.teams_fake.teams.get(t)).is_some_and(|t| t.members.contains(&kim_id))
+    };
+    let leave = hold_reply(&phoenix, "team_leave");
+    drop(hold);
+    let leaving = async {
+        if by_a_sync {
+            sync(&b).await;
+        } else {
+            b.client.leave_quarantined(both.clone()).await;
+        }
+    };
+    let ((), other) = tokio::join!(leaving, async {
+        arrived(&leave).await;
+        let other = *both.iter().find(|t| is_in(t)).unwrap();
+        // An invite into the other one passes its checks meanwhile.
+        let redeem = inner.teams.begin_redeem();
+        inner.pins.unquarantine(other).unwrap();
+        drop(redeem);
+        leave.release.notify_one();
+        other
+    });
+    assert!(is_in(&other), "taken out again, by a sync: {by_a_sync}");
+    assert!(both.iter().any(|t| !is_in(t)), "the first one was left");
+    b.client.shutdown().await;
+}
+
+/// While the first of two suspect teams is left, Kim properly joins the
+/// other one. She is not taken out of it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_team_joined_properly_meanwhile_is_not_left() {
+    leaving_two(false).await;
+    leaving_two(true).await;
+}
+
+/// Kim's team is fine, but no sync could pin her yet: right after it was
+/// joined or confirmed, or while the relay limits log reads. Her item
+/// waits for that, with nothing remembered from before (as after a
+/// restart).
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_waits_until_its_sender_is_pinned() {
+    use super::share::{acked, drain, enable_mailbox, forge, received};
+    use super::share_identity::inject;
+
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    enable_mailbox(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = joined_elsewhere(&phoenix, "Platform", &[kim_id, sean_id]);
+    phoenix.relay.lock().log_get_error = Some("rate_limited");
+    know(&a, team);
+    sync(&a).await;
+    assert!(lists(&a.client.teams_snapshot(), team));
+    assert!(a.client.pin(kim_id).unwrap().is_none());
+    let origin = phoenix.relay.origin.clone();
+    let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+    drain(&a).await;
+    assert!(received(&a).is_empty() && !acked(&phoenix, item), "dropped");
+
+    phoenix.relay.lock().log_get_error = None;
+    sync(&a).await;
+    a.client.mailbox().fetched().await;
+    assert_eq!(received(&a).len(), 1);
+    assert!(acked(&phoenix, item));
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// The team list decides whether a sender is known only through an
+/// unconfirmed team. When it can't be read, items wait, and one listing
+/// asks for it once, however many senders there are.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn items_wait_while_the_team_list_is_unreadable() {
+    use super::share::{acked, drain, enable_mailbox, forge, received};
+    use super::share_identity::inject;
+
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean_id, b, kim_id, _team) = platform(&phoenix).await;
+    a.client.inner.teams.synced().await;
+    drain(&a).await;
+    let origin = phoenix.relay.origin.clone();
+    phoenix.relay.lock().teams_fake.tamper_list = Some(Box::new(|r| r["teams"] = json!("?")));
+    let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+    let other = inject(&phoenix, forge(&origin, &super::device_b(), Uuid::new_v4()));
+    let topic = format!("device:{}", a.client.device_id());
+    let before = frames(&phoenix, &topic, "team_list");
+    drain(&a).await;
+    assert_eq!(frames(&phoenix, &topic, "team_list"), before + 1);
+    assert!(received(&a).is_empty());
+    assert!(!acked(&phoenix, item) && !acked(&phoenix, other));
+
+    // The next sync that reads the list asks for them.
+    phoenix.relay.lock().teams_fake.tamper_list = None;
+    sync(&a).await;
+    a.client.mailbox().fetched().await;
+    assert_eq!(received(&a).len(), 1);
+    assert!(
+        acked(&phoenix, item) && acked(&phoenix, other),
+        "a stranger's"
+    );
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// No sync may be due after a listing that could not read the teams, because
+/// of the rate limit say: the listing is repeated by itself.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_listing_without_the_team_list_is_repeated() {
+    use super::share::{acked, drain, enable_mailbox, forge, received};
+    use super::share_identity::inject;
+
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean_id, b, kim_id, _team) = platform(&phoenix).await;
+    a.client.inner.teams.synced().await;
+    drain(&a).await;
+    {
+        let mut st = phoenix.relay.lock();
+        st.teams_fake.list_error = Some("rate_limited");
+        st.retry_after = Some(1);
+    }
+    let origin = phoenix.relay.origin.clone();
+    let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+    drain(&a).await;
+    assert!(!acked(&phoenix, item));
+    phoenix.relay.lock().teams_fake.list_error = None;
+    wait_until(|| acked(&phoenix, item)).await;
+    assert_eq!(received(&a).len(), 1);
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// The same when the pending list itself can't be read: the push that
+/// announced the item is not repeated.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_listing_that_failed_is_repeated() {
+    use super::share::{acked, drain, enable_mailbox, forge, received};
+    use super::share_identity::inject;
+
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean_id, b, kim_id, _team) = platform(&phoenix).await;
+    a.client.inner.teams.synced().await;
+    drain(&a).await;
+    let origin = phoenix.relay.origin.clone();
+    let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+    phoenix.relay.lock().mailbox_fake.refuse_pending = true;
+    drain(&a).await;
+    assert!(!acked(&phoenix, item));
+    phoenix.relay.lock().mailbox_fake.refuse_pending = false;
+    wait_until(|| acked(&phoenix, item)).await;
+    assert_eq!(received(&a).len(), 1);
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// Sean is in a team with Kim, whose log the relay did not serve, so she is
+/// not pinned.
+#[cfg(not(windows))]
+async fn kim_not_pinned(phoenix: &FakePhoenix) -> (Device, Uuid, Device, Uuid, Uuid) {
+    enable_teams(phoenix);
+    super::share::enable_mailbox(phoenix);
+    let (a, sean_id) = sean(phoenix).await;
+    let (b, kim_id) = kim(phoenix).await;
+    let team = joined_elsewhere(phoenix, "Platform", &[kim_id, sean_id]);
+    phoenix.relay.lock().log_get_error = Some("rate_limited");
+    know(&a, team);
+    sync(&a).await;
+    assert!(lists(&a.client.teams_snapshot(), team));
+    assert!(a.client.pin(kim_id).unwrap().is_none());
+    super::share::drain(&a).await;
+    phoenix.relay.lock().log_get_error = None;
+    (a, sean_id, b, kim_id, team)
+}
+
+/// A sync pins Kim while a listing that began before waits for the team
+/// list: her item is delivered, also if that list does not have her.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sender_pinned_while_a_listing_reads_the_teams_is_heard() {
+    use super::share::{acked, forge, received};
+    use super::share_identity::inject;
+
+    for listed in [true, false] {
+        let phoenix = FakePhoenix::start().await;
+        let (a, _sean_id, b, kim_id, team) = kim_not_pinned(&phoenix).await;
+        let origin = phoenix.relay.origin.clone();
+        let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+        if !listed {
+            hide(&phoenix, team);
+        }
+        let list = hold_reply(&phoenix, "team_list");
+        a.client.mailbox().request_fetch();
+        arrived(&list).await;
+        phoenix.relay.lock().teams_fake.tamper_list = None;
+        sync(&a).await;
+        assert!(a.client.pin(kim_id).unwrap().is_some());
+        assert!(!acked(&phoenix, item));
+        list.release.notify_one();
+        wait_until(|| acked(&phoenix, item)).await;
+        assert_eq!(received(&a).len(), 1, "listed: {listed}");
+        a.client.shutdown().await;
+        b.client.shutdown().await;
+    }
+}
+
+/// The same when the sync comes after the listing judged Kim's item, but
+/// before the listing ended.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_during_a_listing_repeats_it() {
+    use super::share::{acked, forge, received};
+    use super::share_identity::inject;
+
+    let phoenix = FakePhoenix::start().await;
+    let (a, sean_id, b, kim_id, _team) = kim_not_pinned(&phoenix).await;
+    let origin = phoenix.relay.origin.clone();
+    let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+    // The listing goes on to this one, for which it reads Sean's own log.
+    inject(&phoenix, forge(&origin, &super::device_a(), sean_id));
+    let log = hold_reply(&phoenix, "device_log_get");
+    a.client.mailbox().request_fetch();
+    arrived(&log).await;
+    assert!(a.client.pin(kim_id).unwrap().is_none(), "judged unpinned");
+    sync(&a).await;
+    assert!(a.client.pin(kim_id).unwrap().is_some());
+    log.release.notify_one();
+    wait_until(|| acked(&phoenix, item)).await;
+    let ids = received(&a);
+    assert!(!ids.is_empty(), "dropped");
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// A listing the database stopped looked at nothing, so what waited before
+/// still does: the next sync asks again.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_repeats_a_listing_that_stopped_early() {
+    use super::share::{acked, drain, forge, received};
+    use super::share_identity::inject;
+
+    let phoenix = FakePhoenix::start().await;
+    let (a, _sean_id, b, kim_id, _team) = kim_not_pinned(&phoenix).await;
+    let origin = phoenix.relay.origin.clone();
+    let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+    let db = rusqlite::Connection::open(a.client.inner.pins.db_path()).unwrap();
+    db.execute("ALTER TABLE relay_mailbox_seen RENAME TO away", [])
+        .unwrap();
+    drain(&a).await;
+    db.execute("ALTER TABLE away RENAME TO relay_mailbox_seen", [])
+        .unwrap();
+    assert!(!acked(&phoenix, item));
+    sync(&a).await;
+    a.client.mailbox().fetched().await;
+    assert_eq!(received(&a).len(), 1);
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// One item waits for the teams, and the sender of another has a new
+/// identity, which a listing reports to the teams. The listing and the sync
+/// do not keep asking for each other, whether or not a team has Kim, nor if
+/// the relay tells the sync something else: that it has no log of her.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_item_and_a_changed_identity_come_to_rest() {
+    use super::client::add_record;
+    use super::share::{acked, drain, enable_mailbox, forge};
+    use super::share_identity::inject;
+
+    for (teammate, hides_log) in [(true, false), (false, false), (true, true)] {
+        let phoenix = FakePhoenix::start().await;
+        enable_mailbox(&phoenix);
+        let (a, sean_id, b, kim_id, team) = platform(&phoenix).await;
+        a.client.inner.teams.synced().await;
+        // Someone the relay has no log of, so nobody can pin them.
+        let stranger = Uuid::new_v4();
+        let other = joined_elsewhere(&phoenix, "Other", &[sean_id, stranger]);
+        know(&a, other);
+        let m = super::device_mallory();
+        let root = add_record(kim_id, &m, &m, 0, [0; 32], "Kim's Mac");
+        {
+            let mut st = phoenix.relay.lock();
+            st.served_logs.insert(kim_id, vec![root]);
+            if !teammate {
+                let t = st.teams_fake.teams.get_mut(&team).unwrap();
+                t.members.retain(|m| *m != kim_id);
+            }
+        }
+        if hides_log {
+            phoenix.relay.lock().teams_fake.tamper_list = Some(Box::new(move |r| {
+                for t in r["teams"].as_array_mut().unwrap() {
+                    for m in t["members"].as_array_mut().unwrap() {
+                        if m["account_id"] == json!(kim_id.to_string()) {
+                            m["head"] = json!(null);
+                        }
+                    }
+                }
+            }));
+        }
+        sync(&a).await;
+        let origin = phoenix.relay.origin.clone();
+        let waits = inject(&phoenix, forge(&origin, &super::device_b(), stranger));
+        let changed = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+        drain(&a).await;
+        let changed_identity = |s: &crate::relay::teams::TeamsSnapshot| {
+            contact(s, kim_id)
+                .is_some_and(|c| matches!(c.status, ContactStatus::IdentityChanged { .. }))
+        };
+        if teammate {
+            wait_teams(&a, "Kim's identity change", changed_identity).await;
+        }
+        let topic = format!("device:{}", a.client.device_id());
+        let count = || frames(&phoenix, &topic, "team_list");
+        // At rest: nothing asked for two seconds. A slow machine may take a
+        // while to get there; a loop never does.
+        let quiet = std::time::Duration::from_secs(2);
+        let rest = async {
+            loop {
+                let before = count();
+                tokio::time::sleep(quiet).await;
+                if count() == before {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(quiet * 10, rest)
+            .await
+            .unwrap_or_else(|_| panic!("never at rest: {teammate} {hides_log}"));
+        assert!(!acked(&phoenix, waits) && !acked(&phoenix, changed));
+        a.client.shutdown().await;
+        b.client.shutdown().await;
+    }
+}
+
+/// Kim is never pinned: she leaves the team, or its owner removes Sean. Her
+/// item does not wait for a team they no longer share.
+#[cfg(not(windows))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_does_not_outlast_the_shared_team() {
+    use super::share::{acked, drain, forge, received};
+    use super::share_identity::inject;
+
+    for kim_leaves in [true, false] {
+        let phoenix = FakePhoenix::start().await;
+        let (a, sean_id, b, kim_id, team) = kim_not_pinned(&phoenix).await;
+        let origin = phoenix.relay.origin.clone();
+        let item = inject(&phoenix, forge(&origin, &super::device_b(), kim_id));
+        drain(&a).await;
+        assert!(!acked(&phoenix, item));
+        let gone = if kim_leaves { kim_id } else { sean_id };
+        {
+            let mut st = phoenix.relay.lock();
+            let t = st.teams_fake.teams.get_mut(&team).unwrap();
+            t.members.retain(|m| *m != gone);
+        }
+        sync(&a).await;
+        a.client.mailbox().fetched().await;
+        assert!(acked(&phoenix, item), "kim leaves: {kim_leaves}");
+        assert!(received(&a).is_empty());
+        a.client.shutdown().await;
+        b.client.shutdown().await;
+    }
 }

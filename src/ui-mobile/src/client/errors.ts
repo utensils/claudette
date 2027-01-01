@@ -74,6 +74,7 @@ export function toRpcError(raw: unknown): RpcError {
 // android.rs), wrapped in whichever command failed on it.
 const STORAGE_FAILURES = [
   ["could not be saved to the phone's storage", "storage_not_saved"],
+  ["the store's file could not be read", "storage_not_read"],
   ["Android's secure storage did not answer", "storage_no_answer"],
 ] as const;
 

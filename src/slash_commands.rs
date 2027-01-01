@@ -132,34 +132,14 @@ pub fn merge_acp_slash_commands(
 /// The matching frontend `NATIVE_HANDLERS` table binds handler functions to these
 /// canonical names.
 pub fn native_command_registry() -> Vec<SlashCommand> {
-    let mut commands = vec![
-        SlashCommand {
-            name: "plugin".to_string(),
-            description: "Browse and manage Claude Code plugins in settings".to_string(),
-            source: "builtin".to_string(),
-            aliases: vec!["plugins".to_string()],
-            argument_hint: Some(
-                "[install|enable|disable|uninstall|update|manage|browse|marketplace …]".to_string(),
-            ),
-            kind: Some(NativeKind::SettingsRoute),
-        },
-        SlashCommand {
-            name: "marketplace".to_string(),
-            description: "Manage Claude Code plugin marketplaces in settings".to_string(),
-            source: "builtin".to_string(),
-            aliases: Vec::new(),
-            argument_hint: Some("[add|remove|update] <source>".to_string()),
-            kind: Some(NativeKind::SettingsRoute),
-        },
-    ];
-    commands.push(SlashCommand {
+    let mut commands = vec![SlashCommand {
         name: "review".to_string(),
         description: "Seed a code review of the current branch against its base".to_string(),
         source: "builtin".to_string(),
         aliases: Vec::new(),
         argument_hint: Some("[extra focus areas]".to_string()),
         kind: Some(NativeKind::PromptExpansion),
-    });
+    }];
     commands.push(SlashCommand {
         name: "security-review".to_string(),
         description: "Seed a security-focused review of the current branch".to_string(),
@@ -423,23 +403,15 @@ struct PluginCommandSpec {
 
 /// Native command names that always win against file-based commands.
 ///
-/// `plugin`/`marketplace` control plugin management and cannot be shadowed —
-/// their aliases are also reserved so the picker never exposes an unreachable
-/// duplicate. `factory` is reserved too: the owner's `/factory` is how a
-/// person starts a factory from a chat (and clears a declined proposal),
-/// so no file-based command may take it. Other native commands (`config`, `usage`, `version`, `review`, …)
-/// use plausible names that users may already have defined as local markdown
-/// commands, so they yield to file-based entries when a collision exists.
+/// Keep sign-in and factory startup reachable. Other native names yield
+/// to user and project commands when a collision exists.
 fn is_reserved_native_name(name: &str) -> bool {
-    matches!(
-        name,
-        "plugin" | "plugins" | "marketplace" | "login" | "factory"
-    )
+    matches!(name, "login" | "factory")
 }
 
 fn collect_native_commands(commands: &mut Vec<SlashCommand>) {
     let natives = native_command_registry();
-    // For reserved natives (plugin/marketplace), drop any file-based command
+    // For reserved natives (login/factory), drop any file-based command
     // whose name collides with the native canonical name or alias: the native
     // registry owns those slots outright.
     commands.retain(|cmd| !is_reserved_native_name(&cmd.name.to_ascii_lowercase()));
@@ -903,26 +875,30 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_native_commands_injects_plugin_and_marketplace() {
-        let mut commands = Vec::new();
-        collect_native_commands(&mut commands);
-        let names: Vec<_> = commands.iter().map(|c| c.name.as_str()).collect();
-        assert!(names.contains(&"plugin"));
-        assert!(names.contains(&"marketplace"));
-        let plugin = commands.iter().find(|c| c.name == "plugin").unwrap();
-        assert_eq!(plugin.source, "builtin");
-        assert_eq!(plugin.aliases, vec!["plugins".to_string()]);
-        assert_eq!(plugin.kind, Some(NativeKind::SettingsRoute));
-        assert!(plugin.argument_hint.is_some());
+    fn plugin_management_names_are_available_to_file_commands() {
+        for name in ["plugin", "plugins", "marketplace"] {
+            let mut commands = vec![SlashCommand::file_based(
+                name.into(),
+                "Custom".into(),
+                "user",
+            )];
+            collect_native_commands(&mut commands);
+            assert!(resolve_native(name, &native_command_registry()).is_none());
+            assert!(
+                commands
+                    .iter()
+                    .any(|cmd| cmd.name == name && cmd.source == "user")
+            );
+        }
     }
 
     #[test]
-    fn test_collect_native_commands_includes_plugin_entries_unconditionally() {
+    fn test_native_commands_exclude_plugin_management() {
         let mut commands = Vec::new();
         collect_native_commands(&mut commands);
         let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
-        assert!(names.contains(&"plugin"));
-        assert!(names.contains(&"marketplace"));
+        assert!(!names.contains(&"plugin"));
+        assert!(!names.contains(&"marketplace"));
         // Review workflow entries are always present too.
         assert!(names.contains(&"review"));
         assert!(names.contains(&"security-review"));
@@ -1166,7 +1142,7 @@ mod tests {
     #[test]
     fn test_collect_native_commands_yields_to_user_commands_for_non_reserved_slots() {
         // A user-defined `config`/`review` command should take priority over the
-        // built-in natives — unlike plugin/marketplace/login, generic names like
+        // built-in natives — unlike login/factory, generic names like
         // `config`/`usage`/`version`/`review` must not silently displace
         // pre-existing custom workflows.
         let mut commands = vec![
@@ -1229,54 +1205,24 @@ mod tests {
     }
 
     #[test]
-    fn test_collect_native_commands_drops_file_based_alias_collisions() {
-        // Simulate the state of `commands` after file-based discovery has run:
-        // three file-based entries, one of which shadows a native alias ("plugins")
-        // and one that shadows a native canonical name ("plugin"). Both should be
-        // removed so the native registry owns those slots exclusively.
-        let mut commands = vec![
-            SlashCommand::file_based("plugin".into(), "User plugin override".into(), "user"),
-            SlashCommand::file_based("plugins".into(), "Project plugins cmd".into(), "project"),
-            SlashCommand::file_based("commit".into(), "Commit changes".into(), "user"),
-        ];
-        collect_native_commands(&mut commands);
-
-        // "commit" stays, file-based "plugin"/"plugins" are replaced by the
-        // native entries, and no duplicate rows remain.
-        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
-        assert!(names.contains(&"commit"));
-        assert!(names.contains(&"plugin"));
-        assert!(names.contains(&"marketplace"));
-        // No file-based row survives under a reserved name.
-        assert!(
-            !commands
-                .iter()
-                .any(|c| c.source != "builtin" && (c.name == "plugin" || c.name == "plugins"))
-        );
-        let plugin = commands.iter().find(|c| c.name == "plugin").unwrap();
-        assert_eq!(plugin.source, "builtin");
-    }
-
-    #[test]
     fn test_collect_native_commands_case_insensitive_collision() {
         let mut commands = vec![SlashCommand::file_based(
-            "PLUGINS".into(),
+            "LOGIN".into(),
             "Uppercase override".into(),
             "user",
         )];
         collect_native_commands(&mut commands);
-        assert!(commands.iter().all(|c| c.name != "PLUGINS"));
+        assert!(commands.iter().all(|c| c.name != "LOGIN"));
     }
 
     #[test]
     fn test_resolve_native_matches_canonical_and_alias_case_insensitive() {
         let natives = native_command_registry();
-        assert_eq!(resolve_native("plugin", &natives).unwrap().name, "plugin");
-        assert_eq!(resolve_native("Plugin", &natives).unwrap().name, "plugin");
-        assert_eq!(resolve_native("PLUGINS", &natives).unwrap().name, "plugin");
+        assert_eq!(resolve_native("config", &natives).unwrap().name, "config");
+        assert_eq!(resolve_native("Config", &natives).unwrap().name, "config");
         assert_eq!(
-            resolve_native("marketplace", &natives).unwrap().name,
-            "marketplace"
+            resolve_native("CONFIGURE", &natives).unwrap().name,
+            "config"
         );
         assert!(resolve_native("unknown", &natives).is_none());
         assert!(resolve_native("", &natives).is_none());

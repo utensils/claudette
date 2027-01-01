@@ -1000,8 +1000,11 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     .push((topic_s.clone(), ev.to_string(), payload.clone()));
                 let mut after = AfterReply::default();
                 let response = handle_push(&relay, &me, ev, &payload, &mut after);
-                let dropped =
-                    ev == "team_invite_redeem" && relay.lock().teams_fake.drop_redeem_reply;
+                let dropped = match ev {
+                    "team_invite_redeem" => relay.lock().teams_fake.drop_redeem_reply,
+                    "team_create" => relay.lock().teams_fake.drop_create_reply,
+                    _ => false,
+                };
                 // Only a reply that succeeded uses the gate up.
                 let gate = match &response {
                     Ok(_) => relay.lock().reply_gate.take_if(|(e, _)| *e == ev),

@@ -13,7 +13,7 @@ import {
   useSession,
   type WorkspaceChurn,
 } from "../../client";
-import { asRecord } from "../../client/decode";
+import { worktreeLeftMessage } from "./worktreeLeft";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
 import { Notice } from "../../shell/Notice";
 import { PhaseNotice } from "../../shell/PhaseNotice";
@@ -106,7 +106,7 @@ export function WorkspacesScreen({ machine, onPairAgain, onOpenChat, onOpenChang
   const [more, setMore] = useState<WorkspaceRowData | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [kept, setKept] = useState<{ name: string; path: string } | null>(null);
+  const [kept, setKept] = useState<string | null>(null);
   const [working, setWorking] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
 
@@ -136,9 +136,7 @@ export function WorkspacesScreen({ machine, onPairAgain, onOpenChat, onOpenChang
       for (const chatSessionId of row.runningSessionIds) await session.rpc.call("stop_agent", { chat_session_id: chatSessionId });
       await session.inbox.refresh();
     } else if (action === "archive") {
-      // An older host answers null.
-      const path = asRecord(await session.rpc.call("archive_workspace", { workspace_id: row.id }))?.kept_worktree_path;
-      if (typeof path === "string") setKept({ name: row.name, path });
+      setKept(worktreeLeftMessage(t, row.name, await session.rpc.call("archive_workspace", { workspace_id: row.id })));
     } else {
       await session.rpc.call("restore_workspace", { workspace_id: row.id });
     }
@@ -217,7 +215,7 @@ export function WorkspacesScreen({ machine, onPairAgain, onOpenChat, onOpenChang
             <Chip variant="warn" icon="warning">
               {t("files_kept")}
             </Chip>
-            <span>{t("files_kept_body", kept)}</span>
+            <span>{kept}</span>
           </div>
         ) : null}
         {canCreate && repositories.length > 0 ? (

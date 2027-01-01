@@ -44,7 +44,6 @@ const LEGACY_SECTION_IDS = [
   "pinned-prompts",
   "plugins",
   "community",
-  "claude-code-plugins",
   "help",
   "experimental",
   "factories",
@@ -54,7 +53,6 @@ function effects(): ResetEffects {
   return {
     setDefaultAgentBackendId: vi.fn(),
     normalizeDefaultsForModel: vi.fn(() => Promise.resolve()),
-    setClaudetteTerminalEnabled: vi.fn(),
     setUiFontSize: vi.fn(),
     setTerminalFontSize: vi.fn(),
     setToolDisplayMode: vi.fn(),
@@ -76,6 +74,12 @@ describe("sections", () => {
     const ids = SETTINGS_SECTIONS.map((s) => s.id);
     for (const id of LEGACY_SECTION_IDS) expect(ids).toContain(id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("excludes retired controls from navigation, search and reset", () => {
+    expect(groupOfSection("claude-code-plugins")).toBeNull();
+    expect(findSetting("claudette-terminal")).toBeUndefined();
+    expect(REGISTRY_KEYS).not.toContain("claudette_terminal_enabled");
   });
 
   it("maps every section to exactly one known group", () => {
@@ -107,7 +111,6 @@ describe("sections", () => {
       "cli",
       "relay",
       "plugins",
-      "claude-code-plugins",
       "community",
       "diagnostics",
       "help",
@@ -230,7 +233,6 @@ describe("registry defaults match the sections", () => {
     expect(defaultOf("tray_icon_style")).toBe("auto");
     expect(defaultOf("archive_on_merge")).toBe("false");
     expect(defaultOf("language")).toBe("en");
-    expect(String(store().claudetteTerminalEnabled)).toBe(defaultOf("claudette_terminal_enabled"));
   });
 
   it("appearance (settings slice)", () => {

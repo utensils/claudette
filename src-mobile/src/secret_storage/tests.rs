@@ -7,7 +7,7 @@ use claudette::device_identity::MemoryStore;
 use claudette::relay::SETTING_URL;
 
 use super::*;
-use crate::relay::tests::{ORIGIN as RELAY, enrolled};
+use crate::relay::tests::{ORIGIN as RELAY, enrolled, relay_with_store};
 use crate::relay::{DepsFactory, SETTING_INSTALL_ID};
 use crate::relay_commands::register_relayed;
 use crate::relay_link::RelayedSession;
@@ -405,6 +405,139 @@ async fn a_relayed_session_that_opens_during_the_reset_is_closed() {
     f.reset().await.unwrap();
     assert!(f.manager.get("relay:DEV").await.is_none());
     assert!(late.closes.load(Ordering::SeqCst) > 0);
+}
+
+/// Android with a store that was open before its key went: what is on disk
+/// decides, and the open store writes its file again on every change.
+struct OpenStore {
+    key: AtomicBool,
+    file: Arc<AtomicBool>,
+    wipes: AtomicUsize,
+    /// Which wipe fails, counted from 1. 0: none.
+    failing_wipe: usize,
+}
+
+impl Platform for OpenStore {
+    fn health(&self) -> Health {
+        let found = Found {
+            key: self.key.load(Ordering::SeqCst),
+            file: self.file.load(Ordering::SeqCst),
+        };
+        let outcome = keyring_core::Error::BadStoreFormat("Encryption key not found".into());
+        Health::of(Err(outcome), || Ok(found))
+    }
+    fn wipe(&self) -> Result<(), String> {
+        if self.wipes.fetch_add(1, Ordering::SeqCst) + 1 == self.failing_wipe {
+            return Err("not deleted".into());
+        }
+        self.key.store(false, Ordering::SeqCst);
+        self.file.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// A fixture whose relay uses that store, the store, and how often the relay
+/// wrote to it.
+fn open_store_fixture(failing_wipe: usize) -> (Fixture, Arc<OpenStore>, Arc<AtomicUsize>) {
+    let mut f = fixture(Phone::new(Health::Lost));
+    let file = Arc::new(AtomicBool::new(true));
+    let phone = Arc::new(OpenStore {
+        key: AtomicBool::new(false),
+        file: Arc::clone(&file),
+        wipes: AtomicUsize::new(0),
+        failing_wipe,
+    });
+    let writes = Arc::new(AtomicUsize::new(0));
+    let wrote = Arc::clone(&writes);
+    f.relay = relay_with_store(Arc::new(VerifiedStore::new(
+        MemoryStore::new(),
+        move || {
+            file.store(true, Ordering::SeqCst);
+            wrote.fetch_add(1, Ordering::SeqCst);
+            Ok(true)
+        },
+    )));
+    (f, phone, writes)
+}
+
+#[tokio::test]
+async fn a_file_the_open_store_writes_again_is_not_lost_secrets() {
+    let (f, phone, writes) = open_store_fixture(0);
+    let platform: Arc<dyn Platform> = phone.clone();
+    let done = reset(
+        platform.clone(),
+        f.records.clone(),
+        &f.relay,
+        &f.relay_db,
+        &f.manager,
+        false,
+    )
+    .await;
+    assert_eq!(done, Err(ResetError::Reopen));
+    assert!(
+        writes.load(Ordering::SeqCst) > 0,
+        "the relay used the store"
+    );
+    assert_eq!(phone.wipes.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        status(platform, f.records.clone(), &f.relay, &f.relay_db)
+            .await
+            .unwrap(),
+        SecretStorageStatus::Unavailable {
+            reason: Reason::Reopen
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_second_wipe_that_fails_is_finished_by_the_next_reset() {
+    let (f, phone, _) = open_store_fixture(2);
+    let platform: Arc<dyn Platform> = phone.clone();
+    let again = || {
+        reset(
+            platform.clone(),
+            f.records.clone(),
+            &f.relay,
+            &f.relay_db,
+            &f.manager,
+            false,
+        )
+    };
+    let marker = f.records.sibling(UNFINISHED);
+
+    assert_eq!(again().await, Err(ResetError::Unfinished));
+    assert!(marker.exists());
+    assert_eq!(phone.health(), Health::Lost);
+
+    assert_eq!(again().await, Err(ResetError::Reopen));
+    assert!(!marker.exists());
+    assert!(!phone.file.load(Ordering::SeqCst), "left the file behind");
+    assert_eq!(phone.wipes.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_file_that_reads_as_empty_is_never_opened() {
+    use keyring_core::Error as E;
+    let check = |file: Result<bool, String>, empty: Result<bool, String>| {
+        refuse_unread(move || file, move || empty)
+    };
+    assert!(matches!(
+        check(Ok(true), Ok(true)),
+        Err(E::BadStoreFormat(_))
+    ));
+    // A readable file, whatever is in it, and a phone without one.
+    assert!(check(Ok(true), Ok(false)).is_ok());
+    assert!(check(Ok(false), Ok(true)).is_ok());
+    // Not knowing is a failure that may pass, not a bad store.
+    let down = || Err("no answer".to_string());
+    assert!(matches!(
+        check(down(), Ok(false)),
+        Err(E::PlatformFailure(_))
+    ));
+    assert!(matches!(
+        check(Ok(true), down()),
+        Err(E::PlatformFailure(_))
+    ));
 }
 
 #[tokio::test]

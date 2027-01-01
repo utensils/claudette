@@ -72,6 +72,8 @@ describe("who can receive a share (D78)", () => {
       teams: {
         available: true,
         teams: [makeTeam()],
+        unconfirmed: [],
+        first_teams: false,
         invites: [],
         contacts: [makeContact({ verified_by: "first_use" })],
         error: null,
@@ -109,6 +111,8 @@ describe("who can receive a share (D78)", () => {
         teams: {
           available: true,
           teams: [team],
+          unconfirmed: [],
+          first_teams: false,
           invites: [],
           contacts: [
             makeContact({ verified_by: "link" }),
@@ -141,6 +145,8 @@ describe("who can receive a share (D78)", () => {
           teams: {
             available: true,
             teams: [makeTeam({ presence })],
+            unconfirmed: [],
+            first_teams: false,
             invites: [],
             contacts: [makeContact()],
             error: null,

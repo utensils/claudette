@@ -202,7 +202,7 @@ fn candidates(
             };
             if withheld.contains(team_id) {
                 return Err(ShareError::InvalidTarget(
-                    "this team is quarantined after a failed invite",
+                    "this team is not confirmed on this device, or is quarantined after a failed invite",
                 ));
             }
             let team = list.teams.iter().find(|t| t.team_id == *team_id).ok_or(

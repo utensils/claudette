@@ -11,8 +11,7 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     // Viewer: chat, agent, and workspace activity.
     ("agent-stream", Role::Viewer),
     ("agent-permission-prompt", Role::Viewer),
-    ("agent-background-task", Role::Viewer),
-    ("agent-task-output", Role::Viewer),
+    ("agent-background-task-status", Role::Viewer),
     ("agent-attachment-created", Role::Viewer),
     ("agent-conclusion-created", Role::Viewer),
     ("subagent-run-updated", Role::Viewer),

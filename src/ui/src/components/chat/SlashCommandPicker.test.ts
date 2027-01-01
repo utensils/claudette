@@ -16,8 +16,7 @@ function cmd(partial: Partial<SlashCommand> & { name: string }): SlashCommand {
 
 describe("filterSlashCommands", () => {
   const commands: SlashCommand[] = [
-    cmd({ name: "plugin", aliases: ["plugins"], kind: "settings_route" }),
-    cmd({ name: "marketplace", kind: "settings_route" }),
+    cmd({ name: "config", aliases: ["configure"], kind: "settings_route" }),
     cmd({ name: "clear", kind: "local_action" }),
     cmd({ name: "plan", kind: "local_action" }),
     cmd({ name: "model", kind: "local_action" }),
@@ -33,14 +32,14 @@ describe("filterSlashCommands", () => {
   ];
 
   it("matches by substring on the canonical name", () => {
-    expect(filterSlashCommands(commands, "plug").map((c) => c.name)).toEqual([
-      "plugin",
+    expect(filterSlashCommands(commands, "conf").map((c) => c.name)).toEqual([
+      "config",
     ]);
   });
 
-  it("matches by alias so /plugins surfaces the plugin card", () => {
-    expect(filterSlashCommands(commands, "plugins").map((c) => c.name)).toEqual([
-      "plugin",
+  it("matches by alias so /configure surfaces the config card", () => {
+    expect(filterSlashCommands(commands, "configure").map((c) => c.name)).toEqual([
+      "config",
     ]);
   });
 
@@ -54,8 +53,8 @@ describe("filterSlashCommands", () => {
 
   it("is case-insensitive on aliases", () => {
     expect(
-      filterSlashCommands(commands, "PLUGINS").map((c) => c.name),
-    ).toEqual(["plugin"]);
+      filterSlashCommands(commands, "CONFIGURE").map((c) => c.name),
+    ).toEqual(["config"]);
   });
 
   it("tolerates commands without the optional aliases field", () => {

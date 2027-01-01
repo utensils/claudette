@@ -1,5 +1,9 @@
 import type { StateCreator } from "zustand";
-import type { AppChatStateSnapshot } from "../../services/tauri/appChat";
+import {
+  appChatSendMessage,
+  type AppChatContext,
+  type AppChatStateSnapshot,
+} from "../../services/tauri/appChat";
 import type { AppState } from "../useAppStore";
 
 export const INITIAL_APP_CHAT_STATE: AppChatStateSnapshot = {
@@ -15,6 +19,11 @@ export const INITIAL_APP_CHAT_STATE: AppChatStateSnapshot = {
 
 export interface AppChatSlice {
   appChat: AppChatStateSnapshot;
+  // Both layouts share one in-memory draft, independent of backend snapshots.
+  appChatDraft: string;
+  appChatSending: boolean;
+  setAppChatDraft: (text: string) => void;
+  sendAppChatPrompt: (context: AppChatContext, starter?: string) => Promise<void>;
   setAppChatSnapshot: (snapshot: AppChatStateSnapshot) => void;
   appendAppChatDelta: (kind: "text" | "thinking", delta: string) => void;
   resetAppChatLocal: () => void;
@@ -25,8 +34,27 @@ export const createAppChatSlice: StateCreator<
   [],
   [],
   AppChatSlice
-> = (set) => ({
+> = (set, get) => ({
   appChat: { ...INITIAL_APP_CHAT_STATE },
+  appChatDraft: "",
+  appChatSending: false,
+  setAppChatDraft: (appChatDraft) => set({ appChatDraft }),
+  sendAppChatPrompt: async (context, starter) => {
+    const { appChat, appChatDraft, appChatSending } = get();
+    const content = (starter ?? appChatDraft).trim();
+    if (!content || appChatSending || appChat.status === "running") return;
+
+    set({ appChatSending: true });
+    try {
+      await appChatSendMessage({ content, context });
+      // A starter or a slow send must never consume a different draft.
+      if (starter === undefined && get().appChatDraft === appChatDraft) {
+        set({ appChatDraft: "" });
+      }
+    } finally {
+      set({ appChatSending: false });
+    }
+  },
   setAppChatSnapshot: (snapshot) => {
     if (!snapshot || typeof snapshot !== "object") return;
     set({

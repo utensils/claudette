@@ -30,13 +30,14 @@ describe("chrome accent budget (coral is not selection)", () => {
     expect(css).not.toMatch(/accent/);
   });
 
-  // Terminal tabs moved from the bottom panel into the workspace tab strip
-  // and share its tab chrome; their background-task status is a caption.
-  it("terminal tab status in the strip is a muted caption, never coral", () => {
-    const css = readCss("components/chat/SessionTabs.module.css");
-    const body = ruleBody(css, ".terminalStatus");
-    expect(body).toContain("color: var(--text-muted)");
-    expect(body).not.toMatch(/accent/);
+  it("keeps process captions muted in Agents and out of the terminal strip", () => {
+    expect(readCss("components/chat/SessionTabs.module.css")).not.toContain(".terminalStatus");
+    const css = readCss("components/right-sidebar/AgentsPanel.module.css");
+    for (const selector of [".summary", ".meta"]) {
+      const body = ruleBody(css, selector);
+      expect(body).toContain("color: var(--text-muted)");
+      expect(body).not.toMatch(/accent/);
+    }
   });
 
   it("settings iconBtn rests without a coral wash", () => {

@@ -55,7 +55,7 @@
 //! - `claudette::agent`    — claude CLI subprocess events
 //! - `claudette::backend`  — alt-provider gateway listeners
 //! - `claudette::mcp`      — MCP supervisor and registration
-//! - `claudette::plugin`   — Lua plugin runtime + Claude-Code marketplace
+//! - `claudette::plugin`   — plugin discovery and configuration
 //! - `claudette::git`      — git CLI shellouts
 //! - `claudette::scm`      — PR / CI provider plugin invocations
 //! - `claudette::pty`      — portable-pty spawn / exit

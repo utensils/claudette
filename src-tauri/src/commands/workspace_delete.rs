@@ -22,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use claudette::db::{Database, PostDeleteHousekeeping};
 use claudette::mcp_supervisor::McpSupervisor;
+use claudette::ops::kept_worktree::{Kept, KeptLookups};
 use claudette::ops::{OpsHooks, WorkspaceChangeKind, workspace as ops_workspace};
 
 use crate::commands::chat::background_stop::end_workspace_sessions;
@@ -40,6 +41,7 @@ struct DeleteCleanupPlan {
     repo_path: Option<String>,
     worktree_path: Option<String>,
     branch_name: String,
+    /// `None` keeps the branch.
     created_branch: Option<String>,
     was_last_workspace: bool,
     owed_housekeeping: PostDeleteHousekeeping,
@@ -105,20 +107,71 @@ fn commit_delete_in_db(
     }))
 }
 
+/// [`commit_delete_in_db`], with a plan that keeps the branch if archive kept
+/// the worktree.
+async fn commit_delete(
+    db_path: &Path,
+    worktree_base: &Path,
+    id: &str,
+    settle: impl FnOnce() + Send + 'static,
+) -> Result<DeleteCommit, String> {
+    // Asked while the row is there.
+    let kept = {
+        let db = Database::open(db_path).map_err(|e| e.to_string())?;
+        KeptLookups::load(&db, worktree_base).map_err(|e| e.to_string())?
+    };
+    let kept = kept.find(id).await;
+    let (db_path, id) = (db_path.to_path_buf(), id.to_string());
+    let commit = move || commit_delete_in_db(&db_path, &id, settle);
+    let mut committed = tokio::task::spawn_blocking(commit)
+        .await
+        .map_err(|e| format!("delete_workspace join error: {e}"))??;
+    if let DeleteCommit::Committed(plan) = &mut committed {
+        plan.created_branch = deletable_branch(plan.created_branch.take(), &kept);
+    }
+    Ok(committed)
+}
+
+/// The branch to delete with a workspace: the one Claudette made for it,
+/// unless a worktree that archive kept needs it, wherever its HEAD is.
+fn deletable_branch(created: Option<String>, kept: &Kept) -> Option<String> {
+    created.filter(|_| !kept.needs_branch())
+}
+
+/// One row of a bulk delete, gone from the database.
+pub(crate) struct DeletedRow {
+    pub housekeeping: PostDeleteHousekeeping,
+    /// The branch to delete too. `None` keeps it.
+    pub branch: Option<String>,
+}
+
+/// Delete an archived workspace's row, unless it is not archived any more.
+pub(crate) fn delete_archived_row(
+    db: &Database,
+    id: &str,
+    kept: &Kept,
+) -> Result<DeletedRow, String> {
+    let created = db.workspace_created_branch(id).ok().flatten();
+    let deleted = db.try_delete_archived_workspace_deferring_housekeeping(id);
+    match deleted.map_err(|e| e.to_string())? {
+        Some(housekeeping) => Ok(DeletedRow {
+            housekeeping,
+            branch: deletable_branch(created, kept),
+        }),
+        None => Err("workspace no longer archived".to_string()),
+    }
+}
+
 /// Shared body of [`crate::commands::workspace::delete_workspace`].
 pub(crate) async fn delete_workspace_inner(
     id: String,
     app: AppHandle,
     state: &AppState,
 ) -> Result<(), String> {
-    let db_path = state.db_path.clone();
-    let id_for_db = id.clone();
-    let app_for_db = app.clone();
-    let settle = move |id: &str| crate::commands::workflow::settle_workspace_runs(&app_for_db, id);
-    let commit = move || commit_delete_in_db(&db_path, &id_for_db, || settle(&id_for_db));
-    let committed = tokio::task::spawn_blocking(commit)
-        .await
-        .map_err(|e| format!("delete_workspace join error: {e}"))??;
+    let base = state.worktree_base_dir.read().await.clone();
+    let (app_for_db, settled_id) = (app.clone(), id.clone());
+    let settle = move || crate::commands::workflow::settle_workspace_runs(&app_for_db, &settled_id);
+    let committed = commit_delete(&state.db_path, &base, &id, settle).await?;
 
     // Announce the delete through the shared hooks (rebuilds the tray and
     // emits `workspaces-changed { kind: "deleted" }`). Even when the row is
@@ -326,5 +379,45 @@ pub(crate) mod tests {
             panic!("expected Committed plan");
         };
         assert!(!plan.was_last_workspace);
+    }
+
+    use crate::commands::worktree_claims::tests::Fx;
+
+    /// The fixture's row, and what the lookup says about its worktree. With
+    /// `gone`, the worktree was deleted by hand.
+    async fn archived(gone: bool) -> (Fx, String) {
+        let fx = Fx::new().await;
+        if gone {
+            std::fs::remove_dir_all(&fx.kept).unwrap();
+        }
+        let db = Database::open(&fx.db_path).unwrap();
+        let id = db.list_workspaces().unwrap().remove(0).id;
+        (fx, id)
+    }
+
+    #[tokio::test]
+    async fn deleting_a_workspace_keeps_the_branch_of_its_kept_worktree() {
+        for gone in [false, true] {
+            let (fx, id) = archived(gone).await;
+            let commit = commit_delete(&fx.db_path, &fx.base, &id, || {}).await;
+            let DeleteCommit::Committed(plan) = commit.unwrap() else {
+                panic!("expected Committed plan");
+            };
+            let branch = gone.then_some("test/feature");
+            assert_eq!(plan.created_branch.as_deref(), branch, "gone: {gone}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bulk_delete_keeps_the_branch_of_a_kept_worktree() {
+        for gone in [false, true] {
+            let (fx, id) = archived(gone).await;
+            let db = Database::open(&fx.db_path).unwrap();
+            let kept = KeptLookups::load(&db, &fx.base).unwrap().find(&id).await;
+            let row = delete_archived_row(&db, &id, &kept).unwrap();
+            let branch = gone.then_some("test/feature");
+            assert_eq!(row.branch.as_deref(), branch, "gone: {gone}");
+            assert!(delete_archived_row(&db, &id, &kept).is_err(), "only once");
+        }
     }
 }

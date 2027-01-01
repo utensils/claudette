@@ -77,11 +77,6 @@ const ExperimentalSettings = lazy(() =>
 const PluginsSettings = lazy(() =>
   import("./sections/PluginsSettings").then((m) => ({ default: m.PluginsSettings })),
 );
-const ClaudeCodePluginsSettings = lazy(() =>
-  import("./sections/ClaudeCodePluginsSettings").then((m) => ({
-    default: m.ClaudeCodePluginsSettings,
-  })),
-);
 const CommunitySettings = lazy(() =>
   import("./sections/CommunitySettings").then((m) => ({
     default: m.CommunitySettings,
@@ -147,7 +142,6 @@ function SectionContent({
   if (section === "help") return <HelpSettings />;
   if (section === "pinned-prompts") return <PinnedPromptsSettings repoId={scopeRepoId} repoPath={scopeRepoPath} />;
   if (section === "plugins") return <PluginsSettings />;
-  if (section === "claude-code-plugins") return <ClaudeCodePluginsSettings />;
   if (section === "community") return <CommunitySettings />;
   if (section === "documents") return <DocumentsSettings />;
   if (section === "experimental") return <ExperimentalSettings />;

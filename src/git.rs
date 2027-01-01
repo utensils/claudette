@@ -216,8 +216,9 @@ pub use worktree_delete::{
 };
 
 mod worktree_reclaim;
+mod worktree_unsaved;
 pub use worktree_reclaim::{
-    Survivor, WorktreeRemoval, holds_files, remove_or_reclaim_worktree, surviving_worktree,
+    KeptWhy, Survivor, WorktreeRemoval, holds_files, remove_or_reclaim_worktree, surviving_worktree,
 };
 
 async fn git_in(dir: &str) -> Result<tokio::process::Command, GitError> {
@@ -845,7 +846,7 @@ pub async fn restore_worktree(
             }
             return Ok(kept);
         }
-        Survivor::NotOurs(why) => return Err(GitError::CommandFailed(why)),
+        Survivor::NotOurs(why) | Survivor::Stray(why) => return Err(GitError::CommandFailed(why)),
         Survivor::None => {}
     }
     let _ = run_git(repo_path, &["worktree", "prune"]).await;

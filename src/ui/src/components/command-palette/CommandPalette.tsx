@@ -7,8 +7,7 @@ import {
   useDeferredValue,
   type ReactNode,
 } from "react";
-import { openClaudetteTerminal, toggleTerminalView } from "../terminal/terminalTabActions";
-import { revealSetupTerminal } from "../terminal/terminalTabActions";
+import { toggleTerminalView } from "../terminal/terminalTabActions";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { applyTheme, applyUserFonts, findTheme, loadAllThemes, cacheThemePreference, getThemeDataAttr } from "../../utils/theme";
@@ -97,7 +96,6 @@ export function CommandPalette() {
   const toggleFuzzyFinder = useAppStore((s) => s.toggleFuzzyFinder);
   const openModal = useAppStore((s) => s.openModal);
   const selectedWorkspaceId = useAppStore((s) => s.selectedWorkspaceId);
-  const claudetteTerminalEnabled = useAppStore((s) => s.claudetteTerminalEnabled);
   const selectedWorkspaceFilesRefreshNonce = useAppStore((s) =>
     s.selectedWorkspaceId
       ? (s.fileTreeRefreshNonceByWorkspace[s.selectedWorkspaceId] ?? 0)
@@ -290,7 +288,6 @@ export function CommandPalette() {
                 addChatMessage,
                 setRunningSetupScript: useAppStore.getState().setRunningSetupScript,
                 addToast,
-                revealSetupTerminal: (ws, session) => void revealSetupTerminal(ws, session),
                 workspaceName: result.workspace.name,
               },
             });
@@ -391,10 +388,6 @@ export function CommandPalette() {
       buildCommands({
         toggleSidebar,
         toggleTerminalPanel: () => void toggleTerminalView(),
-        showClaudetteTerminal:
-          claudetteTerminalEnabled && selectedWorkspaceId
-            ? () => void openClaudetteTerminal(selectedWorkspaceId)
-            : undefined,
         toggleRightSidebar,
         toggleFuzzyFinder,
         openClaudetteChat: useAppStore.getState().openClaudetteChat,
@@ -446,7 +439,7 @@ export function CommandPalette() {
         updateWorkspace: (id: string, updates: Record<string, unknown>) => updateWorkspace(id, updates),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [themes, selectedWorkspaceId, claudetteTerminalEnabled, selectedSessionId, currentRepoId, thinkingEnabled, planMode, fastMode, effortLevel, selectedModel, selectedModelProvider, keybindings, enterThemeMode, enterFileMode, applyThemeById, handleCreateWorkspace, clearAgentApproval, t],
+    [themes, selectedWorkspaceId, selectedSessionId, currentRepoId, thinkingEnabled, planMode, fastMode, effortLevel, selectedModel, selectedModelProvider, keybindings, enterThemeMode, enterFileMode, applyThemeById, handleCreateWorkspace, clearAgentApproval, t],
   );
 
   // Build sub-menu command lists

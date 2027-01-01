@@ -36,7 +36,6 @@ mod remote_host;
 mod remote_pty;
 mod state;
 mod subprocess_cleanup;
-mod tail_backoff;
 mod tray;
 mod usage;
 #[cfg(feature = "voice")]
@@ -1264,11 +1263,8 @@ fn main() {
             // Terminal
             commands::terminal::create_terminal_tab,
             commands::terminal::delete_terminal_tab,
-            commands::terminal::ensure_claudette_terminal_tab,
             commands::terminal::list_terminal_tabs,
             commands::terminal::update_terminal_tab_order,
-            commands::terminal::start_agent_task_tail,
-            commands::terminal::stop_agent_task_tail,
             commands::terminal::stop_agent_background_task,
             // Native agent scheduling
             commands::scheduling::schedule_wakeup,
@@ -1408,22 +1404,6 @@ fn main() {
             // Updater
             commands::updater::check_for_updates_with_channel,
             commands::updater::install_pending_update,
-            // Plugins
-            commands::plugin::list_plugins,
-            commands::plugin::list_plugin_catalog,
-            commands::plugin::list_plugin_marketplaces,
-            commands::plugin::install_plugin,
-            commands::plugin::uninstall_plugin,
-            commands::plugin::enable_plugin,
-            commands::plugin::disable_plugin,
-            commands::plugin::update_plugin,
-            commands::plugin::update_all_plugins,
-            commands::plugin::add_plugin_marketplace,
-            commands::plugin::remove_plugin_marketplace,
-            commands::plugin::update_plugin_marketplace,
-            commands::plugin::load_plugin_configuration,
-            commands::plugin::save_plugin_top_level_configuration,
-            commands::plugin::save_plugin_channel_configuration,
             // Sound Packs (CESP)
             commands::cesp::cesp_fetch_registry,
             commands::cesp::cesp_list_installed,
@@ -1501,6 +1481,7 @@ fn main() {
             commands::relay_teams::relay_team_create,
             commands::relay_teams::relay_team_rename,
             commands::relay_teams::relay_team_leave,
+            commands::relay_teams::relay_team_confirm,
             commands::relay_teams::relay_team_remove_member,
             commands::relay_teams::relay_team_share_device,
             commands::relay_teams::relay_team_invite_link,

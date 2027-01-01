@@ -139,6 +139,8 @@ describe("ShareDialog", () => {
         teams: {
           available: true,
           teams: [makeTeam()],
+          unconfirmed: [],
+          first_teams: false,
           invites: [],
           contacts: [makeContact({ verified_by: "link" })],
           error: null,

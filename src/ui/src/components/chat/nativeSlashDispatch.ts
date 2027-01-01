@@ -47,7 +47,6 @@ export interface NativeSlashContext {
   /** Slash-command list cached for this workspace, if already fetched. */
   cachedSlashCommands: SlashCommand[] | undefined;
   setSlashCommandsCache: AppState["setSlashCommands"];
-  openPluginSettings: AppState["openPluginSettings"];
   openSettings: AppState["openSettings"];
   appVersion: AppState["appVersion"];
   addChatMessage: AppState["addChatMessage"];
@@ -75,7 +74,6 @@ export async function dispatchNativeSlash(
     repo,
     defaultBranch,
     setSlashCommandsCache,
-    openPluginSettings,
     openSettings,
     appVersion,
     addChatMessage,
@@ -97,7 +95,7 @@ export async function dispatchNativeSlash(
       : null);
   if (parsedSlash) {
     // A user- or project-defined markdown command with the same name takes
-    // priority over non-reserved natives (plugin/marketplace remain reserved
+    // priority over non-reserved natives (login/factory remain reserved
     // upstream in the backend registry). Plugin-source commands do NOT get
     // this precedence — only humans editing `.claude/commands/*.md` can
     // override built-ins. Skip native dispatch when such a shadow exists so
@@ -247,8 +245,6 @@ export async function dispatchNativeSlash(
 
       const result = await nativeHandler.execute(
         {
-          repoId: repo?.remote_connection_id ? null : repo?.id ?? null,
-          openPluginSettings,
           repository: repo ? { name: repo.name, path: repo.path } : null,
           workspace: ws
             ? { branch: ws.branch_name, worktreePath: ws.worktree_path }

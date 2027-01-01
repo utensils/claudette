@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use claudette::ops::kept_worktree::LeftWorktree;
 use claudette::ops::{NotificationEvent as OpsNotificationEvent, OpsHooks, WorkspaceChangeKind};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -43,13 +44,13 @@ impl TauriHooks {
 impl OpsHooks for TauriHooks {
     /// The app shows this as a toast, whoever archived the workspace: the
     /// user, the CLI, a factory or a merged pull request.
-    fn worktree_kept(&self, workspace_id: &str, workspace_name: &str, path: &str) {
+    fn worktree_left(&self, workspace_id: &str, workspace_name: &str, left: &LeftWorktree) {
         let payload = serde_json::json!({
             "workspace_id": workspace_id,
             "workspace_name": workspace_name,
-            "path": path,
+            "left": left,
         });
-        let _ = self.app.emit("workspace-worktree-kept", payload);
+        let _ = self.app.emit("workspace-worktree-left", payload);
     }
 
     fn workspace_changed(&self, workspace_id: &str, kind: WorkspaceChangeKind) {

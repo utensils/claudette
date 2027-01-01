@@ -2,10 +2,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use claudette::agent::background::{
-    AgentBackgroundTaskEventKind, parse_background_task_binding, parse_task_notification,
-    parse_workflow_task_binding,
-};
+use claudette::agent::background::{parse_task_notification, parse_workflow_task_binding};
 use claudette::agent::{
     self, AcpPermissionLevel, AcpSession, AcpSessionOptions, AgentEvent, AgentSession,
     AgentSettings, AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
@@ -54,11 +51,9 @@ mod team_agents;
 pub(crate) mod turn_usage;
 
 use self::background_tasks::{
-    BackgroundTaskInputTracker, append_agent_bash_output, apply_task_notification_status,
-    arm_background_task_from_system_notification, emit_agent_background_task_event,
-    get_or_create_agent_shell_terminal_tab, is_final_terminal_task_status, live_shell_task_id,
-    mirror_background_task_output, schedule_background_task_wake, should_defer_persistent_restart,
-    terminal_text,
+    BackgroundTaskInputTracker, apply_task_notification_status,
+    arm_background_task_from_system_notification, is_final_terminal_task_status,
+    schedule_background_task_wake, should_defer_persistent_restart,
 };
 use self::env_restart::EnvChange;
 use self::team_agents::TeamAgentInputTracker;
@@ -667,17 +662,6 @@ fn tool_result_content_text(content: &serde_json::Value) -> String {
             .join("\n");
     }
     content.to_string()
-}
-
-fn shell_result_summary(content: &serde_json::Value) -> &'static str {
-    let exit_code = content
-        .get("exitCode")
-        .or_else(|| content.get("exit_code"))
-        .and_then(serde_json::Value::as_i64);
-    match exit_code {
-        Some(0) | None => "Command completed",
-        Some(_) => "Command failed",
-    }
 }
 
 #[derive(serde::Serialize)]
@@ -1975,16 +1959,17 @@ pub async fn send_chat_message(
         // Snapshot — see `plugins_snapshot` doc; agent spawn must not
         // block the Plugins settings UI while env resolves.
         let registry = state.plugins_snapshot().await;
-        let (progress, output) =
-            crate::commands::env::make_env_sinks(app.clone(), ws_info_for_env.id.clone());
-        let mut resolved = claudette::env_provider::resolve_with_registry_streaming(
+        let progress = crate::commands::env::TauriEnvProgressSink::new(
+            app.clone(),
+            ws_info_for_env.id.clone(),
+        );
+        let mut resolved = claudette::env_provider::resolve_with_registry_and_progress(
             &registry,
             &state.env_cache,
             std::path::Path::new(&worktree_path),
             &ws_info_for_env,
             &disabled_env_providers,
             Some(&progress),
-            Some(output),
         )
         .await;
         if factory_session.project_review.is_some() {
@@ -3035,7 +3020,7 @@ pub async fn send_chat_message(
 
             // Claude Code emits a structured SDK event for terminal
             // task-notifications before feeding the XML notification back to
-            // the model. Use it to keep read-only agent task tabs accurate
+            // the model. Use it to keep background task status accurate
             // even when the corresponding user-role XML is collapsed or delayed.
             if let AgentEvent::Stream(StreamEvent::System {
                 subtype,
@@ -3057,17 +3042,8 @@ pub async fn send_chat_message(
                     tool_use_id.as_deref(),
                     status,
                     summary.as_deref(),
-                    output_file.as_deref(),
                 )
                 .await;
-                if status == "running" && tool_use_id.as_deref() == Some(task_id.as_str()) {
-                    background_task_inputs.mark_bash_tool_started(task_id);
-                }
-                if is_final_terminal_task_status(status)
-                    && tool_use_id.as_deref() == Some(task_id.as_str())
-                {
-                    background_task_inputs.finish_bash_tool_result(task_id);
-                }
                 // Arm the wake for ANY background task the CLI reports — not
                 // just Bash. A non-terminal (`running`/`starting`) notification
                 // means the task is still in flight, so track it in
@@ -3097,13 +3073,7 @@ pub async fn send_chat_message(
                 &chat_session_id_for_stream,
             );
             background_task_inputs
-                .observe_bash_input_stop(
-                    &event,
-                    &app,
-                    &db_path,
-                    &ws_id,
-                    &chat_session_id_for_stream,
-                )
+                .observe_bash_input_stop(&event, &app, &ws_id, &chat_session_id_for_stream)
                 .await;
 
             // Compaction boundary event: the CLI emits this after context
@@ -3233,16 +3203,7 @@ pub async fn send_chat_message(
                 message, is_replay, ..
             }) = &event
             {
-                // On replay (CLI's `--replay-user-messages` echo of stdin and
-                // anything the CLI re-emits from a resumed transcript) every
-                // ToolResult that already landed on disk would be re-appended
-                // to the workspace `terminal.output` and trigger another
-                // mirror spawn for any background-task binding. That is the
-                // O(n²) growth path documented in issue #937 — the
-                // workspace's terminal.output file reached 15.6 GB and the
-                // process held ~46 GB RSS before the OOM. Skip the side
-                // effects on replay; the original event already produced
-                // them and the persisted file already has the content.
+                // Replayed tool results must not re-arm finished background tasks.
                 let is_replay = *is_replay;
                 match &message.content {
                     claudette::agent::UserMessageContent::Blocks(blocks) => {
@@ -3251,7 +3212,7 @@ pub async fn send_chat_message(
                                 claudette::agent::UserContentBlock::ToolResult {
                                     tool_use_id,
                                     content,
-                                    ..
+                                    is_error,
                                 } => {
                                     let text = tool_result_content_text(content);
                                     // Workflow tool launched in the background:
@@ -3281,135 +3242,15 @@ pub async fn send_chat_message(
                                         background_task_inputs
                                             .finish_workflow_tool_result(tool_use_id);
                                     }
-                                    let background_binding = parse_background_task_binding(&text);
-                                    let is_known_bash_tool_result =
-                                        background_task_inputs.is_bash_tool_result(tool_use_id);
-                                    let is_active_bash_tool_result =
-                                        background_task_inputs.is_bash_tool_active(tool_use_id);
-                                    let is_trusted_background_binding =
-                                        if background_binding.is_some() {
-                                            let app_state = app.state::<AppState>();
-                                            let agents = app_state.agents.read().await;
-                                            agents.get(&chat_session_id_for_stream).is_some_and(
-                                                |session| {
-                                                    session
-                                                        .running_background_tasks
-                                                        .contains(tool_use_id)
-                                                },
-                                            )
-                                        } else {
-                                            false
-                                        };
-                                    if let Some(binding) = background_binding
-                                        && is_trusted_background_binding
-                                        && !is_replay
-                                    {
-                                        {
-                                            let app_state = app.state::<AppState>();
-                                            let mut agents = app_state.agents.write().await;
-                                            if let Some(session) =
-                                                agents.get_mut(&chat_session_id_for_stream)
-                                            {
-                                                session
-                                                    .running_background_tasks
-                                                    .remove(tool_use_id);
-                                                session
-                                                    .running_background_tasks
-                                                    .insert(binding.task_id.clone());
-                                                session.background_task_output_paths.insert(
-                                                    binding.task_id.clone(),
-                                                    binding.output_path.clone(),
-                                                );
-                                                session.background_task_output_paths.insert(
-                                                    tool_use_id.clone(),
-                                                    binding.output_path.clone(),
-                                                );
-                                            }
-                                        }
-                                        background_task_inputs.finish_bash_tool_result(tool_use_id);
-                                        let aggregate_path =
-                                            claudette::agent::background::workspace_terminal_output_path(&ws_id);
-                                        mirror_background_task_output(
-                                            std::path::PathBuf::from(&binding.output_path),
-                                            aggregate_path,
-                                        );
-                                        if let Ok(db) = Database::open(&db_path) {
-                                            let _ = db.update_agent_shell_terminal_tab_status(
-                                                &chat_session_id_for_stream,
-                                                Some(&binding.task_id),
-                                                "running",
-                                                None,
-                                            );
-                                            if let Ok(Some(tab)) = db.get_agent_shell_terminal_tab(
-                                                &chat_session_id_for_stream,
-                                            ) {
-                                                emit_agent_background_task_event(
-                                                    &app,
-                                                    AgentBackgroundTaskEventKind::Bound,
-                                                    &ws_id,
-                                                    &chat_session_id_for_stream,
-                                                    tab,
-                                                );
-                                            }
-                                        }
-                                    } else if is_known_bash_tool_result && !is_replay {
-                                        let path =
-                                            claudette::agent::background::workspace_terminal_output_path(&ws_id);
-                                        let mut bytes = terminal_text(&text).into_bytes();
-                                        if !bytes.ends_with(b"\r\n") {
-                                            bytes.extend_from_slice(b"\r\n");
-                                        }
-                                        if let Err(err) =
-                                            append_agent_bash_output(path, bytes).await
-                                        {
-                                            tracing::warn!(
-                                                target: "claudette::chat",
-                                                error = %err,
-                                                "failed to append agent bash output"
-                                            );
-                                        }
-                                        if live_shell_task_id(&app, &db_path, &ws_id)
-                                            .await
-                                            .is_none()
-                                            && let Ok(db) = Database::open(&db_path)
-                                        {
-                                            let status = if is_active_bash_tool_result {
-                                                "running"
-                                            } else {
-                                                "completed"
-                                            };
-                                            let summary = if is_active_bash_tool_result {
-                                                None
-                                            } else {
-                                                Some(shell_result_summary(content))
-                                            };
-                                            let _ = get_or_create_agent_shell_terminal_tab(
-                                                &db_path,
-                                                &ws_id,
-                                                &chat_session_id_for_stream,
-                                            );
-                                            let _ = db.update_agent_shell_terminal_tab_status(
-                                                &chat_session_id_for_stream,
-                                                None,
-                                                status,
-                                                summary,
-                                            );
-                                            if let Ok(Some(tab)) = db.get_agent_shell_terminal_tab(
-                                                &chat_session_id_for_stream,
-                                            ) {
-                                                emit_agent_background_task_event(
-                                                    &app,
-                                                    AgentBackgroundTaskEventKind::Status,
-                                                    &ws_id,
-                                                    &chat_session_id_for_stream,
-                                                    tab,
-                                                );
-                                            }
-                                        }
-                                        if !is_active_bash_tool_result {
-                                            background_task_inputs
-                                                .finish_bash_tool_result(tool_use_id);
-                                        }
+                                    if !is_replay {
+                                        background_tasks::observe_bash_result(
+                                            &app,
+                                            &chat_session_id_for_stream,
+                                            tool_use_id,
+                                            &text,
+                                            *is_error == Some(true),
+                                        )
+                                        .await;
                                     }
                                 }
                                 claudette::agent::UserContentBlock::Text { text } => {
@@ -3424,7 +3265,6 @@ pub async fn send_chat_message(
                                             &notification.task_id,
                                             notification.tool_use_id.as_deref(),
                                             status,
-                                            notification.summary.as_deref(),
                                             notification.output_file.as_deref(),
                                         )
                                         .await;
@@ -3445,7 +3285,6 @@ pub async fn send_chat_message(
                                 &notification.task_id,
                                 notification.tool_use_id.as_deref(),
                                 status,
-                                notification.summary.as_deref(),
                                 notification.output_file.as_deref(),
                             )
                             .await;
@@ -3873,7 +3712,7 @@ mod tests {
         }
     }
 
-    fn test_agent_session_state() -> AgentSessionState {
+    pub(super) fn test_agent_session_state() -> AgentSessionState {
         AgentSessionState {
             workspace_id: "workspace-1".to_string(),
             session_id: "session-1".to_string(),

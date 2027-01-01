@@ -32,7 +32,7 @@ import type {
 } from "../stores/useAppStore";
 import type { AgentConclusionEvent, ChatMessage } from "../types/chat";
 import type { ConversationCheckpoint } from "../types/checkpoint";
-import type { TerminalTab } from "../types/terminal";
+import type { BackgroundTaskEvent } from "../types/backgroundTaskStatus";
 import { extractToolSummary } from "./toolSummary";
 import { parseAskUserQuestion } from "./parseAgentQuestion";
 import {
@@ -1723,16 +1723,11 @@ export function useAgentStream() {
 
   useEffect(() => {
     let active = true;
-    const unlisten = listen<{
-      kind: "starting" | "bound" | "status";
-      workspace_id: string;
-      chat_session_id: string;
-      tab: TerminalTab;
-    }>("agent-background-task", (event) => {
+    const unlisten = listen<BackgroundTaskEvent>("agent-background-task-status", (event) => {
       if (!active) return;
-      const { workspace_id: wsId, chat_session_id: sessionId, tab } = event.payload;
+      const { workspace_id: wsId, chat_session_id: sessionId } = event.payload;
       const store = useAppStore.getState();
-      store.upsertAgentTaskTerminalTab(wsId, sessionId, tab);
+      store.updateBackgroundTask(event.payload);
       const nextState = useAppStore.getState();
       const session = (nextState.sessionsByWorkspace[wsId] ?? []).find(
         (s) => s.id === sessionId,

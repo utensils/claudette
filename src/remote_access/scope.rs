@@ -290,11 +290,9 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
         EventScope::Ids(&[("workspace_id", WS), ("chat_session_id", CHAT)]),
     ),
     (
-        "agent-background-task",
+        "agent-background-task-status",
         EventScope::Ids(&[("workspace_id", WS), ("chat_session_id", CHAT)]),
     ),
-    // Carries only a terminal-tab id.
-    ("agent-task-output", EventScope::MachineOnly),
     (
         "agent-attachment-created",
         EventScope::Ids(&[("workspace_id", WS), ("chat_session_id", CHAT)]),

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use claudette::agent::AgentSession;
-use claudette::agent::background::{AgentBackgroundTaskEvent, AgentBackgroundTaskEventKind};
+use claudette::agent::background::AgentBackgroundTaskEvent;
 use claudette::bots::BotPermission;
 use claudette::db::Database;
 use claudette::model::EndReason;
@@ -45,7 +45,7 @@ pub(crate) async fn stop_background(app: &AppHandle, chat_session_id: &str) -> R
     Ok(())
 }
 
-/// Mark the terminal tabs of tasks that were killed, and return what
+/// Build stop notifications for the tasks that were killed. Return what
 /// [`show_stopped`] tells the windows.
 pub(super) fn mark_stopped(
     state: &AppState,
@@ -62,34 +62,19 @@ pub(super) fn mark_stopped(
             return Vec::new();
         }
     };
-    let mut events = Vec::new();
-    for task_id in tasks {
-        let status = db.update_agent_task_terminal_tab_status(
-            chat_session_id,
-            task_id,
-            "stopped",
-            Some("Stopped together with the bot"),
-            None,
-        );
-        if let Err(e) = status {
-            tracing::warn!(target: "claudette::chat", chat_session_id, error = %e, "could not mark a task as stopped");
-        }
-        if let Ok(Some(tab)) = db.get_terminal_tab_by_agent_task(chat_session_id, task_id) {
-            events.push(AgentBackgroundTaskEvent {
-                kind: AgentBackgroundTaskEventKind::Status,
-                workspace_id: tab.workspace_id.clone(),
-                chat_session_id: chat_session_id.to_string(),
-                tab,
-            });
-        }
-    }
-    events
+    let Ok(Some(session)) = db.get_chat_session(chat_session_id) else {
+        return Vec::new();
+    };
+    tasks
+        .iter()
+        .map(|task| AgentBackgroundTaskEvent::stopped(&session.workspace_id, chat_session_id, task))
+        .collect()
 }
 
-/// Tell the windows about the tabs of tasks that were killed.
+/// Tell the windows about tasks that were killed.
 pub(super) fn show_stopped(app: &AppHandle, events: Vec<AgentBackgroundTaskEvent>) {
     for event in events {
-        let _ = app.emit("agent-background-task", &event);
+        let _ = app.emit("agent-background-task-status", &event);
     }
 }
 
@@ -1082,30 +1067,13 @@ pub(crate) mod tests {
     }
 
     /// The session of [`state_with`] as that of an editing bot at work, whose
-    /// task has a tab. Returns the bot's chat.
+    /// task is running. Returns the bot's chat.
     pub(crate) async fn bot_at_work(agent: &mut Child) -> (AppState, tempfile::TempDir, String) {
         let (state, dir) = state_with(agent).await;
         let bot = {
             let db = Database::open(&state.db_path).unwrap();
             crate::commands::workspace_delete::tests::insert_workspace(&db);
-            let bot = bot_session(&db, "standard");
-            db.insert_terminal_tab(&claudette::model::TerminalTab {
-                id: 7,
-                workspace_id: "w1".into(),
-                title: "server".into(),
-                kind: claudette::model::TerminalTabKind::AgentTask,
-                is_script_output: false,
-                sort_order: 0,
-                created_at: String::new(),
-                agent_chat_session_id: Some(bot.clone()),
-                agent_tool_use_id: Some("tool".into()),
-                agent_task_id: Some("task".into()),
-                output_path: None,
-                task_status: Some("running".into()),
-                task_summary: None,
-            })
-            .unwrap();
-            bot
+            bot_session(&db, "standard")
         };
         let mut agents = state.agents.write().await;
         let mut session = agents.drain().next().unwrap().1;
@@ -1116,28 +1084,21 @@ pub(crate) mod tests {
         (state, dir, bot)
     }
 
-    pub(crate) fn tab_status(state: &AppState, bot: &str) -> Option<String> {
-        let db = Database::open(&state.db_path).unwrap();
-        let tab = db.get_terminal_tab_by_agent_task(bot, "task").unwrap();
-        tab.unwrap().task_status
-    }
-
-    /// Its terminal tab must not show a killed command as running.
     #[tokio::test]
-    async fn the_tabs_of_an_ended_session_are_marked_as_stopped() {
+    async fn ending_a_session_reports_its_tasks_as_stopped() {
         let (mut agent, command) = agent_with_command().await;
         let (state, _dir, bot) = bot_at_work(&mut agent).await;
-        assert_eq!(tab_status(&state, &bot).as_deref(), Some("running"));
         let bots = vec![bot.clone()];
         let events = end_bots_among(&state, bots, Ending::MayGoOn, |_| EndReason::Stopped).await;
         assert!(gone(&mut agent, command).await);
-        assert_eq!(tab_status(&state, &bot).as_deref(), Some("stopped"));
         // What the windows are told.
         let [event] = &events[..] else {
             panic!("{} events", events.len());
         };
-        assert_eq!((event.tab.id, &event.chat_session_id), (7, &bot));
-        assert_eq!(event.tab.task_status.as_deref(), Some("stopped"));
+        assert_eq!(event.chat_session_id, bot);
+        assert_eq!(event.workspace_id, "w1");
+        assert_eq!(event.task_id, "task");
+        assert_eq!(event.status, "stopped");
     }
 
     /// Better too much than a bot's commands in somebody else's workspace.

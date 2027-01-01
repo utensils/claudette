@@ -31,7 +31,6 @@ describe("applyLiveAppSetting", () => {
       fontFamilyMono: "",
       richBlocksEnabled: true,
       claudetteMcpEnabled: false,
-      claudetteTerminalEnabled: true,
       toolDisplayMode: "grouped",
       extendedToolCallOutput: false,
       showSidebarRunningCommands: false,
@@ -83,7 +82,6 @@ describe("applyLiveAppSetting", () => {
   it("updates boolean, enum, and string settings in the store", async () => {
     await applyLiveAppSetting("rich_blocks_enabled", "false");
     await applyLiveAppSetting("claudette_mcp_enabled", "true");
-    await applyLiveAppSetting("claudette_terminal_enabled", "false");
     await applyLiveAppSetting("tool_display_mode", "inline");
     await applyLiveAppSetting("extended_tool_call_output", "true");
     await applyLiveAppSetting("show_sidebar_running_commands", "true");
@@ -100,7 +98,6 @@ describe("applyLiveAppSetting", () => {
     const s = useAppStore.getState();
     expect(s.richBlocksEnabled).toBe(false);
     expect(s.claudetteMcpEnabled).toBe(true);
-    expect(s.claudetteTerminalEnabled).toBe(false);
     expect(s.toolDisplayMode).toBe("inline");
     expect(s.extendedToolCallOutput).toBe(true);
     expect(s.showSidebarRunningCommands).toBe(true);

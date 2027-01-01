@@ -30,6 +30,12 @@ pub async fn relay_team_leave(app: AppHandle, team_id: String) -> R<()> {
     control(&app)?.team_leave(&team_id).await
 }
 
+/// Confirm teams the relay lists that this device did not recognise.
+#[tauri::command]
+pub async fn relay_team_confirm(app: AppHandle, team_ids: Vec<String>) -> R<()> {
+    control(&app)?.team_confirm(&team_ids)
+}
+
 /// Remove another member (owner only).
 #[tauri::command]
 pub async fn relay_team_remove_member(
@@ -127,6 +133,7 @@ mod tests {
             relay_team_create,
             relay_team_rename,
             relay_team_leave,
+            relay_team_confirm,
             relay_team_remove_member,
             relay_team_share_device,
             relay_team_invite_link,
@@ -141,6 +148,7 @@ mod tests {
             "relay_team_create",
             "relay_team_rename",
             "relay_team_leave",
+            "relay_team_confirm",
             "relay_team_remove_member",
             "relay_team_share_device",
             "relay_team_invite_link",
@@ -151,7 +159,7 @@ mod tests {
             "relay_contact_reverify",
             "relay_contact_compare_fingerprint",
         ];
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 13);
         for name in names {
             assert!(
                 LOCAL_ONLY_METHODS.contains(&name),

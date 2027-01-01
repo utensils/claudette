@@ -136,7 +136,7 @@ describe("InviteDialog", () => {
     await renderUi(
       <InviteDialog
         status={makeTeamsStatus(undefined, {
-          teams: { available: true, teams: [], invites: [], contacts: [], error: null },
+          teams: { available: true, teams: [], unconfirmed: [], first_teams: false, invites: [], contacts: [], error: null },
         })}
         onClose={vi.fn()}
       />,

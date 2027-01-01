@@ -42,8 +42,9 @@
   "question_custom_placeholder": "Ou digite uma resposta personalizada…",
   "question_submit": "Enviar resposta",
   "question_submitting": "Enviando resposta",
-  "composer_placeholder": "Peça à Claudette para ajustar configurações, criar workspaces, agendar rotinas ou criar um fluxo Lua…",
-  "composer_hint": "Pressione Enter para enviar, Shift+Enter para nova linha",
+  "composer_placeholder": "Pergunte à Claudette…",
+  "composer_hint": "Enter para enviar · Shift+Enter para nova linha",
+  "composer_running_hint": "Você pode escrever outra mensagem enquanto a Claudette trabalha.",
   "send": "Enviar",
   "stop": "Parar"
 }

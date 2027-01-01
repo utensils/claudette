@@ -22,36 +22,7 @@
 //! a deleted-on-disk DB row should still produce a canonical
 //! comparison key.
 
-use std::path::Path;
-
-/// Best-effort canonicalize: returns the canonical path string when
-/// canonicalize succeeds, otherwise the raw string unchanged. Falls
-/// back on *any* error (NotFound, permission denied, broken symlink,
-/// ENAMETOOLONG, etc.) — the returned path is NOT validated to exist.
-pub(crate) fn canon_or_raw(p: &str) -> String {
-    std::fs::canonicalize(p)
-        .map(|c| c.to_string_lossy().to_string())
-        .unwrap_or_else(|_| p.to_string())
-}
-
-/// Best-effort canonicalize with a parent fallback. If the full path
-/// canonicalizes, returns that. Otherwise tries to canonicalize the
-/// parent and re-join the file_name component, so a path whose leaf
-/// was deleted (but whose parent still exists) still produces a
-/// canonical-prefixed comparison key. Falls back to the raw string
-/// only when even the parent can't be resolved.
-pub(crate) fn canon_with_parent_fallback(p: &str) -> String {
-    if let Ok(c) = std::fs::canonicalize(p) {
-        return c.to_string_lossy().to_string();
-    }
-    let path = Path::new(p);
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-        && let Ok(parent_canon) = std::fs::canonicalize(parent)
-    {
-        return parent_canon.join(name).to_string_lossy().to_string();
-    }
-    p.to_string()
-}
+pub(crate) use claudette::path::{canon_or_raw, canon_with_parent_fallback};
 
 #[cfg(test)]
 mod tests {

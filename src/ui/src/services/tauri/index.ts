@@ -10,7 +10,6 @@ export * from "./relayDocuments";
 export * from "./scm";
 export * from "./reviewState";
 export * from "./scheduling";
-export * from "./plugins";
 export * from "./agentBackends";
 export * from "./auth";
 export * from "./bots";

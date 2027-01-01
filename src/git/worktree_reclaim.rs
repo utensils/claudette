@@ -1,44 +1,128 @@
-//! Archiving a worktree that still holds uncommitted work.
+//! Archiving a worktree that still holds work found nowhere else.
 //!
-//! `git worktree remove` refuses a worktree with modified or untracked
-//! files. Archive must not destroy that work, and must not leave tens of
-//! gigabytes of build output behind either, so it keeps the directory,
-//! deletes only what git ignores (`target/`, `node_modules`, ...), and
-//! restore later picks the same directory up again.
+//! Archive must not destroy that work, and must not leave tens of gigabytes
+//! of build output behind either, so it keeps the directory, deletes only
+//! what git ignores (`target/`, `node_modules`, ...), and restore later picks
+//! the same directory up again. What counts as such work is decided in
+//! `worktree_unsaved`: `git worktree remove` alone misses some of it.
 
 use std::path::Path;
 
+use super::worktree_unsaved::{Unsaved, has_submodules, unsaved_work};
 use super::{GitError, list_worktrees, remove_worktree, run_git};
+use crate::path::canon_or_raw;
+
+/// Why a worktree was not removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeptWhy {
+    /// Modified or untracked files.
+    UncommittedFiles,
+    /// Commits that would, or for a submodule might, go with it.
+    UnsavedCommits,
+    /// This other worktree, or clone with unsaved work, lies inside it.
+    NestedWorktree(String),
+    /// It could not be checked, is not a worktree of the repository (any
+    /// more), or git would not remove it (it is locked, say). Nothing in it
+    /// was touched.
+    NotRemoved(String),
+}
 
 /// What [`remove_or_reclaim_worktree`] did with the worktree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorktreeRemoval {
     /// The worktree directory is gone.
     Removed,
-    /// Git refused to remove it. The directory and its uncommitted files
-    /// are still there; git-ignored files were deleted.
-    KeptUncommittedWork,
+    /// The directory is still there and still a worktree. Unless it is
+    /// [`KeptWhy::NotRemoved`], its git-ignored files were deleted.
+    Kept(KeptWhy),
+    /// This removal unregistered the worktree, after it was found to hold
+    /// nothing unsaved, and then could not delete all of it. Nothing can
+    /// reopen what is left.
+    Leftover(String),
 }
 
-/// Remove a worktree without `--force`. When git refuses, delete the
-/// git-ignored files inside it and keep everything else.
+/// Remove a worktree, unless it holds work found nowhere else: then delete
+/// the git-ignored files inside it and keep everything else.
 ///
-/// Errors when git refuses and the path is not a worktree this repository
-/// has registered: nothing is cleaned then, because `git clean` run from
-/// an unknown directory would act on whatever repository encloses it.
-pub async fn remove_or_reclaim_worktree(
-    repo_path: &str,
-    worktree_path: &str,
-) -> Result<WorktreeRemoval, GitError> {
-    let Err(refusal) = remove_worktree(repo_path, worktree_path, false).await else {
-        return Ok(WorktreeRemoval::Removed);
-    };
-    if !is_this_repositorys_worktree(repo_path, worktree_path).await {
-        return Err(refusal);
+/// Nothing is cleaned in a directory that is not a worktree this repository
+/// has registered: `git clean` run there would act on whatever repository
+/// encloses it.
+pub async fn remove_or_reclaim_worktree(repo_path: &str, worktree_path: &str) -> WorktreeRemoval {
+    let path = Path::new(worktree_path);
+    if !holds_files(path) {
+        // Nothing to lose; this only drops git's own record, if it can.
+        let _ = remove_worktree(repo_path, worktree_path, false).await;
+        return WorktreeRemoval::Removed;
     }
-    // -X: only files git ignores. -d: whole ignored directories.
-    run_git(worktree_path, &["clean", "-fdX"]).await?;
-    Ok(WorktreeRemoval::KeptUncommittedWork)
+    let not_removed = |e: GitError| WorktreeRemoval::Kept(KeptWhy::NotRemoved(e.to_string()));
+    match is_listed(repo_path, worktree_path).await {
+        Ok(true) => {}
+        // Unregistered before: pruned while its disk was away, or the
+        // repository was cloned anew. Git can't say what is in it.
+        Ok(false) => {
+            return WorktreeRemoval::Kept(KeptWhy::NotRemoved(
+                "the repository does not list it as a worktree".to_string(),
+            ));
+        }
+        Err(e) => return not_removed(e),
+    }
+    if !is_this_repositorys_worktree(repo_path, worktree_path).await {
+        return WorktreeRemoval::Kept(KeptWhy::NotRemoved(
+            "git inside it does not report this repository's worktree".to_string(),
+        ));
+    }
+    let why = match unsaved_work(worktree_path).await {
+        Ok(Some(Unsaved::Files)) => Some(KeptWhy::UncommittedFiles),
+        Ok(Some(Unsaved::Commits)) => Some(KeptWhy::UnsavedCommits),
+        Ok(Some(Unsaved::Nested(path))) => Some(KeptWhy::NestedWorktree(path)),
+        Ok(None) => match nested_worktree(repo_path, worktree_path).await {
+            Ok(nested) => nested.map(KeptWhy::NestedWorktree),
+            Err(e) => return not_removed(e),
+        },
+        Err(e) => return not_removed(e),
+    };
+    if let Some(why) = why {
+        // -X: only files git ignores. -d: whole ignored directories, without
+        // the repositories and worktrees in them (that takes a second -f).
+        if let Err(e) = run_git(worktree_path, &["clean", "-fdX"]).await {
+            tracing::warn!(target: "claudette::git", worktree = %worktree_path, error = %e, "could not delete all ignored files of a kept worktree");
+        }
+        return WorktreeRemoval::Kept(why);
+    }
+    // Git refuses any worktree with initialised submodules, clean or not.
+    // Getting here means that all of them, at any depth, were accounted for
+    // (`worktree_unsaved` fails closed), so it is forced. A single --force
+    // still leaves a locked worktree alone.
+    let force = has_submodules(worktree_path).await;
+    let Err(refusal) = remove_worktree(repo_path, worktree_path, force).await else {
+        return WorktreeRemoval::Removed;
+    };
+    if !holds_files(path) {
+        return WorktreeRemoval::Removed;
+    }
+    match is_listed(repo_path, worktree_path).await {
+        Ok(false) => WorktreeRemoval::Leftover(refusal.to_string()),
+        Ok(true) | Err(_) => not_removed(refusal),
+    }
+}
+
+/// Whether the repository lists `worktree_path` as a worktree.
+async fn is_listed(repo_path: &str, worktree_path: &str) -> Result<bool, GitError> {
+    let wanted = canon_or_raw(worktree_path);
+    let listed = list_worktrees(repo_path).await?;
+    Ok(listed.iter().any(|w| canon_or_raw(&w.path) == wanted))
+}
+
+/// Another worktree of this repository inside `worktree_path`, in an ignored
+/// directory say, where git's own checks don't look.
+async fn nested_worktree(repo_path: &str, worktree_path: &str) -> Result<Option<String>, GitError> {
+    let outer = canon_or_raw(worktree_path);
+    let nested = |w: &super::WorktreeInfo| {
+        let path = canon_or_raw(&w.path);
+        path != outer && Path::new(&path).starts_with(&outer) && holds_files(Path::new(&path))
+    };
+    let listed = list_worktrees(repo_path).await?;
+    Ok(listed.into_iter().find(nested).map(|w| w.path))
 }
 
 /// The error of a failed `git worktree add` without git's progress line
@@ -76,6 +160,9 @@ pub enum Survivor {
     Ours(String),
     /// Something that must not be taken over, and why.
     NotOurs(String),
+    /// Something the repository does not list as a worktree: in the way, but
+    /// nobody's.
+    Stray(String),
 }
 
 /// Whether `expected` holds a worktree that survived the archive. The path
@@ -105,18 +192,32 @@ pub async fn surviving_worktree(repo_path: &str, expected: &Path, branch: &str) 
         return Survivor::NotOurs(format!("{shown} is the repository's main checkout"));
     }
     let Some(entry) = listed.iter().find(|w| is_canonical(w)) else {
-        return Survivor::NotOurs(format!(
+        return Survivor::Stray(format!(
             "{shown} is in the way and is not a worktree of this repository"
         ));
     };
-    if entry.branch.as_deref() != Some(branch) {
-        return Survivor::NotOurs(format!(
-            "the worktree left at {shown} is on {}, not `{branch}`",
-            entry
-                .branch
-                .as_deref()
-                .map_or("a detached HEAD".to_string(), |b| format!("`{b}`"))
-        ));
+    match entry.branch.as_deref() {
+        Some(on) if on == branch => {}
+        Some(on) => {
+            return Survivor::NotOurs(format!(
+                "the worktree left at {shown} is on `{on}`, not `{branch}`. Check out `{branch}` \
+                 in it first, then restore again"
+            ));
+        }
+        None if is_rebasing(expected).await => {
+            return Survivor::NotOurs(format!(
+                "the worktree left at {shown} is in the middle of a rebase, so `{branch}` is not \
+                 checked out in it. Finish the rebase there (`git rebase --continue`) or undo it \
+                 (`git rebase --abort`), then restore again"
+            ));
+        }
+        None => {
+            return Survivor::NotOurs(format!(
+                "the worktree left at {shown} is on a detached HEAD, not `{branch}`. Check out \
+                 `{branch}` in it first (put commits you made there on a branch before that), \
+                 then restore again"
+            ));
+        }
     }
     let same = |a: &str, b: &Path| Path::new(a).canonicalize().is_ok_and(|p| p == b);
     let path = crate::path::strip_verbatim_prefix(&canonical.to_string_lossy()).to_string();
@@ -144,6 +245,18 @@ pub async fn surviving_worktree(repo_path: &str, expected: &Path, branch: &str) 
             "git inside {shown} does not report this repository's worktree on `{branch}`"
         ))
     }
+}
+
+async fn is_rebasing(worktree: &Path) -> bool {
+    let dir = worktree.to_string_lossy();
+    for state in ["rebase-merge", "rebase-apply"] {
+        if let Ok(path) = run_git(&dir, &["rev-parse", "--git-path", state]).await
+            && worktree.join(path).is_dir()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `worktree_path` is a linked worktree of this repository: the
@@ -225,9 +338,7 @@ mod tests {
         let (repo, _base, wt_path) = repo_with_worktree("claudette/clean").await;
         write_build_output(&wt_path);
 
-        let outcome = remove_or_reclaim_worktree(repo.path().to_str().unwrap(), &wt_path)
-            .await
-            .unwrap();
+        let outcome = remove_or_reclaim_worktree(repo.path().to_str().unwrap(), &wt_path).await;
 
         assert_eq!(outcome, WorktreeRemoval::Removed);
         assert!(!Path::new(&wt_path).exists());
@@ -241,11 +352,9 @@ mod tests {
         std::fs::write(wt.join("notes.txt"), "untracked work").unwrap();
         std::fs::write(wt.join(".gitignore"), "target/\n# edited\n").unwrap();
 
-        let outcome = remove_or_reclaim_worktree(repo.path().to_str().unwrap(), &wt_path)
-            .await
-            .unwrap();
+        let outcome = remove_or_reclaim_worktree(repo.path().to_str().unwrap(), &wt_path).await;
 
-        assert_eq!(outcome, WorktreeRemoval::KeptUncommittedWork);
+        assert_eq!(outcome, WorktreeRemoval::Kept(KeptWhy::UncommittedFiles));
         assert!(!wt.join("target").exists(), "ignored build output stays");
         assert_eq!(
             std::fs::read_to_string(wt.join("notes.txt")).unwrap(),
@@ -267,7 +376,10 @@ mod tests {
             remove_or_reclaim_worktree(repo.path().to_str().unwrap(), stray.to_str().unwrap())
                 .await;
 
-        assert!(result.is_err());
+        assert!(
+            matches!(result, WorktreeRemoval::Kept(KeptWhy::NotRemoved(_))),
+            "{result:?}"
+        );
         assert!(stray.join("target").exists());
     }
 
@@ -283,7 +395,10 @@ mod tests {
 
         let result = remove_or_reclaim_worktree(repo.path().to_str().unwrap(), &wt_path).await;
 
-        assert!(result.is_err());
+        assert!(
+            matches!(result, WorktreeRemoval::Kept(KeptWhy::NotRemoved(_))),
+            "{result:?}"
+        );
         assert!(wt.join("target/debug/big.o").exists());
     }
 
@@ -298,11 +413,9 @@ mod tests {
         let notes = Path::new(&wt_path).join("notes.txt");
         std::fs::write(&notes, "untracked work").unwrap();
 
-        let outcome = remove_or_reclaim_worktree(repo_path, &wt_path)
-            .await
-            .unwrap();
+        let outcome = remove_or_reclaim_worktree(repo_path, &wt_path).await;
 
-        assert_eq!(outcome, WorktreeRemoval::KeptUncommittedWork);
+        assert_eq!(outcome, WorktreeRemoval::Kept(KeptWhy::UncommittedFiles));
         assert_eq!(std::fs::read_to_string(&notes).unwrap(), "untracked work");
     }
 
@@ -389,9 +502,7 @@ mod tests {
         let (repo, _base, wt_path) = repo_with_worktree("claudette/kept").await;
         let repo_path = repo.path().to_str().unwrap();
         std::fs::write(Path::new(&wt_path).join("notes.txt"), "untracked work").unwrap();
-        remove_or_reclaim_worktree(repo_path, &wt_path)
-            .await
-            .unwrap();
+        remove_or_reclaim_worktree(repo_path, &wt_path).await;
 
         let restored = restore_worktree(
             repo_path,

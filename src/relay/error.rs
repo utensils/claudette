@@ -224,6 +224,11 @@ pub enum RelayError {
     /// The relay does not list the targeted invite being accepted, so the
     /// team it is for is not known (#1374). Nothing was sent.
     TeamInviteNotOpen,
+    /// The user has not confirmed this team on this device (D105). Nothing
+    /// was sent.
+    TeamUnconfirmed,
+    /// None of the teams to confirm waits for it any more (D105).
+    TeamNotWaiting,
     /// This client does not do what was asked yet (not a relay's
     /// refusal, and not a failed check).
     Unsupported(&'static str),
@@ -271,6 +276,8 @@ impl RelayError {
             Self::FingerprintBound { .. } => Some("fingerprint_bound"),
             Self::TeamCheckPending => Some("team_check_pending"),
             Self::TeamInviteNotOpen => Some("team_invite_not_open"),
+            Self::TeamUnconfirmed => Some("team_unconfirmed"),
+            Self::TeamNotWaiting => Some("team_not_waiting"),
             _ => None,
         }
     }
@@ -324,6 +331,8 @@ impl fmt::Display for RelayError {
                 "a team invite is still being checked with the relay; try again in a moment",
             ),
             Self::TeamInviteNotOpen => f.write_str("this team invite is no longer open"),
+            Self::TeamUnconfirmed => f.write_str("confirm this team on this device first"),
+            Self::TeamNotWaiting => f.write_str("this team is no longer waiting to be confirmed"),
             Self::Unsupported(what) => write!(f, "this client cannot {what} yet"),
             Self::Replay => f.write_str("connect request was replayed"),
             Self::SignInRequired => f.write_str("sign in to the relay again"),

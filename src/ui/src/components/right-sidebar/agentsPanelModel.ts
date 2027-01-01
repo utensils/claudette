@@ -1,4 +1,4 @@
-import type { TerminalTab } from "../../types/terminal";
+import type { BackgroundTask } from "../../types/backgroundTaskStatus";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import { isTerminalBackgroundTaskStatus } from "../../types/backgroundTaskStatus";
 import { formatElapsedCompact } from "../../utils/format";
@@ -28,8 +28,8 @@ export function subagentStatusState(status: string | null | undefined): AgentSta
 }
 
 export interface AgentProcessRow {
-  /** Terminal tab id: clicking the row opens this tab. */
-  tabId: number;
+  sessionId: string;
+  taskId: string;
   command: string;
   status: AgentStatusState;
   /** Raw task status for the label (`running`, `completed`, ...). */
@@ -38,33 +38,27 @@ export interface AgentProcessRow {
   summary: string | null;
 }
 
-/** Agent-started background processes for one workspace, newest first.
- *  The store keys them by chat session; this flattens every session's
- *  list and keeps only the workspace's own tabs. Only tabs bound to a
- *  background task (`agent_task_id`) count: the shared Claudette terminal
- *  also reports every quick foreground command, which would make the row
- *  flash between running and done. No pid or exit code: neither is
- *  recorded. */
 export function deriveAgentProcesses(
-  bySession: Readonly<Record<string, readonly TerminalTab[]>>,
+  bySession: Readonly<Record<string, readonly BackgroundTask[]>>,
   workspaceId: string,
 ): AgentProcessRow[] {
   const rows: AgentProcessRow[] = [];
-  for (const tabs of Object.values(bySession)) {
-    for (const tab of tabs) {
-      if (tab.workspace_id !== workspaceId || !tab.agent_task_id) continue;
-      const status = tab.task_status ?? null;
+  for (const tasks of Object.values(bySession)) {
+    for (const task of tasks) {
+      if (task.workspace_id !== workspaceId || !task.command) continue;
+      const status = task.status;
       rows.push({
-        tabId: tab.id,
-        command: tab.title,
+        taskId: task.task_id,
+        sessionId: task.chat_session_id,
+        command: task.command,
         status: processStatusState(status),
         statusText: status,
-        createdAt: tab.created_at,
-        summary: tab.task_summary ?? null,
+        createdAt: task.created_at,
+        summary: task.summary,
       });
     }
   }
-  rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.tabId - a.tabId);
+  rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return rows;
 }
 
@@ -88,20 +82,6 @@ export function formatElapsedSince(createdAt: string, now: number): string | nul
  *  from its start would keep growing after it stopped. */
 export function processElapsed(row: AgentProcessRow, now: number): string | null {
   return row.status === "running" ? formatElapsedSince(row.createdAt, now) : null;
-}
-
-export interface TerminalTabOpener {
-  selectTerminalTab: (workspaceId: string, tabId: number) => void;
-}
-
-/** Clicking a process row: put its terminal tab in the workspace tab strip
- *  (the Claudette terminal is hidden there until revealed) and select it. */
-export function openAgentProcess(
-  store: TerminalTabOpener,
-  workspaceId: string,
-  tabId: number,
-): void {
-  store.selectTerminalTab(workspaceId, tabId);
 }
 
 /** The task-history fields the Agents tab's empty-state rule reads. */

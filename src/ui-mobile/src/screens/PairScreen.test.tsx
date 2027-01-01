@@ -138,9 +138,14 @@ describe("PairScreen", () => {
     // Pairing would spend the code's one use and then fail to save.
     expect(screen.queryByRole("button", { name: "Scan QR code" })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Clear and start again" }));
+    const start = screen.getByRole("button", { name: "Clear and start again" });
+    await userEvent.click(start);
     expect(host.calls.some((c) => c.command === "secret_storage_reset")).toBe(false);
-    await userEvent.click(await screen.findByRole("button", { name: "Clear" }));
+    // Nothing is left to protect, so clearing stays the prominent button.
+    const clear = await screen.findByRole("button", { name: "Clear" });
+    expect(clear.className).toBe(start.className);
+    expect(screen.getByRole("button", { name: "Cancel" }).className).not.toBe(clear.className);
+    await userEvent.click(clear);
     expect(await screen.findByRole("button", { name: "Scan QR code" })).toBeInTheDocument();
     const resets = host.calls.filter((c) => c.command === "secret_storage_reset");
     expect(resets.map((c) => c.args)).toEqual([{ maybeReadable: false }]);
@@ -169,6 +174,9 @@ describe("PairScreen", () => {
     await userEvent.click(clear);
     expect(await screen.findByText(/might still be recoverable.*deletes them for good/)).toBeInTheDocument();
     expect(host.calls.some((c) => c.command === "secret_storage_reset")).toBe(false);
+    // Cancel is the prominent one, as "Try again" was.
+    expect(screen.getByRole("button", { name: "Cancel" }).className).toBe(retry.className);
+    expect(screen.getByRole("button", { name: "Clear" }).className).toBe(clear.className);
     await userEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(await screen.findByRole("button", { name: "Scan QR code" })).toBeInTheDocument();
     const resets = host.calls.filter((c) => c.command === "secret_storage_reset");

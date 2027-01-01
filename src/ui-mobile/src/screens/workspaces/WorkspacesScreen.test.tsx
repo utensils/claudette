@@ -253,9 +253,33 @@ describe("stop, archive and restore", () => {
   });
 
   it.each([
-    ["says where files were kept", { kept_worktree_path: "/wt/payments" }, true],
-    ["says nothing when the worktree was removed", { kept_worktree_path: null }, false],
-    ["says nothing for an older host", null, false],
+    [
+      "says where files were kept and that ignored ones are gone",
+      { worktree_left: { path: "/wt/payments", why: "uncommitted_files", detail: null, restorable: true } },
+      "Uncommitted files in Saved payment methods were kept on the desktop at /wt/payments. Files git ignores, such as .env, were deleted. Restore the workspace to reopen it.",
+    ],
+    [
+      "does not promise a restore that needs the branch first",
+      { worktree_left: { path: "/wt/payments", why: "unsaved_commits", detail: null, restorable: false } },
+      "it has commits that could be lost with it. Files git ignores, such as .env, were deleted. Check out the workspace's branch in it before you restore the workspace.",
+    ],
+    [
+      "gives the reason for the rest of a partial removal",
+      { worktree_left: { path: "/wt/payments", why: "leftover", detail: "Permission denied", restorable: false } },
+      "What is left on the desktop at /wt/payments can't be restored and can be deleted: Permission denied",
+    ],
+    [
+      "does not call a directory git doesn't list deletable",
+      { worktree_left: { path: "/wt/payments", why: "not_a_worktree", detail: null, restorable: false } },
+      "it may hold work. Move it before you restore the workspace.",
+    ],
+    [
+      "says where files were kept for a host that only reports the path",
+      { kept_worktree_path: "/wt/payments" },
+      "Uncommitted files in Saved payment methods were kept on the desktop at /wt/payments.",
+    ],
+    ["says nothing when the worktree was removed", { worktree_left: null }, null],
+    ["says nothing for an older host", null, null],
   ])("after an archive it %s", async (_, reply, shown) => {
     const { host, renderUi } = await setup({ configure: (h) => h.reply("archive_workspace", () => reply) });
     renderUi(ui());
@@ -265,10 +289,10 @@ describe("stop, archive and restore", () => {
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(host.rpcCalls("archive_workspace")).toHaveLength(1));
     if (shown) {
-      expect(await screen.findByRole("status")).toHaveTextContent("Saved payment methods has files that aren't committed. They were kept on the desktop at /wt/payments.");
+      expect(await screen.findByRole("status")).toHaveTextContent(shown);
     } else {
       await waitFor(() => expect(actionsOf("Saved payment methods")).toBeEnabled());
-      expect(screen.queryByText(/kept on the desktop at/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/on the desktop at/)).not.toBeInTheDocument();
     }
   });
 

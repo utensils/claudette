@@ -17,7 +17,9 @@ use std::sync::Arc;
 use claudette::device_identity::{IdentityError, KEYCHAIN_SERVICE, KeychainStore, SecretStore};
 use jni::objects::{JObject, JValue};
 
-use crate::secret_storage::{Found, Health, Keys, Platform, VerifiedStore, key_exists};
+use crate::secret_storage::{
+    Found, Health, Keys, Platform, VerifiedStore, key_exists, refuse_unread,
+};
 
 /// The named store this app keeps its secrets in: a SharedPreferences file
 /// `keyring-claudette.xml`, each value encrypted with an AES-GCM key of the
@@ -34,6 +36,7 @@ const STORE_FILE: &str = "keyring-claudette";
 const WRITE_CHECK_KEY: &str = "lastWriteCheck";
 
 fn open_store() -> Result<Arc<keyring_core::CredentialStore>, keyring_core::Error> {
+    refuse_unread(store_file_exists, store_reads_empty)?;
     let config = std::collections::HashMap::from([("name", STORE_NAME)]);
     Ok(android_native_keyring_store::Store::new_with_configuration(
         &config,
@@ -141,6 +144,32 @@ fn store_file_exists() -> Result<bool, String> {
         }
     }
     Ok(false)
+}
+
+/// Whether Android shows no entry at all in the store's file, which is also
+/// what it shows for one it could not read.
+fn store_reads_empty() -> Result<bool, String> {
+    with_app(|env, app| {
+        let prefs = store_preferences(env, app)?;
+        let entries = env
+            .call_method(&prefs, "getAll", "()Ljava/util/Map;", &[])?
+            .l()?;
+        env.call_method(&entries, "isEmpty", "()Z", &[])?.z()
+    })
+}
+
+fn store_preferences<'a>(
+    env: &mut jni::JNIEnv<'a>,
+    app: &JObject,
+) -> jni::errors::Result<JObject<'a>> {
+    let name = env.new_string(STORE_FILE)?;
+    env.call_method(
+        app,
+        "getSharedPreferences",
+        "(Ljava/lang/String;I)Landroid/content/SharedPreferences;",
+        &[JValue::Object(&name), JValue::Int(0)], // MODE_PRIVATE
+    )?
+    .l()
 }
 
 /// The app's own keys in the Android Keystore.
@@ -261,15 +290,7 @@ fn load_keystore<'a>(env: &mut jni::JNIEnv<'a>) -> jni::errors::Result<JObject<'
 /// each call changes a value of our own. No secret is involved.
 fn store_is_on_disk() -> Result<bool, String> {
     with_app(|env, app| {
-        let name = env.new_string(STORE_FILE)?;
-        let prefs = env
-            .call_method(
-                app,
-                "getSharedPreferences",
-                "(Ljava/lang/String;I)Landroid/content/SharedPreferences;",
-                &[JValue::Object(&name), JValue::Int(0)], // MODE_PRIVATE
-            )?
-            .l()?;
+        let prefs = store_preferences(env, app)?;
         let editor = env
             .call_method(
                 &prefs,

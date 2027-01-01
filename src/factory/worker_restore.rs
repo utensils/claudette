@@ -96,7 +96,7 @@ pub async fn restore_archived(
     let (expected, adopted) = match lookup.find().await {
         Kept::At(path) => (path, true),
         Kept::Unusable { path, .. } => (path, false),
-        Kept::Nothing => (default_path, false),
+        Kept::Nothing | Kept::Unknown(_) => (default_path, false),
     };
     let restore_error = match ops_workspace::restore(
         &mut db,
@@ -116,8 +116,10 @@ pub async fn restore_archived(
         }
         Err(e) => e.to_string(),
     };
-    let why = match git::surviving_worktree(&repo_path, &expected, &branch).await {
-        git::Survivor::Ours(path) => {
+    // Through the lookup: it refuses a directory another workspace has.
+    let why = match lookup.check(&expected).await {
+        Kept::At(path) => {
+            let path = path.to_string_lossy().into_owned();
             match db.update_workspace_status(workspace_id, &WorkspaceStatus::Active, Some(&path)) {
                 Ok(()) => {
                     hooks.workspace_changed(workspace_id, WorkspaceChangeKind::Restored);
@@ -131,8 +133,8 @@ pub async fn restore_archived(
                 Err(e) => e.to_string(),
             }
         }
-        git::Survivor::None => restore_error,
-        git::Survivor::NotOurs(why) => format!("{why} ({restore_error})"),
+        Kept::Nothing => restore_error,
+        Kept::Unusable { why, .. } | Kept::Unknown(why) => format!("{why} ({restore_error})"),
     };
     if let Err(rollback) =
         db.update_workspace_status(workspace_id, &WorkspaceStatus::Archived, None)
@@ -382,6 +384,25 @@ mod tests {
             (row.status, row.worktree_path),
             (WorkspaceStatus::Archived, None)
         );
+    }
+
+    /// The branch matches, but the directory is another workspace's now.
+    #[tokio::test]
+    async fn a_worktree_another_workspace_has_is_not_adopted() {
+        let f = fx().await;
+        std::fs::write(f.worktree().join("scratch.txt"), "not committed").unwrap();
+        let mut other = f.row();
+        f.archive().await;
+        other.id = "other".into();
+        other.name = "imported".into();
+        f.db().insert_workspace(&other).unwrap();
+
+        let err = f.restore().await.unwrap_err();
+        let RestoreError::Failed(why) = &err else {
+            panic!("{err:?}");
+        };
+        assert!(why.contains("belongs to the workspace `imported`"), "{why}");
+        assert_eq!(f.row().status, WorkspaceStatus::Archived);
     }
 
     #[tokio::test]

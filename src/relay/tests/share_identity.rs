@@ -32,13 +32,13 @@ fn serve(phoenix: &FakePhoenix, kim: Uuid, log: Option<Vec<LogEntry>>) {
     }
 }
 
-fn inject(phoenix: &FakePhoenix, item: ItemUpload) -> Uuid {
+pub(super) fn inject(phoenix: &FakePhoenix, item: ItemUpload) -> Uuid {
     let id = item.header.item_id;
     phoenix.relay.lock().mailbox_fake.inject(item);
     id
 }
 
-fn fetches(phoenix: &FakePhoenix, item: Uuid) -> u32 {
+pub(super) fn fetches(phoenix: &FakePhoenix, item: Uuid) -> u32 {
     phoenix
         .relay
         .lock()
@@ -200,6 +200,8 @@ async fn sender_trust_follows_the_identity_a_document_came_from() {
     a.client.inner.pins.refuse(kim, "test").unwrap();
     assert_eq!(received(&a)[0].sender_trust, "refused");
     a.client.inner.pins.lift_refusal(kim).unwrap();
+    // A sync still under way would pin her again.
+    a.client.inner.teams.synced().await;
     a.client.forget_account(kim).await.unwrap();
     assert_eq!(received(&a)[0].sender_trust, "unpinned");
     let _ = db_path(&a);

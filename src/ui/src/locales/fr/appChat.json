@@ -42,8 +42,9 @@
   "question_custom_placeholder": "Ou saisir une réponse personnalisée…",
   "question_submit": "Envoyer la réponse",
   "question_submitting": "Envoi de la réponse",
-  "composer_placeholder": "Demandez à Claudette de modifier les réglages, créer des workspaces, planifier des routines ou concevoir un workflow Lua…",
-  "composer_hint": "Entrée pour envoyer, Maj+Entrée pour une nouvelle ligne",
+  "composer_placeholder": "Demandez à Claudette…",
+  "composer_hint": "Entrée pour envoyer · Maj+Entrée pour aller à la ligne",
+  "composer_running_hint": "Vous pouvez rédiger la suite pendant que Claudette travaille.",
   "send": "Envoyer",
   "stop": "Arrêter"
 }

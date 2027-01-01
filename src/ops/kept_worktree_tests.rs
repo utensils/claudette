@@ -9,11 +9,11 @@ use crate::ops::workspace::{
 use crate::ops::{NoopHooks, OpsHooks};
 
 #[derive(Default)]
-struct KeptHooks(Mutex<Vec<(String, String, String)>>);
+struct KeptHooks(Mutex<Vec<(String, String, LeftWorktree)>>);
 
 impl OpsHooks for KeptHooks {
-    fn worktree_kept(&self, id: &str, name: &str, path: &str) {
-        let told = (id.to_string(), name.to_string(), path.to_string());
+    fn worktree_left(&self, id: &str, name: &str, left: &LeftWorktree) {
+        let told = (id.to_string(), name.to_string(), left.clone());
         self.0.lock().unwrap().push(told);
     }
 }
@@ -45,6 +45,7 @@ impl Fx {
         git_in(repo_dir.path(), &["init", "-b", "main"]).await;
         git_in(repo_dir.path(), &["config", "user.email", "t@example.com"]).await;
         git_in(repo_dir.path(), &["config", "user.name", "Test"]).await;
+        git_in(repo_dir.path(), &["config", "commit.gpgsign", "false"]).await;
         std::fs::write(repo_dir.path().join("README.md"), "first\n").unwrap();
         git_in(repo_dir.path(), &["add", "-A"]).await;
         git_in(repo_dir.path(), &["commit", "-m", "initial"]).await;
@@ -116,6 +117,20 @@ impl Fx {
         self.db.set_kept_worktree(&self.ws, None).unwrap();
     }
 
+    async fn try_archive(&mut self, delete_branch: bool) -> Result<ArchiveOutput, OpsError> {
+        let params = ArchiveParams {
+            workspace_id: &self.ws,
+            delete_branch,
+        };
+        archive(&mut self.db, &NoopHooks, params).await
+    }
+
+    /// Commit the changes, so that nothing keeps the worktree.
+    async fn commit(&self) {
+        git_in(&self.dir, &["add", "-A"]).await;
+        git_in(&self.dir, &["commit", "-m", "work"]).await;
+    }
+
     async fn restore(&mut self) -> Result<RestoreOutput, OpsError> {
         let params = RestoreParams {
             workspace_id: &self.ws,
@@ -164,7 +179,14 @@ async fn archive_reports_and_records_the_worktree_it_kept() {
 
     assert_eq!(out.kept_worktree_path, Some(fx.dir_string()));
     assert_eq!(fx.record(), Some(fx.dir_string()));
-    let told = (fx.ws.clone(), "feature".to_string(), fx.dir_string());
+    let left = LeftWorktree {
+        path: fx.dir_string(),
+        why: LeftWhy::UncommittedFiles,
+        detail: None,
+        restorable: true,
+    };
+    assert_eq!(out.worktree_left, Some(left.clone()));
+    let told = (fx.ws.clone(), "feature".to_string(), left);
     assert_eq!(*hooks.0.lock().unwrap(), [told]);
 }
 
@@ -337,7 +359,8 @@ async fn kept_worktrees_are_claimed_by_their_archived_workspace() {
     fx.forget_record();
     assert!(fx.paths().await.contains(&fx.dir_string()), "older row");
     let lookups = KeptLookups::load(&fx.db, fx.base.path()).unwrap();
-    assert_eq!(lookups.path_of(&fx.ws).await, Some(fx.dir_string()));
+    let found = lookups.find(&fx.ws).await;
+    assert_eq!(found.claimed_path(), Some(fx.dir_string()));
 
     // One that can't be reopened still belongs to the workspace.
     fx.db
@@ -348,4 +371,204 @@ async fn kept_worktrees_are_claimed_by_their_archived_workspace() {
 
     fx.db.delete_workspace(&fx.ws).unwrap();
     assert!(fx.paths().await.is_empty());
+}
+
+/// A retry, or a client with an old list. It would find no worktree and take
+/// that for a clean one.
+#[tokio::test]
+async fn an_archived_workspace_is_not_archived_again() {
+    for delete_branch in [false, true] {
+        let mut fx = Fx::dirty().await;
+        git_in(&fx.dir, &["checkout", "--detach"]).await;
+        fx.archive(false).await;
+
+        let error = fx.try_archive(delete_branch).await.unwrap_err().to_string();
+
+        assert!(error.contains("already archived"), "{error}");
+        assert_eq!(fx.record(), Some(fx.dir_string()));
+        assert_eq!(fx.row().status, WorkspaceStatus::Archived);
+        let branches = git_in(fx.repo_dir.path(), &["branch", "--list", "test/feature"]).await;
+        assert!(branches.contains("test/feature"));
+    }
+}
+
+/// A restore that never finished leaves the row active, with no path but
+/// with the record.
+#[tokio::test]
+async fn archiving_after_an_interrupted_restore_keeps_the_files_and_the_record() {
+    let mut fx = Fx::dirty().await;
+    fx.archive(false).await;
+    assert!(fx.db.try_claim_archived_for_restore(&fx.ws).unwrap());
+    assert!(fx.paths().await.contains(&fx.dir_string()), "meanwhile");
+
+    let out = fx.archive(true).await;
+
+    assert_eq!(out.kept_worktree_path, Some(fx.dir_string()));
+    assert!(!out.workspace_deleted);
+    assert_eq!(fx.record(), Some(fx.dir_string()));
+    let dir = fx.dir.clone();
+    fx.assert_restores_in(&dir).await;
+}
+
+/// Nor does it touch a directory another workspace has by now.
+#[tokio::test]
+async fn archiving_without_a_path_leaves_another_workspaces_worktree() {
+    let mut fx = Fx::dirty().await;
+    fx.archive(false).await;
+    let mut other = fx.row();
+    other.id = "w2".into();
+    other.name = "imported".into();
+    other.status = WorkspaceStatus::Active;
+    other.worktree_path = Some(fx.dir_string());
+    fx.db.insert_workspace(&other).unwrap();
+    fx.commit().await;
+    assert!(fx.db.try_claim_archived_for_restore(&fx.ws).unwrap());
+
+    let out = fx.archive(false).await;
+
+    assert_eq!(out.worktree_left, None);
+    assert!(fx.dir.join("notes.txt").exists());
+}
+
+/// Restore is promised only where it will work.
+#[tokio::test]
+async fn archive_says_when_the_branch_has_to_be_checked_out_first() {
+    let mut fx = Fx::dirty().await;
+    git_in(&fx.dir, &["checkout", "--detach"]).await;
+
+    let left = fx.archive(false).await.worktree_left.unwrap();
+
+    assert!(!left.restorable);
+    let text = left.describe();
+    assert!(text.contains("Check out the workspace's branch"), "{text}");
+    assert!(text.contains(".env"), "{text}");
+    let error = fx.restore().await.unwrap_err().to_string();
+    assert!(error.contains("Check out `test/feature` in it"), "{error}");
+}
+
+/// Deleting the workspace must not take the branch a kept worktree needs,
+/// though git would let it go while the worktree's HEAD is detached.
+#[tokio::test]
+async fn a_kept_worktree_needs_its_branch_wherever_its_head_is() {
+    let mut fx = Fx::dirty().await;
+    git_in(&fx.dir, &["checkout", "--detach"]).await;
+    fx.archive(false).await;
+    let lookups = KeptLookups::load(&fx.db, fx.base.path()).unwrap();
+    assert!(lookups.find(&fx.ws).await.needs_branch());
+
+    std::fs::remove_dir_all(&fx.dir).unwrap();
+    assert!(!lookups.find(&fx.ws).await.needs_branch(), "nothing kept");
+}
+
+/// What archive itself unregistered but could not delete holds no work,
+/// belongs to nobody, and does not stop "delete branch on archive".
+#[cfg(unix)]
+#[tokio::test]
+async fn the_rest_of_a_partial_removal_is_reported_but_not_claimed() {
+    use std::os::unix::fs::PermissionsExt;
+    for delete_branch in [false, true] {
+        let mut fx = Fx::dirty().await;
+        let stuck = fx.dir.join("stuck");
+        std::fs::create_dir(&stuck).unwrap();
+        std::fs::write(stuck.join("busy.dll"), "x").unwrap();
+        fx.commit().await;
+        let mode = |m| std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(m));
+        mode(0o555).unwrap();
+        let hooks = KeptHooks::default();
+
+        let out = fx.archive_telling(&hooks, delete_branch).await;
+        if mode(0o755).is_err() {
+            return; // root ignores the permissions
+        }
+
+        let left = out.worktree_left.unwrap();
+        assert_eq!(left.why, LeftWhy::Leftover);
+        assert!(!left.restorable);
+        assert!(!left.describe().contains("Uncommitted"));
+        assert_eq!(hooks.0.lock().unwrap().len(), 1, "the user is told");
+        assert_eq!(out.kept_worktree_path, None);
+        assert_eq!(out.workspace_deleted, delete_branch);
+        assert!(fx.paths().await.is_empty(), "Storage lists it");
+        if !delete_branch {
+            assert_eq!(fx.record(), None);
+            let error = fx.restore().await.unwrap_err().to_string();
+            assert!(error.contains("Move or delete it"), "{error}");
+        }
+    }
+}
+
+/// Pruned while its disk was away, say. Git can't tell what is in it, so it
+/// stays the workspace's: not offered for deletion, row and branch kept.
+#[tokio::test]
+async fn a_directory_that_was_unregistered_before_the_archive_is_kept() {
+    let mut fx = Fx::dirty().await;
+    let away = fx.base.path().join("away");
+    std::fs::rename(&fx.dir, &away).unwrap();
+    git_in(fx.repo_dir.path(), &["worktree", "prune"]).await;
+    std::fs::rename(&away, &fx.dir).unwrap();
+    let before = std::fs::read_dir(&fx.dir).unwrap().count();
+    assert!(before > 0);
+
+    let out = fx.archive(true).await;
+
+    let left = out.worktree_left.unwrap();
+    assert_eq!(left.why, LeftWhy::NotAWorktree);
+    assert!(left.describe().contains("may hold work"));
+    assert_eq!(out.kept_worktree_path, Some(fx.dir_string()));
+    assert!(!out.workspace_deleted);
+    assert!(!out.branch_deleted);
+    assert_eq!(std::fs::read_dir(&fx.dir).unwrap().count(), before);
+    assert!(fx.paths().await.contains(&fx.dir_string()));
+    let error = fx.restore().await.unwrap_err().to_string();
+    assert!(
+        error.contains("not a worktree of this repository"),
+        "{error}"
+    );
+}
+
+/// Without git's list a kept worktree can't be told from an orphan, so none
+/// is offered as one.
+#[tokio::test]
+async fn unreadable_worktrees_are_all_taken_as_kept() {
+    let mut fx = Fx::dirty().await;
+    fx.db.update_workspace_name(&fx.ws, "better").unwrap();
+    fx.archive(false).await;
+    fx.forget_record();
+    let head = fx.repo_dir.path().join(".git/HEAD");
+    std::fs::rename(&head, fx.repo_dir.path().join("HEAD")).unwrap();
+
+    assert!(fx.paths().await.contains(&fx.dir_string()));
+    let lookups = KeptLookups::load(&fx.db, fx.base.path()).unwrap();
+    assert!(lookups.find(&fx.ws).await.needs_branch());
+}
+
+/// The app sends it, the CLI reads it back.
+#[test]
+fn what_was_left_survives_the_wire() {
+    for why in [
+        LeftWhy::UncommittedFiles,
+        LeftWhy::UnsavedCommits,
+        LeftWhy::NestedWorktree,
+        LeftWhy::NotRemoved,
+        LeftWhy::NotAWorktree,
+        LeftWhy::Leftover,
+    ] {
+        let left = LeftWorktree {
+            path: "/wt/a".into(),
+            why,
+            detail: Some("because".into()),
+            restorable: true,
+        };
+        let sent = serde_json::to_value(&left).unwrap();
+        assert_eq!(serde_json::from_value::<LeftWorktree>(sent).unwrap(), left);
+        let text = left.describe();
+        assert!(text.contains("/wt/a"), "{text}");
+        let deletes = !matches!(
+            why,
+            LeftWhy::NotRemoved | LeftWhy::NotAWorktree | LeftWhy::Leftover
+        );
+        assert_eq!(text.contains(".env"), deletes, "{text}");
+        let reopens = left.is_kept() && why != LeftWhy::NotAWorktree;
+        assert_eq!(text.contains("Restore the workspace"), reopens, "{text}");
+    }
 }
