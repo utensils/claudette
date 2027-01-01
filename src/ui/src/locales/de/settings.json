@@ -33,6 +33,7 @@
   "automation_disabled_reason_workspace_archived": "Workspace archiviert",
   "automation_disabled_reason_workspace_unavailable": "Workspace nicht verfügbar",
   "automation_disabled_reason_terminal_dispatch_error": "Dispatch kann nicht starten",
+  "automation_disabled_reason_starter_removed": "Die Person, die dies eingerichtet hat, hat den Zugriff verloren",
   "automation_last_error": "Letzter Fehler",
   "cli_title": "Command-Line-Interface",
   "cli_install_label": "`claudette` auf PATH installieren",

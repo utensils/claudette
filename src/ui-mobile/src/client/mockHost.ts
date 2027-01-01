@@ -223,6 +223,12 @@ export class MockHost implements Transport {
     removed: null,
     store_name: "the iOS Keychain",
   };
+  /** What `secret_storage_status` returns. */
+  secretStorage: Json = { state: "ready" };
+  /** Why `secret_storage_status` fails; `null` lets it through. */
+  secretStorageStatusError: string | null = null;
+  /** The code `secret_storage_reset` fails with; `null` lets it through. */
+  secretStorageResetError: string | null = null;
   /** What `relay_devices` returns. */
   relayDevices: Json[] = [];
   /** Why the next `relay_connect` fails; `null` lets it through. */
@@ -438,6 +444,14 @@ export class MockHost implements Transport {
         this.saved = this.saved.filter((c) => c.id !== id);
         return Promise.resolve(null);
       }
+      case "secret_storage_status":
+        if (this.secretStorageStatusError) return Promise.reject(this.secretStorageStatusError);
+        return Promise.resolve(this.secretStorage);
+      case "secret_storage_reset":
+        if (this.secretStorageResetError) return Promise.reject({ code: this.secretStorageResetError });
+        this.secretStorage = { state: "ready" };
+        this.saved = [];
+        return Promise.resolve(null);
       case "classify_scan":
         return Promise.resolve(classifyScan(str(args, "content") ?? ""));
       case "relay_status":

@@ -7,6 +7,7 @@ pub mod pairing;
 mod queued;
 pub mod relay;
 pub mod relay_direct;
+pub mod remote_work;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
@@ -332,7 +333,12 @@ pub fn standalone_host() -> Arc<StandaloneHost> {
 pub async fn run(options: ServerOptions) -> Result<(), Box<dyn std::error::Error>> {
     let no_mdns = options.no_mdns;
     let host = standalone_host();
+    let config = options
+        .config_path
+        .clone()
+        .unwrap_or_else(default_config_path);
     let handle = start(options, host.clone()).await?;
+    tokio::spawn(remote_work::Remover::new(host.clone(), config).run());
 
     if !no_mdns {
         println!(

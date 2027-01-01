@@ -10,7 +10,10 @@
 #   scripts/android-sign.sh check                    # the keystore opens with the given password and alias
 #   scripts/android-sign.sh fingerprint              # print the SHA-256 of the keystore's certificate
 #   scripts/android-sign.sh check-environment        # GitHub Actions: the run may sign (workflow from
-#                                                    # main, environment with a required reviewer)
+#                                                    # main, environment with a required reviewer that
+#                                                    # administrators cannot bypass)
+#   scripts/android-sign.sh record UNSIGNED_DIR      # hash both files, then `inspect` them: prints what
+#                                                    # the reviewer approves and `inspect` and `sign` take
 #   scripts/android-sign.sh inspect UNSIGNED_DIR     # the files are the approved ones, and the APK is this
 #                                                    # app's, of this build and not debuggable; no keystore
 #   scripts/android-sign.sh sign UNSIGNED_DIR OUT_DIR
@@ -96,11 +99,11 @@ find_unsigned() { # directory; sets `name`
   check_hash "$1/$name-unsigned.aab" "${ANDROID_AAB_SHA256:-}"
 }
 
+hash_of() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
+
 check_hash() { # file, expected SHA-256 or nothing
-  local got
   [ -n "$2" ] || return 0
-  got="$( (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1)"
-  [ "$got" = "$2" ] || die "${1##*/} is not the file that was checked (its SHA-256 differs)"
+  [ "$(hash_of "$1")" = "$2" ] || die "${1##*/} is not the file that was checked (its SHA-256 differs)"
 }
 
 # What can be told about the files without trusting the build that made
@@ -108,35 +111,65 @@ check_hash() { # file, expected SHA-256 or nothing
 # manifest is a protobuf the SDK's tools cannot print, so its hash is all
 # there is for it.
 inspect() {
-  local v out line name
+  local v out line name version
   for v in ANDROID_APK_SHA256 ANDROID_AAB_SHA256; do
     [[ "${!v:-}" =~ ^[0-9a-f]{64}$ ]] || die "$v is not a SHA-256"
   done
   [ -n "${ANDROID_BUILD_NUMBER:-}" ] || die "set ANDROID_BUILD_NUMBER"
   [ -x "${ANDROID_BUILD_TOOLS:-}/aapt2" ] || die "ANDROID_BUILD_TOOLS has no aapt2 (got \"${ANDROID_BUILD_TOOLS:-}\")"
   find_unsigned "$1"
-  out="$("$ANDROID_BUILD_TOOLS/aapt2" dump badging "$1/$name-unsigned.apk")" || die "the APK is not readable"
+  # Its errors can quote the APK, and GitHub acts on "::" lines in a log.
+  out="$("$ANDROID_BUILD_TOOLS/aapt2" dump badging "$1/$name-unsigned.apk" 2>/dev/null)" || die "the APK is not readable"
   line="$(sed -n 1p <<<"$out")"
   [[ "$line" == "package: name='$app_id' versionCode='$ANDROID_BUILD_NUMBER' "* ]] \
     || die "the APK is not $app_id with version code $ANDROID_BUILD_NUMBER"
   if grep -q '^application-debuggable' <<<"$out"; then die "the APK is debuggable"; fi
-  note "the files are the ones that were checked: $app_id, version code $ANDROID_BUILD_NUMBER, not debuggable"
+  # Shown to the reviewer, so it must be a version and nothing else.
+  version="$(sed -nE "s/^.* versionName='([^']*)'.*/\\1/p" <<<"$line")"
+  [[ "$version" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || die "the APK has no well-formed version name"
+  note "application ID = $app_id"
+  note "versionName = $version"
+  note "versionCode = $ANDROID_BUILD_NUMBER"
+  note "the files have the expected hashes, and the APK is not debuggable"
+}
+
+# For android.yml's `inspect` job, which runs nothing from the build: the
+# build's own word for these hashes would be worth nothing, because it could
+# name one file and hand over another.
+record() {
+  local name
+  ANDROID_APK_SHA256="" ANDROID_AAB_SHA256=""
+  find_unsigned "$1"
+  ANDROID_APK_SHA256="$(hash_of "$1/$name-unsigned.apk")"
+  ANDROID_AAB_SHA256="$(hash_of "$1/$name-unsigned.aab")"
+  inspect "$1"
+  note "apk-sha256 = $ANDROID_APK_SHA256"
+  note "aab-sha256 = $ANDROID_AAB_SHA256"
 }
 
 # Signing must wait for a person. GitHub creates an environment that does
 # not exist without any protection, and one without a required reviewer
-# starts the job at once, so look before relying on it.
+# starts the job at once, so look before relying on it. Administrators can
+# skip the reviewer unless that is turned off. GitHub answers with that
+# setting but does not document it, so its absence is a warning only.
 check_environment() {
-  local out reviewers
+  local out reviewers bypass
   [ "${GITHUB_REF:-}" = refs/heads/main ] \
     || die "a release is signed only by the workflow on main (Run workflow > Use workflow from: main); this is \"${GITHUB_REF:-}\""
   out="$(gh api "repos/$GITHUB_REPOSITORY/environments/$environment" \
-    --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')" \
+    --jq '"\([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length) \(.can_admins_bypass)"')" \
     || die "could not read the environment $environment: it does not exist, or GitHub did not answer. Create it with a required reviewer (Settings > Environments)"
-  reviewers="$out"
+  read -r reviewers bypass <<<"$out"
   [[ "$reviewers" =~ ^[1-9][0-9]*$ ]] \
     || die "the environment $environment has no required reviewer, so nobody would have to approve signing. Add one (Settings > Environments > $environment)"
-  note "the environment $environment requires a reviewer"
+  case "$bypass" in
+    false) note "the environment $environment requires a reviewer, also from administrators" ;;
+    true) die "administrators can bypass the reviewer of the environment $environment. Turn off \"Allow administrators to bypass configured protection rules\" (Settings > Environments > $environment)" ;;
+    *)
+      note "the environment $environment requires a reviewer"
+      echo "::warning title=Administrator bypass unknown::GitHub did not say whether administrators can bypass the reviewer of $environment. Check that it is turned off (Settings > Environments > $environment)."
+      ;;
+  esac
 }
 
 sign() {
@@ -183,14 +216,14 @@ case "${1:-}" in
   check) read_keystore "${open_vars[@]}" ANDROID_KEY_PASSWORD; fingerprint >/dev/null ;;
   fingerprint) read_keystore "${open_vars[@]}"; fingerprint ;;
   check-environment) check_environment ;;
-  inspect)
-    [ "$#" -eq 2 ] || die "inspect needs the directory of unsigned files"
-    inspect "$2"
+  record | inspect)
+    [ "$#" -eq 2 ] || die "$1 needs the directory of unsigned files"
+    "$1" "$2"
     ;;
   sign)
     [ "$#" -eq 3 ] || die "sign needs the directory of unsigned files and the output directory"
     read_keystore "${open_vars[@]}" ANDROID_KEY_PASSWORD
     sign "$2" "$3"
     ;;
-  *) sed -n '2,33p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,36p' "$0" >&2; exit 2 ;;
 esac

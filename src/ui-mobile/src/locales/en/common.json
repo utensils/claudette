@@ -15,6 +15,8 @@
   "model_source_parent": "inherited from the parent session",
   "model_source_provider": "reported by the provider",
   "client_not_connected": "Not connected to the server.",
+  "storage_not_saved": "The phone could not save this. Free some space, then try again.",
+  "storage_no_answer": "The phone's secure storage did not answer. Try again.",
   "client_inbox_unreadable": "The host sent an inbox this app can't read.",
   "client_answer_kind_mismatch": "This answer doesn't match the item it was sent for.",
   "selected": "Selected"

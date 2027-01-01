@@ -240,8 +240,8 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 2 -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" \
             -dname "CN=Claudette CI throwaway"
           make RUN= android-release
-      # android.yml's `sign` job has one script and the runner image's tools,
-      # and cannot be tried without the real secrets. Same conditions here:
+      # android.yml's `inspect` and `sign` jobs have one script and the runner
+      # image's tools; `sign` cannot be tried without the real secrets. Same conditions here:
       # the script alone, the unsigned files from the step above, no make.
       - name: Test the signing script on its own
         env:
@@ -257,8 +257,9 @@ jobs:
           cp -R src-mobile/gen/android/unsigned "$RUNNER_TEMP/unsigned"
           cd "$RUNNER_TEMP/sign-alone"
           export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0" JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:-}}"
-          ANDROID_APK_SHA256="$(sha256sum "$RUNNER_TEMP"/unsigned/*.apk | cut -d' ' -f1)"
-          ANDROID_AAB_SHA256="$(sha256sum "$RUNNER_TEMP"/unsigned/*.aab | cut -d' ' -f1)"
+          ./android-sign.sh record "$RUNNER_TEMP/unsigned" | tee "$RUNNER_TEMP/record.log"
+          ANDROID_APK_SHA256="$(sed -n 's/^android: apk-sha256 = //p' "$RUNNER_TEMP/record.log")"
+          ANDROID_AAB_SHA256="$(sed -n 's/^android: aab-sha256 = //p' "$RUNNER_TEMP/record.log")"
           export ANDROID_APK_SHA256 ANDROID_AAB_SHA256
           ./android-sign.sh inspect "$RUNNER_TEMP/unsigned"
           ./android-sign.sh sign "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
@@ -271,7 +272,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # Installs and launches the APK, then fails unless the app's screen
       # shows, its QR scanner opens and nothing crashes (scripts/android.sh
-      # smoke).
+      # smoke). Then the app without its Keystore key: it offers to clear the
+      # lost secrets and works again (smoke-lost-key).
       - name: Smoke test on an emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -280,7 +282,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: make RUN= android-smoke ARGS=release
+          script: |
+            make RUN= android-smoke ARGS=release
+            make RUN= android-smoke-lost-key ARGS=release
 
   test:
     name: Test

@@ -258,6 +258,8 @@ impl Pairing {
             let _ = self.revocations.send(token);
         }
         if changed {
+            // A device that is no longer paired: what it started stops.
+            claudette::remote_work::changed();
             self.current.send_replace(auth::connection_string(
                 &self.host,
                 self.port,

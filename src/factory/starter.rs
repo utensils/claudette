@@ -22,8 +22,7 @@ use crate::remote_access::CallerContext;
 pub const STARTER_REMOVED: &str = "starter_removed";
 
 /// That note's text, as the factory's history shows it.
-pub const STARTER_REMOVED_BODY: &str =
-    "Factory paused: the person who started it no longer has access";
+pub const STARTER_REMOVED_BODY: &str = "Factory paused: the person who started it lost access";
 
 /// Another account's person, as their grant names them.
 #[derive(Debug, Clone, PartialEq, Eq)]

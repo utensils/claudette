@@ -10,8 +10,8 @@ name: Android
 # Every build step runs a script, make target or action from the checked-out
 # ref, not from this file's branch, so this file can live on main while it
 # builds another branch. The ref must have the Android tooling; each build job
-# checks for it. The `sign` job is the exception: its script comes from this
-# file's own commit.
+# checks for it. The `inspect` and `sign` jobs are the
+# exception: their script comes from this file's own commit.
 #
 # Modes (the `mode` input):
 # - debug: a debug APK for phones (arm64) and emulators (arm64 and x86_64),
@@ -20,21 +20,24 @@ name: Android
 #   environment and no secrets, so it needs no approval and never runs a
 #   ref's scripts with the signing secrets.
 # - release: a release APK (installs directly on a phone) and AAB (for Google
-#   Play), in two jobs. `release-build` runs the ref's code (cargo, Gradle and
+#   Play), in three jobs. `release-build` runs the ref's code (cargo, Gradle and
 #   the front end's packages, all with third-party code) and has no
 #   environment and no secrets: it builds both files unsigned, then checks and
-#   smoke-tests a copy signed with a key made for that. `sign` runs in the
-#   protected `android-release` environment: it waits for a required
-#   reviewer's approval, and only then can it read the secrets. It takes the
-#   two unsigned files as data, signs them with the runner image's own SDK and
+#   smoke-tests a copy signed with a key made for that. `inspect` runs none
+#   of the ref's code and has no secrets either: it hashes the two files
+#   itself and writes the summary to approve by. `sign` runs in the protected
+#   `android-release` environment: it waits for a required reviewer's
+#   approval, and only then can it read the secrets. It takes the two
+#   unsigned files as data, signs them with the runner image's own SDK and
 #   JDK tools, and attaches them to the run. It never checks out the ref.
 #   Nothing is uploaded to Google Play.
 #
-# `sign` signs only the two files the build job checked, by SHA-256, and
-# looks at the APK itself first: this app's ID, this run's version code, not
-# debuggable. An AAB is covered by its hash only. All this binds what was
-# approved. It does not vouch for the contents: a build job that runs hostile
-# code can still produce a bad app, with matching hashes.
+# `sign` signs only the two files `inspect` hashed, and both look at the APK:
+# this app's ID, this run's version code, not debuggable. An AAB is covered
+# by its hash only. All this binds what was approved. It does not vouch for
+# the contents: a build job that runs hostile code can still produce a bad
+# app. It can also write what it likes in its own summary, so approve by the
+# one `inspect` writes.
 #
 # Environment secrets (names only; values never reach a run: string, the log
 # or an artifact):
@@ -252,12 +255,10 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
-    # What `sign` takes, and nothing else: which artifact, and what its two
-    # files hash to.
+    # Which files to look at, and nothing about them: what this job says
+    # could be the word of hostile code. `inspect` looks for itself.
     outputs:
       artifact-id: ${{ steps.handover.outputs.artifact-id }}
-      apk-sha256: ${{ steps.verify.outputs.apk-sha256 }}
-      aab-sha256: ${{ steps.verify.outputs.aab-sha256 }}
     steps:
       - name: Check out the ref to build
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -294,9 +295,8 @@ jobs:
       # levels, permissions, backups off, not debuggable, ABIs, and 16 KB
       # page alignment. The key protects nothing, and the copy is not
       # attached. The unsigned files are hashed before the copy is made and
-      # must be the same after it was checked; `sign` takes no others.
-      - id: verify
-        name: Check a copy signed with a throwaway key
+      # must be the same after it was checked.
+      - name: Check a copy signed with a throwaway key
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/throwaway.p12
           ANDROID_KEYSTORE_PASSWORD: throwaway-ci-password
@@ -311,11 +311,6 @@ jobs:
             make RUN= android-sign
             (cd src-mobile/gen/android/unsigned && sha256sum --check --strict "$RUNNER_TEMP/unsigned.sha256")
           } 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
-          for ext in apk aab; do
-            sum="$(sed -nE "s/^([0-9a-f]{64})  .*\\.$ext\$/\\1/p" "$RUNNER_TEMP/unsigned.sha256")"
-            [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected one unsigned $ext"; exit 1; }
-            echo "$ext-sha256=$sum" >> "$GITHUB_OUTPUT"
-          done
 
       # Kept as long as a run can wait for approval (30 days).
       # Before the smoke test, which runs the ref's code again.
@@ -333,19 +328,16 @@ jobs:
       - name: Summary
         env:
           REF: ${{ inputs.ref }}
-          APK_SHA256: ${{ steps.verify.outputs.apk-sha256 }}
-          AAB_SHA256: ${{ steps.verify.outputs.aab-sha256 }}
-          ARTIFACT_ID: ${{ steps.handover.outputs.artifact-id }}
         run: |
           # shellcheck disable=SC2016 # the backticks are Markdown
           {
-            echo "### Android release build (unsigned)"
+            echo "### Android release build (unsigned): the build's own report"
             echo
             printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
             grep -E '^android: (application ID|versionName|versionCode|ABIs) = ' "$RUNNER_TEMP/android-build.log" \
               | awk '!seen[$0]++' | sed -E 's/^android: (.*) = (.*)$/- \1: `\2`/' || true
-            printf -- '- Unsigned files: artifact `%s`\n- APK SHA-256: `%s`\n- AAB SHA-256: `%s`\n' "$ARTIFACT_ID" "$APK_SHA256" "$AAB_SHA256"
-            echo "- A copy of these files, signed with a throwaway key, was checked. Once it has also started on an emulator, the sign job asks for approval. It signs these files and no others."
+            echo "- A copy, signed with a throwaway key, passed the checks. Next it has to start on an emulator."
+            echo "- Do not approve by this report: it comes from the job that ran the build. The job \"Inspect the unsigned files\" writes the one to approve by."
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Launched before anyone is asked to sign it: R8 has shrunk a release
@@ -377,13 +369,66 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Says what there is to approve. A clean runner that runs nothing the ref
+  # controls, like `sign`, but before the approval and without its secrets.
+  # The unsigned files are data.
+  inspect:
+    name: Inspect the unsigned files
+    needs: [resolve, release-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    # All that `sign` takes.
+    outputs:
+      artifact-id: ${{ needs.release-build.outputs.artifact-id }}
+      apk-sha256: ${{ steps.record.outputs.apk-sha256 }}
+      aab-sha256: ${{ steps.record.outputs.aab-sha256 }}
+    steps:
+      - name: Check out the signing script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: scripts/android-sign.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Fetch the unsigned APK and AAB
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.release-build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/unsigned
+
+      - id: record
+        name: Check and hash the files
+        run: |
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          scripts/android-sign.sh record "$RUNNER_TEMP/unsigned" | tee "$RUNNER_TEMP/record.log"
+          sed -nE 's/^android: ((apk|aab)-sha256) = ([0-9a-f]{64})$/\1=\3/p' "$RUNNER_TEMP/record.log" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          REF: ${{ inputs.ref }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### Android release to approve"
+            echo
+            printf -- '- Ref: `%s`\n- Commit: `%s`\n' "$REF" "$SHA"
+            sed -nE 's/^android: (application ID|versionName|versionCode) = (.*)$/- \1: `\2`/p' "$RUNNER_TEMP/record.log"
+            sed -nE 's/^android: (apk|aab)-sha256 = (.*)$/- Unsigned \1, SHA-256: `\2`/p' "$RUNNER_TEMP/record.log"
+            echo "- Approve the sign job only if this is the commit you mean to sign. It signs the files with these hashes and no others."
+            echo "- This job read the files itself and ran nothing from the build. It cannot tell whether the build put something bad in the app."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # The only job with the signing secrets. It must run nothing the ref
   # controls: no checkout of the ref, no action or script from it, no build
   # tool and no installer. The unsigned files are data.
   # scripts/test-android-sign.sh checks this.
   sign:
     name: Sign the release
-    needs: release-build
+    needs: inspect
     # The environment is meant to be limited to main as well. `resolve` says
     # so in words.
     if: github.ref == 'refs/heads/main'
@@ -396,8 +441,8 @@ jobs:
       contents: read
       actions: read # the environment's protection rules
     env:
-      ANDROID_APK_SHA256: ${{ needs.release-build.outputs.apk-sha256 }}
-      ANDROID_AAB_SHA256: ${{ needs.release-build.outputs.aab-sha256 }}
+      ANDROID_APK_SHA256: ${{ needs.inspect.outputs.apk-sha256 }}
+      ANDROID_AAB_SHA256: ${{ needs.inspect.outputs.aab-sha256 }}
     steps:
       # One file, from the commit this workflow file itself is from (main,
       # when the environment is limited to it).
@@ -418,7 +463,7 @@ jobs:
       - name: Fetch the unsigned APK and AAB
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.release-build.outputs.artifact-id }}
+          artifact-ids: ${{ needs.inspect.outputs.artifact-id }}
           path: ${{ runner.temp }}/unsigned
 
       # Before any step has a secret.

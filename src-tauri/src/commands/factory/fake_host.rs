@@ -81,7 +81,7 @@ pub(crate) struct FakeHost {
     pub escalation_notifications: Mutex<Vec<(String, String)>>,
     /// Sessions with a live agent entry.
     pub live: Mutex<HashMap<String, SessionLiveness>>,
-    /// Operations that fail: "create_workspace", "create_session", "send".
+    /// Operations that fail: "create_workspace", "create_session", "send", "stop".
     pub fail: Mutex<HashSet<&'static str>>,
     /// How long creating a workspace, or restoring one, takes.
     pub create_workspace_delay: Mutex<Duration>,
@@ -353,6 +353,9 @@ impl AgentHost for FakeHost {
         let hook = self.on_stop.lock().unwrap().clone();
         if let Some(hook) = hook {
             hook(self.me()).await;
+        }
+        if self.fails("stop") {
+            return Err("it still runs".into());
         }
         self.set_idle(chat_session_id);
         Ok(())

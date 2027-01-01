@@ -52,7 +52,7 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} est.",
     "capacity": "workers",
-    "paused_starter_removed": "Pausada porque a pessoa que iniciou esta fábrica não tem mais acesso a esta máquina. Retome para continuar.",
+    "paused_starter_removed": "Pausada porque a pessoa que iniciou esta fábrica perdeu o acesso a esta máquina. Retome para continuar.",
     "wakes_held": "Você parou o lead; avisos retidos até você enviar uma mensagem ao lead ou retomar.",
     "budget_held": "Orçamento atingido ({{spent}} de {{budget}}). Nenhum trabalho novo começa e o lead não está sendo avisado. Para continuar, aumente o orçamento em um terminal:",
     "budget_held_clear": "ou remova-o com",

@@ -332,6 +332,12 @@ pub(crate) async fn wait_for_sends(app: &AppHandle, sessions: &[String]) {
     futures::future::join_all(sessions.iter().map(|s| locks.wait_for_send(s))).await;
 }
 
+/// Whether a send into the session is on its way, and may be starting its
+/// agent.
+pub(crate) fn is_sending(app: &AppHandle, session: &str) -> bool {
+    TauriHost::for_app(app).session_locks().is_sending(session)
+}
+
 /// Workspaces were deleted, and their agents ended.
 pub(crate) async fn forget_deleted(app: &AppHandle) {
     if let Err(e) = executor(app).forget_deleted().await {
