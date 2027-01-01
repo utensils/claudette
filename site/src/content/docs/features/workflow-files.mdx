@@ -98,7 +98,7 @@ A step with `"type": "scm"` and the action `create_pull_request` pushes the work
 
 - **What you approved, exactly.** It pushes the commit you approved, by its ID. If the branch has a newer commit by then, nothing is pushed and the run asks for your approval of that one. Your approval and your trust in the workspace are read again right before the push. With `"needs_approval": false` it does not wait for you.
 - **At most one.** If a pull request is already open from the branch, the run uses it. If the provider cannot say whether there is one, nothing is opened.
-- **Its text** is made of what you asked for, the plan, the notes with which you asked for changes after it, and how the checks and reviews ended. It never has the output of a command. A name such as `@team` or the words "fixes #12" in a plan or a note notify nobody and close nothing. In your own request they work as usual.
+- **Its text** is made of what you asked for, the plan, the notes with which you asked for changes after it, and how the checks and reviews ended. It never has the output of a command. A name such as `@team` or the words "fixes #12" in a plan or a note notify nobody and close nothing. An invisible character breaks them up, also in code: remove it if you copy something like `@types/node` from there. In your own request they work as usual.
 - **As you.** Git pushes with your settings, sign-in and hooks, and with the variables an agent in this workspace gets. It has no terminal: a push that asks for a password or a passphrase fails. Afterwards the branch follows the one on the remote.
 - **Alone.** Messages and bots that edit files wait until it is done.
 
