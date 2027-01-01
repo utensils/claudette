@@ -407,6 +407,47 @@ mod tests {
         }
     }
 
+    /// Only a message this app did not write is taken for one typed on
+    /// claude.ai, which has no author and so counts as the owner's.
+    #[test]
+    fn an_echo_is_known_as_a_prompt_a_steer_or_someone_elses() {
+        use crate::state::EchoedMessage;
+        let mut session = make_agent_state(&[], None);
+        session.remember_local_user_message_uuid("prompt".into());
+        session.remember_steer_uuid("steer".into(), "message-1".into());
+        assert_eq!(session.take_echo("prompt"), EchoedMessage::Prompt);
+        let message_id = "message-1".to_string();
+        assert_eq!(
+            session.take_echo("steer"),
+            EchoedMessage::Steer { message_id }
+        );
+        for again in ["prompt", "steer", "typed on claude.ai"] {
+            assert_eq!(session.take_echo(again), EchoedMessage::Elsewhere);
+        }
+    }
+
+    /// A long session forgets its oldest echoes, never a steer it still waits
+    /// for: an unknown one is saved as the owner's.
+    #[test]
+    fn a_pending_steer_outlives_the_cap_on_echoes() {
+        use crate::state::EchoedMessage;
+        let mut session = make_agent_state(&[], None);
+        for i in 0..1023 {
+            session.remember_local_user_message_uuid(format!("prompt-{i}"));
+        }
+        session.remember_steer_uuid("steer".into(), "message-1".into());
+        for i in 0..5 {
+            session.remember_local_user_message_uuid(format!("late-{i}"));
+        }
+        assert_eq!(session.local_user_message_uuids.len(), 1024);
+        assert_eq!(session.take_echo("prompt-0"), EchoedMessage::Elsewhere);
+        let message_id = "message-1".to_string();
+        assert_eq!(
+            session.take_echo("steer"),
+            EchoedMessage::Steer { message_id }
+        );
+    }
+
     #[test]
     fn hydrate_session_reports_idle_with_background_when_tasks_are_running() {
         let mut agents = std::collections::HashMap::new();

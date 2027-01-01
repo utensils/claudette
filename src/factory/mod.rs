@@ -56,6 +56,7 @@ pub mod approval;
 pub mod briefs;
 pub mod budget_hold;
 pub mod command_prompts;
+pub mod decided_by;
 /// Debug builds only: never compiled into a release build.
 #[cfg(debug_assertions)]
 pub mod dev_seed;

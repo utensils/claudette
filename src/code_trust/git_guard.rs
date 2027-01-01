@@ -4,10 +4,11 @@
 //! `core.hooksPath` or `core.fsmonitor`, and the filter, textconv and
 //! diff/merge drivers the user configured with a relative command and the
 //! PR's `.gitattributes` selects. Even `git status` fires
-//! `post-index-change`. These overrides switch all of that off, as `-c`
-//! arguments for git commands Claudette runs ([`command_in`]) and as
-//! `GIT_CONFIG_*` variables for processes that run git themselves
-//! ([`env_overlay`]): agents, terminals, `gh`.
+//! `post-index-change`. Checking a signature (`log.showSignature`) runs
+//! `gpg.program` the same way when that is relative. These overrides switch
+//! all of that off, as `-c` arguments for git commands Claudette runs
+//! ([`command_in`]) and as `GIT_CONFIG_*` variables for processes that run git
+//! themselves ([`env_overlay`]): agents, terminals, `gh`.
 
 use std::ffi::OsString;
 use std::io;
@@ -18,7 +19,7 @@ use crate::env_provider::types::EnvMap;
 use crate::git::resolve_git_path_blocking;
 
 /// Config keys that name a command git may run.
-const DRIVER_KEYS: &str = r"^(filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|hook\..*\.command|diff\.external)$";
+const DRIVER_KEYS: &str = r"^(filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|hook\..*\.command|diff\.external|gpg\.program|gpg\..*\.program|gpg\.ssh\.defaultkeycommand)$";
 
 /// A hooks directory that can never exist, on any platform: it is under
 /// `.git/HEAD`, which is a file (or, in a worktree, under the `.git` file).
@@ -86,11 +87,104 @@ fn driver_override(key: &str, value: &str) -> Vec<(String, String)> {
     }
 }
 
-fn parse_drivers(stdout: &[u8]) -> Vec<(String, String)> {
-    String::from_utf8_lossy(stdout)
+/// What git runs for `value`, when that could be a file of the worktree:
+/// `None` for an absolute path and for a bare name, which git looks up on
+/// `PATH`. git runs these programs from the top of the worktree.
+fn safe_program(value: &str, git_default: &str, home: Option<&Path>) -> Option<String> {
+    // Not every git expands `~`: 2.50 runs `~/bin/gpg` from a directory
+    // named `~` in the worktree. Spelled out, it is the user's own program
+    // in either case.
+    if let Some(rest) = value.strip_prefix("~/") {
+        return Some(match home.filter(|home| home.is_absolute()) {
+            Some(home) => home.join(rest).to_string_lossy().into_owned(),
+            None => git_default.to_string(),
+        });
+    }
+    let absolute = value.starts_with('/') || Path::new(value).is_absolute();
+    let relative = !absolute && value.contains(['/', '\\']);
+    relative.then(|| git_default.to_string())
+}
+
+/// What git runs for `gpg.ssh.defaultKeyCommand`, a command line, when any
+/// word of it could name a file of the worktree: nothing. `None` when it is
+/// kept. git splits it into words and starts it without a shell, from the
+/// worktree, so `sh key.sh` would run a file of the pull request. Kept are a
+/// program [`safe_program`] accepts, plain flags (`ssh-add -L`) and full
+/// paths; `~/` is spelled out, as git does not expand it.
+fn safe_key_command(value: &str, home: Option<&Path>) -> Option<String> {
+    const OFF: &str = "";
+    let is_flag = |word: &str| {
+        let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric());
+        match word.strip_prefix("--") {
+            Some(long) => long.split('-').all(plain),
+            // One letter: `-mkey` and `-fkey` can name a file.
+            None => word.strip_prefix('-').is_some_and(plain) && word.len() == 2,
+        }
+    };
+    // What git's word splitting or a shell in the command would read.
+    let special = |s: &str| {
+        s.contains([
+            '"', '\'', '\\', ';', '&', '|', '$', '`', '<', '>', '(', '{', '*', '?', '[', '#',
+        ])
+    };
+    let mut words = Vec::new();
+    for (i, word) in value.split_whitespace().enumerate() {
+        let word = match safe_program(word, OFF, home) {
+            Some(own) if own.is_empty() || own.contains(char::is_whitespace) => {
+                return Some(OFF.into());
+            }
+            Some(own) => own,
+            None => word.to_string(),
+        };
+        let absolute = word.starts_with('/') || Path::new(&word).is_absolute();
+        if special(&word) || (i > 0 && !absolute && !is_flag(&word)) {
+            return Some(OFF.into());
+        }
+        words.push(word);
+    }
+    let kept = words.join(" ");
+    (kept != value).then_some(kept)
+}
+
+/// The overrides for programs that check and make signatures. Only one that
+/// could come from the worktree is replaced, by git's own default, so that
+/// the user can still sign commits.
+pub(super) fn signing_overrides(
+    config: &[(&str, &str)],
+    home: Option<&Path>,
+) -> Vec<(String, String)> {
+    // Every key that sets the same program, and git's default for it. The
+    // last one set wins, so an earlier relative one is never run.
+    const KEY_COMMAND: &str = "gpg.ssh.defaultkeycommand";
+    const PROGRAMS: [(&[&str], &str); 3] = [
+        (&["gpg.program", "gpg.openpgp.program"], "gpg"),
+        (&["gpg.x509.program"], "gpgsm"),
+        (&["gpg.ssh.program"], "ssh-keygen"),
+    ];
+    let last = |keys: &[&str]| config.iter().rev().find(|(key, _)| keys.contains(key));
+    let programs = PROGRAMS.iter().filter_map(|(keys, git_default)| {
+        let (key, value) = last(keys)?;
+        Some((key.to_string(), safe_program(value, git_default, home)?))
+    });
+    // Unset by default; git then asks for `user.signingKey`.
+    let key_command = last(&[KEY_COMMAND])
+        .and_then(|(key, value)| Some((key.to_string(), safe_key_command(value, home)?)));
+    programs.chain(key_command).collect()
+}
+
+fn parse_drivers(stdout: &[u8], home: Option<&Path>) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(stdout);
+    let config: Vec<(&str, &str)> = text
         .split('\0')
         .filter_map(|entry| entry.split_once('\n'))
+        .collect();
+    let (signing, drivers): (Vec<_>, Vec<_>) = config
+        .into_iter()
+        .partition(|(key, _)| key.starts_with("gpg."));
+    drivers
+        .into_iter()
         .flat_map(|(key, value)| driver_override(key, value))
+        .chain(signing_overrides(&signing, home))
         .collect()
 }
 
@@ -111,7 +205,7 @@ async fn overrides(dir: &Path) -> io::Result<Vec<(String, String)>> {
         )));
     }
     let mut out = fixed_overrides(dir);
-    out.extend(parse_drivers(&output.stdout));
+    out.extend(parse_drivers(&output.stdout, dirs::home_dir().as_deref()));
     Ok(out)
 }
 

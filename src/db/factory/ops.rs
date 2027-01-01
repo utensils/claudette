@@ -19,6 +19,7 @@ use super::{
 };
 use crate::db::{Database, retry_on_busy};
 use crate::factory::approval::{ROUND_NOTE_KEYS, TaskApproval, approval_from_events};
+use crate::factory::decided_by::{DecidedBy, with_author};
 use crate::factory::outcome::{
     AgentFinish, AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome,
     PlanRunOutcome, RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome,
@@ -1546,12 +1547,14 @@ impl Database {
     }
 
     /// Mark an owner action done by writing one `owner_action_done` event
-    /// (`data.action_id`). Exactly once: a second call writes nothing.
+    /// (`data.action_id`, and who did it when that is the remote caller
+    /// `by`). Exactly once: a second call writes nothing.
     pub(crate) fn complete_owner_action(
         &self,
         factory_id: &str,
         action_event_id: i64,
         note: &str,
+        by: Option<&DecidedBy>,
     ) -> rusqlite::Result<OwnerActionOutcome> {
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
@@ -1603,7 +1606,10 @@ impl Database {
                     REVIEW_LOOP_ASK,
                     REVIEW_LOOP_ANSWER,
                     crate::factory::owner_review::REVIEW_LOOP_CLOSED_REASON,
-                    &serde_json::json!({ "answer": "accept", "by": "approval" }),
+                    &with_author(
+                        serde_json::json!({ "answer": "accept", "by": "approval" }),
+                        by,
+                    ),
                 )?;
             }
             let event = insert_event_in(
@@ -1613,7 +1619,10 @@ impl Database {
                 None,
                 FactoryEventKind::OwnerActionDone,
                 note,
-                Some(&serde_json::json!({ "action_id": action_event_id })),
+                Some(&with_author(
+                    serde_json::json!({ "action_id": action_event_id }),
+                    by,
+                )),
             )?;
             tx.commit()?;
             Ok(OwnerActionOutcome::Completed(event))

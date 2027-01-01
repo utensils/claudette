@@ -350,9 +350,11 @@ export interface TaskSummary {
   /** For an `awaiting_approval` task: the open owner action whose
    *  completion approves it (D32). Absent from an older backend. */
   pending_approval_action_id?: number | null;
-  /** For an `awaiting_approval` task: your latest "request changes" note
+  /** For an `awaiting_approval` task: the latest "request changes" note
    *  since it last reached that stage. Absent from an older backend. */
   changes_requested?: string | null;
+  /** The note is another account's Owner's, not yours. Absent when it is yours. */
+  changes_requested_by_someone_else?: boolean;
   /** Why the task is stuck and what to do. Absent from an older backend. */
   stall?: StallInfo | null;
 }
@@ -1208,6 +1210,7 @@ export interface FinishedItem {
   pr_url: string | null;
   pending_approval_action_id: number | null;
   changes_requested: boolean;
+  changes_requested_by_someone_else?: boolean;
 }
 
 export interface DecisionItem {
@@ -1323,9 +1326,10 @@ export type StoryEntry =
       summary: string;
       approval: boolean;
       done_at: string | null;
+      done_by_someone_else?: boolean;
       at: string;
     }
-  | { kind: "change_request"; event_id: number; note: string; at: string };
+  | { kind: "change_request"; event_id: number; note: string; by_someone_else?: boolean; at: string };
 
 export type NextStepKind =
   | "unblock"

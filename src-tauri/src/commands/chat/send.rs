@@ -1094,8 +1094,16 @@ pub async fn steer_queued_chat_message(
         );
         return Err(e);
     }
+    // Before it is written: if the turn ends first, the CLI runs the message
+    // as a turn of its own, and Remote Control must not take its echo for a
+    // prompt typed on claude.ai and save it again, as the owner's.
+    let steer_uuid = uuid::Uuid::new_v4().to_string();
+    if let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
+        let message_id = prepared_user_send.user_msg.id.clone();
+        session.remember_steer_uuid(steer_uuid.clone(), message_id);
+    }
     if let Err(e) = ps
-        .steer_user_message(&prompt, &prepared_user_send.cli_atts)
+        .steer_user_message(&prompt, &prepared_user_send.cli_atts, &steer_uuid)
         .await
     {
         cleanup_failed_steer_persistence(

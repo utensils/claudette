@@ -16,7 +16,7 @@ use claudette::factory::insights::{
     factories_portfolio_with, factory_insights,
 };
 use claudette::factory::overview::{factory_overview_with, task_story_with};
-use claudette::factory::owner_review::request_task_changes;
+use claudette::factory::owner_review::request_task_changes_by;
 use claudette::model::FactoryEvent;
 use claudette::model::factory_overview::{FactoryOverview, TaskStory};
 
@@ -122,7 +122,13 @@ pub(crate) fn request_factory_task_changes_with<H: FactoryHost>(
     task_id: &str,
     note: &str,
 ) -> CmdResult<FactoryEvent> {
-    let event = request_task_changes(&open_db(host.db_path())?, factory_id, task_id, note)?;
+    let event = request_task_changes_by(
+        &open_db(host.db_path())?,
+        factory_id,
+        task_id,
+        note,
+        super::started_by::decided_by().as_ref(),
+    )?;
     host.factory_updated(factory_id);
     host.wake_lead(factory_id);
     Ok(event)

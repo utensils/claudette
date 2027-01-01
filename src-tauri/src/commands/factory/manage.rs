@@ -1224,7 +1224,11 @@ pub(crate) fn create_owner_factory_task_with<H: FactoryHost>(
     host: &H,
     input: NewTask,
 ) -> CmdResult<FactoryTask> {
-    let task = state::create_task_by_owner(&open_db(host.db_path())?, input)?;
+    let task = state::create_task_by_owner(
+        &open_db(host.db_path())?,
+        input,
+        super::started_by::decided_by().as_ref(),
+    )?;
     host.factory_updated(&task.factory_id);
     host.wake_lead(&task.factory_id);
     Ok(task)
@@ -1259,11 +1263,12 @@ pub(crate) fn complete_factory_owner_action_with<H: FactoryHost>(
     action_id: i64,
     note: Option<&str>,
 ) -> CmdResult<FactoryEvent> {
-    let event = journal::complete_owner_action(
+    let event = journal::complete_owner_action_by(
         &open_db(host.db_path())?,
         factory_id,
         action_id,
         note.unwrap_or(""),
+        super::started_by::decided_by().as_ref(),
     )?;
     host.factory_updated(factory_id);
     // An action on a task is the owner's approval: tell the lead (D37).

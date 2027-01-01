@@ -123,6 +123,15 @@ mod tests {
         }
     }
 
+    /// Any Owner may edit the recipe, from another account too, and nobody
+    /// records who did (D101).
+    #[test]
+    fn the_recipes_guidance_is_not_called_the_owners() {
+        let brief = LEAD.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(brief.contains("the recipe's current guidance on choosing between them"));
+        assert!(!brief.contains("owner's current"));
+    }
+
     #[test]
     fn lead_brief_names_every_factory_tool() {
         for tool in [

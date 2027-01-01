@@ -45,6 +45,8 @@ pub const LEAD_RESPONDED: &str = "lead_responded";
 pub const MAX_PROMPT_WAKES_PER_RUN: usize = 5;
 /// `data.event` of the note written when the owner adds a task (D42).
 pub const OWNER_TASK_ADDED: &str = "owner_task_added";
+/// [`WakeItem::role`] of an answer another account's Owner gave.
+const OTHER_ACCOUNT: &str = "owner_role";
 /// The longest report summary a wake line carries, in characters.
 pub const WAKE_SUMMARY_CHARS: usize = 200;
 /// The most items one wake message lists; the rest go in the next one.
@@ -899,6 +901,13 @@ fn group_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
     }))
 }
 
+fn owner_item_role(event: &FactoryEvent) -> String {
+    match super::decided_by::is_the_owners(event) {
+        true => "owner".to_string(),
+        false => OTHER_ACCOUNT.to_string(),
+    }
+}
+
 /// A task the owner added to the board (D42). The line carries the task
 /// id, because the title is cut.
 fn owner_task_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
@@ -912,7 +921,7 @@ fn owner_task_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeIte
     Ok(Some(WakeItem {
         event_id: event.id,
         run_id: String::new(),
-        role: "owner".to_string(),
+        role: owner_item_role(event),
         task_title: format!("{task_id} to the backlog"),
         outcome: "added task".to_string(),
         summary: Some(title).filter(|t| !t.is_empty()),
@@ -922,7 +931,8 @@ fn owner_task_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeIte
 
 /// The owner's answer on a task (D37): an approval (an owner action on
 /// the task completed) or a change request. An owner item has an empty
-/// `run_id` and the role `owner`; `summary` is the owner's note.
+/// `run_id` and the role `owner`; `summary` is the owner's note. The role is
+/// [`OTHER_ACCOUNT`] when another account's Owner answered (D101).
 fn owner_wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeItem>> {
     let is_change_request =
         event.kind == FactoryEventKind::Note && note_key(event) == Some(OWNER_CHANGES_REQUESTED);
@@ -988,7 +998,7 @@ fn owner_wake_item(db: &Database, event: &FactoryEvent) -> Result<Option<WakeIte
     Ok(Some(WakeItem {
         event_id: event.id,
         run_id: String::new(),
-        role: "owner".to_string(),
+        role: owner_item_role(event),
         task_title,
         outcome,
         summary: one_line_cut(note, WAKE_SUMMARY_CHARS),
@@ -1081,7 +1091,8 @@ pub fn format_wake_message(batch: &WakeBatch) -> String {
     for item in &batch.items {
         if item.run_id.is_empty() {
             // An owner item (D37): "Owner approved <task>: <note>".
-            body.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
+            let who = super::decided_by::named(item.role != OTHER_ACCOUNT);
+            body.push_str(&format!("- {who} {} {}", item.outcome, item.task_title));
             if let Some(note) = &item.summary {
                 body.push_str(&format!(": {note}"));
             }

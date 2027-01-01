@@ -77,7 +77,7 @@ A loop asks you once per round that needs it, as one owner action on the task. I
 |---|---|
 | **Run one more round** | Grants exactly one round: the findings are fixed and the change is reviewed once more, and, when you say yes at the round cap, the loop asks again if blocking findings remain. A yes to a growth stop below the cap just lets the loop carry on: it asks again at the cap or at another stop. One yes never buys two rounds. With `then: stop`, this is offered once: after a round you granted, only accept or take over are left. |
 | **Accept with the findings open** | The loop closes. The findings still open are recorded as deferred and no further round runs. |
-| **Stop, and take it over** | The loop closes and the task is blocked with the reason `owner took over`. No further review or fix runs. |
+| **Stop, and take it over** | The loop closes and the task is blocked with the reason `taken over by a person`. No further review or fix runs. |
 | **Change the loop** | Give the task its own loop (see below). This is not one of the three answers: it changes the rules but does not close the ask, so you still answer it. |
 
 You answer with `claudette factory review-loop <factory> <task>` and one of `--run-round`, `--accept` or `--take-over` (see [From the command line](#from-the-command-line)), or in the task drawer.

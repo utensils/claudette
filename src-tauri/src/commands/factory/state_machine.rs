@@ -243,7 +243,7 @@ async fn execute_action(host: &Host, factory_id: &str, action: NextAction) -> Or
             suppress_event_ids,
         } => {
             let db = open(host)?;
-            fstate::move_task(&db, &task_id, TaskStage::Done, Some("Approved by owner"))?;
+            fstate::move_task(&db, &task_id, TaskStage::Done, Some("Approved"))?;
             sm::suppress_events(
                 &db,
                 factory_id,

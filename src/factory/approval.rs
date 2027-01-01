@@ -53,8 +53,8 @@ impl TaskApproval {
                 ))
             }
             Self::ChangesRequested { .. } => Some(format!(
-                "the owner requested changes on task {task_id} (the note is in factory_status): \
-                 move the task back to in_flight, address the note, and ask for approval again"
+                "someone with the Owner role requested changes on task {task_id} (the note is in \
+                 factory_status): move the task back to in_flight, address the note, and ask for approval again"
             )),
             Self::NotRequested => Some(format!(
                 "only the owner can approve task {task_id}: with the task in awaiting_approval, \
@@ -76,6 +76,8 @@ pub struct RoundState {
     pub open: Vec<i64>,
     /// The round's newest change request: its event id and full note.
     pub change_request: Option<(i64, String)>,
+    /// Whether the machine's owner did not ask for it (D101).
+    pub change_request_by_someone_else: bool,
     /// The newest approving `owner_action_done` event id among the round's
     /// actions; a completion written by a change request never counts.
     pub last_completion: Option<i64>,
@@ -159,6 +161,7 @@ pub(crate) fn rounds_from_events(events: &[FactoryEvent]) -> HashMap<String, Rou
                         .and_then(|v| v.as_str())
                         .unwrap_or(&e.body);
                     round.change_request = Some((e.id, note.to_string()));
+                    round.change_request_by_someone_else = !super::decided_by::is_the_owners(e);
                 }
             }
             _ => {}

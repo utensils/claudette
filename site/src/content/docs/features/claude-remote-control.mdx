@@ -58,6 +58,7 @@ Disabling doesn't affect the underlying chat — your local Claudette transcript
 
 - **MCP, plan-mode, and env-provider changes are deferred while a bridge is live.** Tearing down the persistent CLI to apply a new MCP config or `--permission-mode plan` would close the bridge and force claude.ai to fork to a new session URL. Disable Remote Control to apply these changes, then re-enable.
 - **Bridge identity is owned by the Claude Code CLI.** Long network outages can cause the CLI's bridge to expire server-side and reconnect with a fresh session id; that creates a new entry in claude.ai's recents. This is rare and outside Claudette's control.
+- **Only this computer can turn it on.** A paired device or a person on a relay can't, whatever their role. Prompts typed on claude.ai therefore count as yours, for example when you start a [factory](/claudette/features/factories/) from the chat. A message a device or person sends through Claudette while the bridge is on stays theirs.
 - **One bridge per chat session.** The toolbar surface is per-session; enabling it on one chat doesn't bridge another.
 - **No proxying of attachments through the bridge yet.** Image / PDF attachments sent from claude.ai aren't currently round-tripped — send them from Claudette directly.
 

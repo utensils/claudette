@@ -130,6 +130,7 @@
       "approved": "レビュアーは承認済み · あなたの承認待ち",
       "approved_merge": "レビュアーは承認済み · あなたの承認後にマージ",
       "fixing": "ご依頼の変更を修正中 · {{agent}}",
+      "fixing_theirs": "別の人が依頼した変更を修正中 · {{agent}}",
       "run_queued": "{{role}} · {{agent}} · 待機中"
     },
     "stall": {
@@ -426,7 +427,9 @@
     "note_aria": "{{title}} への変更依頼",
     "send": "送信",
     "changes_requested": "変更を依頼済み: {{note}}",
+    "changes_requested_theirs": "別の人が変更を依頼しました: {{note}}",
     "you_asked_for_changes": "あなたが変更を依頼",
+    "other_asked_for_changes": "別の人が変更を依頼",
     "approve_merge": "承認してマージ"
   },
   "report": {

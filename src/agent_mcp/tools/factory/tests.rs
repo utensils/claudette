@@ -1067,3 +1067,16 @@ fn factory_tools_tolerate_null_optionals_and_stringified_blocking_findings() {
         null_elem.message
     );
 }
+
+/// As in the lead's brief: any Owner may edit the recipe (D101).
+#[test]
+fn the_roles_tool_does_not_call_the_guidance_the_owners() {
+    let tools = definitions();
+    let roles = tools.iter().find(|tool| tool.name == ROLES).unwrap();
+    assert!(
+        roles
+            .description
+            .contains("the recipe's current `guidance`")
+    );
+    assert!(!roles.description.contains("owner"));
+}

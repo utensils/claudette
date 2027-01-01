@@ -130,6 +130,7 @@
       "approved": "Reviewers approved · waiting for your approval",
       "approved_merge": "Reviewers approved · merge after you approve",
       "fixing": "Fixing your requested changes · {{agent}}",
+      "fixing_theirs": "Fixing changes someone else requested · {{agent}}",
       "run_queued": "{{role}} · {{agent}} · queued"
     },
     "stall": {
@@ -426,7 +427,9 @@
     "note_aria": "Requested changes for {{title}}",
     "send": "Send",
     "changes_requested": "You asked for changes: {{note}}",
+    "changes_requested_theirs": "Someone else asked for changes: {{note}}",
     "you_asked_for_changes": "Changes requested by you",
+    "other_asked_for_changes": "Changes requested by someone else",
     "approve_merge": "Approve and merge"
   },
   "report": {

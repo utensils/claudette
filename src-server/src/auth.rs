@@ -243,6 +243,39 @@ impl ServerConfig {
         Ok(result)
     }
 
+    /// A fresh connection string for the config at `path`, for a device that
+    /// gets `role` (`None`: the role set before). Paired devices are kept.
+    /// Creates the config before a first start, but not while a server uses
+    /// `path`: that server would take a new, empty one as every device
+    /// revoked.
+    pub fn new_pairing(
+        path: &Path,
+        role: Option<Role>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
+        // Under the lock: a server marks the config before it creates it.
+        if !path.exists() && is_in_use(path) {
+            return Err(format!(
+                "there is no server config at {}, but a server is running with it (claudette-server \
+                 or a Claudette app that shares this machine). A new config would unpair every \
+                 device, so nothing was changed. The running server usually writes the file back \
+                 within a second: try again. If it stays missing, stop the server first.",
+                path.display()
+            )
+            .into());
+        }
+        let mut config = Self::load_or_create(path)?;
+        match role {
+            // Rotates the token when the role changes.
+            Some(role) if config.auth.pairing_role.as_str() != role.as_str() => {
+                config.set_pairing_role(role)
+            }
+            _ => config.rotate_pairing_token(),
+        }
+        lock.save(path, &toml::to_string_pretty(&config)?)?;
+        Ok(config)
+    }
+
     fn require_file(path: &Path) -> Result<(), String> {
         if path.exists() {
             return Ok(());
@@ -488,6 +521,56 @@ impl ConfigLock {
             })?;
         Ok(stamp)
     }
+}
+
+fn in_use_path(path: &Path) -> PathBuf {
+    let mut marker = path.as_os_str().to_owned();
+    marker.push(".running");
+    PathBuf::from(marker)
+}
+
+/// Marks the config at `path` as used by a running server until dropped: a
+/// shared lock on a sibling `server.toml.running` file, which the system
+/// releases if the process dies. `None`, with a warning, when it can't be
+/// set; the server works without it.
+pub(crate) fn mark_in_use(path: &Path) -> Option<File> {
+    let marked = || -> std::io::Result<File> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(in_use_path(path))?;
+        let deadline = Instant::now() + CONFIG_LOCK_WAIT;
+        loop {
+            match file.try_lock_shared() {
+                Ok(()) => return Ok(file),
+                // Another process is asking [`is_in_use`], for an instant.
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(CONFIG_LOCK_POLL);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    };
+    marked()
+        .inspect_err(|e| {
+            tracing::warn!(target: "claudette::ws", error = %e, "could not mark the pairing config as in use");
+        })
+        .ok()
+}
+
+/// Whether a running server marked the config at `path` ([`mark_in_use`]).
+/// One from a release without the mark is not seen.
+fn is_in_use(path: &Path) -> bool {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(in_use_path(path))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// Take the cross-process lock that guards `server.toml` (a sibling
