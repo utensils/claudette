@@ -982,23 +982,33 @@ async fn archive_resolved_round_sessions(host: &Host, resolved: &[rounds::resolv
 /// it focused or its agent is not idle (a still-wrapping turn is deferred and
 /// archived when its turn finishes).
 pub(super) async fn archive_round_session(host: &Host, session_id: &str) {
+    let busy = async || host.session(session_id).await.is_some_and(|l| !l.idle());
     if host.focused_session_id().as_deref() == Some(session_id) {
         return;
     }
-    if host.session(session_id).await.is_some_and(|l| !l.idle()) {
+    if busy().await {
         host.runtime()
             .deferred_round_archives
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session_id.to_string());
-        return;
+        // The turn may have ended since it was read, and found nothing
+        // deferred. Whoever takes the deferral archives the session.
+        if busy().await || !take_deferred_archive(host, session_id) {
+            return;
+        }
     }
-    let already_archived = open(host)
-        .ok()
-        .and_then(|db| db.get_chat_session(session_id).ok().flatten())
-        .is_none_or(|s| s.status == claudette::model::SessionStatus::Archived);
-    if already_archived {
-        return;
+    match open(host).and_then(|db| db_ok(db.get_chat_session(session_id))) {
+        Ok(Some(s)) if s.status != claudette::model::SessionStatus::Archived => {}
+        Ok(_) => return,
+        // Says nothing about the session. Archiving reads it again, and
+        // fails by itself when it can't.
+        Err(err) => tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %session_id,
+            error = %err,
+            "could not read whether a review round tab is archived; archiving it"
+        ),
     }
     if let Err(err) = host.archive_session(session_id).await {
         tracing::warn!(
@@ -1008,6 +1018,16 @@ pub(super) async fn archive_round_session(host: &Host, session_id: &str) {
             "could not archive resolved review round tab"
         );
     }
+}
+
+/// Take the session's deferred archive, if it has one. The caller that gets
+/// it must archive the session.
+pub(super) fn take_deferred_archive(host: &Host, session_id: &str) -> bool {
+    host.runtime()
+        .deferred_round_archives
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session_id)
 }
 
 async fn resolve_group(host: &Host, group: &ReviewGroup) -> OrchResult<()> {
