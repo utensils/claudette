@@ -160,6 +160,21 @@ describe("applySelectedModel", () => {
   });
 
   describe("cross-harness model swap", () => {
+    it("migrates across ACP providers and preserves the session between Grok models", async () => {
+      appStore.agentBackends = [
+        backend("acp-other", "custom_acp", [{ id: "other" }]),
+        backend("grok", "grok", [{ id: "default" }, { id: "grok-4.7" }]),
+      ];
+      appStore.selectedModel["sess-1"] = "other";
+      appStore.selectedModelProvider["sess-1"] = "acp-other";
+      await applySelectedModel("sess-1", "default", "grok");
+      expect(serviceMocks.prepareCrossHarnessMigration).toHaveBeenCalledWith("sess-1");
+      await applySelectedModel("sess-1", "grok-4.7", "grok");
+      expect(serviceMocks.prepareCrossHarnessMigration).toHaveBeenCalledTimes(1);
+      await applySelectedModel("sess-1", "other", "acp-other");
+      expect(serviceMocks.prepareCrossHarnessMigration).toHaveBeenCalledTimes(2);
+    });
+
     it("prepares cross-harness migration when crossing from Claude Code -> Codex app server", async () => {
       appStore.agentBackends = [
         backend("codex-native", "codex_native", [

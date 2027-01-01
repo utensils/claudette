@@ -33,6 +33,10 @@
       "default": "antigravity_acp",
       "available": ["antigravity_acp"]
     },
+    "grok": {
+      "default": "acp",
+      "available": ["acp"]
+    },
     "custom_acp": {
       "default": "acp",
       "available": ["acp"]

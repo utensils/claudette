@@ -154,6 +154,7 @@ pub(super) fn discovery_replaces_manual_models(kind: AgentBackendKind) -> bool {
         AgentBackendKind::Ollama
             | AgentBackendKind::CodexSubscription
             | AgentBackendKind::CodexNative
+            | AgentBackendKind::Grok
             | AgentBackendKind::Antigravity
     )
 }
@@ -624,6 +625,10 @@ fn infer_backend_for_model<'a>(
     let mut candidates = backends.iter().filter(|backend| {
         backend.enabled
             && backend.kind != AgentBackendKind::Anthropic
+            // Grok's Auto id is also a Claude alias. It only identifies Grok
+            // when the request or the user's default names that provider.
+            && !(backend.kind == AgentBackendKind::Grok && model == "default"
+                && (explicit_anthropic || default_backend_id != Some(&backend.id)))
             && (backend.default_model.as_deref() == Some(model)
                 || backend_models_contain(backend, model))
     });
@@ -663,6 +668,7 @@ pub(super) fn normalize_backend(mut backend: AgentBackendConfig) -> AgentBackend
             | AgentBackendKind::OpenAiApi
             | AgentBackendKind::CodexSubscription
             | AgentBackendKind::CodexNative
+            | AgentBackendKind::Grok
             | AgentBackendKind::Antigravity
             | AgentBackendKind::CustomAcp
     );
@@ -762,6 +768,7 @@ pub(super) fn backend_kind_hash_key(kind: AgentBackendKind) -> &'static str {
         AgentBackendKind::Antigravity => "antigravity",
         AgentBackendKind::CustomAnthropic => "custom_anthropic",
         AgentBackendKind::CustomOpenAi => "custom_openai",
+        AgentBackendKind::Grok => "grok",
         AgentBackendKind::CustomAcp => "custom_acp",
     }
 }

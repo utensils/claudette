@@ -218,7 +218,7 @@ pub async fn get_session_usage(
         }
         AgentBackendKind::Ollama => (String::from("Ollama"), Vec::new()),
         AgentBackendKind::Antigravity => (String::from("Antigravity"), Vec::new()),
-        AgentBackendKind::CustomAcp => (backend.label.clone(), Vec::new()),
+        AgentBackendKind::Grok | AgentBackendKind::CustomAcp => (backend.label.clone(), Vec::new()),
         // Anthropic-family already handled above; fall through for
         // forward-compat if a new variant is added without a matching
         // dispatch arm.
