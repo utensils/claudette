@@ -36,6 +36,7 @@ use crate::model::{
 };
 use crate::workspace_alloc::{allocate_workspace_name, is_valid_workspace_name};
 
+use super::kept_worktree::LeftWorktree;
 use super::{NotificationEvent, OpsError, OpsHooks, WorkspaceChangeKind};
 
 const CREATE_WORKTREE_ALLOCATION_ATTEMPTS: usize = 5;
@@ -136,6 +137,20 @@ pub fn validate_repository_inputs(
 /// call this first.
 pub fn check_removable(db: &Database, workspace_id: &str) -> Result<(), OpsError> {
     crate::factory::lead::check_workspace_removable(db, workspace_id).map_err(OpsError::Factory)
+}
+
+/// [`check_removable`] for an archive, which needs a workspace that is not
+/// archived yet: a second one (a retry, a client with an old list) would
+/// find no worktree, forget the one that was kept, or delete the workspace.
+pub fn check_archivable(db: &Database, workspace_id: &str) -> Result<(), OpsError> {
+    let workspaces = db.list_workspaces()?;
+    let archived = |w: &Workspace| w.id == workspace_id && w.status == WorkspaceStatus::Archived;
+    if workspaces.iter().any(archived) {
+        return Err(OpsError::Validation(
+            "This workspace is already archived".to_string(),
+        ));
+    }
+    check_removable(db, workspace_id)
 }
 
 /// Result of a successful [`create`]. `default_session_id` is the chat
@@ -955,9 +970,12 @@ pub struct ArchiveOutput {
     /// `repository_id` of the archived workspace, surfaced so callers can
     /// run repo-scoped cleanup without re-querying the DB.
     pub repository_id: String,
-    /// The worktree, if it is still on disk because git would not remove it
-    /// (it has uncommitted or untracked files). Restore reopens it.
+    /// The worktree, if it was kept because it holds work found nowhere else
+    /// or could not be removed. The workspace is then archived with it.
     pub kept_worktree_path: Option<String>,
+    /// What is still on disk and why: the kept worktree, or the rest of one
+    /// that could only be removed in part.
+    pub worktree_left: Option<LeftWorktree>,
     /// Whether the workspace was removed for good (`delete_branch`) rather
     /// than archived. Never when its worktree was kept.
     pub workspace_deleted: bool,
@@ -982,12 +1000,14 @@ pub struct ArchiveOutput {
 /// so the user can restore it later. A workspace whose worktree had to be
 /// kept is only archived, branch included, whatever `delete_branch` says:
 /// without its row nothing would lead back to the uncommitted files.
+///
+/// A workspace that is already archived is refused ([`check_archivable`]).
 pub async fn archive(
     db: &mut Database,
     hooks: &dyn OpsHooks,
     params: ArchiveParams<'_>,
 ) -> Result<ArchiveOutput, OpsError> {
-    check_removable(db, params.workspace_id)?;
+    check_archivable(db, params.workspace_id)?;
     let workspaces = db.list_workspaces()?;
     let ws = workspaces
         .iter()
@@ -1008,31 +1028,29 @@ pub async fn archive(
     let workspace_name = ws.name.clone();
     let repo_path = repo.path.clone();
 
-    let mut kept_worktree_path = None;
-    if let Some(ref wt_path) = worktree_path {
-        // A worktree with uncommitted work is kept on disk, minus its
-        // git-ignored build output; `restore` picks it up again.
-        match git::remove_or_reclaim_worktree(&repo_path, wt_path).await {
-            Ok(git::WorktreeRemoval::Removed) => {}
-            Ok(git::WorktreeRemoval::KeptUncommittedWork) => tracing::info!(
+    // An interrupted restore leaves the row active without its path.
+    let on_disk = match &worktree_path {
+        Some(path) => Some(path.clone()),
+        None => super::kept_worktree::recorded_worktree(db, ws)?,
+    };
+    let mut worktree_left = None;
+    if let Some(ref wt_path) = on_disk {
+        let removal = git::remove_or_reclaim_worktree(&repo_path, wt_path).await;
+        worktree_left =
+            LeftWorktree::from_removal(removal, &repo_path, wt_path, &branch_name).await;
+        if let Some(left) = &worktree_left {
+            tracing::info!(
                 target: "claudette::workspace",
                 workspace_id = %workspace_id,
                 worktree_path = %wt_path,
-                "archived worktree has uncommitted work; kept it and removed ignored files",
-            ),
-            Err(e) => tracing::warn!(
-                target: "claudette::workspace",
-                workspace_id = %workspace_id,
-                worktree_path = %wt_path,
-                error = %e,
-                "failed to remove worktree on archive",
-            ),
-        }
-        // Whatever the reason, what is still there is not lost track of.
-        if git::holds_files(Path::new(wt_path)) {
-            kept_worktree_path = Some(wt_path.clone());
+                why = ?left.why,
+                detail = ?left.detail,
+                "archive left the worktree on disk",
+            );
         }
     }
+    let kept = worktree_left.as_ref().filter(|left| left.is_kept());
+    let kept_worktree_path = kept.map(|left| left.path.clone());
     let delete = params.delete_branch && kept_worktree_path.is_none();
 
     let branch_deleted = if delete {
@@ -1100,8 +1118,8 @@ pub async fn archive(
         WorkspaceChangeKind::Archived
     };
     hooks.workspace_changed(&workspace_id, kind);
-    if let Some(ref path) = kept_worktree_path {
-        hooks.worktree_kept(&workspace_id, &workspace_name, path);
+    if let Some(left) = &worktree_left {
+        hooks.worktree_left(&workspace_id, &workspace_name, left);
     }
 
     Ok(ArchiveOutput {
@@ -1110,6 +1128,7 @@ pub async fn archive(
         worktree_path,
         repository_id,
         kept_worktree_path,
+        worktree_left,
         workspace_deleted: delete,
     })
 }

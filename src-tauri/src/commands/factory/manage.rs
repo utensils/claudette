@@ -1087,6 +1087,8 @@ impl FactoryHost for TauriHost<'_> {
                 .into_iter()
                 .find(|w| w.id == workspace_id)
             {
+                // Somebody archived it since the caller looked: done.
+                Some(w) if w.status == WorkspaceStatus::Archived => return Ok(()),
                 Some(w) => db
                     .get_repository(&w.repository_id)
                     .map_err(|e| e.to_string())?,

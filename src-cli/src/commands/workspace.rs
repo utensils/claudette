@@ -8,6 +8,7 @@
 use std::error::Error;
 
 use clap::Subcommand;
+use claudette::ops::kept_worktree::LeftWorktree;
 
 use crate::{discovery, ipc, output};
 
@@ -23,10 +24,11 @@ pub enum Action {
         name: String,
     },
     /// Archive a workspace. Its chat history is preserved and its worktree
-    /// is removed. If the worktree has uncommitted or untracked files, it
-    /// stays on disk (`kept_worktree_path` in the output), only files git
-    /// ignores (build output, `.env`) are deleted from it, and restoring the
-    /// workspace reopens it.
+    /// is removed. If the worktree has work found nowhere else (uncommitted
+    /// or untracked files, commits on no branch), it stays on disk
+    /// (`kept_worktree_path` in the output, `worktree_left` for the reason),
+    /// only files git ignores (build output, `.env`) are deleted from it,
+    /// and restoring the workspace reopens it.
     Archive {
         /// Workspace ID.
         id: String,
@@ -130,11 +132,8 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             }
             let value = ipc::call(&info, "archive_workspace", params).await?;
             output::print_json(&value)?;
-            if let Some(path) = value["kept_worktree_path"].as_str() {
-                eprintln!(
-                    "The worktree has uncommitted or untracked files and was kept at {path}. \
-                     Restore the workspace to get back to them."
-                );
+            if let Some(note) = worktree_left_note(&value) {
+                eprintln!("{note}");
             }
         }
         Action::AllowCode { id } => {
@@ -226,6 +225,19 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// What an archive left on disk and why, or `None` (also from an app that
+/// doesn't say). An app of another version may give only the path, or a reason
+/// unknown here.
+fn worktree_left_note(result: &serde_json::Value) -> Option<String> {
+    if let Ok(left) = serde_json::from_value::<LeftWorktree>(result["worktree_left"].clone()) {
+        return Some(left.describe());
+    }
+    let path = result["kept_worktree_path"].as_str()?;
+    Some(format!(
+        "The worktree was kept at {path}. Restore the workspace to get back to it."
+    ))
+}
+
 /// What a purge left on disk, or `None` (also from an app that doesn't say).
 fn kept_worktrees_note(result: &serde_json::Value) -> Option<String> {
     let kept = result["kept_worktrees"].as_array()?;
@@ -234,7 +246,7 @@ fn kept_worktrees_note(result: &serde_json::Value) -> Option<String> {
         return None;
     }
     Some(format!(
-        "kept on disk, with their branches, because of uncommitted files:\n  {}",
+        "kept on disk, with their branches, because of unsaved work:\n  {}",
         paths.join("\n  ")
     ))
 }
@@ -462,8 +474,33 @@ fn render_workspace_table(value: &serde_json::Value) {
 mod tests {
     use super::{
         active_workspaces, kept_worktrees_note, parse_created_at, refuse_inside_agent,
-        refuse_method_inside_agent,
+        refuse_method_inside_agent, worktree_left_note,
     };
+
+    #[test]
+    fn archive_says_what_it_left_and_why() {
+        let left = serde_json::json!({ "worktree_left": {
+            "path": "/wt/a", "why": "uncommitted_files", "detail": null, "restorable": true,
+        }});
+        let note = worktree_left_note(&left).unwrap();
+        assert!(note.contains("/wt/a") && note.contains(".env"), "{note}");
+        for nothing in [
+            serde_json::json!({ "worktree_left": null }),
+            serde_json::json!({ "id": "w1" }),
+        ] {
+            assert_eq!(worktree_left_note(&nothing), None);
+        }
+    }
+
+    #[test]
+    fn archive_names_the_kept_worktree_from_an_app_of_another_version() {
+        let newer = serde_json::json!({ "path": "/wt/a", "why": "new", "restorable": true });
+        for left in [serde_json::Value::Null, newer] {
+            let reply = serde_json::json!({ "kept_worktree_path": "/wt/a", "worktree_left": left });
+            let note = worktree_left_note(&reply).unwrap();
+            assert!(note.contains("/wt/a"), "{note}");
+        }
+    }
 
     #[test]
     fn purge_names_the_worktrees_it_left() {

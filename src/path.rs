@@ -106,6 +106,33 @@ pub fn strip_verbatim_prefix(s: &str) -> &str {
     }
 }
 
+/// `path` in the one form in which two paths can be compared: canonical, or
+/// as it is if it can't be resolved, and in either case without Windows'
+/// verbatim prefix. Compare only paths that both went through this or
+/// [`canon_with_parent_fallback`]: canonicalizing one side by other means
+/// makes the same directory look like two.
+///
+/// Not proof that the path exists.
+pub fn canon_or_raw(path: &str) -> String {
+    match std::fs::canonicalize(path) {
+        Ok(canonical) => strip_verbatim_prefix(&canonical.to_string_lossy()).to_string(),
+        Err(_) => strip_verbatim_prefix(path).to_string(),
+    }
+}
+
+/// [`canon_or_raw`], but a path whose last component is gone is resolved
+/// through its parent, so it still compares equal to what it was.
+pub fn canon_with_parent_fallback(path: &str) -> String {
+    let as_path = std::path::Path::new(path);
+    if std::fs::canonicalize(as_path).is_err()
+        && let (Some(parent), Some(name)) = (as_path.parent(), as_path.file_name())
+        && let Ok(parent) = std::fs::canonicalize(parent)
+    {
+        return strip_verbatim_prefix(&parent.join(name).to_string_lossy()).to_string();
+    }
+    canon_or_raw(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +222,15 @@ mod tests {
         assert_eq!(strip_verbatim_prefix(r"C:\Users\brink"), r"C:\Users\brink");
         assert_eq!(strip_verbatim_prefix("/home/brink"), "/home/brink");
         assert_eq!(strip_verbatim_prefix(""), "");
+    }
+
+    /// Nothing resolves these here, as nothing resolves a deleted worktree on
+    /// Windows; both spellings still have to compare equal.
+    #[test]
+    fn both_spellings_of_a_windows_path_compare_equal() {
+        for canon in [canon_or_raw, canon_with_parent_fallback] {
+            assert_eq!(canon(r"\\?\C:\gone\wt"), canon(r"C:\gone\wt"));
+        }
     }
 
     #[test]
