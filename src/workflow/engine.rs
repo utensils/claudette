@@ -25,6 +25,7 @@ use super::event::{Action, ActionKind, Event, Ignored};
 use super::format::{
     APPROVE, ASK_OWNER, AgentsStep, Definition, FailurePolicy, GateStep, RETRY, STOP, Step,
 };
+use super::graph::is_commit_gate;
 use super::state::{Decision, Evidence, Position, Problem, RunState, Why, Work, WorkStatus};
 use super::validate::{Workflow, check_roster};
 
@@ -84,8 +85,7 @@ fn may_begin(step: &Step, state: &RunState) -> bool {
 /// gets to a source control step from where it is. `None` if it cannot get to
 /// one, or is over.
 ///
-/// `false` says that it may get there without a question, not that it will:
-/// what is written on the way ends the approval that stands now.
+/// `false` says that it may get there without a question, not that it will.
 pub(super) fn asks_before_push(def: &Definition, state: &RunState) -> Option<bool> {
     let now = match &state.position {
         Position::NotStarted => def.start.as_str(),
@@ -93,14 +93,22 @@ pub(super) fn asks_before_push(def: &Definition, state: &RunState) -> Option<boo
         _ => state.step()?,
     };
     let pushes = |name: &&str| matches!(def.steps.get(*name), Some(Step::Scm(_)));
-    let follow = def.can_follow(now, false);
-    let pushes: Vec<&str> = follow.into_iter().filter(pushes).collect();
-    let unasked = def.can_follow(now, true);
-    let asks = |name: &&str| match &def.steps[*name] {
-        step if step.needs_approval() => !may_begin(step, state),
-        _ => !unasked.contains(name),
-    };
-    (!pushes.is_empty()).then(|| pushes.iter().all(asks))
+    if !def.can_follow(now).iter().any(pushes) {
+        return None;
+    }
+    // It began what it misses too often already, so now it only waits.
+    let at_gate = matches!(state.position, Position::Gate { .. });
+    if at_gate && def.steps.get(now).is_some_and(is_commit_gate) && state.rechecks >= MAX_RECHECKS {
+        return Some(true);
+    }
+    // At `AskOwner` the step has yet to begin again.
+    let begun = matches!(
+        state.position,
+        Position::Choosing { .. } | Position::Working { .. }
+    );
+    let approved = state.decision.as_ref().is_some_and(|d| state.stands(d));
+    let unasked = def.can_begin_unasked(now, begun, approved);
+    Some(!unasked.iter().any(pushes))
 }
 
 struct Run<'a> {

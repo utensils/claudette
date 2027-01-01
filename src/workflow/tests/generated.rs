@@ -138,6 +138,41 @@ impl Promise {
     }
 }
 
+/// Whether the walk can get to an scm step with nobody asked about a commit, as
+/// far as `looks` orders of events show.
+fn pushes_unasked(workflow: &Workflow, marks: &Marks, from: &Walk, looks: usize) -> bool {
+    let steps = &workflow.definition().steps;
+    let mut open = std::collections::VecDeque::from([from.clone()]);
+    for n in 0..looks {
+        let Some(walk) = open.pop_front() else {
+            return false;
+        };
+        let is_push = |a: &Action| matches!(a.kind, ActionKind::RunScm { .. });
+        if walk.open.iter().any(is_push) {
+            return true;
+        }
+        let at_gate = matches!(&walk.state.position, Position::Gate { step, .. }
+            if matches!(&steps[step], Step::Gate(gate) if gate.approves_commit()));
+        for event in walk.next_events(workflow, 100 + n) {
+            // Elsewhere a commit that moves only begins the same step again.
+            let skip = match &event {
+                Event::Answered { .. } => at_gate,
+                Event::CommitChanged { .. } => !at_gate,
+                _ => false,
+            };
+            if skip {
+                continue;
+            }
+            let mut next = walk.clone();
+            next.step(workflow, marks, event).unwrap();
+            if !next.state.is_over() {
+                open.push_back(next);
+            }
+        }
+    }
+    false
+}
+
 /// How many valid definitions to try, the walks through each, and the events
 /// in a walk. About three seconds in a debug build.
 const DEFINITIONS: usize = 400;
@@ -181,6 +216,7 @@ fn no_generated_workflow_gets_around_a_gate() {
     let mut random = Random(0x5EED);
     let (mut valid, mut judged) = (0, 0);
     let (mut pushes, mut kept) = (0, 0);
+    let mut unasked = 0;
     while valid < DEFINITIONS {
         let def = definition(&mut random);
         let Ok(workflow) = Workflow::from_value(def.clone()) else {
@@ -211,6 +247,13 @@ fn no_generated_workflow_gets_around_a_gate() {
                 if let Err(why) = went {
                     panic!("{why}: {}", describe(&def, &walk));
                 }
+                let says = asks_before_push(workflow.definition(), &walk.state);
+                if n % 5 == 1 && says == Some(false) {
+                    unasked += 1;
+                    if !pushes_unasked(&workflow, &marks, &walk, 2_000) {
+                        panic!("does ask before a push: {}", describe(&def, &walk));
+                    }
+                }
             }
             if let Err(why) = settle(&mut random, &workflow, &marks, &mut walk) {
                 panic!("{why}: {}", describe(&def, &walk));
@@ -223,4 +266,5 @@ fn no_generated_workflow_gets_around_a_gate() {
     // Enough steps that need approval started for this to mean something.
     assert!(judged > 1_500, "{judged}");
     assert!(pushes > 500 && kept > 100, "{pushes} {kept}");
+    assert!(unasked > 500, "{unasked}");
 }

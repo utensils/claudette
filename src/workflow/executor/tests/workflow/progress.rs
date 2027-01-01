@@ -34,6 +34,7 @@ async fn a_run_shows_every_step_round_and_answer() {
     assert_eq!(f.step_status(&run, "plan"), S::Done);
     assert_eq!(f.step_status(&run, "build"), S::Running);
     assert_eq!(f.step_status(&run, "review"), S::NotReached);
+    assert_eq!(now.asks_before_push, None, "it has no such step");
 
     f.write_file("app.txt", "two\n");
     f.reports(&run, "builder", &worked("completed")).await;
@@ -84,7 +85,9 @@ async fn a_gate_shows_the_results_about_its_commit() {
     let mut steps = steps();
     steps["review"]["on"]["clean"] = json!("approve");
     steps["approve"] = json!({"type": "gate", "stage": "awaiting_approval",
-                              "on": {"approve": "done", "request_changes": "fix"}});
+                              "on": {"approve": "open", "request_changes": "fix"}});
+    steps["open"] = json!({"type": "scm", "stage": "awaiting_approval",
+                           "action": "create_pull_request", "on": {"created": "done"}});
     let run = f.start(&workflow("plan", steps), &cast()).await;
     f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
         .await;
@@ -96,6 +99,7 @@ async fn a_gate_shows_the_results_about_its_commit() {
     f.reports(&run, "guard", &reviewed(None)).await;
 
     assert_eq!(f.step_status(&run, "approve"), S::NeedsOwner);
+    assert_eq!(f.shown(&run).asks_before_push, Some(true));
     let shown = f.shown(&run).history.pop().unwrap().shown.unwrap();
     // It asks about the work, no longer about the plan.
     assert_eq!(shown.plan, None);

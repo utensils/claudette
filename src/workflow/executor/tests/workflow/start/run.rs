@@ -71,7 +71,7 @@ fn a_run_is_saved_with_what_goes_with_it_or_not_at_all() {
         source: WorkflowSource::App,
     };
     let run = f.new_run(&workflow, &bots, "c1");
-    let fails = |_: &Database| Err(rusqlite::Error::InvalidQuery);
+    let fails = |_: &Database| Err(rusqlite::Error::InvalidQuery.into());
     assert!(store::start_workflow_run_with(&f.db(), &run, &origin, fails).is_err());
     assert_eq!(f.run_count(), 0);
 }
@@ -175,6 +175,26 @@ async fn withdrawing_the_approval_does_not_touch_a_run_that_began() {
     // The next start asks.
     let found = f.checked(&start).await;
     assert!(codes(&found).contains(code::COMMANDS_NEED_APPROVAL));
+}
+
+/// The start was checked before the workspace woke.
+#[tokio::test]
+async fn an_approval_withdrawn_while_the_workspace_wakes_refuses_the_start() {
+    let f = Fixture::ready();
+    let start = f.typed("plan", with_check());
+    let (_, ready) = f.executor.check_workflow(&start).await.unwrap();
+    let db = f.db();
+    let withdraw = move || {
+        crate::workflow::approval::revoke(&db, WorkflowSource::App, None, "ship").unwrap();
+    };
+    *f.env.on_wake.lock().unwrap() = Some(Box::new(withdraw));
+    let refused = f.executor.save_workflow(&start, ready.unwrap()).await;
+    let Err(StartWorkflowError::Refused(found)) = refused else {
+        panic!("{refused:?}");
+    };
+    let expected = BTreeSet::from([code::COMMANDS_NEED_APPROVAL]);
+    assert_eq!(codes(&found.problems), expected);
+    assert!(f.db().list_workflow_runs("w1").unwrap().is_empty());
 }
 
 /// Later only a bot with a copy can be chosen, so all that could be get one.

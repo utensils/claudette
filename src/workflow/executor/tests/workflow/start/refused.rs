@@ -76,6 +76,20 @@ fn refusals() -> Vec<(&'static str, Setup)> {
                 .unwrap();
             f.without_git_directory();
         }),
+        // Nor is there one here.
+        (code::WORKSPACE_TRUST_UNKNOWN, |f, _| {
+            let db = f.db();
+            db.set_workspace_code_trust("w1", CodeTrust::Untrusted)
+                .unwrap();
+            f.without_commits();
+        }),
+        (code::WORKSPACE_TRUST_UNKNOWN, |f, _| {
+            let db = f.db();
+            db.set_workspace_code_trust("w1", CodeTrust::Untrusted)
+                .unwrap();
+            f.without_git_directory();
+            f.write_file(".git", "gitdir: /nowhere/at/all");
+        }),
         (code::REVIEW_WORKSPACE, |f, _| {
             link_to_pull_request(&f.db(), &f.chat)
         }),

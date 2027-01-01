@@ -15,7 +15,7 @@ enum Moves {
 }
 
 /// Whether a person's answer here is about a commit.
-fn is_commit_gate(step: &Step) -> bool {
+pub(super) fn is_commit_gate(step: &Step) -> bool {
     matches!(step, Step::Gate(gate) if gate.approves_commit())
 }
 
@@ -86,30 +86,63 @@ impl Definition {
     /// `name`, and every step that can run after it, also where the engine
     /// leaves the definition's own lines: a step that needs an approval can lead
     /// to any commit gate, and a commit gate begins what it misses before it
-    /// asks. With `until_asked`, only those that can run before a person
-    /// answers about a commit.
-    pub(super) fn can_follow<'a>(&'a self, name: &'a str, until_asked: bool) -> BTreeSet<&'a str> {
+    /// asks.
+    pub(super) fn can_follow<'a>(&'a self, name: &'a str) -> BTreeSet<&'a str> {
         let mut found = BTreeSet::from([name]);
         let mut open = vec![name];
         while let Some(name) = open.pop() {
-            let Some(step) = self.steps.get(name) else {
-                continue;
-            };
-            let mut next = Vec::new();
-            if !(until_asked && is_commit_gate(step)) {
-                next.extend(self.targets(name, Moves::All));
-            }
-            if step.needs_approval() {
+            let mut next = self.targets(name, Moves::All);
+            if self.steps.get(name).is_some_and(Step::needs_approval) {
                 next.extend(self.commit_gates());
             }
-            let needs = self.approval_needs(name);
-            let known = needs
-                .iter()
-                .filter_map(|need| self.steps.get_key_value(need));
-            next.extend(known.map(|(need, _)| need.as_str()));
+            next.extend(self.begun_by_gate(name));
             open.extend(next.into_iter().filter(|step| found.insert(step)));
         }
         found
+    }
+
+    /// The steps that can begin before a person answers about a commit, when
+    /// the run is sent to `now`, or is at work there if `begun`. `approved` is
+    /// whether the latest answer stands. It no longer does once a step that
+    /// writes begins, and without it no step that needs an approval begins.
+    pub(super) fn can_begin_unasked<'a>(
+        &'a self,
+        now: &'a str,
+        mut begun: bool,
+        approved: bool,
+    ) -> BTreeSet<&'a str> {
+        let mut can_begin = BTreeSet::new();
+        let mut seen = BTreeSet::from([(now, approved)]);
+        let mut open = vec![(now, approved)];
+        while let Some((name, approved)) = open.pop() {
+            let Some(step) = self.steps.get(name) else {
+                continue;
+            };
+            let begun = std::mem::take(&mut begun);
+            let mut next = Vec::new();
+            // Out of rounds, it leads there without beginning.
+            next.extend(step.limit().map(|(_, exhausted)| (exhausted, approved)));
+            if step.needs_approval() {
+                // Also after it began: the commit can move under it.
+                next.extend(self.commit_gates().map(|gate| (gate, false)));
+            }
+            if is_commit_gate(step) {
+                next.extend(self.begun_by_gate(name).map(|need| (need, false)));
+            } else if begun || approved || !step.needs_approval() {
+                can_begin.insert(name);
+                let approved = approved && !step.writes();
+                let targets = self.targets(name, Moves::All).into_iter();
+                next.extend(targets.map(|target| (target, approved)));
+            }
+            open.extend(next.into_iter().filter(|entry| seen.insert(*entry)));
+        }
+        can_begin
+    }
+
+    /// What commit gate `name` begins before it asks, if that is missing.
+    fn begun_by_gate(&self, name: &str) -> impl Iterator<Item = &str> {
+        let needs = self.approval_needs(name).into_iter();
+        needs.filter_map(|need| Some(self.steps.get_key_value(&need)?.0.as_str()))
     }
 
     pub(super) fn commit_gates(&self) -> impl Iterator<Item = &str> {

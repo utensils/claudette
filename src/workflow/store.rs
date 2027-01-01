@@ -93,6 +93,9 @@ pub enum StoreError {
     RunActive {
         run: String,
     },
+    /// The approval of the workflow's commands ended since the start was
+    /// checked. Nothing was saved.
+    CommandsNotApproved,
     Database(rusqlite::Error),
 }
 
@@ -106,6 +109,7 @@ impl StoreError {
             Self::Unreadable { .. } => "unreadable",
             Self::Inconsistent { .. } => "inconsistent",
             Self::RunActive { .. } => "workflow_run_active",
+            Self::CommandsNotApproved => "commands_need_approval",
             Self::Database(_) => "database",
         }
     }
@@ -136,6 +140,9 @@ impl fmt::Display for StoreError {
             Self::Inconsistent { message } => write!(f, "the run contradicts itself: {message}"),
             Self::RunActive { run } => {
                 write!(f, "the workflow run `{run}` is active in this workspace")
+            }
+            Self::CommandsNotApproved => {
+                write!(f, "the workflow runs commands you have not approved")
             }
             Self::Database(e) => write!(f, "workflow storage: {e}"),
         }
@@ -252,7 +259,7 @@ pub(super) fn start_workflow_run_with(
     db: &Database,
     run: &NewRun<'_>,
     origin: &WorkflowOrigin,
-    also: impl FnOnce(&Database) -> rusqlite::Result<()>,
+    also: impl FnOnce(&Database) -> Stored,
 ) -> Stored<String> {
     start(db, run, Some(origin), also)
 }
@@ -261,7 +268,7 @@ fn start(
     db: &Database,
     run: &NewRun<'_>,
     origin: Option<&WorkflowOrigin>,
-    also: impl FnOnce(&Database) -> rusqlite::Result<()>,
+    also: impl FnOnce(&Database) -> Stored,
 ) -> Stored<String> {
     // Held on `db`'s own connection, so `insert_run` and `also` write inside it.
     let tx = db.workflow_tx()?;

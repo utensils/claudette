@@ -41,6 +41,7 @@ struct TestEnv {
     command_env: Mutex<ResolvedEnv>,
     /// Runs once, while the environment of a command is made.
     on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    on_wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for TestEnv {
@@ -56,6 +57,7 @@ impl Default for TestEnv {
             asked: Mutex::default(),
             command_env: Mutex::default(),
             on_command_env: Mutex::default(),
+            on_wake: Mutex::default(),
         }
     }
 }
@@ -82,6 +84,10 @@ impl WorkflowEnv for TestEnv {
     async fn wake(&self, workspace_id: &str) -> Result<(), String> {
         let db = Database::open(&self.db_path.lock().unwrap()).unwrap();
         db.set_workspace_sleeping(workspace_id, false).unwrap();
+        let once = self.on_wake.lock().unwrap().take();
+        if let Some(once) = once {
+            once();
+        }
         Ok(())
     }
     fn closing(&self) -> bool {

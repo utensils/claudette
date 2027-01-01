@@ -19,7 +19,7 @@ use super::{Done, Executor, Place};
 use crate::bots::model::handle_key;
 use crate::bots::{self, BotRefusal, RunnableBot, WorkspaceTrust, effective};
 use crate::db::Database;
-use crate::git::has_uncommitted_changes;
+use crate::git::{has_uncommitted_changes, head_commit};
 use crate::model::SessionStatus;
 use crate::plugin_runtime::PluginRegistry;
 
@@ -235,6 +235,8 @@ pub(super) struct Ready {
     pub place: Place,
     /// With the owner's commands in it.
     pub workflow: Workflow,
+    /// Of the commands as the workflow names them.
+    pub approval: Option<CommandApproval>,
     pub bots: Bots,
 }
 
@@ -268,6 +270,9 @@ impl Executor {
     async fn check(&self, asked: &PreflightWorkflow) -> Done<(Preflight, Option<Ready>)> {
         let mut found = Preflight::default();
         let target = self.check_target(asked, &mut found)?;
+        if let Some(target) = &target {
+            self.check_trust(target, &mut found).await?;
+        }
         let repository = target.as_ref().map(|t| t.repository_id.as_str());
         let definition = self.check_definition(asked, repository, &mut found)?;
         let (Some(target), Some(definition)) = (target, definition) else {
@@ -331,6 +336,7 @@ impl Executor {
         let ready = target.place.zip(workflow).map(|(place, workflow)| Ready {
             place,
             workflow,
+            approval: found.approval.clone(),
             bots,
         });
         Ok((found, ready))
@@ -360,18 +366,6 @@ impl Executor {
                 code::WORKSPACE_UNAVAILABLE,
                 "the workspace is archived or has no files",
             );
-        } else if trust != WorkspaceTrust::Trusted {
-            if bots::trust::owner_can_allow(&db, workspace_id) {
-                found.add(
-                    code::WORKSPACE_NOT_TRUSTED,
-                    "the workspace is not trusted to run its code",
-                );
-            } else {
-                found.add(
-                    code::WORKSPACE_TRUST_UNKNOWN,
-                    "Claudette cannot tell whether the workspace is trusted to run its code",
-                );
-            }
         }
         if let Some(run) = db.active_workflow_in(workspace_id)? {
             found.add_active(run);
@@ -395,6 +389,29 @@ impl Executor {
             trust,
             place: Some(place),
         }))
+    }
+
+    async fn check_trust(&self, target: &Target, found: &mut Preflight) -> Done {
+        let Some(place) = &target.place else {
+            return Ok(());
+        };
+        if target.trust == WorkspaceTrust::Trusted {
+            return Ok(());
+        }
+        let offered = bots::trust::owner_can_allow(&self.open()?, &place.workspace.id);
+        // The owner allows the code of a commit, so there has to be one.
+        if offered && head_commit(&place.worktree).await.is_ok() {
+            found.add(
+                code::WORKSPACE_NOT_TRUSTED,
+                "the workspace is not trusted to run its code",
+            );
+        } else {
+            found.add(
+                code::WORKSPACE_TRUST_UNKNOWN,
+                "Claudette cannot tell whether the workspace is trusted to run its code",
+            );
+        }
+        Ok(())
     }
 
     /// The workflow and its commands. Returns the run's copy of it.

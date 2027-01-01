@@ -117,21 +117,46 @@ pub fn of(
     let status = if source == WorkflowSource::Builtin || commands.is_empty() {
         ApprovalStatus::NotNeeded
     } else {
-        let stored = match setting_key(source, repository_id, &def.id) {
-            Some(key) => db.get_app_setting(&key).map_err(settings_error)?,
-            None => None,
-        };
-        match stored.and_then(|text| serde_json::from_str::<Approval>(&text).ok()) {
-            None => ApprovalStatus::Needed,
-            Some(approval) if approval.fingerprint == fingerprint => ApprovalStatus::Approved,
-            Some(_) => ApprovalStatus::Outdated,
-        }
+        stored_status(db, source, repository_id, &def.id, &fingerprint).map_err(settings_error)?
     };
     Ok(CommandApproval {
         status,
         commands,
         fingerprint,
     })
+}
+
+fn stored_status(
+    db: &Database,
+    source: WorkflowSource,
+    repository_id: Option<&str>,
+    id: &str,
+    fingerprint: &str,
+) -> rusqlite::Result<ApprovalStatus> {
+    let stored = match setting_key(source, repository_id, id) {
+        Some(key) => db.get_app_setting(&key)?,
+        None => None,
+    };
+    let stored = stored.and_then(|text| serde_json::from_str::<Approval>(&text).ok());
+    Ok(match stored {
+        None => ApprovalStatus::Needed,
+        Some(approval) if approval.fingerprint == fingerprint => ApprovalStatus::Approved,
+        Some(_) => ApprovalStatus::Outdated,
+    })
+}
+
+/// Whether what [`of`] said of the workflow still lets its commands run.
+pub(super) fn stands(
+    db: &Database,
+    source: WorkflowSource,
+    repository_id: Option<&str>,
+    id: &str,
+    said: &CommandApproval,
+) -> rusqlite::Result<bool> {
+    if said.status == ApprovalStatus::NotNeeded {
+        return Ok(true);
+    }
+    Ok(stored_status(db, source, repository_id, id, &said.fingerprint)?.may_run())
 }
 
 /// The commands to show the owner before they approve them.
@@ -160,6 +185,8 @@ pub fn approve(
     id: &str,
     shown_fingerprint: &str,
 ) -> Result<CommandApproval, WorkflowCatalogError> {
+    // So that what it reads is not withdrawn before it writes.
+    let tx = db.immediate_tx().map_err(settings_error)?;
     let now = shown(db, source, repository_id, id)?;
     if now.fingerprint != shown_fingerprint {
         return Err(WorkflowCatalogError::CommandsChanged(id.to_string()));
@@ -169,6 +196,7 @@ pub fn approve(
     }
     // What is stored is what was shown, whatever is saved meanwhile.
     store(db, source, repository_id, id, &now.fingerprint)?;
+    tx.commit().map_err(settings_error)?;
     Ok(CommandApproval {
         status: ApprovalStatus::Approved,
         ..now
@@ -176,7 +204,9 @@ pub fn approve(
 }
 
 /// Withdraw an approval, also of commands the owner typed. Does nothing when
-/// there is none. A run that has begun goes on: only a start asks.
+/// there is none. A run that has begun goes on: only a start asks. Without the
+/// repository of a repository's workflow nothing could be withdrawn, so that is
+/// an error.
 pub fn revoke(
     db: &Database,
     source: WorkflowSource,
@@ -185,7 +215,8 @@ pub fn revoke(
 ) -> Result<(), WorkflowCatalogError> {
     match setting_key(source, repository_id, id) {
         Some(key) => db.delete_app_setting(&key).map_err(settings_error),
-        None => Ok(()),
+        None if source == WorkflowSource::Builtin => Ok(()),
+        None => Err(WorkflowCatalogError::NotFound(id.to_string())),
     }
 }
 

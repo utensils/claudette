@@ -1,7 +1,7 @@
 //! Starting a workflow. [`super::preflight`] decides whether it may.
 
-use super::super::check_commands;
 use super::super::store::{self, NewRun, StoreError, WorkflowOrigin};
+use super::super::{approval, check_commands};
 use super::Executor;
 use super::preflight::{Preflight, Ready, StartWorkflow, code};
 use crate::db::Database;
@@ -79,6 +79,7 @@ impl Executor {
         let Ready {
             place,
             workflow,
+            approval,
             bots,
         } = ready;
         let chat = start.chat_session_id.as_deref().unwrap_or_default();
@@ -103,16 +104,28 @@ impl Executor {
             source: start.source,
         };
         let repository = &place.workspace.repository_id;
-        let remember = |db: &Database| {
-            let id = &workflow.definition().id;
-            check_commands::remember(db, repository, start.source, id, &start.commands)
+        let id = &workflow.definition().id;
+        let also = |db: &Database| {
+            // The owner may have withdrawn it since, as waking takes a while.
+            if let Some(approval) = &approval
+                && !approval::stands(db, start.source, Some(repository), id, approval)?
+            {
+                return Err(StoreError::CommandsNotApproved);
+            }
+            check_commands::remember(db, repository, start.source, id, &start.commands)?;
+            Ok(())
         };
-        let started = store::start_workflow_run_with(&self.open()?, &run, &origin, remember);
+        let started = store::start_workflow_run_with(&self.open()?, &run, &origin, also);
         let run = started.map_err(|e| match e {
             // Another one was faster.
             StoreError::RunActive { run } => {
                 let mut found = Preflight::default();
                 found.add_active(run);
+                StartWorkflowError::Refused(Box::new(found))
+            }
+            StoreError::CommandsNotApproved => {
+                let mut found = Preflight::default();
+                found.add(code::COMMANDS_NEED_APPROVAL, e.to_string());
                 StartWorkflowError::Refused(Box::new(found))
             }
             e => e.into(),

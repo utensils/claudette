@@ -423,6 +423,39 @@ fn a_withdrawn_approval_ends_for_that_workflow_only() {
 }
 
 #[test]
+fn a_repositorys_approval_is_not_withdrawn_without_its_repository() {
+    let error = revoke(&db(), WorkflowSource::Repository, None, "mine").unwrap_err();
+    assert_eq!(error.code(), "not_found");
+}
+
+/// The approval is read and stored in one piece, so a withdrawal comes before
+/// both or after both.
+#[test]
+fn a_withdrawal_does_not_come_between_an_approval_and_its_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let db = Database::open(&path).unwrap();
+    create_typed(&db, mine(), Some(&StartedFrom::Blank)).unwrap();
+    let shown = shown(&db, WorkflowSource::App, None, "mine").unwrap();
+
+    let tx = db.immediate_tx().unwrap();
+    revoke(&db, WorkflowSource::App, None, "mine").unwrap();
+    let (begin, began) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        let db = Database::open(&path).unwrap();
+        begin.send(()).unwrap();
+        approve(&db, WorkflowSource::App, None, "mine", &shown.fingerprint)
+    });
+    began.recv().unwrap();
+    // Long enough for it to read what is not withdrawn yet.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tx.commit().unwrap();
+    let approved = other.join().unwrap().unwrap();
+    assert_eq!(approved.status, ApprovalStatus::Approved);
+    assert_eq!(status(&db, "mine"), ApprovalStatus::Approved);
+}
+
+#[test]
 fn the_list_says_whether_the_commands_are_approved() {
     let db = db();
     catalog::create(&db, mine()).unwrap();

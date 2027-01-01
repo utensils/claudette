@@ -992,3 +992,32 @@ fn an_approval_that_stands_is_the_last_question_before_a_push() {
     let none = Sim::new(with_gate("approve", "release", steps));
     assert_eq!(asks(&none), None, "it has no such step");
 }
+
+/// A step that writes ends the approval, and the step after it that needs one
+/// asks again, whatever the push itself needs.
+#[test]
+fn a_step_that_needs_an_approval_asks_for_the_push_after_it() {
+    let def = || {
+        let steps = json!({
+            "rework": writer("deploy"),
+            "deploy": command("open"),
+            "open": free(scm("done")),
+        });
+        let mut def = with_gate("approve", "deploy", steps);
+        def["steps"]["approve"]["on"]["request_changes"] = json!("rework");
+        def
+    };
+    let mut sim = Sim::new(def());
+    sim.finish("completed", "c1");
+    sim.answer("request_changes");
+    sim.expect("rework");
+    assert_eq!(asks(&sim), Some(true), "deploy has to ask");
+    sim.finish("completed", "c2");
+    sim.expect("approve");
+    sim.answer("approve");
+    sim.expect("deploy");
+    assert_eq!(asks(&sim), Some(false), "it is at work");
+    sim.finish("passed", "c2");
+    sim.expect("open");
+    assert_eq!(asks(&sim), Some(false));
+}
