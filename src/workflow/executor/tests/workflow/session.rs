@@ -127,10 +127,12 @@ async fn a_chat_that_goes_on_is_never_archived() {
     let path = f.path.clone();
     let lock = f.host.session_locks().send_lock(&built);
     let sending = lock.lock().await;
+    let nobody = Arc::strong_count(&lock);
     let result = ended(1, "");
     let ends = f.command_ends(&run, "failed", &result);
     let sleeps = async {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        // Whoever wants the lock has a copy of it.
+        until("the send", || Arc::strong_count(&lock) > nobody).await;
         let db = Database::open(&path).unwrap();
         db.set_workspace_sleeping("w1", true).unwrap();
         drop(sending);
@@ -328,13 +330,21 @@ async fn the_late_end_of_a_turn_says_nothing_about_the_next_step() {
     assert_eq!(f.waiting_for(&run), Some(format!("chat:{chat}")));
 
     f.host.set_idle(&chat);
-    *f.host.send_delay.lock().unwrap() = Duration::from_millis(400);
+    let not_live = f.host.send_gate.lock().await;
     let late = async {
+        until("the next send", || f.sends().len() == 2).await;
         // The next agent has the chat, and its turn is not live yet.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(f.sends().len(), 2);
-        f.executor.on_end_of_turn(&chat, began, FAILED).await;
-        f.executor.on_end_of_turn(&chat, began, OK).await;
+        let next = f.latest(&run, "planner");
+        assert_eq!((next.step.as_str(), session(&next)), ("again", &*chat));
+        assert!(f.host.session(&chat).await.unwrap().idle());
+        let ends = async {
+            f.executor.on_end_of_turn(&chat, began, FAILED).await;
+            f.executor.on_end_of_turn(&chat, began, OK).await;
+        };
+        // Anything they send would wait at the gate.
+        let ends = tokio::time::timeout(Duration::from_secs(30), ends).await;
+        ends.expect("they send nothing");
+        drop(not_live);
     };
     futures::join!(f.step_on(&run), late);
     f.executor.on_end_of_turn(&chat, began, FAILED).await;
@@ -384,10 +394,12 @@ async fn a_chat_that_closes_right_before_the_send_gets_nothing() {
     let (run, chat) = f.looked(true).await;
     let lock = f.host.session_locks().send_lock(&chat);
     let sending = lock.lock().await;
+    let nobody = Arc::strong_count(&lock);
     let result = ended(0, "");
     let ends = f.command_ends(&run, "passed", &result);
     let closes = async {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        // Whoever wants the lock has a copy of it.
+        until("the send", || Arc::strong_count(&lock) > nobody).await;
         f.db().archive_chat_session_only(&chat).unwrap();
         drop(sending);
     };

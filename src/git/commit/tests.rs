@@ -55,21 +55,36 @@ async fn commit(dir: &tempfile::TempDir, limit: Duration) -> Result<String, Comm
         .await
 }
 
+/// The commit, whose time is up as soon as its hook made `file` in `.git`.
+async fn out_of_time(dir: &tempfile::TempDir, file: &str) -> Result<String, CommitError> {
+    let file = dir.path().join(".git").join(file);
+    let passes = async {
+        while !file.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(LIMIT).await;
+        tokio::time::resume();
+    };
+    let ends = tokio::time::timeout(LIMIT + Duration::from_secs(30), commit(dir, LIMIT));
+    futures::join!(ends, passes)
+        .0
+        .expect("it ends at its limit")
+}
+
 /// As a passphrase nobody can type does: the wait ends with a reason, and with
 /// it everything git started.
 #[tokio::test]
 async fn a_commit_that_hangs_ends_with_a_reason() {
     let dir = repository(
         "pre-commit",
-        "sleep 300 & echo $! > .git/pid; echo asking; wait",
+        "sleep 300 & echo asking; echo $! > .git/new; mv .git/new .git/pid; wait",
     );
-    let began = std::time::Instant::now();
-    let why = commit(&dir, Duration::from_secs(2)).await.unwrap_err();
-    assert!(began.elapsed() < Duration::from_secs(60));
+    let why = out_of_time(&dir, "pid").await.unwrap_err();
     let CommitError::Failed(why) = why else {
         panic!("{why:?}");
     };
-    assert!(why.contains("after 2 seconds"), "{why}");
+    assert!(why.contains("after 10 minutes"), "{why}");
     assert!(
         why.contains("passphrase") && why.contains("asking"),
         "{why}"
@@ -98,8 +113,8 @@ async fn a_hook_that_reads_gets_nothing() {
 /// The commit is made before its last hook runs.
 #[tokio::test]
 async fn a_last_hook_that_hangs_does_not_hide_the_commit() {
-    let dir = repository("post-commit", "sleep 300");
-    let head = commit(&dir, Duration::from_secs(3)).await.unwrap();
+    let dir = repository("post-commit", "touch .git/made; sleep 300");
+    let head = out_of_time(&dir, "made").await.unwrap();
     assert_eq!(head, git(dir.path(), &["rev-parse", "HEAD"]));
     assert_eq!(git(dir.path(), &["log", "-1", "--format=%s"]), "Build: it");
 }

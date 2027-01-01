@@ -495,18 +495,6 @@ async fn a_quit_during_the_commit_leaves_it_to_the_next_launch() {
 
 // ----- what a crash leaves -----
 
-/// Wait until `done`, but not for ever.
-#[cfg(unix)]
-async fn until(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..600 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("{what} never happened");
-}
-
 #[cfg(unix)]
 impl Fixture {
     /// The builder reported, and the app is gone while git runs `script` as
@@ -537,6 +525,16 @@ impl Fixture {
     }
 }
 
+/// Whether the environment for the commit was made, from now on.
+#[cfg(unix)]
+fn env_made(f: &Fixture) -> impl Fn() -> bool + use<> {
+    let made = Arc::new(AtomicBool::new(false));
+    let is_made = made.clone();
+    let makes = move || made.store(true, Ordering::SeqCst);
+    *f.env.on_command_env.lock().unwrap() = Some(Box::new(makes));
+    move || is_made.load(Ordering::SeqCst)
+}
+
 #[cfg(unix)]
 fn is_running(process: &GitProcess) -> bool {
     crate::process_tree::start_id(process.pid).as_ref() == Some(&process.started)
@@ -554,8 +552,9 @@ async fn what_the_executor_saved_makes_it_one_commit() {
     assert!(is_running(&process));
 
     let go = f.worktree().join(".git/go");
+    let made_env = env_made(&f);
     let frees = async {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        until("the new app at the commit", made_env).await;
         std::fs::write(go, "").unwrap();
     };
     futures::join!(f.reopen(&run), frees);
@@ -593,25 +592,21 @@ async fn a_commit_below_the_owners_is_found_and_their_edit_is_left_alone() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_ends_a_git_that_is_waited_for() {
-    let (mut f, run, saved) = Fixture::gone_during_the_commit("sleep 30").await;
+    let (mut f, run, saved) = Fixture::gone_during_the_commit("sleep 300").await;
     let process = saved.process.unwrap();
     f.restart();
     f.executor.startup().await.unwrap();
     f.executor.tick(Utc::now()).await.unwrap();
     f.write_file("later.txt", "later\n");
-    let action = f.agent(&run).action_id;
+    let made_env = env_made(&f);
     let commits_it = f.executor.drive(Some(&run));
     let stops = async {
-        until("the wait", || {
-            f.executor.runtime.is_committing(&run, &action)
-        })
-        .await;
-        // Past the environment, and into the wait.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let began = std::time::Instant::now();
-        f.executor.stop_run(&run).await.unwrap();
-        assert!(began.elapsed() < Duration::from_secs(8));
-        assert!(!is_running(&process), "it ended with the run");
+        // The wait is what comes next.
+        until("the environment", made_env).await;
+        assert!(is_running(&process));
+        // Only this, so that nobody but the one who waits can end git.
+        f.executor.stop_run_later(&run).unwrap();
+        until("the end of git", || !is_running(&process)).await;
     };
     futures::join!(commits_it, stops);
     assert_eq!(f.status(&run), R::Stopped);
@@ -623,7 +618,7 @@ async fn a_stop_ends_a_git_that_is_waited_for() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_ends_a_git_nobody_waits_for() {
-    let (mut f, run, saved) = Fixture::gone_during_the_commit("sleep 30").await;
+    let (mut f, run, saved) = Fixture::gone_during_the_commit("sleep 300").await;
     let process = saved.process.unwrap();
     f.restart();
     f.executor.startup().await.unwrap();
@@ -641,7 +636,7 @@ async fn a_stop_ends_a_git_nobody_waits_for() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stop_waits_until_git_let_go_of_the_changes() {
     let (f, run) = Fixture::reported().await;
-    let slow = "touch .git/began; sleep 30; cat";
+    let slow = "touch .git/began; sleep 300; cat";
     git(&f.worktree(), &["config", "filter.slow.clean", slow]);
     std::fs::write(
         f.worktree().join(".git/info/attributes"),

@@ -69,6 +69,9 @@ pub(crate) struct FakeAgentHost {
     pub fail: Mutex<HashSet<Op>>,
     /// How long a send takes before the turn is running.
     pub send_delay: Mutex<Duration>,
+    /// A send waits for this before the turn is running, so whoever holds it
+    /// says when that is.
+    pub send_gate: tokio::sync::Mutex<()>,
     /// What [`AgentHost::check_agent`] finds, by backend id (`""` for none
     /// named); any other backend is usable.
     pub backends: Mutex<HashMap<String, BackendCheck>>,
@@ -167,6 +170,7 @@ impl AgentHost for FakeAgentHost {
         });
         let delay = *self.send_delay.lock().unwrap();
         tokio::time::sleep(delay).await;
+        drop(self.send_gate.lock().await);
         if self.fails(Op::Send) {
             return Err("backend unreachable".into());
         }

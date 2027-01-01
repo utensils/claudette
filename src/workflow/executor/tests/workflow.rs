@@ -119,6 +119,17 @@ pub(super) fn reviewed(blocking: Option<(&str, i64, &str)>) -> Value {
            "summary": "s"})
 }
 
+/// Wait until `done`, but not for ever.
+pub(super) async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what} never happened");
+}
+
 impl Fixture {
     /// The workspace is a real repository, on a branch without changes.
     pub(super) fn with_git() -> Self {
