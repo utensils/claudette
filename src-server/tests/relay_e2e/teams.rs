@@ -89,6 +89,7 @@ async fn a_teammate_connects_to_a_scoped_grant() {
         }
         Err(e) => panic!("create_team: {e}"),
     };
+    confirm_team(host, team).await;
     host.share_device_with_team(team, true).await.unwrap();
     let invite = account
         .desktop
@@ -193,6 +194,24 @@ use claudette::relay::teams::InviteLink;
 use claudette::remote_access::FORBIDDEN_RPC_CODE;
 use claudette::transport::ServerEvent;
 
+/// Confirm `team`, created on another device of the account, once the relay
+/// lists it to `client` (D105). Before that, `client` shows it nothing.
+async fn confirm_team(client: &RelayClient, team: Uuid) {
+    let shared = client.share_device_with_team(team, true).await;
+    assert!(matches!(shared, Err(RelayError::TeamUnconfirmed)));
+    // The relay tells the account's other devices nothing when a team is made.
+    client.refresh_teams();
+    let mut teams = client.teams();
+    tokio::time::timeout(
+        WAIT,
+        teams.wait_for(|t| t.unconfirmed.iter().any(|u| u.team_id == team)),
+    )
+    .await
+    .expect("the relay lists the team to the other device")
+    .unwrap();
+    client.confirm_teams(&[team]).unwrap();
+}
+
 /// Sean's account (a desktop, and a headless host with two workspaces)
 /// and Kim, another account, signed in. Sean owns a team the host is
 /// shared with; Kim is not in it yet.
@@ -231,6 +250,7 @@ impl Teammates {
             }
             Err(e) => panic!("create_team: {e}"),
         };
+        confirm_team(account.relay_host.client(), team).await;
         account
             .relay_host
             .client()
