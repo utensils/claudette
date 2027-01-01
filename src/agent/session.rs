@@ -89,6 +89,7 @@ impl CumulativeCostTracker {
 struct RouterState {
     ownership: TurnOwnership,
     subagents: ClaudeSubagentControls,
+    resumes: super::subagent_tracking::ClaudeResumes,
     cost: CumulativeCostTracker,
 }
 
@@ -138,6 +139,7 @@ impl EventRouter {
             if let AgentEvent::Stream(StreamEvent::Result { total_cost_usd, .. }) = &mut event {
                 *total_cost_usd = state.cost.normalize(*total_cost_usd);
             }
+            state.resumes.observe(&event, &self.event_tx);
             if let Some(attribution) = state.subagents.observe_and_attribute(&event) {
                 (
                     Some(attribution),
@@ -1050,6 +1052,40 @@ mod tests {
 
     fn stream(line: &str) -> AgentEvent {
         AgentEvent::Stream(parse_stream_line(line).expect("valid stream line"))
+    }
+
+    #[test]
+    fn subagent_resume_requires_a_fresh_successful_send_message_result() {
+        use serde_json::json;
+        let (tx, mut rx) = tokio::sync::broadcast::channel(32);
+        let router = EventRouter::new(tx);
+        let send = |value| router.route(AgentEvent::Stream(serde_json::from_value(value).unwrap()));
+        let result = |id: &str, value: serde_json::Value| json!({"type":"tool_result","tool_use_id":id,"content":[{"type":"text","text":value.to_string()}]});
+        let ok = json!({"success":true,"resumedAgentId":"worker"});
+        send(json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","name":"SendMessage","id":"a"},
+            {"type":"tool_use","name":"SendMessage","id":"b"},
+            {"type":"tool_use","name":"SendMessage","id":"c"},
+            {"type":"tool_use","name":"SendMessage","id":"d"},
+            {"type":"tool_use","name":"SendMessage","id":"e"},
+            {"type":"tool_use","name":"Bash","id":"other"}
+        ]}}));
+        send(json!({"type":"user","isReplay":true,"message":{"content":[result("e",ok.clone())]}}));
+        send(json!({"type":"user","message":{"content":[
+            result("other",ok.clone()),result("a",json!({"success":true,"queuedForAgent":true})),
+            result("b",json!({"success":false,"resumedAgentId":"failed"})),result("c",ok.clone()),
+            result("d",json!({"success":true,"resumedAgentId":"second"}))
+        ]}}));
+        send(json!({"type":"user","message":{"content":[result("c",ok)]}}));
+        let mut ids = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let AgentEvent::SubagentRun(run) = event {
+                assert_eq!(run.status.as_deref(), Some("resumed"));
+                assert!(run.tool_use_id.is_none());
+                ids.push(run.run_id);
+            }
+        }
+        assert_eq!(ids, ["worker", "second"]);
     }
 
     /// A self-started turn reaches the detached consumer, and a prompt folded

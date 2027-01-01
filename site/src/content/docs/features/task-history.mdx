@@ -31,6 +31,21 @@ A delegated agent appears in **Agents** even when its assignment needs no checkl
 - **Codex** identifies each worker by its thread. Spawning or waiting on several workers can update each one independently.
 - **Antigravity** can expose a delegation without a child conversation ID. In that case Claudette shows **Delegated**. The launch call returning only confirms the handoff.
 
+When Claude Code confirms it has resumed a finished agent through `SendMessage`, the worker moves from History back to the live list, even after a restart. A queued message alone does not restart a worker. Codex and ACP workers can also return to the live list when their provider reports new work under the same ID.
+
+<details>
+<summary>See how a resumed worker looks in chat</summary>
+
+Both workers have finished their first assignments.
+
+![Two completed agents in the chat group](../../../assets/screenshots/subagent-before-resume.png)
+
+When the workflow tester resumes, its previous answer disappears from the status row. The other worker stays done.
+
+![One running agent with a Stop button next to a finished agent](../../../assets/screenshots/subagent-after-resume.png)
+
+</details>
+
 An agent can report a milestone, a blocker, or a result through Claudette. A reported result and the provider's completion state appear separately. Reopening the chat or reconnecting to a shared desktop reloads the saved run details. A standalone server records the Claude lifecycle events it receives. Claudette’s MCP reporting tool and the Codex and Antigravity harnesses are available on desktop hosts.
 
 ### Requests that need you

@@ -15,11 +15,12 @@ function isAgentActivity(activity: ToolActivity): boolean {
 
 /** The tracked status of each run, by the Agent call that launched it. */
 export function runStatusByToolUse(
-  runs: readonly { id: string; status?: string; agent?: { status: string; toolUseId?: string } }[],
+  runs: readonly { id: string; status?: string; agent?: { status: string; toolUseId?: string; resumed?: boolean } }[],
 ): Map<string, string> {
   const statuses = new Map<string, string>();
   for (const run of runs) {
-    const status = run.agent?.status ?? run.status;
+    const status = run.agent?.resumed && run.agent.status === "running"
+      ? "resumed" : run.agent?.status ?? run.status;
     if (status) statuses.set(run.agent?.toolUseId ?? run.id, status);
   }
   return statuses;
@@ -36,7 +37,7 @@ function activityRunning(
   runStatus: ReadonlyMap<string, string>,
 ): boolean {
   const status = runStatus.get(activity.toolUseId);
-  if (status === "needs_approval") return true;
+  if (status === "needs_approval" || status === "resumed") return true;
   if (status && !isLiveSubagentStatus(status)) return false;
   return isAgentRunningState(agentTaskState(activity, live));
 }
@@ -131,7 +132,8 @@ export function agentPaneEffectiveActivity(
   runStatus: ReadonlyMap<string, string> = new Map(),
 ): ToolActivity | null {
   if (!item.activity) return null;
-  return withHostAgentStatus(item.activity, agentPaneItemHostStatus(item, runStatus));
+  const agent = item.run?.agent;
+  return withHostAgentStatus(item.activity, agentPaneItemHostStatus(item, runStatus), agent?.resumed ? agent : undefined);
 }
 
 export interface AgentPaneTotals {

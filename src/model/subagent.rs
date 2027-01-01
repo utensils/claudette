@@ -10,6 +10,9 @@ pub struct SubagentRunUpdate {
     pub status: Option<String>,
     pub summary: Option<String>,
     pub tool_use_id: Option<String>,
+    /// Successful Claude SendMessage attempt, distinct from the launch tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_tool_use_id: Option<String>,
     /// The model the provider reports for this worker (Codex reports it at
     /// spawn). `None` when the provider reports none; never inferred.
     #[serde(default, skip_serializing_if = "Option::is_none")]

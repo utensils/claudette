@@ -186,3 +186,15 @@ describe("the pane's run statuses", () => {
     });
   });
 });
+
+it("counts a resumed worker once and hides its old answer while it works", () => {
+  const done = agent("a", { agentStatus: "completed", agentResultText: "last attempt" });
+  const runs = [run("worker", { agent: { status: "running", toolUseId: "a", resumed: true } })];
+  const statuses = runStatusByToolUse(runs);
+  const group = liveAgentGroup([], [turn("first", [done])], statuses);
+  const items = agentPaneItems(group.activities, runs);
+  expect(items).toHaveLength(1);
+  expect(agentPaneTotals(items, group.live, statuses).running).toBe(1);
+  expect(agentPaneEffectiveActivity(items[0], statuses)).toMatchObject({ agentStatus: "running", agentResultText: null });
+  expect(done.agentResultText).toBe("last attempt");
+});
