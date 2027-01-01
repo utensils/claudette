@@ -343,6 +343,7 @@
     "rounds_one": "Il corrige les problèmes seul pendant {{count}} tour au maximum.",
     "rounds_other": "Il corrige les problèmes seul pendant {{count}} tours au maximum.",
     "earlier": "Vous aviez saisi ceci :",
+    "pushes_unasked": "Il peut pousser et ouvrir une pull request sans vous demander d’abord d’approuver les modifications.",
     "add_earlier": "L’ajouter",
     "not_started_in": "Le workflow n’a pas démarré. L’espace de travail {{name}} a été créé et il est conservé, avec votre saisie : relancez le workflow pour continuer."
   },

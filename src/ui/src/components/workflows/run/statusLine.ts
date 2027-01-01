@@ -2,6 +2,7 @@
 import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
 import type { WorkflowRunDetail } from "../../../types/workflowRuns";
 import { commandProblem } from "./commandText";
+import { progressText } from "./pullRequestText";
 import { endText, pushNote, problemText, roundText, stepTitle, type RunWords } from "./runModel";
 import { runPhase, runPhaseName, type RunPhase } from "./runStateText";
 
@@ -54,6 +55,9 @@ export function statusLine(
       if (context.asking !== null) {
         return { phase: "needs_you", headline: t("bot_asks", { name: context.asking }), detail: headline };
       }
+      // While it pushes, that says more than whether it may.
+      const pushing = run.history[run.history.length - 1]?.pull_request;
+      if (phase === "working" && pushing) return { phase, headline, detail: progressText(words, pushing) };
       return {
         phase,
         headline,

@@ -343,6 +343,7 @@
     "rounds_one": "Corrige los problemas por sí solo durante un máximo de {{count}} ronda.",
     "rounds_other": "Corrige los problemas por sí solo durante un máximo de {{count}} rondas.",
     "earlier": "Antes escribiste esto:",
+    "pushes_unasked": "Puede hacer push y abrir un pull request sin pedirte antes que apruebes los cambios.",
     "add_earlier": "Añadirlo",
     "not_started_in": "El flujo de trabajo no ha empezado. El espacio de trabajo {{name}} se creó y se conserva, igual que lo que escribiste: ejecútalo de nuevo para continuar."
   },

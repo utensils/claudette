@@ -343,6 +343,7 @@
     "rounds_one": "Probleme behebt er selbst in höchstens {{count}} Runde.",
     "rounds_other": "Probleme behebt er selbst in höchstens {{count}} Runden.",
     "earlier": "Das hast du vorher eingegeben:",
+    "pushes_unasked": "Er kann pushen und einen Pull Request öffnen, ohne dich vorher um die Freigabe der Änderungen zu bitten.",
     "add_earlier": "Hinzufügen",
     "not_started_in": "Der Workflow ist nicht gestartet. Der Arbeitsbereich {{name}} wurde angelegt und bleibt samt deiner Eingabe erhalten: Führe den Workflow erneut aus."
   },

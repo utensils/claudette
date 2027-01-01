@@ -15,6 +15,7 @@ import { answerNeedsText, answerWord } from "./answerWords";
 import { CommandProblemDetail } from "./CommandProblemDetail";
 import { commandProblem } from "./commandText";
 import { openWorkflowRun } from "./openWorkflowRun";
+import { PullRequestButton } from "./PullRequestButton";
 import { cardSteps, currentVisit, runSentence } from "./runCardModel";
 import { RUN_PHASE_GLYPH, runPhase, runPhaseName, stepStatusName } from "./runStateText";
 import styles from "./WorkflowRunCard.module.css";
@@ -156,7 +157,7 @@ export function WorkflowRunCard({ run, workflow }: { run: WorkflowRunDetail; wor
       )}
       {!run.question && last && run.ended_at === null && (
         <p className={styles.muted}>
-          {t("card.last_answer", { answer: answerWord(t, last.answer) })}
+          {t("card.last_answer", { answer: answerWord(t, last.answer, { definition, stepId: last.step }) })}
         </p>
       )}
       {notice && (!run.question || run.question.action_id === notice.actionId) && (
@@ -191,7 +192,7 @@ export function WorkflowRunCard({ run, workflow }: { run: WorkflowRunDetail; wor
         </p>
       )}
       <div className={styles.actions}>
-        {/* The pull request's button goes here once `RunDetail` carries it (issue 1557). */}
+        <PullRequestButton pullRequest={run.pull_request} />
         <Button size="sm" data-field="card.open" onClick={() => openWorkflowRun(run.id)}>
           {t("card.open_run")}
         </Button>

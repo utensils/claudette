@@ -151,5 +151,56 @@
       "interrupted": "Prüfe vor der Wahl, was er getan hat. „{{retry}}“ führt den ganzen Befehl erneut aus. „{{stop}}“ beendet den Workflow.",
       "may_still_run": "Beende zuerst, was noch läuft. „{{retry}}“ führt den ganzen Befehl erneut aus. „{{stop}}“ beendet den Workflow."
     }
+  },
+  "pull_request": {
+    "open": "Pull Request #{{number}} öffnen",
+    "open_failed": "Der Pull Request konnte nicht im Browser geöffnet werden: {{message}}",
+    "opened": "Pull Request #{{number}} geöffnet",
+    "used": "Pull Request #{{number}} verwendet, der bereits offen war",
+    "phase": {
+      "preparing": "Push wird vorbereitet",
+      "pushing": "Wird gepusht",
+      "pushing_to": "Wird nach {{branch}} gepusht",
+      "pushed": "Gepusht. Suche nach einem Pull Request",
+      "creating": "Pull Request wird geöffnet",
+      "created": "Der Pull Request ist offen"
+    },
+    "pushed": {
+      "yes": "Der Commit wurde gepusht.",
+      "maybe": "Der Commit wurde möglicherweise gepusht.",
+      "no": "Es wurde nichts gepusht.",
+      "earlier": "Dieser Versuch hat nichts gepusht. Ein früherer hatte den Commit gepusht."
+    },
+    "look": "Sieh vor deiner Antwort auf der Website deines Repositorys nach, ob es einen Pull Request von diesem Branch gibt.",
+    "unseen": "Möglicherweise ist ein Pull Request offen, den Claudette nicht sehen konnte. Sieh auf der Website deines Repositorys nach einem von diesem Branch.",
+    "next": {
+      "usual": "„{{retry}}“ versucht es erneut und fragt vorher nach deiner Genehmigung, falls die bisherige nicht mehr gilt. Ein bereits offener Pull Request wird verwendet, nicht doppelt angelegt. „{{stop}}“ beendet den Workflow. Was gepusht wurde, bleibt.",
+      "not_trusted": "Vertraue zuerst dem Arbeitsbereich. Dann versucht „{{retry}}“ es erneut. „{{stop}}“ beendet den Workflow. Was gepusht wurde, bleibt."
+    },
+    "why": {
+      "no_remote": "Das Repository hat kein Remote zum Pushen.",
+      "base_on_other_remote": "Der Basis-Branch liegt auf einem anderen Remote als dem, auf das dieser Branch gepusht würde.",
+      "invalid_name": "Ein Branch- oder Remote-Name lässt sich nicht sicher an git übergeben.",
+      "protected_branch": "Auf diesem Branch bauen andere auf, daher wird nichts darauf gepusht.",
+      "wrong_branch": "Der Arbeitsbereich ist nicht auf seinem eigenen Branch.",
+      "branch_moved": "Der Branch steht nicht mehr auf dem Commit, der gepusht werden sollte.",
+      "uncommitted_changes": "Der Arbeitsbereich hat Änderungen ohne Commit.",
+      "remote_unreachable": "Das Remote war nicht erreichbar.",
+      "push_failed": "Der Push ging nicht durch: Das Remote oder ein Hook hat ihn abgelehnt, oder er dauerte zu lange.",
+      "several_push_urls": "Das Remote hat mehr als eine Push-Adresse, deshalb pusht ein Workflow nicht dorthin.",
+      "git_failed": "Git konnte den Arbeitsbereich nicht lesen.",
+      "workspace_not_trusted": "Diesem Arbeitsbereich wird nicht vertraut, daher darf git hier nicht laufen.",
+      "approval_outdated": "Deine Genehmigung gilt nicht mehr für diesen Commit.",
+      "remote_moved": "Der Branch auf dem Remote steht nicht mehr dort, wohin gepusht wurde.",
+      "no_provider": "Kein Plugin zur Versionsverwaltung ist für das Remote dieses Repositorys zuständig.",
+      "provider_cannot": "Das Versionsverwaltungs-Plugin des Repositorys kann Pull Requests nicht auflisten, lesen und öffnen.",
+      "provider_refused": "Der Anbieter der Versionsverwaltung hat es abgelehnt, den Pull Request zu öffnen.",
+      "provider_failed": "Der Anbieter der Versionsverwaltung konnte nicht abgefragt werden.",
+      "provider_tool_missing": "Das Kommandozeilenwerkzeug deines Anbieters ist nicht installiert.",
+      "database_failed": "Claudette konnte den Stand dieses Schritts nicht speichern oder lesen.",
+      "may_be_open": "Möglicherweise wurde ein Pull Request geöffnet, er war aber nicht zu finden.",
+      "at_other_commit": "Ein Pull Request von diesem Branch ist offen, steht aber nicht auf dem gepushten Commit.",
+      "other": "Der Schritt ist aus einem Grund fehlgeschlagen, den diese Version von Claudette nicht kennt ({{code}})."
+    }
   }
 }

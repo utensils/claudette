@@ -343,6 +343,7 @@
     "rounds_one": "最多自行修复 {{count}} 轮。",
     "rounds_other": "最多自行修复 {{count}} 轮。",
     "earlier": "你之前输入过：",
+    "pushes_unasked": "它可能在未先请你批准更改的情况下推送并创建拉取请求。",
     "add_earlier": "添加进来",
     "not_started_in": "工作流尚未启动。工作区 {{name}} 已创建并保留，你输入的内容也已保存，请重新运行。"
   },

@@ -12,6 +12,7 @@ import { AgentStatus, Icon } from "../../ui";
 import { CommandOutput } from "./CommandOutput";
 import { CommandProblemDetail } from "./CommandProblemDetail";
 import { commandProblem, isCommandStep, noResult } from "./commandText";
+import { whyNoPullRequest } from "./pullRequestText";
 import { PlainText } from "./PlainText";
 import { openCommit, openRunChat } from "./runLinks";
 import {
@@ -133,6 +134,8 @@ export function VisitEntry({ run, definition, visit, now, heading }: VisitEntryP
     command?.outcome.type === "no_result" ? noResult(words, command.outcome.reason.code, command) : null;
   // A command with a result says what happened itself.
   const asked = command ? null : commandProblem(words, definition, run, visit.problem, own ? visit.visit + 1 : visit.visit);
+  // A try that is not the one being asked about can still have met something.
+  const left = asked ? null : (visit.pull_request?.problem ?? null);
   // What it changed is said however it ended.
   const changed =
     why ?? (command?.changed_files || command?.changed_branch ? noResult(words, "changed_files", command) : null);
@@ -166,6 +169,9 @@ export function VisitEntry({ run, definition, visit, now, heading }: VisitEntryP
         {changed && (changed.also.length > 0 || changed.files.length > 0 || changed.error !== null) && (
           <CommandProblemDetail problem={changed} />
         )}
+        {asked && visit.pull_request && <CommandProblemDetail problem={asked} />}
+        {left && <span className={styles.note}>{whyNoPullRequest(t, left.code)}</span>}
+        {left?.may_be_open && <span className={styles.warning}>{t("pull_request.unseen")}</span>}
         {command?.still_running && <span className={styles.warning}>{t("still_running")}</span>}
         {agents
           .filter((a) => a.status === "failed" && a.error)

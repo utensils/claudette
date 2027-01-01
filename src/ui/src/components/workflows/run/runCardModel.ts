@@ -7,6 +7,7 @@ import { revealHidden } from "../../../utils/revealInvisible";
 import type { IconName } from "../../ui/glyphs.generated";
 import { describeStep, readWorkflow, topology } from "../map";
 import { commandProblem, commandVisit, failedText, isCommandStep } from "./commandText";
+import { progressText } from "./pullRequestText";
 import type { RunWords } from "./runModel";
 import type { RunPhase } from "./runStateText";
 
@@ -59,6 +60,8 @@ export function runSentence(
     case "waiting":
       return t("card.waiting", { step });
     case "working": {
+      const pushing = currentVisit(run)?.pull_request;
+      if (pushing) return words.t("command.at_step", { step, what: progressText(words, pushing) });
       const rounds = run.steps.find((s) => s.step === run.current_step)?.rounds;
       const now = command ? words.t("command.running_step", { step }) : t("card.working", { step });
       const round = rounds && rounds.used > 0 ? t("card.round", { round: rounds.used, max: rounds.limit }) : null;

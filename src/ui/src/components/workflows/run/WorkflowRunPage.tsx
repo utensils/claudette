@@ -27,6 +27,8 @@ import {
   visitStatus,
   visitText,
 } from "./runModel";
+import { PullRequestButton } from "./PullRequestButton";
+import { progressText } from "./pullRequestText";
 import { RunQuestion } from "./RunQuestion";
 import { openRunChat } from "./runLinks";
 import { RUN_PHASE_GLYPH } from "./runStateText";
@@ -97,15 +99,16 @@ function useWaitingFor(run: WorkflowRunDetail): string {
   const name = useAppStore(
     (s) => s.sessionsByWorkspace[run.workspace_id]?.find((x) => x.id === session)?.name ?? null,
   );
-  const command = useAppStore((s) => s.workspaceEditors[run.workspace_id]?.kind === "command");
+  const holder = useAppStore((s) => s.workspaceEditors[run.workspace_id]?.kind);
   const here = session === run.origin_session_id;
   if (kind === "chat" && here) return t("bot_waits_this_chat");
   if (kind === "chat" && name) return t("bot_waits_chat", { name });
   if (kind === "bot" && name) return t("bot_waits_bot", { name });
   if (kind === "remote_control" && here) return t("bot_waits_remote_control_here");
   if (kind === "remote_control" && name) return t("bot_waits_remote_control", { name });
-  // A command has the turn without a chat of its own.
-  if (kind === "bot" && !session && command) return t("bot_waits_command");
+  // These have the turn without a chat of their own.
+  if (kind === "bot" && !session && holder === "command") return t("bot_waits_command");
+  if (kind === "bot" && !session && holder === "pull_request") return t("bot_waits_pull_request");
   return t("bot_waits_workspace");
 }
 
@@ -256,7 +259,9 @@ function RunView({ run, error, deaf, apply, reload, back }: RunViewProps) {
     const round = roundText(t, state);
     let detail = t("step.not_reached");
     if (state.status === "running") {
-      const working = t(step.kind === "command" ? "command.running" : "step.running");
+      const working = last?.pull_request
+        ? progressText(words, last.pull_request)
+        : t(step.kind === "command" ? "command.running" : "step.running");
       detail = [run.waiting_for === null ? working : t("phase.waiting"), round].filter(Boolean).join(" · ");
     } else if (state.status === "needs_owner") {
       detail = t("step.needs_owner");
@@ -293,7 +298,7 @@ function RunView({ run, error, deaf, apply, reload, back }: RunViewProps) {
             {request && <p className={styles.request}>{revealHidden(request)}</p>}
           </div>
           <div className={pageStyles.actions}>
-            {/* The pull request's button goes here once `RunDetail` carries it (issue 1557). */}
+            <PullRequestButton pullRequest={run.pull_request} />
             {live && chat !== null && chatThere && (
               <Button size="sm" data-field="open-chat" onClick={() => openRunChat(run.workspace_id, chat)}>
                 <Icon name="chat" size={14} />

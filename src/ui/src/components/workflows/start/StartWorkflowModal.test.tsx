@@ -23,7 +23,9 @@ vi.mock("../../../hooks/useCreateWorkspace", () => ({
   createWorkspaceOrchestrated: async () => ({ workspaceId: "w2", sessionId: "w2-chat" }),
 }));
 
+import type { WorkflowStep } from "../../../types/workflowDefinitions";
 import { starterWorkflow } from "../edit/create";
+import { DEFINITION } from "../run/fixtures";
 import * as openRun from "../run/openWorkflowRun";
 import { StartWorkflowModal } from "./StartWorkflowModal";
 import { COMMAND_CHECK_WAIT_MS } from "./useStartData";
@@ -103,6 +105,38 @@ describe("StartWorkflowModal", () => {
   });
 
   const clean = { problems: [], approval: null, check_commands: [] };
+
+  it("keeps Run off after approving until the check answers, with focus in the form", async () => {
+    let answer!: (found: unknown) => void;
+    mocks.preflightWorkflowRun.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    mocks.approveWorkflowCommands.mockResolvedValue(undefined);
+    await press("Review commands");
+    await press("Approve");
+    expect(mocks.approveWorkflowCommands).toHaveBeenCalled();
+    expect($<HTMLButtonElement>('[data-field="start.run"]')!.disabled).toBe(true);
+    expect(document.activeElement).toBe($('[data-field="start.request"]'));
+    await act(async () => answer(clean));
+    expect($<HTMLButtonElement>('[data-field="start.run"]')!.disabled).toBe(false);
+  });
+  it("says before it starts that it pushes without asking, only where it does", async () => {
+    const warning = "without asking you to approve the changes first";
+    expect(document.body.textContent).not.toContain(warning);
+    const steps: Record<string, WorkflowStep> = DEFINITION.steps;
+    const definition = {
+      ...DEFINITION,
+      steps: {
+        ...steps,
+        open_pr: { ...steps.open_pr, needs_approval: false },
+        checks: { ...steps.checks, on: { passed: "open_pr", failed: "fix" } },
+      },
+    };
+    const listed = (await mocks.listWorkflowDefinitions()).workflows[0];
+    mocks.listWorkflowDefinitions.mockResolvedValue({ workflows: [{ ...listed, definition }] });
+    await act(async () => useAppStore.getState().updateWorkflowStart({ repositoryId: "other" }));
+    await flush();
+    expect(document.body.textContent).toContain(warning);
+  });
+
   const run = () => $<HTMLButtonElement>('[data-field="start.run"]')!;
   const form = () => useAppStore.getState().workflowStart;
   const update = (changes: Record<string, unknown>) =>

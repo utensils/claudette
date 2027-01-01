@@ -151,5 +151,56 @@
       "interrupted": "Vérifiez ce qu’elle a fait avant de choisir. « {{retry}} » relance toute la commande. « {{stop}} » met fin au workflow.",
       "may_still_run": "Arrêtez d’abord ce qui tourne encore. « {{retry}} » relance toute la commande. « {{stop}} » met fin au workflow."
     }
+  },
+  "pull_request": {
+    "open": "Ouvrir la pull request n° {{number}}",
+    "open_failed": "La pull request n’a pas pu être ouverte dans le navigateur : {{message}}",
+    "opened": "Pull request n° {{number}} ouverte",
+    "used": "Pull request n° {{number}} réutilisée, elle était déjà ouverte",
+    "phase": {
+      "preparing": "Préparation du push",
+      "pushing": "Push en cours",
+      "pushing_to": "Push vers {{branch}} en cours",
+      "pushed": "Push terminé. Recherche d’une pull request",
+      "creating": "Ouverture de la pull request",
+      "created": "La pull request est ouverte"
+    },
+    "pushed": {
+      "yes": "Le commit a été poussé.",
+      "maybe": "Le commit a peut-être été poussé.",
+      "no": "Rien n’a été poussé.",
+      "earlier": "Cette tentative n’a rien poussé. Une précédente avait poussé le commit."
+    },
+    "look": "Avant de répondre, regardez sur le site de votre dépôt s’il existe une pull request pour cette branche.",
+    "unseen": "Une pull request que Claudette n’a pas pu voir est peut-être ouverte. Cherchez sur le site web de votre dépôt une pull request issue de cette branche.",
+    "next": {
+      "usual": "« {{retry}} » réessaie, et vous demande d’abord votre accord si le précédent ne vaut plus. Une pull request déjà ouverte est réutilisée, pas doublée. « {{stop}} » met fin au workflow. Ce qui a été poussé reste.",
+      "not_trusted": "Approuvez d’abord l’espace de travail. Ensuite, « {{retry}} » réessaie. « {{stop}} » met fin au workflow. Ce qui a été poussé reste."
+    },
+    "why": {
+      "no_remote": "Le dépôt n’a pas de dépôt distant vers lequel pousser.",
+      "base_on_other_remote": "La branche de base est sur un autre dépôt distant que celui où cette branche serait poussée.",
+      "invalid_name": "Un nom de branche ou de dépôt distant ne peut pas être transmis à git sans risque.",
+      "protected_branch": "D’autres s’appuient sur cette branche, rien n’y est donc poussé.",
+      "wrong_branch": "L’espace de travail n’est pas sur sa propre branche.",
+      "branch_moved": "La branche n’est plus sur le commit qui devait être poussé.",
+      "uncommitted_changes": "L’espace de travail contient des changements non commités.",
+      "remote_unreachable": "Le dépôt distant est injoignable.",
+      "push_failed": "Le push n’a pas abouti : le dépôt distant ou un hook l’a refusé, ou il a pris trop de temps.",
+      "several_push_urls": "Le dépôt distant a plusieurs adresses de push, un workflow n’y pousse donc pas.",
+      "git_failed": "Git n’a pas pu lire l’espace de travail.",
+      "workspace_not_trusted": "Cet espace de travail n’est pas approuvé, git ne peut donc pas s’y exécuter.",
+      "approval_outdated": "Votre accord ne couvre plus ce commit.",
+      "remote_moved": "La branche distante n’est plus là où elle a été poussée.",
+      "no_provider": "Aucun plugin de gestion de sources ne prend en charge le dépôt distant de ce dépôt.",
+      "provider_cannot": "Le plugin de gestion de code source du dépôt ne sait pas lister, lire et ouvrir des pull requests.",
+      "provider_refused": "Le fournisseur de gestion de code source a refusé d’ouvrir la pull request.",
+      "provider_failed": "Le fournisseur de gestion de code source n’a pas pu être interrogé.",
+      "provider_tool_missing": "L’outil en ligne de commande de votre fournisseur n’est pas installé.",
+      "database_failed": "Claudette n’a pas pu enregistrer ou lire l’avancement de cette étape.",
+      "may_be_open": "Une pull request a peut-être été ouverte, mais elle est introuvable.",
+      "at_other_commit": "Une pull request est ouverte depuis cette branche, mais elle n’est pas sur le commit poussé.",
+      "other": "L’étape a échoué pour une raison que cette version de Claudette ne connaît pas ({{code}})."
+    }
   }
 }

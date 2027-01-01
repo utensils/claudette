@@ -9,6 +9,7 @@ import type {
 } from "../../../types/workflowRuns";
 import { formatElapsedCompact } from "../../../utils/format";
 import { revealHidden } from "../../../utils/revealInvisible";
+import { noPullRequest } from "./pullRequestText";
 import type { RunWords } from "./runModel";
 
 /** How many changed files are named before the rest are counted. */
@@ -136,8 +137,8 @@ export function noResult(words: RunWords, code: string, command: WorkflowVisitCo
   return { what, also, next, files: named, more: files ? Math.max(0, files.count - named.length) : 0, error };
 }
 
-/** Why the run asks, when a command is the reason it could not go on. Null for
- *  every other question. */
+/** Why the run asks, when a command or a pull request is the reason it could
+ *  not go on. Null for every other question. */
 export function commandProblem(
   words: RunWords,
   definition: WorkflowDefinition | undefined,
@@ -147,6 +148,10 @@ export function commandProblem(
 ): CommandProblem | null {
   if (problem?.why !== "action_failed") return null;
   const reason = problem.reason ?? "";
+  if (reason.startsWith("no_pull_request:")) {
+    const visit = commandVisit(run, problem.step, before) ?? null;
+    return noPullRequest(words, run, reason.slice("no_pull_request:".length).trim(), visit);
+  }
   // "interrupted" is also what a step of bots says.
   const ofCommand =
     reason.startsWith("no_result:") || reason === "command_changed" || isCommandStep(definition, problem.step);

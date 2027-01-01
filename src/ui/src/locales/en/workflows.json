@@ -343,6 +343,7 @@
     "rounds_one": "It fixes problems by itself for up to {{count}} round.",
     "rounds_other": "It fixes problems by itself for up to {{count}} rounds.",
     "earlier": "You typed this before:",
+    "pushes_unasked": "It can push and open a pull request without asking you to approve the changes first.",
     "add_earlier": "Add it",
     "not_started_in": "The workflow has not started. The workspace {{name}} was made and is kept, with what you typed: run the workflow again to continue."
   },

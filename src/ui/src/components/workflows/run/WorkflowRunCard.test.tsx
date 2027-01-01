@@ -25,7 +25,7 @@ const definition: WorkflowDefinition = {
   title: "Careful change",
   start: "plan",
   steps: {
-    plan: { type: "agents", stage: "planning", use: ["planner"], access: "read", report: "text", wait: "all", on: { done: "check_plan" } },
+    plan: { type: "agents", stage: "planning", use: ["planner"], access: "read", report: "plan", wait: "all", on: { done: "check_plan" } },
     check_plan: { type: "gate", title: "Check the plan", stage: "planning", on: { approve: "done", revise: "plan" } },
     done: { type: "end", stage: "done" },
   },

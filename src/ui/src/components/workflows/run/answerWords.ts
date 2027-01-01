@@ -36,6 +36,10 @@ export function answerWord(t: TFunction<"workflows">, answer: string, hints: Ans
   if (answer === "approve" && next?.type === "scm" && next.action === "create_pull_request") {
     return t("answers.approve_and_open_pr");
   }
+  // Nothing to call a plan where the step that does it again writes none.
+  if (answer === "revise" && next && !(next.type === "agents" && next.report === "plan")) {
+    return t("answers.request_changes");
+  }
   if (isKnown(answer)) return t(`answers.${answer}`);
   return revealHidden(readableName(answer) || answer);
 }

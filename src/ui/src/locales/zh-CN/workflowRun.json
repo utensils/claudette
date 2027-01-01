@@ -151,5 +151,56 @@
       "interrupted": "选择前请先检查它做了什么。“{{retry}}”会重新运行整个命令。“{{stop}}”会结束工作流。",
       "may_still_run": "请先结束仍在运行的程序。“{{retry}}”会重新运行整个命令。“{{stop}}”会结束工作流。"
     }
+  },
+  "pull_request": {
+    "open": "打开拉取请求 #{{number}}",
+    "open_failed": "无法在浏览器中打开拉取请求：{{message}}",
+    "opened": "已创建拉取请求 #{{number}}",
+    "used": "使用了已打开的拉取请求 #{{number}}",
+    "phase": {
+      "preparing": "正在准备推送",
+      "pushing": "正在推送",
+      "pushing_to": "正在推送到 {{branch}}",
+      "pushed": "已推送，正在查找拉取请求",
+      "creating": "正在创建拉取请求",
+      "created": "拉取请求已打开"
+    },
+    "pushed": {
+      "yes": "提交已推送。",
+      "maybe": "提交可能已推送。",
+      "no": "没有推送任何内容。",
+      "earlier": "本次没有推送任何内容。之前的尝试已推送过该提交。"
+    },
+    "look": "回答之前，请先在代码仓库网站上查看此分支是否已有拉取请求。",
+    "unseen": "可能有一个 Claudette 未能看到的拉取请求处于打开状态。请在仓库网站上查找来自此分支的拉取请求。",
+    "next": {
+      "usual": "“{{retry}}”会再试一次；如果之前的批准已失效，会先请你批准。已打开的拉取请求会直接使用，不会重复创建。“{{stop}}”会结束工作流。已推送的内容会保留。",
+      "not_trusted": "请先信任工作区。然后“{{retry}}”会再试一次。“{{stop}}”会结束工作流。已推送的内容会保留。"
+    },
+    "why": {
+      "no_remote": "仓库没有可推送的远程仓库。",
+      "base_on_other_remote": "基础分支所在的远程仓库与此分支要推送到的不同。",
+      "invalid_name": "某个分支名或远程名无法安全地传给 git。",
+      "protected_branch": "其他工作以此分支为基础，因此不会向它推送。",
+      "wrong_branch": "工作区不在自己的分支上。",
+      "branch_moved": "分支已不在原本要推送的提交上。",
+      "uncommitted_changes": "工作区有未提交的更改。",
+      "remote_unreachable": "无法连接远程仓库。",
+      "push_failed": "推送没有成功：远程仓库或钩子拒绝了它，或耗时过长。",
+      "several_push_urls": "该远程仓库有多个推送地址，因此工作流不会向它推送。",
+      "git_failed": "git 无法读取工作区。",
+      "workspace_not_trusted": "此工作区未受信任，因此不能在此运行 git。",
+      "approval_outdated": "你的批准已不适用于此提交。",
+      "remote_moved": "远程分支已不在推送到的位置。",
+      "no_provider": "没有源代码管理插件能处理此仓库的远程仓库。",
+      "provider_cannot": "仓库的源代码管理插件无法列出、读取和创建拉取请求。",
+      "provider_refused": "源代码管理提供方拒绝创建拉取请求。",
+      "provider_failed": "无法向源代码管理提供方查询。",
+      "provider_tool_missing": "未安装源代码管理服务商的命令行工具。",
+      "database_failed": "Claudette 无法保存或读取此步骤的进度。",
+      "may_be_open": "可能已创建了拉取请求，但没有找到。",
+      "at_other_commit": "此分支有一个打开的拉取请求，但它不在已推送的提交上。",
+      "other": "该步骤因此版本的 Claudette 无法识别的原因而失败（{{code}}）。"
+    }
   }
 }

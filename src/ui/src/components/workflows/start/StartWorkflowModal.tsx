@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { NEW_WORKSPACE, type WorkflowStartForm } from "../../../stores/slices/workflowStartSlice";
@@ -16,7 +16,7 @@ import { ApproveCommands } from "./ApproveCommands";
 import { CheckCommandField } from "./CheckCommandField";
 import { ProblemList } from "./ProblemList";
 import type { ProblemFix } from "./problems";
-import { askSentences, startable } from "./startModel";
+import { askSentences, pushesUnasked, startable } from "./startModel";
 import { startFromForm } from "./startRun";
 import { useStartCheck, useWorkflowChoices } from "./useStartData";
 import styles from "./Start.module.css";
@@ -49,6 +49,13 @@ function StartForm({ form }: { form: WorkflowStartForm }) {
   const [reload, setReload] = useState(0);
   const [again, setAgain] = useState(0);
   const [approving, setApproving] = useState(false);
+  /** How often commands were approved here. */
+  const [approved, setApproved] = useState(0);
+  // The button that opened the approval is gone with the problem it fixed.
+  const requestField = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (approved > 0) requestField.current?.focus();
+  }, [approved]);
 
   const choices = useWorkflowChoices(form.repositoryId, reload);
   const offered = useMemo(() => (choices?.workflows ?? []).filter(startable), [choices]);
@@ -196,6 +203,7 @@ function StartForm({ form }: { form: WorkflowStartForm }) {
         <label className={styles.field}>
           <span className={styles.label}>{t("start.request")}</span>
           <textarea
+            ref={requestField}
             className={styles.input}
             data-field="start.request"
             rows={4}
@@ -280,6 +288,9 @@ function StartForm({ form }: { form: WorkflowStartForm }) {
           />
         ))}
         {definition && <p className={styles.hint}>{askSentences(t, definition)}</p>}
+        {definition && pushesUnasked(definition) && (
+          <p className={styles.warning}>{t("start.pushes_unasked")}</p>
+        )}
         {form.madeWorkspaceId === form.where && !form.starting && (
           <p className={styles.warning} role="status">
             {t("start.workspace_kept", {
@@ -325,6 +336,7 @@ function StartForm({ form }: { form: WorkflowStartForm }) {
           stepName={stepName}
           onApproved={() => {
             setApproving(false);
+            setApproved((n) => n + 1);
             recheck();
           }}
           onClose={() => setApproving(false)}

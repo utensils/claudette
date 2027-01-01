@@ -43,6 +43,8 @@ Press **Run** on a workflow's row or page, or type `/workflow` in a chat, follow
 
 The form also says when the workflow will ask you, and how often it fixes problems by itself.
 
+If a step opens a pull request without waiting for you, and no approval of the change comes before it, the form says that the run pushes and opens a pull request without asking. Approving a plan is not an approval of the change.
+
 Anything that stops the start is listed in the form, with a button that fixes it where there is one: create or approve a bot, trust the workspace, approve commands, open the run that is in the way. What you typed is kept while you do that, and counts as unsaved changes when you quit.
 
 **Review commands** shows the exact commands before you approve them. If they changed in the meantime, you are shown the new ones and asked again. Approving a check means trusting what the branch makes it do, because it runs the code of the branch.
@@ -97,6 +99,14 @@ Each time the command was run, the page says how it ended and how long it took:
 **Show output** has the end of what it printed, as plain text with hidden characters marked. **Show more of the output** loads the rest of what was kept. The very start of a long output is not kept, and the page says when something was left out.
 
 A command without a result makes the run ask you. **Try again** runs the whole command again, and **Stop** ends the workflow. Neither undoes what the command changed, so look at that first.
+
+### Pull requests
+
+A step that [opens a pull request](/claudette/features/workflow-files/#how-a-pull-request-is-opened) has the workspace to itself too, and messages to the chat's agent wait in the queue. The card and the run's page say how far it is: checking, pushing the branch, or opening the pull request.
+
+When the pull request is there, the card and the page have a button that opens it in your browser. The button is shown only for a web address. **What's happened** says whether the run opened it or used one that was already there.
+
+If there is no pull request, the run asks you. It says why, whether the branch was pushed, and what each answer does, and shows what git or the provider said as plain text. Where a pull request may be open although Claudette could not see it, look at the repository's website before you answer.
 
 ## Actions
 

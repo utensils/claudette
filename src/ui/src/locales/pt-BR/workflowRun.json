@@ -151,5 +151,56 @@
       "interrupted": "Verifique o que ele fez antes de escolher. “{{retry}}” executa o comando inteiro de novo. “{{stop}}” encerra o fluxo de trabalho.",
       "may_still_run": "Primeiro encerre o que ainda está rodando. “{{retry}}” executa o comando inteiro de novo. “{{stop}}” encerra o fluxo de trabalho."
     }
+  },
+  "pull_request": {
+    "open": "Abrir o pull request nº {{number}}",
+    "open_failed": "Não foi possível abrir o pull request no navegador: {{message}}",
+    "opened": "Pull request nº {{number}} aberto",
+    "used": "Usado o pull request nº {{number}}, que já estava aberto",
+    "phase": {
+      "preparing": "Preparando o push",
+      "pushing": "Fazendo push",
+      "pushing_to": "Fazendo push para {{branch}}",
+      "pushed": "Push feito. Procurando um pull request",
+      "creating": "Abrindo o pull request",
+      "created": "O pull request está aberto"
+    },
+    "pushed": {
+      "yes": "O commit foi enviado com push.",
+      "maybe": "O commit pode ter sido enviado com push.",
+      "no": "Nada foi enviado com push.",
+      "earlier": "Esta tentativa não enviou nada. Uma anterior já tinha enviado o commit."
+    },
+    "look": "Antes de responder, veja no site do seu repositório se há um pull request deste branch.",
+    "unseen": "Pode haver um pull request aberto que o Claudette não conseguiu ver. Procure no site do seu repositório um pull request desta branch.",
+    "next": {
+      "usual": "“{{retry}}” tenta de novo e antes pede sua aprovação se a anterior não valer mais. Um pull request já aberto é usado, sem criar outro. “{{stop}}” encerra o fluxo de trabalho. O que foi enviado permanece.",
+      "not_trusted": "Primeiro confie no espaço de trabalho. Depois “{{retry}}” tenta de novo. “{{stop}}” encerra o fluxo de trabalho. O que foi enviado permanece."
+    },
+    "why": {
+      "no_remote": "O repositório não tem um remoto para onde enviar.",
+      "base_on_other_remote": "O branch base está em um remoto diferente daquele para onde este branch seria enviado.",
+      "invalid_name": "Um nome de branch ou de remoto não pode ser passado ao git com segurança.",
+      "protected_branch": "Outros trabalham a partir deste branch, então nada é enviado para ele.",
+      "wrong_branch": "O espaço de trabalho não está no próprio branch.",
+      "branch_moved": "O branch não está mais no commit que seria enviado.",
+      "uncommitted_changes": "O espaço de trabalho tem alterações sem commit.",
+      "remote_unreachable": "Não foi possível acessar o remoto.",
+      "push_failed": "O push não passou: o remoto ou um hook recusou, ou demorou demais.",
+      "several_push_urls": "O remoto tem mais de um endereço de push, por isso um fluxo de trabalho não faz push para ele.",
+      "git_failed": "O git não conseguiu ler o espaço de trabalho.",
+      "workspace_not_trusted": "Este espaço de trabalho não é confiável, então o git não pode ser executado aqui.",
+      "approval_outdated": "Sua aprovação não vale mais para este commit.",
+      "remote_moved": "O branch no remoto não está mais onde foi enviado.",
+      "no_provider": "Nenhum plugin de controle de versão atende o remoto deste repositório.",
+      "provider_cannot": "O plugin de controle de código-fonte do repositório não consegue listar, ler e abrir pull requests.",
+      "provider_refused": "O provedor de controle de código-fonte se recusou a abrir o pull request.",
+      "provider_failed": "Não foi possível consultar o provedor de controle de código-fonte.",
+      "provider_tool_missing": "A ferramenta de linha de comando do seu provedor não está instalada.",
+      "database_failed": "O Claudette não conseguiu salvar ou ler o andamento desta etapa.",
+      "may_be_open": "Um pull request pode ter sido aberto, mas não foi encontrado.",
+      "at_other_commit": "Há um pull request aberto deste branch, mas ele não está no commit enviado.",
+      "other": "A etapa falhou por um motivo que esta versão do Claudette não conhece ({{code}})."
+    }
   }
 }

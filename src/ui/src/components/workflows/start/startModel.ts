@@ -22,6 +22,28 @@ export function commandText(run: readonly string[]): string {
     .join(" ");
 }
 
+/** Whether it can push and open a pull request before a person answered about
+ *  the change: a step that needs no approval, reached without passing a gate
+ *  that approves a commit. As `can_begin_unasked` in `src/workflow/graph.rs`. */
+export function pushesUnasked(definition: WorkflowDefinition): boolean {
+  const model = readWorkflow(definition);
+  const open = [definition.start];
+  const seen = new Set(open);
+  for (let id = open.pop(); id !== undefined; id = open.pop()) {
+    const step = definition.steps[id];
+    if (!step) continue;
+    if (step.type === "scm" && step.needs_approval === false) return true;
+    if (step.type === "gate" && (step.requires != null || step.stage === "awaiting_approval")) continue;
+    for (const { to } of model.steps.get(id)?.routes ?? []) {
+      if (!seen.has(to)) {
+        seen.add(to);
+        open.push(to);
+      }
+    }
+  }
+  return false;
+}
+
 /** When the owner will be asked, and how often problems are fixed without them. */
 export function askSentences(t: TFunction<"workflows">, definition: WorkflowDefinition): string {
   const model = readWorkflow(definition);

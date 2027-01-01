@@ -30,6 +30,19 @@ describe("answerWord", () => {
     expect(answerWord(t, "approve", { ...hints, missing: true })).toBe("Run the missing checks");
   });
 
+  it("calls it changing the plan only where there is a plan", () => {
+    const planned = (report: "plan" | "text") => {
+      const steps = {
+        ...definition.steps,
+        build: { type: "agents" as const, stage: "in_flight" as const, use: ["b"], report, on: {} },
+        ship: { type: "gate" as const, stage: "in_flight" as const, on: { revise: "build" } },
+      };
+      return answerWord(t, "revise", { definition: { ...definition, steps }, stepId: "ship" });
+    };
+    expect(planned("plan")).toBe("Change the plan");
+    expect(planned("text")).toBe("Ask for changes");
+  });
+
   it("names an answer the workflow made up by its name", () => {
     expect(answerWord(t, "hand-over", hints)).toBe("Hand over");
   });

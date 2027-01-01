@@ -151,5 +151,56 @@
       "interrupted": "Check what it did before you choose. “{{retry}}” runs the whole command again. “{{stop}}” ends the workflow.",
       "may_still_run": "First end what is still running. “{{retry}}” runs the whole command again. “{{stop}}” ends the workflow."
     }
+  },
+  "pull_request": {
+    "open": "Open pull request #{{number}}",
+    "open_failed": "The pull request could not be opened in the browser: {{message}}",
+    "opened": "Opened pull request #{{number}}",
+    "used": "Used pull request #{{number}}, which was open already",
+    "phase": {
+      "preparing": "Getting ready to push",
+      "pushing": "Pushing",
+      "pushing_to": "Pushing to {{branch}}",
+      "pushed": "Pushed. Looking for a pull request",
+      "creating": "Opening the pull request",
+      "created": "The pull request is open"
+    },
+    "pushed": {
+      "yes": "The commit was pushed.",
+      "maybe": "The commit may have been pushed.",
+      "no": "Nothing was pushed.",
+      "earlier": "This try pushed nothing. An earlier one had pushed the commit."
+    },
+    "look": "Before you answer, look at your repository’s website for a pull request from this branch.",
+    "unseen": "A pull request may be open that Claudette could not see. Look at your repository’s website for one from this branch.",
+    "next": {
+      "usual": "“{{retry}}” tries again, and asks you to approve first if your approval no longer counts. A pull request that is already open is used, not doubled. “{{stop}}” ends the workflow. What was pushed stays.",
+      "not_trusted": "Trust the workspace first. Then “{{retry}}” tries again. “{{stop}}” ends the workflow. What was pushed stays."
+    },
+    "why": {
+      "no_remote": "The repository has no remote to push to.",
+      "base_on_other_remote": "The base branch is on another remote than this branch would be pushed to.",
+      "invalid_name": "A branch or remote name cannot be handed to git safely.",
+      "protected_branch": "This branch is one that others build on, so nothing is pushed to it.",
+      "wrong_branch": "The workspace is not on its own branch.",
+      "branch_moved": "The branch is no longer at the commit that was to be pushed.",
+      "uncommitted_changes": "The workspace has changes that are not committed.",
+      "remote_unreachable": "The remote could not be reached.",
+      "push_failed": "The push did not go through: the remote or a hook refused it, or it took too long.",
+      "several_push_urls": "The remote has more than one push address, so a workflow does not push to it.",
+      "git_failed": "Git could not read the workspace.",
+      "workspace_not_trusted": "This workspace is not trusted, so git may not run here.",
+      "approval_outdated": "Your approval no longer covers this commit.",
+      "remote_moved": "The branch on the remote is no longer where it was pushed to.",
+      "no_provider": "No source control plugin handles this repository’s remote.",
+      "provider_cannot": "The repository’s source control plugin cannot list, read and open pull requests.",
+      "provider_refused": "The source control provider refused to open the pull request.",
+      "provider_failed": "The source control provider could not be asked.",
+      "provider_tool_missing": "The command line tool for your source control provider is not installed.",
+      "database_failed": "Claudette could not save or read how far this step was.",
+      "may_be_open": "A pull request may have been opened, but it could not be found.",
+      "at_other_commit": "A pull request from this branch is open, but it is not at the commit that was pushed.",
+      "other": "The step failed for a reason this version of Claudette does not know ({{code}})."
+    }
   }
 }

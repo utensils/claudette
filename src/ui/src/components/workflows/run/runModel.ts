@@ -14,6 +14,7 @@ import { botName } from "../../chat/bots/botRunModel";
 import { storedTimeMs } from "../../chat/proposalPlacement";
 import { localized } from "../page/pageModel";
 import { answerWord } from "./answerWords";
+import { openedText, progressText } from "./pullRequestText";
 
 /** The translators the wording needs. */
 export interface RunWords {
@@ -206,6 +207,7 @@ export function visitText(
   switch (visitStatus(definition, visit)) {
     case "running":
       if (run.waiting_for !== null) return t("phase.waiting");
+      if (visit.pull_request) return progressText(words, visit.pull_request);
       return t(step?.type === "command" ? "command.running" : "step.running");
     case "needs_owner":
       return t("step.needs_owner");
@@ -226,6 +228,8 @@ export function visitText(
       return t("no_result");
     }
   }
+  const opened = visit.pull_request?.pull_request;
+  if (opened && visit.outcome === "created") return openedText(words, opened);
   switch (visit.outcome) {
     case "ready":
       return t("plan_written");

@@ -16,7 +16,7 @@ export function isWorkspaceBusyError(error: unknown): boolean {
 type TurnState = Pick<AppState, "sessionsByWorkspace" | "workspaceEditors" | "workflowRuns">;
 
 /**
- * The bot that edits files, or the command that runs, in the session's
+ * The bot that edits files, or the step of a workflow that is at work, in the session's
  * workspace, when messages to the session's agent have to wait for it. The backend decides; this only saves a
  * message from being refused, and says why it waits.
  */
@@ -38,8 +38,8 @@ export function editorBlocking(state: TurnState, sessionId: string): WorkspaceEd
 
 export interface TurnNotice {
   text: string;
-  /** A workflow's command has the workspace, not a bot. */
-  command: boolean;
+  /** What has the workspace. */
+  kind: WorkspaceEditor["kind"];
 }
 
 /** Why a message to the session's agent waits, or null when it need not. */
@@ -54,11 +54,13 @@ export function useTurnNotice(sessionId: string | null): TurnNotice | null {
     return runs.find((run) => run.id === editor.run_id)?.workflow ?? null;
   });
   if (!editor) return null;
-  if (editor.kind !== "command") return { command: false, text: t("bot_editing_notice", { name: editor.bot }) };
+  const { kind } = editor;
+  if (kind === "pull_request") return { kind, text: t("pull_request_notice") };
+  if (kind !== "command") return { kind, text: t("bot_editing_notice", { name: editor.bot }) };
   const definition = workflow ? localized(tw, workflow.source, workflow.definition) : undefined;
   const step = definition?.steps[editor.bot]?.title;
   const text = step ? t("command_notice_step", { step: revealHidden(step) }) : t("command_notice");
-  return { command: true, text };
+  return { kind, text };
 }
 
 const asked: Record<string, number> = {};
