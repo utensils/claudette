@@ -66,7 +66,9 @@
     "round_no_report": "Review-Runde {{round}}: kein Reviewer hat berichtet",
     "owner_action_open": "Du wurdest gefragt: {{summary}}",
     "owner_action_done": "Du hast geantwortet: {{summary}}",
-    "change_request": "Du hast Änderungen angefordert"
+    "owner_action_done_theirs": "Jemand anderes hat geantwortet: {{summary}}",
+    "change_request": "Du hast Änderungen angefordert",
+    "change_request_theirs": "Jemand anderes hat Änderungen angefordert"
   },
   "next": {
     "unblock": "Als Nächstes: Sobald die Blockade aufgehoben ist, kommt sie zurück in die Warteschlange.",

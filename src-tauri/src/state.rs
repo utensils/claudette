@@ -1,6 +1,6 @@
 mod session_startup;
 use session_startup::SessionStartup;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -168,6 +168,17 @@ impl Teardown {
     }
 }
 
+/// Where a user message the persistent CLI echoes came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EchoedMessage {
+    /// A prompt this app wrote.
+    Prompt,
+    /// A steer this app wrote, saved in the chat as `message_id`.
+    Steer { message_id: String },
+    /// Not this app: typed on claude.ai.
+    Elsewhere,
+}
+
 /// Per-session agent state managed on the Rust side. One of these per
 /// active chat session (i.e. per tab). The parent workspace is tracked so
 /// tray/notification code can aggregate across sessions in the same worktree.
@@ -209,7 +220,10 @@ pub struct AgentSessionState {
     /// When `--replay-user-messages` is active, the Remote Control monitor
     /// receives those prompts back from stdout and must not classify them as
     /// remote-origin turns.
-    pub local_user_message_uuids: HashSet<String>,
+    /// The value is the saved message of a steer, which has no turn of its
+    /// own to know it by; `None` for a prompt.
+    /// Oldest first.
+    pub local_user_message_uuids: VecDeque<(String, Option<String>)>,
     /// Set when MCP server config changes while a turn is in flight.
     /// The next call to `send_chat_message` tears down the persistent session
     /// and starts a fresh one with updated `--mcp-config`, then clears
@@ -363,18 +377,34 @@ impl AgentSessionState {
     }
 
     pub fn remember_local_user_message_uuid(&mut self, uuid: String) {
-        // Cap the set at 1024 entries — clear before inserting the entry that
-        // would push us past the cap so the post-insert size never exceeds it.
-        // `>` would let one extra entry slip in (cap → 1025) before the next
-        // insert noticed; `>=` keeps the post-insert max at exactly 1024.
-        if self.local_user_message_uuids.len() >= 1024 {
-            self.local_user_message_uuids.clear();
-        }
-        self.local_user_message_uuids.insert(uuid);
+        self.remember_echo(uuid, None);
     }
 
-    pub fn take_local_user_message_uuid(&mut self, uuid: &str) -> bool {
-        self.local_user_message_uuids.remove(uuid)
+    /// A steer about to be written, saved in the chat as `message_id`.
+    pub fn remember_steer_uuid(&mut self, uuid: String, message_id: String) {
+        self.remember_echo(uuid, Some(message_id));
+    }
+
+    fn remember_echo(&mut self, uuid: String, steer: Option<String>) {
+        // At most 1024 entries. Only the oldest makes room: a steer that is
+        // still to come back must stay known, or it is taken for a prompt
+        // the owner typed on claude.ai.
+        if self.local_user_message_uuids.len() >= 1024 {
+            self.local_user_message_uuids.pop_front();
+        }
+        self.local_user_message_uuids.push_back((uuid, steer));
+    }
+
+    /// Where the user message the CLI echoes as `uuid` came from. Asked once
+    /// for each echo.
+    pub fn take_echo(&mut self, uuid: &str) -> EchoedMessage {
+        let echoes = &mut self.local_user_message_uuids;
+        let known = echoes.iter().position(|(id, _)| id == uuid);
+        match known.and_then(|i| echoes.remove(i)).map(|(_, steer)| steer) {
+            Some(None) => EchoedMessage::Prompt,
+            Some(Some(message_id)) => EchoedMessage::Steer { message_id },
+            None => EchoedMessage::Elsewhere,
+        }
     }
 }
 
@@ -724,6 +754,11 @@ pub struct AppState {
     /// the frontend so background cleanup (e.g. auto-archiving resolved
     /// factory review tabs) never closes the tab the user is actively viewing.
     pub selected_chat_session_id: Mutex<Option<String>>,
+    /// What only the window knows and would lose.
+    pub window_work: crate::window_work::WindowWork,
+    pub quit_question: crate::quit_guard::Asking,
+    /// The update that is in place, with only the restart into it left.
+    pub installed_update: Mutex<Option<crate::commands::updater::UpdateInfo>>,
 }
 
 impl AppState {
@@ -791,6 +826,9 @@ impl AppState {
             app_chat: RwLock::new(crate::commands::app_chat::AppChatState::default()),
             turn_settings: Default::default(),
             selected_chat_session_id: Mutex::new(None),
+            window_work: Default::default(),
+            quit_question: Default::default(),
+            installed_update: Mutex::new(None),
         }
     }
 

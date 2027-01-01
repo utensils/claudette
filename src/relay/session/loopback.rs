@@ -412,6 +412,7 @@ impl LoopbackRelay {
             events,
             pins: Mutex::new(pins),
             replay: ReplayCache::new(),
+            during_head_check: Mutex::default(),
         }))
     }
 
@@ -645,6 +646,7 @@ pub struct LoopbackDevice {
     events: broadcast::Sender<RelayEvent>,
     pins: Mutex<HashMap<Uuid, Pin>>,
     replay: ReplayCache,
+    during_head_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl LoopbackDevice {
@@ -654,6 +656,11 @@ impl LoopbackDevice {
 
     pub fn account(&self) -> Uuid {
         self.account
+    }
+
+    /// What happens while the next check of a peer's head asks the relay.
+    pub fn during_head_check(&self, happens: impl FnOnce() + Send + 'static) {
+        *lock(&self.during_head_check) = Some(Box::new(happens));
     }
 
     /// Pin another account's current log (as a user accepting its
@@ -836,12 +843,13 @@ impl Signaling for LoopbackDevice {
 
     async fn check_peer_head(&self, account_id: Uuid, seq: u64, hash: [u8; 32]) -> PeerHead {
         let pin = lock(&self.pins).get(&account_id).cloned();
-        check_head_with(
-            pin,
-            seq,
-            hash,
-            || async move { self.refresh_pin(account_id) },
-        )
+        check_head_with(pin, seq, hash, || async move {
+            let happens = lock(&self.during_head_check).take();
+            if let Some(happens) = happens {
+                happens();
+            }
+            self.refresh_pin(account_id)
+        })
         .await
     }
 

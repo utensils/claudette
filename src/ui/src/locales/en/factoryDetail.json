@@ -66,7 +66,9 @@
     "round_no_report": "Review round {{round}}: no reviewer reported",
     "owner_action_open": "You were asked: {{summary}}",
     "owner_action_done": "You answered: {{summary}}",
-    "change_request": "You asked for changes"
+    "owner_action_done_theirs": "Someone else answered: {{summary}}",
+    "change_request": "You asked for changes",
+    "change_request_theirs": "Someone else asked for changes"
   },
   "next": {
     "unblock": "Next: once the block is cleared, it goes back to the queue.",

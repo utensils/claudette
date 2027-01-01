@@ -30,6 +30,7 @@ vi.mock("../../services/tauri", async (importOriginal) => {
 
 import "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { hasUnsavedWork } from "../../utils/unsavedWork";
 import { CreateScheduledTaskModal } from "./CreateScheduledTaskModal";
 
 function makeRepo(id: string, name: string): Repository {
@@ -189,6 +190,17 @@ describe("CreateScheduledTaskModal", () => {
         recurring: true,
       }),
     );
+  });
+
+  it("counts what was typed as unsaved", async () => {
+    await renderUi(<CreateScheduledTaskModal />);
+    const unsaved = () => hasUnsavedWork(useAppStore.getState());
+    const textarea = document.body.querySelector("textarea")!;
+    expect(unsaved()).toBe(false);
+    await actUi(() => setControlValue(textarea, "Triage open issues"));
+    expect(unsaved()).toBe(true);
+    await actUi(() => setControlValue(textarea, ""));
+    expect(unsaved()).toBe(false);
   });
 
   it("prefills and updates an un-run scheduled task in edit mode", async () => {

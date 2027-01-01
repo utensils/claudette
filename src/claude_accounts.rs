@@ -317,6 +317,7 @@ pub async fn delete_account(db_path: &Path, id: &str) -> Result<(), String> {
         if !db.delete_claude_account(id).map_err(|e| e.to_string())? {
             return Err(format!("No Claude account `{id}`"));
         }
+        crate::usage::claude_model_access::forget_account(&db, id).map_err(|e| e.to_string())?;
     }
     if dir.exists() {
         let claude_path = crate::agent::resolve_claude_path().await;

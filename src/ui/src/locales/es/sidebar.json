@@ -167,6 +167,8 @@
   "child_processes_show_all": "Mostrar todos los procesos ({{count}} más)",
   "child_processes_show_agents": "Mostrar solo agentes",
   "archive_workspace_failed": "No se pudo archivar el espacio de trabajo: {{error}}",
+  "archive_kept_files": "Los archivos sin confirmar de «{{name}}» se conservaron en {{path}}. Restaura el espacio de trabajo para volver a ellos.",
+  "restore_workspace_failed": "No se pudo restaurar el espacio de trabajo: {{error}}",
   "factory_collapse_aria": "Contraer la fábrica {{name}}",
   "factory_expand_aria": "Expandir la fábrica {{name}}",
   "factory_running_pill_one": "{{count}} en ejecución",

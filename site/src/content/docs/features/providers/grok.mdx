@@ -1,0 +1,24 @@
+---
+title: Grok Build
+description: Set up the Grok Build CLI in Claudette and choose a model for chat.
+---
+
+Claudette runs [Grok Build](https://docs.grok.com/build/overview) in your workspace through the [Agent Client Protocol](https://docs.grok.com/build/cli/headless-scripting#acp). The provider starts off disabled.
+
+## Set up Grok Build
+
+1. Install the Grok Build CLI on the machine that runs Claudette. In a terminal, check that `grok agent stdio --help` works. If you only have the older `agent` command, install the current Grok Build CLI.
+2. Run `grok login` in the terminal and complete sign-in. If you already use an API key, the CLI can also offer key-based sign-in through ACP. Keep credentials in the CLI or its environment.
+3. Open **Settings > Models**, turn on **Agent providers**, and enable **Grok Build**.
+4. Click **Test** to check the connection and load the CLI's models. Use **Refresh models** after changing accounts. Both actions open a temporary ACP session without sending a chat prompt.
+5. In the chat model picker, choose **Grok Build** and a model. **Auto** lets the CLI choose. To make Grok your default for new chats, select its model under **Settings > Models > Default model**.
+
+## What to expect
+
+Claudette launches `grok --no-auto-update agent stdio`. It uses the CLI's existing sign-in, streams replies, forwards configured MCP servers, and shows tool requests that Grok sends for approval. Image attachments and session resume depend on the capabilities the CLI advertises. Your Grok account or API plan applies to usage.
+
+Claudette selects **Ask** for read-only chats and **Plan** for planning. Standard and Full use Grok's **Agent** mode and respect the CLI's approval settings.
+
+Like other ACP agents, Grok Build cannot run in [untrusted workspaces](/claudette/features/untrusted-code/) or perform [pull request reviews](/claudette/features/per-repo-settings/#pull-request-reviews). To change direction during a turn, stop it and send a new message.
+
+If sign-in fails, run `grok login` again on the host and click **Test**. If the CLI is missing, check that `grok` is on your shell's PATH and restart Claudette after installing it.

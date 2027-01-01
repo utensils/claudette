@@ -261,6 +261,7 @@ describe("ClaudetteChatBody", () => {
   it("says which option of a permission question lasts, and sends the one picked", async () => {
     const pending_question: AppChatPendingQuestion = {
       tool_use_id: "tu-q2",
+      acp_method: "session/request_permission",
       questions: [
         {
           question: "Go on?",
@@ -286,6 +287,26 @@ describe("ClaudetteChatBody", () => {
     expect(card.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
     await press("Submit answer");
     expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith("tu-q2", { "Go on?": "Allow" }, "always");
+  });
+
+  it("does not believe an option's id and kind from an agent that asks no permission", async () => {
+    const pending_question: AppChatPendingQuestion = {
+      tool_use_id: "tu-q3",
+      questions: [{ question: "Go on?", options: [{ label: "Yes", optionId: "always", kind: "allow_always" }] }],
+    };
+    useAppStore.setState({
+      appChat: { ...INITIAL_APP_CHAT_STATE, status: "needs_attention", pending_question },
+    });
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const card = container.querySelector('[data-testid="app-chat-question-card"]')!;
+    for (const label of ["Yes", "Submit answer"]) {
+      await actUi(() => {
+        Array.from(card.querySelectorAll<HTMLButtonElement>("button"))
+          .find((b) => b.textContent === label)!
+          .click();
+      });
+    }
+    expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith("tu-q3", { "Go on?": "Yes" });
   });
 
   it("switches between full view and drawer modes from header controls", async () => {

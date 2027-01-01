@@ -10,7 +10,10 @@
 //!   config lock (so the `claudette-server` subcommands, editing the same
 //!   file, never lose a write or have theirs overwritten). The file lock is
 //!   taken on a blocking thread, never on a tokio worker. Nobody waits for
-//!   the two longer than [`CONFIG_LOCK_WAIT`];
+//!   the two longer than [`CONFIG_LOCK_WAIT`]. That thread holds the
+//!   in-process lock too, so a caller that goes away (a connection that ran
+//!   out of time or was stopped) leaves no transaction behind that works on
+//!   an outdated copy;
 //! - first picks up the file if another process changed it;
 //! - applies the change to a copy, saves it (only when something changed),
 //!   and commits the copy only once the save succeeded. **It fails closed:**
@@ -35,8 +38,11 @@
 //! reads the file again. If that fails the device is told to try again, not
 //! that it is no longer paired.
 //!
-//! What is in memory is what the file held when the server last read it, so
-//! saving it back gives nobody more access than that. It is not saved back
+//! What is in memory is what the file held when it was last taken over. A
+//! newer file may have been read since: by a session check, which may have
+//! refused a device for it, or by a transaction that then failed. So saving
+//! memory back first takes away all access that such a file no longer gave
+//! ([`Seen`]). It is not saved back
 //! when another process has saved since (told by the lock file's stamp,
 //! [`auth::ConfigLock`]): the server may have missed a revocation. Nor is it
 //! while the file still changes, since someone is saving it.
@@ -50,15 +56,17 @@
 //! [`claudette::remote_access::methods::LOCAL_ONLY_METHODS`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use claudette::remote_access::{CallerContext, Role};
-use tokio::sync::{Mutex, broadcast, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, broadcast, watch};
 
 use crate::auth::{
     self, CONFIG_LOCK_WAIT, PairedDevice, PairingError, ServerConfig, SessionRole, ended_sessions,
     lock_config,
 };
+use crate::seen::Seen;
 
 /// Revocation notices buffered per connection. A connection that lags
 /// re-checks its session against the config instead.
@@ -146,7 +154,9 @@ struct Loaded {
 }
 
 pub struct Pairing {
-    loaded: Mutex<Loaded>,
+    loaded: Arc<Mutex<Loaded>>,
+    /// What was read in the file and `loaded` may not have yet.
+    seen: Arc<Seen>,
     path: PathBuf,
     /// Host and bound port for the connection string.
     host: String,
@@ -180,11 +190,12 @@ impl Pairing {
         ))
         .0;
         Self {
-            loaded: Mutex::new(Loaded {
+            loaded: Arc::new(Mutex::new(Loaded {
                 config,
                 on_disk,
                 stamp,
-            }),
+            })),
+            seen: Arc::default(),
             path,
             host,
             port,
@@ -229,7 +240,8 @@ impl Pairing {
         edit: impl FnOnce(&mut ServerConfig) -> R + Send + 'static,
     ) -> Result<R, StoreError> {
         let deadline = Instant::now() + wait;
-        let mut loaded = tokio::time::timeout_at(deadline.into(), self.loaded.lock())
+        let lock = Arc::clone(&self.loaded).lock_owned();
+        let loaded: OwnedMutexGuard<Loaded> = tokio::time::timeout_at(deadline.into(), lock)
             .await
             .map_err(|_| {
                 StoreError::Lock(format!(
@@ -239,11 +251,15 @@ impl Pairing {
                 ))
             })?;
         let path = self.path.clone();
-        let base = loaded.clone();
-        let (new, result) =
-            tokio::task::spawn_blocking(move || transact(&path, deadline, base, edit))
-                .await
-                .map_err(|e| StoreError::Io(e.to_string()))??;
+        let seen = Arc::clone(&self.seen);
+        // The guard goes along: when this future is dropped, the job still
+        // runs, and nobody may take over a newer file before it is done.
+        let (mut loaded, new, result) = tokio::task::spawn_blocking(move || {
+            transact(&path, deadline, loaded.clone(), &seen, edit)
+                .map(|(new, result)| (loaded, new, result))
+        })
+        .await
+        .map_err(|e| StoreError::Io(e.to_string()))??;
         self.commit(&mut loaded, new);
         Ok(result)
     }
@@ -252,6 +268,7 @@ impl Pairing {
     /// it no longer holds, and wake watchers when something changed.
     fn commit(&self, loaded: &mut Loaded, new: Loaded) {
         let before = std::mem::replace(loaded, new);
+        self.seen.settle();
         let changed = before.on_disk != loaded.on_disk
             || toml::to_string_pretty(&before.config).ok() != loaded.on_disk;
         for token in ended_sessions(&before.config, &loaded.config) {
@@ -266,6 +283,11 @@ impl Pairing {
                 &loaded.config.auth.pairing_token,
             ));
         }
+    }
+
+    /// Wait for a transaction whose caller is gone.
+    pub(crate) async fn finish(&self) {
+        drop(self.loaded.lock().await);
     }
 
     /// Pick up another process's edit (and end the connections it revoked).
@@ -284,6 +306,7 @@ impl Pairing {
     async fn read_unlocked(&self) {
         let mut loaded = self.loaded.lock().await;
         let path = self.path.clone();
+        self.seen.begin();
         let read = tokio::task::spawn_blocking(move || {
             let text = read_retrying(&path)?;
             ServerConfig::parse(&text, &path).map(|config| (config, text))
@@ -298,6 +321,8 @@ impl Pairing {
                 stamp: loaded.stamp.clone(),
             };
             self.commit(&mut loaded, new);
+        } else {
+            self.seen.settle();
         }
     }
 
@@ -362,8 +387,10 @@ impl Pairing {
     ) -> Result<Option<(CallerContext, String)>, StoreError> {
         let path = self.path.clone();
         let token = session_token.to_string();
+        let seen = Arc::clone(&self.seen);
         tokio::task::spawn_blocking(move || {
             let config = ServerConfig::parse(&read_retrying(&path)?, &path)?;
+            seen.note(&config);
             Ok(config
                 .session_caller(&token)
                 .map(|caller| (caller, config.server.name)))
@@ -518,20 +545,32 @@ fn transact<R>(
     path: &Path,
     deadline: Instant,
     known: Loaded,
+    seen: &Seen,
     edit: impl FnOnce(&mut ServerConfig) -> R,
 ) -> Result<(Loaded, R), StoreError> {
     let io = |e: std::io::Error| StoreError::Io(e.to_string());
     let mut lock = lock_config(path, deadline).map_err(StoreError::Lock)?;
     let stamp = lock.stamp().map_err(io)?;
+    seen.begin();
     let mut new = match read_settled(path, &known)? {
-        Some(read) => read,
+        Some(read) => {
+            // Memory doesn't get it if the save below fails.
+            seen.note_locked(&read.config);
+            read
+        }
         // Nobody has saved since this server last read or wrote the file, so
         // what is in memory is no older than the last save: the save below
-        // puts it back. An empty stamp is a lock file that was deleted too.
-        None if stamp.is_empty() || stamp == known.stamp => Loaded {
-            on_disk: None,
-            ..known
-        },
+        // puts it back, less what someone took away by hand. An empty stamp
+        // is a lock file that was deleted too.
+        None if stamp.is_empty() || stamp == known.stamp => {
+            let mut config = known.config;
+            seen.limit(&mut config);
+            Loaded {
+                config,
+                on_disk: None,
+                stamp: known.stamp,
+            }
+        }
         None => {
             return Err(StoreError::Io(format!(
                 "{} was changed by another process and then lost or broken before this server \
@@ -550,4 +589,43 @@ fn transact<R>(
         new.on_disk = Some(text);
     }
     Ok((new, result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A caller that gives up while its transaction waits for the file lock
+    /// (the authentication deadline, a stopped server) leaves that running.
+    /// It must not save its old copy over what the server learned since.
+    #[tokio::test]
+    async fn an_abandoned_transaction_brings_no_removed_device_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        let (config, stamp) = ServerConfig::edit_file_stamped(&path, |c| c.clone()).unwrap();
+        let pairing = Pairing::new(config, stamp, path.clone(), "host".into(), 1);
+        let token = pairing.connection_string();
+        let token = token.rsplit('/').next().unwrap();
+        let (removed, ..) = pairing.pair(token, "phone").await.unwrap();
+
+        let deadline = Instant::now() + CONFIG_LOCK_WAIT;
+        let lock = lock_config(&path, deadline).unwrap();
+        let abandoned = tokio::time::timeout(Duration::from_millis(100), pairing.devices());
+        assert!(abandoned.await.is_err());
+
+        let mut edited = ServerConfig::parse(&read_retrying(&path).unwrap(), &path).unwrap();
+        assert!(edited.revoke_session(&removed));
+        std::fs::write(&path, toml::to_string_pretty(&edited).unwrap()).unwrap();
+        assert!(pairing.read_session(&removed).await.unwrap().is_none());
+        tokio::join!(pairing.read_unlocked(), async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            std::fs::write(&path, "not toml [").unwrap();
+            drop(lock);
+        });
+        pairing.finish().await;
+        // Long enough for a transaction that nobody waits for.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(pairing.session_on_disk(&removed).await.unwrap().is_none());
+        assert!(pairing.devices().await.unwrap().is_empty());
+    }
 }

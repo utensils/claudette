@@ -53,6 +53,7 @@ pub mod http;
 pub mod identities;
 pub mod layouts;
 pub mod mailbox;
+mod own_log;
 pub mod pages;
 pub mod path_stats;
 pub mod pins;

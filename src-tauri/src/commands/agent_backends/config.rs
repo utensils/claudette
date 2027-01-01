@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
+use claudette::agent::cyber_access::ModelCyberAccess;
 use claudette::agent_backend::{
     AgentBackendApiProtocol, AgentBackendConfig, AgentBackendKind, AgentBackendModel,
     AgentBackendRuntimeHarness,
@@ -117,12 +118,23 @@ pub(super) fn backend_models_contain(backend: &AgentBackendConfig, model: &str) 
 /// order produces the same signature — otherwise a single discovery call
 /// that returned items in a different order would force an unnecessary DB
 /// write + gateway respawn on every chat send.
-pub(super) fn backend_models_signature(backend: &AgentBackendConfig) -> Vec<(String, u32)> {
-    let mut entries: Vec<(String, u32)> = backend
+///
+/// Codex's access programs are included so a change to them (a new enrollment,
+/// or the first discovery after an upgrade) is persisted too.
+pub(super) fn backend_models_signature(
+    backend: &AgentBackendConfig,
+) -> Vec<(String, u32, Option<ModelCyberAccess>)> {
+    let mut entries: Vec<_> = backend
         .discovered_models
         .iter()
         .chain(backend.manual_models.iter())
-        .map(|model| (model.id.clone(), model.context_window_tokens))
+        .map(|model| {
+            (
+                model.id.clone(),
+                model.context_window_tokens,
+                model.cyber_access.clone(),
+            )
+        })
         .collect();
     entries.sort();
     entries
@@ -142,6 +154,7 @@ pub(super) fn discovery_replaces_manual_models(kind: AgentBackendKind) -> bool {
         AgentBackendKind::Ollama
             | AgentBackendKind::CodexSubscription
             | AgentBackendKind::CodexNative
+            | AgentBackendKind::Grok
             | AgentBackendKind::Antigravity
     )
 }
@@ -612,6 +625,10 @@ fn infer_backend_for_model<'a>(
     let mut candidates = backends.iter().filter(|backend| {
         backend.enabled
             && backend.kind != AgentBackendKind::Anthropic
+            // Grok's Auto id is also a Claude alias. It only identifies Grok
+            // when the request or the user's default names that provider.
+            && !(backend.kind == AgentBackendKind::Grok && model == "default"
+                && (explicit_anthropic || default_backend_id != Some(&backend.id)))
             && (backend.default_model.as_deref() == Some(model)
                 || backend_models_contain(backend, model))
     });
@@ -651,6 +668,7 @@ pub(super) fn normalize_backend(mut backend: AgentBackendConfig) -> AgentBackend
             | AgentBackendKind::OpenAiApi
             | AgentBackendKind::CodexSubscription
             | AgentBackendKind::CodexNative
+            | AgentBackendKind::Grok
             | AgentBackendKind::Antigravity
             | AgentBackendKind::CustomAcp
     );
@@ -750,6 +768,7 @@ pub(super) fn backend_kind_hash_key(kind: AgentBackendKind) -> &'static str {
         AgentBackendKind::Antigravity => "antigravity",
         AgentBackendKind::CustomAnthropic => "custom_anthropic",
         AgentBackendKind::CustomOpenAi => "custom_openai",
+        AgentBackendKind::Grok => "grok",
         AgentBackendKind::CustomAcp => "custom_acp",
     }
 }

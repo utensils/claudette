@@ -54,7 +54,7 @@ From the chat history sidebar, pick a checkpoint and choose **Fork from here**. 
 2. Branches the new worktree from the commit that the chosen checkpoint points to — so the file state matches the chosen turn.
 3. Copies the chat messages and conversation checkpoints up to and including the chosen turn into the new session, with [who sent each one](/claudette/features/relay/#who-sent-what-and-who-is-here).
 4. Copies the underlying Claude CLI session transcript when present, so the next turn can `--resume` without losing conversational context.
-5. Copies the parent chat's toolbar selections — model, provider, fast mode, and reasoning effort tier — so the fork opens with the same picker state you had selected, rather than falling back to the global default.
+5. Copies the parent chat's toolbar selections — model, provider, fast mode, reasoning effort tier, and Codex Daybreak choice — so the fork opens with the same picker state you had selected, rather than falling back to the global default.
 
 The original workspace is untouched. The fork shows up in the sidebar as a new entry under the same repository. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) can't be forked.
 
@@ -81,7 +81,7 @@ The fork operation surfaces a few specific errors so the UI can react helpfully:
 
 ## Auto-archive interaction
 
-If you've enabled **Settings > Git > Auto-delete branch on archive**, archiving a fork deletes its branch, including any commits you made on it, and the fork can't be restored afterwards.
+If you've enabled **Settings > Git > Auto-delete branch on archive**, archiving a fork deletes its branch, including any commits you made on it, and the fork can't be restored afterwards. If the worktree has [uncommitted or untracked files](/claudette/features/git-worktrees/#uncommitted-work), the fork is only archived, with its worktree and branch.
 
 ## See also
 

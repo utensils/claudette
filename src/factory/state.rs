@@ -13,6 +13,7 @@ use crate::model::{
     TaskStage,
 };
 
+use super::decided_by::{self, DecidedBy};
 use super::leases::normalize_repo_path;
 use super::orchestration::OWNER_TASK_ADDED;
 use super::outcome::{
@@ -582,13 +583,18 @@ pub fn create_task(db: &Database, new: NewTask) -> Result<FactoryTask> {
 /// lead's own `task_create`): in the same transaction it writes a note
 /// tagged [`OWNER_TASK_ADDED`] on the task, which the lead's next wake
 /// lists (D42). The caller schedules the wake.
-pub fn create_task_by_owner(db: &Database, new: NewTask) -> Result<FactoryTask> {
+/// The remote caller `by` who added it is recorded with the note.
+pub fn create_task_by_owner(
+    db: &Database,
+    new: NewTask,
+    by: Option<&DecidedBy>,
+) -> Result<FactoryTask> {
     let row = new_task_row(db, new)?;
-    let body = format!("Owner added task: {}", row.title);
+    let body = format!("{} added task: {}", decided_by::who(by), row.title);
     Ok(db.insert_factory_task_noted(
         &row,
         &body,
-        &serde_json::json!({ "event": OWNER_TASK_ADDED }),
+        &decided_by::with_author(serde_json::json!({ "event": OWNER_TASK_ADDED }), by),
     )?)
 }
 

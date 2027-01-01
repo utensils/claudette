@@ -304,13 +304,46 @@ async fn an_edit_by_another_process_reaches_the_running_server() {
     assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
 
     // A fresh string printed by `new-pairing` is the one that pairs.
-    let printed = ServerConfig::edit_file(&f.config_path, |c| {
-        c.rotate_pairing_token();
-        c.auth.pairing_token.clone()
-    })
-    .unwrap();
+    let printed = ServerConfig::new_pairing(&f.config_path, None).unwrap();
+    let printed = printed.auth.pairing_token;
     let t = connect(&f).await;
     t.authenticate_pairing(&printed, "desktop").await.unwrap();
+}
+
+/// `new-pairing` while `server.toml` is missing: the running server would
+/// read a new, empty config as every device revoked.
+#[tokio::test]
+async fn new_pairing_never_replaces_a_running_servers_missing_config() {
+    let mut f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    // Again if the server wrote the file back in between.
+    let refused = (0..20).find_map(|_| {
+        std::fs::remove_file(&f.config_path).unwrap();
+        ServerConfig::new_pairing(&f.config_path, None).err()
+    });
+    let refused = refused.expect("a missing config was replaced").to_string();
+    assert!(refused.contains("a server is running with it"), "{refused}");
+    returns_and_is_served(&f, &token).await.unwrap();
+    // Now it is back, and so is the command.
+    let config = ServerConfig::new_pairing(&f.config_path, Some(Role::Viewer)).unwrap();
+    assert_eq!(config.sessions.len(), 1);
+    assert_eq!(config.auth.pairing_role.as_str(), "viewer");
+
+    // Without a server, nothing is lost by starting over.
+    f.handle.stop_and_wait().await;
+    std::fs::remove_file(&f.config_path).unwrap();
+    ServerConfig::new_pairing(&f.config_path, None).unwrap();
+}
+
+/// Setting up a machine: the string printed before the first start pairs.
+#[tokio::test]
+async fn new_pairing_works_before_the_first_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new/server.toml");
+    let config = ServerConfig::new_pairing(&path, Some(Role::Collaborator)).unwrap();
+    let saved: ServerConfig = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.auth.pairing_token, config.auth.pairing_token);
+    assert_eq!(saved.auth.pairing_role.as_str(), "collaborator");
 }
 
 #[tokio::test]
@@ -905,6 +938,154 @@ async fn a_removal_by_hand_counts_while_the_config_lock_is_stuck() {
     assert!(back.is_err(), "a repair brought the device back");
     assert!(ended.is_ok(), "the removed device stayed connected");
     returns_and_is_served(&f, &kept).await.unwrap();
+}
+
+/// The server refuses a device as soon as it reads a file without it, before
+/// its memory takes that file over. A repair right after doesn't bring the
+/// device back, or any other that was missing, however the file was lost and
+/// even though nothing could wait for the stuck lock.
+#[tokio::test]
+async fn a_removal_the_server_acted_on_is_not_undone_by_a_repair() {
+    for contents in DAMAGED {
+        let f = setup().await;
+        let (_a, kept) = pair(&f, "laptop").await;
+        let (_b, removed) = pair(&f, "phone").await;
+        let (_c, silent) = pair(&f, "tablet").await;
+        let lock = hold_lock(&f);
+        let mut edited = f.on_disk();
+        assert!(edited.revoke_session(&removed) && edited.revoke_session(&silent));
+        std::fs::write(&f.config_path, toml::to_string_pretty(&edited).unwrap()).unwrap();
+        let refused = returns_and_is_served(&f, &removed).await;
+        damage(&f, contents);
+        drop(lock);
+        returns_and_is_served(&f, &kept).await.unwrap();
+        assert!(refused.is_err(), "{contents:?}: the removed device got in");
+        for token in [&removed, &silent] {
+            let err = returns_and_is_served(&f, token).await.unwrap_err();
+            assert!(err.contains("Authentication failed"), "{contents:?}: {err}");
+        }
+    }
+}
+
+/// The same when it was a transaction that read the file, and it failed
+/// because its save did (a full disk, say).
+#[tokio::test]
+async fn a_removal_read_by_a_failed_save_is_not_undone_by_a_repair() {
+    let f = setup().await;
+    let (_a, kept) = pair(&f, "laptop").await;
+    let (_b, removed) = pair(&f, "phone").await;
+    // A directory where the temporary file goes fails every save.
+    let block = f.config_path.with_extension("toml.tmp");
+    std::fs::create_dir(&block).unwrap();
+    // Not what the server would write itself, so that it tries to save.
+    let edited = format!("# edited by hand\n{}", text_without(&f, &removed));
+    std::fs::write(&f.config_path, edited).unwrap();
+    assert!(f.handle.pairing().devices().await.is_err());
+    damage(&f, Some(b"not toml ["));
+    std::fs::remove_dir(&block).unwrap();
+    returns_and_is_served(&f, &kept).await.unwrap();
+    let err = returns_and_is_served(&f, &removed).await.unwrap_err();
+    assert!(err.contains("Authentication failed"), "{err}");
+    assert_eq!(f.on_disk().sessions.len(), 1);
+}
+
+/// Once the server has stopped, a pairing it cut off can't be saved any
+/// more: another server may be using the file by then.
+#[tokio::test]
+async fn a_stopped_server_leaves_no_pairing_that_can_still_be_saved() {
+    let mut f = setup().await;
+    let t = connect(&f).await;
+    let token = f.pairing_token();
+    // Right after a sync, so that the next one isn't what the stop waits for.
+    damage(&f, Some(b""));
+    while std::fs::read(&f.config_path).unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let lock = hold_lock(&f);
+    let client = tokio::spawn(async move { t.authenticate_pairing(&token, "phone").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    f.handle.stop_and_wait().await;
+    drop(lock);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(client.await.unwrap().is_err());
+    assert!(f.on_disk().sessions.is_empty());
+}
+
+/// A lower role the server read stays: the higher one doesn't come back.
+#[tokio::test]
+async fn a_lower_role_the_server_acted_on_is_not_undone_by_a_repair() {
+    let f = setup().await;
+    let (_a, token) = pair(&f, "laptop").await;
+    let id = f.device_id("laptop").await;
+    let lock = hold_lock(&f);
+    let mut edited = f.on_disk();
+    assert_eq!(edited.sessions[0].role.as_str(), "owner");
+    edited.set_device_role(&id, Role::Viewer).unwrap();
+    std::fs::write(&f.config_path, toml::to_string_pretty(&edited).unwrap()).unwrap();
+    returns_and_is_served(&f, &token).await.unwrap();
+    damage(&f, Some(b"not toml ["));
+    drop(lock);
+    let back = connect(&f).await;
+    back.authenticate_session(&token).await.unwrap();
+    let resp = send(&back, "spawn_pty", json!({})).await;
+    assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+    assert_eq!(f.on_disk().sessions[0].role.as_str(), "viewer");
+}
+
+/// A pairing token replaced by hand stays replaced: a repair doesn't make a
+/// leaked connection string work again.
+#[tokio::test]
+async fn a_replaced_pairing_token_is_not_undone_by_a_repair() {
+    let f = setup().await;
+    let (_a, token) = pair(&f, "laptop").await;
+    let lock = hold_lock(&f);
+    let mut edited = f.on_disk();
+    let leaked = edited.auth.pairing_token.clone();
+    edited.rotate_pairing_token();
+    std::fs::write(&f.config_path, toml::to_string_pretty(&edited).unwrap()).unwrap();
+    returns_and_is_served(&f, &token).await.unwrap();
+    damage(&f, Some(b"not toml ["));
+    drop(lock);
+    returns_and_is_served(&f, &token).await.unwrap();
+    let paired = connect(&f).await.authenticate_pairing(&leaked, "x").await;
+    assert!(paired.is_err());
+}
+
+/// Someone who puts a removed device back in the file means it: once the
+/// server took that file over, a repair keeps the device. Also when it could
+/// only read the file, because the lock was stuck.
+#[tokio::test]
+async fn a_device_put_back_by_hand_survives_a_repair() {
+    for stuck in [false, true] {
+        let f = setup().await;
+        let (_a, token) = pair(&f, "phone").await;
+        let lock = stuck.then(|| hold_lock(&f));
+        let with = std::fs::read_to_string(&f.config_path).unwrap();
+        std::fs::write(&f.config_path, text_without(&f, &token)).unwrap();
+        assert!(returns_and_is_served(&f, &token).await.is_err());
+        std::fs::write(&f.config_path, with).unwrap();
+        f.handle.pairing().sync().await;
+        damage(&f, Some(b"not toml ["));
+        drop(lock);
+        let back = returns_and_is_served(&f, &token).await;
+        assert!(back.is_ok(), "stuck lock: {stuck}: {back:?}");
+    }
+}
+
+/// Anyone who can connect can send a token nobody has. It is refused from
+/// the file alone, so it can't pile up behind a stuck lock.
+#[tokio::test]
+async fn an_unknown_token_is_refused_without_waiting_for_the_config_lock() {
+    let f = setup().await;
+    let _lock = hold_lock(&f);
+    // Well under the 5 seconds a transaction waits for the lock.
+    let refused = tokio::time::timeout(Duration::from_secs(2), async {
+        for _ in 0..5 {
+            let err = returns_and_is_served(&f, "nobody").await.unwrap_err();
+            assert!(err.contains("Authentication failed"), "{err}");
+        }
+    });
+    refused.await.expect("the refusal waited for the lock");
 }
 
 /// With `server.toml` gone, a subcommand about one device must not create

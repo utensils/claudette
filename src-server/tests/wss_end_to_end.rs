@@ -30,6 +30,7 @@ async fn setup() -> Fixture {
         &["init", "-b", "main"][..],
         &["config", "user.email", "test@test.com"],
         &["config", "user.name", "Test"],
+        &["config", "commit.gpgsign", "false"],
     ] {
         git(repo_dir.path(), args).await;
     }

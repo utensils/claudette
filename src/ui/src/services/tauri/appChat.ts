@@ -68,6 +68,8 @@ export interface AppChatQuestionItem {
 export interface AppChatPendingQuestion {
   tool_use_id: string;
   questions: AppChatQuestionItem[];
+  /** Set when an ACP agent asks a permission: only then are an option's id and kind the host's. */
+  acp_method?: string;
 }
 
 export interface AppChatStateSnapshot {

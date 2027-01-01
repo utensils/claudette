@@ -177,6 +177,14 @@ impl AgentSession {
         }
     }
 
+    /// Choose the Codex access program for the turns sent after this call.
+    /// Other harnesses have none. See [`super::cyber_access`].
+    pub fn set_cyber_access_program(&self, program: Option<String>) {
+        if let Self::CodexAppServer(session) = self {
+            session.set_cyber_access_program(program);
+        }
+    }
+
     pub async fn send_turn_with_uuid(
         &self,
         prompt: &str,
@@ -199,9 +207,14 @@ impl AgentSession {
         &self,
         prompt: &str,
         attachments: &[FileAttachment],
+        user_message_uuid: &str,
     ) -> Result<(), String> {
         match self {
-            Self::ClaudeCode(session) => session.steer_user_message(prompt, attachments).await,
+            Self::ClaudeCode(session) => {
+                session
+                    .steer_user_message(prompt, attachments, user_message_uuid)
+                    .await
+            }
             Self::CodexAppServer(session) => session.steer_turn(prompt, attachments).await,
             Self::AntigravityAcp(_) => {
                 Err("Antigravity ACP does not support mid-turn steering yet".to_string())

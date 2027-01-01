@@ -391,7 +391,8 @@ function formatCommandError(error: unknown): string {
 
 function loginTargetForProvider(
   providerId: string,
-): "claude" | "codex" | "antigravity" {
+): "claude" | "codex" | "antigravity" | "grok" {
+  if (providerId === "grok") return "grok";
   if (
     providerId === "codex" ||
     providerId === "experimental-codex" ||
@@ -417,7 +418,9 @@ const loginHandler: NativeHandler = {
     }
     const target = loginTargetForProvider(ctx.selectedModelProvider);
     try {
-      if (target === "codex") {
+      if (target === "grok") {
+        ctx.addLocalMessage(i18n.t("settings:models_backend_grok_login"));
+      } else if (target === "codex") {
         await ctx.startCodexLogin();
         ctx.addLocalMessage(i18n.t("chat:slash_login_codex_opened"));
       } else if (target === "antigravity" && ctx.startAntigravityLogin) {

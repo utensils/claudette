@@ -268,6 +268,16 @@ pub fn guidance_for(tool: &str) -> MissingCli {
             platform,
             install_options: gh_options(),
         },
+        "grok" => MissingCli {
+            tool: tool.to_string(),
+            display_name: "Grok Build CLI".to_string(),
+            purpose: "Install Grok Build on PATH and run `grok login` in a terminal.".to_string(),
+            platform,
+            install_options: vec![InstallOption::link(
+                "Install Grok Build",
+                "https://docs.grok.com/build/overview",
+            )],
+        },
         "agy" => MissingCli {
             tool: tool.to_string(),
             display_name: "Antigravity CLI".to_string(),

@@ -508,6 +508,11 @@ mod tests {
             .status()
             .unwrap();
         crate::process::std_command(crate::git::resolve_git_path_blocking())
+            .args(["config", "commit.gpgsign", "false"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        crate::process::std_command(crate::git::resolve_git_path_blocking())
             .args(["commit", "-m", "init", "--allow-empty"])
             .current_dir(repo)
             .stdout(std::process::Stdio::null())

@@ -13,8 +13,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use claudette::agent::cyber_access::ModelCyberAccess;
 use claudette::agent::{
-    AcpDialect, AcpSession, AcpSessionOptions, AntigravityAcpOptions, AntigravityAcpSession,
+    AcpSession, AcpSessionOptions, AntigravityAcpOptions, AntigravityAcpSession,
     CodexAppServerOptions, CodexAppServerSession, apply_antigravity_acp_env,
     parse_agy_model_listing, resolve_agy_path, resolve_codex_path, stop_agent_graceful,
 };
@@ -60,6 +61,7 @@ pub(super) async fn discover_models(
                         label: id.to_string(),
                         context_window_tokens: backend.context_window_default,
                         discovered: true,
+                        cyber_access: None,
                     })
                 })
                 .collect())
@@ -94,15 +96,25 @@ pub(super) async fn discover_models(
         AgentBackendKind::CodexSubscription => discover_codex_models().await,
         AgentBackendKind::CodexNative => discover_codex_native_models(backend).await,
         AgentBackendKind::Antigravity => discover_antigravity_models(backend).await,
-        AgentBackendKind::CustomAcp => discover_custom_acp_models(backend).await,
+        AgentBackendKind::Grok | AgentBackendKind::CustomAcp => discover_acp_models(backend).await,
         _ => Ok(backend.manual_models.clone()),
     }
 }
 
 pub(super) async fn test_backend_connectivity(
     backend: &AgentBackendConfig,
-) -> Result<BackendStatus, String> {
-    match backend.kind {
+) -> Result<(BackendStatus, Option<Vec<AgentBackendModel>>), String> {
+    // Testing Grok already opens an authenticated session. Keep its catalog
+    // so the Test button doesn't create another conversation to refresh it.
+    if backend.kind == AgentBackendKind::Grok {
+        let models = discover_acp_models(backend).await?;
+        let status = BackendStatus::new(
+            true,
+            format!("Grok Build ACP connected. Found {} model(s).", models.len()),
+        );
+        return Ok((status, Some(models)));
+    }
+    let status = match backend.kind {
         AgentBackendKind::Anthropic => Ok(BackendStatus::new(
             true,
             "Using Claude Code's default authentication",
@@ -127,7 +139,8 @@ pub(super) async fn test_backend_connectivity(
         _ => discover_models(backend).await.map(|models| {
             BackendStatus::new(true, format!("Connected. Found {} model(s).", models.len()))
         }),
-    }
+    }?;
+    Ok((status, None))
 }
 
 async fn test_codex_native_connectivity(
@@ -241,6 +254,7 @@ pub(super) fn codex_models_from_debug_catalog(
                 label: label.to_string(),
                 context_window_tokens: context,
                 discovered: true,
+                cyber_access: ModelCyberAccess::from_codex_model(model),
             })
         })
         .collect())
@@ -291,6 +305,7 @@ pub(super) fn codex_native_models_from_app_server(
                     label: model.label,
                     context_window_tokens,
                     discovered: true,
+                    cyber_access: model.cyber_access,
                 },
                 model.is_default,
             )
@@ -458,7 +473,7 @@ async fn test_antigravity_connectivity(
     result
 }
 
-fn custom_acp_probe_cwd() -> std::path::PathBuf {
+fn acp_probe_cwd() -> std::path::PathBuf {
     std::env::current_dir()
         .ok()
         .filter(|path| path.exists())
@@ -466,29 +481,24 @@ fn custom_acp_probe_cwd() -> std::path::PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
-fn custom_acp_probe_options(backend: &AgentBackendConfig) -> Result<AcpSessionOptions, String> {
-    let command = backend
-        .command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("ACP backend `{}` requires a command", backend.label))?;
+fn acp_probe_options(backend: &AgentBackendConfig) -> Result<AcpSessionOptions, String> {
+    let runtime = super::runtime_dispatch::build_acp_runtime(backend, None)?;
     Ok(AcpSessionOptions {
-        program: Some(std::path::PathBuf::from(command)),
-        args: backend.args.clone(),
-        dialect: AcpDialect::Generic,
-        agent_label: Some(backend.label.clone()),
+        program: runtime.acp_command.map(std::path::PathBuf::from),
+        args: runtime.acp_args,
+        dialect: runtime.acp_dialect,
+        agent_label: runtime.acp_label,
         harness_name: Some("acp".to_string()),
         probe_mode: true,
         ..Default::default()
     })
 }
 
-pub(super) async fn discover_custom_acp_models(
+pub(super) async fn discover_acp_models(
     backend: &AgentBackendConfig,
 ) -> Result<Vec<AgentBackendModel>, String> {
-    let cwd = custom_acp_probe_cwd();
-    let options = custom_acp_probe_options(backend)?;
+    let cwd = acp_probe_cwd();
+    let options = acp_probe_options(backend)?;
     let session = AcpSession::start_with_options(&cwd, env!("CARGO_PKG_VERSION"), options).await?;
     let pid = session.pid();
     let default_ctx = if backend.context_window_default > 0 {
@@ -501,7 +511,9 @@ pub(super) async fn discover_custom_acp_models(
     match result {
         Ok(models) if !models.is_empty() => Ok(models),
         Ok(_) => Ok(backend.manual_models.clone()),
-        Err(err) if !backend.manual_models.is_empty() => {
+        Err(err)
+            if backend.kind == AgentBackendKind::CustomAcp && !backend.manual_models.is_empty() =>
+        {
             tracing::debug!(
                 target: "claudette::agent",
                 backend_id = %backend.id,
@@ -517,8 +529,8 @@ pub(super) async fn discover_custom_acp_models(
 async fn test_custom_acp_connectivity(
     backend: &AgentBackendConfig,
 ) -> Result<BackendStatus, String> {
-    let cwd = custom_acp_probe_cwd();
-    let options = custom_acp_probe_options(backend)?;
+    let cwd = acp_probe_cwd();
+    let options = acp_probe_options(backend)?;
     let session = AcpSession::start_with_options(&cwd, env!("CARGO_PKG_VERSION"), options).await?;
     let pid = session.pid();
     let name = session
@@ -652,6 +664,7 @@ pub(super) fn models_from_openai_shape(
                 label: id.to_string(),
                 context_window_tokens: reported_context_window(model).unwrap_or(default_context),
                 discovered: true,
+                cyber_access: None,
             })
         })
         .collect()

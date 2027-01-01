@@ -25,6 +25,7 @@ mod platform_speech;
 mod presence;
 mod pty;
 mod pty_tracker;
+mod quit_guard;
 #[cfg(feature = "server")]
 mod relay_host;
 mod relay_people;
@@ -42,6 +43,7 @@ mod usage;
 mod voice;
 mod webview2_check;
 mod window_state;
+mod window_work;
 
 use std::path::{Path, PathBuf};
 
@@ -724,32 +726,7 @@ fn main() {
                     let _ = win.close();
                 }
             } else if event.id().as_ref() == "quit-app" {
-                let state = app.state::<state::AppState>();
-                let running = state
-                    .agents
-                    .try_read()
-                    .map_or(true, |a| tray::has_running_agents(&a));
-                if running {
-                    let handle = app.clone();
-                    {
-                        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-                        handle
-                            .dialog()
-                            .message("Agents are still running. Quit anyway?")
-                            .title("Quit Claudette")
-                            .buttons(MessageDialogButtons::OkCancelCustom(
-                                "Quit".into(),
-                                "Cancel".into(),
-                            ))
-                            .show(move |confirmed| {
-                                if confirmed {
-                                    handle.exit(0);
-                                }
-                            });
-                    }
-                } else {
-                    app.exit(0);
-                }
+                quit_guard::quit(app);
             }
         });
     }
@@ -1103,6 +1080,11 @@ fn main() {
 
             Ok(())
         })
+        .on_page_load(|webview, load| {
+            if webview.label() == "main" && load.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<state::AppState>().window_work.page_loads();
+            }
+        })
         .on_window_event(|window, event| {
             match event {
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
@@ -1110,29 +1092,7 @@ fn main() {
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     window_state::save_main_window_now(window);
-                    // On macOS, Cmd+W always hides (standard behavior).
-                    #[cfg(target_os = "macos")]
-                    {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
-                    // On Linux, hide to tray only when agents are running;
-                    // otherwise let the close proceed normally (quits the app).
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        let state = window.app_handle().state::<state::AppState>();
-                        let has_tray = state.tray_handle.lock().is_ok_and(|g| g.is_some());
-                        // Fail closed: if the lock is contended, assume agents
-                        // are running so we don't accidentally quit mid-task.
-                        let running = state
-                            .agents
-                            .try_read()
-                            .map_or(true, |a| tray::has_running_agents(&a));
-                        if has_tray && running {
-                            api.prevent_close();
-                            let _ = window.hide();
-                        }
-                    }
+                    quit_guard::close_requested(window, api);
                 }
                 _ => {}
             }
@@ -1142,6 +1102,7 @@ fn main() {
             commands::devtools::open_devtools,
             // Data
             commands::data::load_initial_data,
+            window_work::report_window_work,
             // Boot-health probation
             commands::boot::boot_stage,
             commands::boot::boot_ok,
@@ -1435,6 +1396,7 @@ fn main() {
             commands::agent_backends::refresh_agent_backend_models,
             commands::agent_backends::test_agent_backend,
             commands::agent_backends::launch_codex_login,
+            commands::codex_daybreak::get_codex_daybreak_default,
             commands::agent_backends::launch_antigravity_login,
             // Claude flags
             commands::claude_flags::list_claude_flags,
@@ -1574,6 +1536,7 @@ fn main() {
             commands::claude_accounts::set_repository_claude_accounts,
             commands::claude_accounts::get_workspace_claude_account,
             commands::claude_accounts::set_workspace_claude_account,
+            commands::claude_accounts::get_claude_model_access,
             commands::auth::claude_auth_login,
             commands::auth::submit_claude_auth_code,
             commands::auth::cancel_claude_auth_login,

@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::{
     AgentSessionState, AppState, ClaudeRemoteControlLifecycle, ClaudeRemoteControlStatus,
+    EchoedMessage,
 };
 
 use super::send::turn_usage::TurnUsageTracker;
@@ -1011,12 +1012,17 @@ async fn ensure_remote_control_monitor(
             }
 
             if !remote_turn_active {
+                // A steer whose turn ended before the CLI read it.
+                let mut steered_message_id = None;
                 if let AgentEvent::Stream(StreamEvent::User {
                     uuid: Some(uuid), ..
                 }) = &event
                 {
                     match take_local_user_message_uuid(&app, &chat_session_id, pid, uuid).await {
                         LocalUserMessageReplay::Local => continue,
+                        LocalUserMessageReplay::Steer { message_id } => {
+                            steered_message_id = Some(message_id);
+                        }
                         LocalUserMessageReplay::RemoteOrUnknown => {}
                         LocalUserMessageReplay::Stale => break,
                     }
@@ -1064,8 +1070,12 @@ async fn ensure_remote_control_monitor(
                     show_disabled(&app, &workspace_id, &chat_session_id);
                     break;
                 };
+                let typed_on_claude_ai = steered_message_id.is_none();
+                // No author: only this machine can turn Remote Control on, and
+                // only its owner's Claude account can type there. A steer is
+                // saved already, with the author who sent it.
                 let msg = ChatMessage {
-                    id: uuid::Uuid::new_v4().to_string(),
+                    id: steered_message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                     workspace_id: workspace_id.clone(),
                     chat_session_id: chat_session_id.clone(),
                     role: ChatRole::User,
@@ -1081,7 +1091,7 @@ async fn ensure_remote_control_monitor(
                     scheduled_task_id: None,
                     author: None,
                 };
-                if let Ok(db) = Database::open(&db_path) {
+                if typed_on_claude_ai && let Ok(db) = Database::open(&db_path) {
                     let _ = db.insert_chat_message(&msg);
                 }
                 {
@@ -1102,7 +1112,9 @@ async fn ensure_remote_control_monitor(
                         }
                     }
                 }
-                let _ = app.emit("chat-message", &msg);
+                if typed_on_claude_ai {
+                    let _ = app.emit("chat-message", &msg);
+                }
                 let _ = app.emit(
                     "chat-turn-started",
                     &RemoteChatTurnStartedPayload {
@@ -1147,6 +1159,13 @@ async fn ensure_remote_control_monitor(
                 );
                 let _ = db.insert_chat_message(&msg);
             }
+            super::model_switch::post_notice(
+                &app,
+                &db_path,
+                &event,
+                &workspace_id,
+                &chat_session_id,
+            );
 
             if let AgentEvent::Stream(StreamEvent::User {
                 message,
@@ -1295,8 +1314,10 @@ enum RemoteMonitorTurnGate {
     Stale,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum LocalUserMessageReplay {
     Local,
+    Steer { message_id: String },
     RemoteOrUnknown,
     Stale,
 }
@@ -1320,10 +1341,16 @@ async fn take_local_user_message_uuid(
     {
         return LocalUserMessageReplay::Stale;
     }
-    if session.take_local_user_message_uuid(uuid) {
-        LocalUserMessageReplay::Local
-    } else {
-        LocalUserMessageReplay::RemoteOrUnknown
+    session.take_echo(uuid).into()
+}
+
+impl From<EchoedMessage> for LocalUserMessageReplay {
+    fn from(echo: EchoedMessage) -> Self {
+        match echo {
+            EchoedMessage::Prompt => Self::Local,
+            EchoedMessage::Steer { message_id } => Self::Steer { message_id },
+            EchoedMessage::Elsewhere => Self::RemoteOrUnknown,
+        }
     }
 }
 
@@ -1492,6 +1519,27 @@ mod tests {
     use claudette::model::{
         AgentStatus, ChatMessage, ChatRole, ChatSession, SessionStatus, Workspace, WorkspaceStatus,
     };
+
+    /// Only what neither a prompt nor a steer wrote counts as typed on
+    /// claude.ai, and so as the owner's.
+    #[test]
+    fn a_steers_echo_is_not_taken_for_a_prompt_typed_on_claude_ai() {
+        use super::{EchoedMessage, LocalUserMessageReplay};
+        let message_id = "message-1".to_string();
+        let steer = EchoedMessage::Steer {
+            message_id: message_id.clone(),
+        };
+        for (echo, replay) in [
+            (EchoedMessage::Prompt, LocalUserMessageReplay::Local),
+            (steer, LocalUserMessageReplay::Steer { message_id }),
+            (
+                EchoedMessage::Elsewhere,
+                LocalUserMessageReplay::RemoteOrUnknown,
+            ),
+        ] {
+            assert_eq!(LocalUserMessageReplay::from(echo), replay);
+        }
+    }
 
     fn chat_session_with_turn_count(turn_count: u32) -> ChatSession {
         ChatSession {

@@ -460,6 +460,14 @@ pub fn is_the_owners(row: &AttributionRow) -> bool {
     }
 }
 
+/// Whether what `caller` does now is the machine owner's own doing, by the
+/// rule of [`is_the_owners`].
+pub fn acts_as_the_owner(caller: &CallerContext) -> bool {
+    let mut row = row_for(&Author::from_caller(caller), "", Action::Answer);
+    row.owner_acting = caller.is_owner_acting();
+    is_the_owners(&row)
+}
+
 /// The author a stored row names. A kind this release does not know is
 /// [`Author::Other`], never mistaken for a known one.
 pub fn author_of_row(row: &AttributionRow) -> Author {

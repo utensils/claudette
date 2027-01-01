@@ -66,7 +66,9 @@
     "round_no_report": "Rodada de revisão {{round}}: nenhum revisor reportou",
     "owner_action_open": "Perguntaram a você: {{summary}}",
     "owner_action_done": "Você respondeu: {{summary}}",
-    "change_request": "Você pediu alterações"
+    "owner_action_done_theirs": "Outra pessoa respondeu: {{summary}}",
+    "change_request": "Você pediu alterações",
+    "change_request_theirs": "Outra pessoa pediu alterações"
   },
   "next": {
     "unblock": "Próximo: quando o bloqueio for removido, volta para a fila.",

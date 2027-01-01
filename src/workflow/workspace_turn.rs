@@ -49,6 +49,9 @@ use super::turn_signal::{Look, Signal};
 use crate::agent_host::SessionLiveness;
 use crate::db::Database;
 
+mod closing;
+pub use closing::{Closing, InUse, unfinished_run};
+
 /// How soon a bot that a stop did not end is stopped again.
 const STOP_AGAIN: Duration = Duration::seconds(30);
 
@@ -69,6 +72,8 @@ pub fn is_workspace_busy(error: &str) -> bool {
 pub enum TurnRefused {
     /// A bot is editing files.
     Busy { bot: String },
+    /// The workspace is about to be archived: see [`Closing`].
+    Closing,
     /// It could not be found out, which must not count as a yes.
     Failed(String),
 }
@@ -80,6 +85,11 @@ impl fmt::Display for TurnRefused {
                 f,
                 "{WORKSPACE_BUSY} the bot {bot:?} is editing files in this workspace, so nothing \
                  was sent. Send it again when the bot is done, or stop the bot."
+            ),
+            // Also busy: if the archive does not happen, the same send works.
+            Self::Closing => write!(
+                f,
+                "{WORKSPACE_BUSY} the workspace is being archived, so nothing was sent."
             ),
             Self::Failed(e) => write!(f, "could not check whose turn it is: {e}"),
         }
@@ -151,6 +161,10 @@ struct WorkspaceTurn {
 struct Seen {
     /// Chat turns that may start and are not live yet, per session.
     starting: HashMap<String, usize>,
+    /// The same for the sessions of read-only bots, which hold up no bot.
+    reading: usize,
+    /// Somebody holds a [`Closing`].
+    closing: bool,
     /// The bot this process gave the turn to. Kept past the end of its row,
     /// until its session is idle.
     editor: Option<Editor>,
@@ -169,14 +183,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A chat turn on its way. Keep it until the live session shows the turn, or
 /// the send failed.
 #[must_use = "the turn no longer counts once this is dropped"]
-pub struct StartedTurn(Option<(Arc<WorkspaceTurn>, String)>);
+pub struct StartedTurn(Option<(Arc<WorkspaceTurn>, Starting)>);
+
+enum Starting {
+    Chat(String),
+    ReadOnly,
+}
 
 impl Drop for StartedTurn {
     fn drop(&mut self) {
-        let Some((turn, session)) = self.0.take() else {
+        let Some((turn, starting)) = self.0.take() else {
             return;
         };
         let mut seen = lock(&turn.seen);
+        let session = match starting {
+            Starting::Chat(session) => session,
+            Starting::ReadOnly => {
+                seen.reading -= 1;
+                return;
+            }
+        };
         if let Some(count) = seen.starting.get_mut(&session) {
             *count -= 1;
             if *count == 0 {
@@ -305,19 +331,23 @@ impl WorkspaceTurns {
         live: impl Future<Output = Live> + Send,
     ) -> Result<StartedTurn, TurnRefused> {
         let failed = |e: rusqlite::Error| TurnRefused::Failed(e.to_string());
-        let workspace_id = {
+        let (workspace_id, reads_only) = {
             let db = Database::open(db_path).map_err(failed)?;
             let Some(chat) = db.get_chat_session(session).map_err(failed)? else {
                 // The caller says what is wrong.
                 return Ok(StartedTurn(None));
             };
-            if reads_only(&db, session).map_err(failed)? {
-                return Ok(StartedTurn(None));
-            }
-            chat.workspace_id
+            let reads_only = reads_only(&db, session).map_err(failed)?;
+            (chat.workspace_id, reads_only)
         };
         let turn = self.of(&workspace_id);
+        if reads_only {
+            return begin_reading(turn).await;
+        }
         let _door = turn.door.lock().await;
+        if lock(&turn.seen).closing {
+            return Err(TurnRefused::Closing);
+        }
         let editor = editor_of(&turn, db_path, &workspace_id, live).await;
         if let Some(editor) = editor.map_err(failed)?
             && editor.session_id != session
@@ -328,7 +358,8 @@ impl WorkspaceTurns {
             .starting
             .entry(session.to_string())
             .or_default() += 1;
-        Ok(StartedTurn(Some((turn.clone(), session.to_string()))))
+        let chat = Starting::Chat(session.to_string());
+        Ok(StartedTurn(Some((turn.clone(), chat))))
     }
 
     /// The bot that has the workspace's turn, if one has.
@@ -357,7 +388,13 @@ impl WorkspaceTurns {
         let seen = self.signal.changes(workspace_id);
         let blocked = |blocker| Ok(Err(Blocked { blocker, seen }));
         let door = turn.door.clone().lock_owned().await;
-        let starting = lock(&turn.seen).starting.keys().next().cloned();
+        let (starting, closing) = {
+            let seen = lock(&turn.seen);
+            (seen.starting.keys().next().cloned(), seen.closing)
+        };
+        if closing {
+            return blocked(Blocker::Bot(String::new()));
+        }
         if let Some(session) = starting {
             return blocked(Blocker::Chat(session));
         }
@@ -486,6 +523,24 @@ fn next_in_line(
         .into_iter()
         .find(|(_, bot)| stored_access(bot.clone()).edits_files());
     Ok(next.map(|(session, _)| session.unwrap_or_default()))
+}
+
+/// The turn of a read-only bot's session. It waits for nobody, except to learn
+/// whether a workspace that is being looked at is really closed.
+async fn begin_reading(turn: Arc<WorkspaceTurn>) -> Result<StartedTurn, TurnRefused> {
+    let begin = || {
+        let mut seen = lock(&turn.seen);
+        if seen.closing {
+            return Err(TurnRefused::Closing);
+        }
+        seen.reading += 1;
+        Ok(StartedTurn(Some((turn.clone(), Starting::ReadOnly))))
+    };
+    if let Ok(begun) = begin() {
+        return Ok(begun);
+    }
+    let _door = turn.door.lock().await;
+    begin()
 }
 
 /// Whether `session` belongs to a bot that cannot edit.

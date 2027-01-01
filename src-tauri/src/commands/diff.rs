@@ -323,6 +323,7 @@ mod tests {
         git(&repo_dir, &["init", "-b", "main"]);
         git(&repo_dir, &["config", "user.email", "test@test.com"]);
         git(&repo_dir, &["config", "user.name", "Test"]);
+        git(&repo_dir, &["config", "commit.gpgsign", "false"]);
         git(&repo_dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(repo_dir.join("a.txt"), "initial\n").unwrap();
         git(&repo_dir, &["add", "."]);

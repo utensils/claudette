@@ -633,6 +633,9 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
     // Presence (#1127). The desktop's own session watches.
     let own = s.desktop_session().await;
     let mut own_events = own.event_stream();
+    // The host sends events to a session from its first request on. Without
+    // one, Kim's update below can come before the host serves this session.
+    rpc(&own, "load_initial_data", json!({})).await;
     let mut kim_events = kim.event_stream();
     let v = rpc(
         &kim,

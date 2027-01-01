@@ -33,6 +33,16 @@ describe("storyRows", () => {
     expect(rows.map((r) => r.at)).toEqual(entries.map((e) => e.at));
   });
 
+  it("does not say you answered or asked when someone else did", () => {
+    const at = "2026-12-08T14:00:00Z";
+    const rows = storyRows([
+      { kind: "change_request", event_id: 3, note: "rename x", by_someone_else: true, at },
+      { kind: "owner_action", event_id: 4, summary: "Ship?", approval: true, done_at: at, done_by_someone_else: true, at },
+      { kind: "owner_action", event_id: 5, summary: "Ship?", approval: true, done_at: at, at },
+    ]);
+    expect(rows.map((r) => r.tkey)).toEqual(["change_request_theirs", "owner_action_done_theirs", "owner_action_done"]);
+  });
+
   it("a decision carries its D-number and the lead's reason", () => {
     const [row] = storyRows([decisionEntry(1, 3, "Planned it", "touches payments")]);
     expect(row.label).toBe("D3");

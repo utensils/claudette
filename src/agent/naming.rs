@@ -9,7 +9,7 @@ use crate::agent_backend::{
 use crate::env::WorkspaceEnv;
 use crate::process::{sanitize_claude_subprocess_env, sanitize_codex_subprocess_env};
 
-use super::acp::{AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions};
+use super::acp::{AcpPermissionLevel, AcpSession, AcpSessionOptions};
 use super::antigravity_acp::{
     agy_uses_api_key, apply_antigravity_acp_env, parse_antigravity_turn_failure_notice,
 };
@@ -120,6 +120,7 @@ pub fn default_auto_naming_model(
         AgentBackendKind::OpenAiApi
         | AgentBackendKind::CustomAnthropic
         | AgentBackendKind::CustomOpenAi
+        | AgentBackendKind::Grok
         | AgentBackendKind::CustomAcp => {
             let candidates = available_naming_candidates(backend);
             const TIERS: &[&[&str]] = &[
@@ -869,7 +870,7 @@ async fn run_acp_naming_prompt(
         AcpSessionOptions {
             program: Some(PathBuf::from(command)),
             args: target.runtime.acp_args.clone(),
-            dialect: AcpDialect::Generic,
+            dialect: target.runtime.acp_dialect,
             agent_label: target.runtime.acp_label.clone(),
             model: target.model.clone(),
             permission_level: AcpPermissionLevel::Readonly,
@@ -1087,6 +1088,7 @@ mod tests {
             label: id.to_string(),
             context_window_tokens: 128_000,
             discovered: true,
+            cyber_access: None,
         }
     }
 

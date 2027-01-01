@@ -111,9 +111,9 @@ function lineText(
     case "awaiting":
       return t("approval.awaiting");
     case "fixing":
-      return t("card.line.fixing", { agent: agent(line.run) });
+      return t(line.theirs ? "card.line.fixing_theirs" : "card.line.fixing", { agent: agent(line.run) });
     case "changes_asked":
-      return t("approval.you_asked_for_changes");
+      return t(line.theirs ? "approval.other_asked_for_changes" : "approval.you_asked_for_changes");
   }
 }
 
@@ -239,6 +239,7 @@ export function TaskCard({
           taskTitle={task.title}
           actionId={task.pending_approval_action_id ?? null}
           changesRequested={task.changes_requested}
+          requestedBySomeoneElse={task.changes_requested_by_someone_else}
           mergeAfterApproval={data.mergeAfterApproval}
           deliveryMode={deliveryMode}
         />

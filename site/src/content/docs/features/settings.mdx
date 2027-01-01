@@ -25,7 +25,7 @@ Which agent backends are available, and how you sign in to them. The values new 
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| Agent providers | Show Ollama, OpenAI API, and custom providers in Settings > Models and the chat model picker. Ollama is auto-enabled when its daemon is detected unless manually disabled. Codex and Antigravity have their own switches. | On (turned on once at first launch; Off and unavailable in builds without agent provider support) |
+| Agent providers | Show Grok Build, Ollama, OpenAI API, and custom providers in Settings > Models and the chat model picker. Ollama is auto-enabled when its daemon is detected unless manually disabled. Codex and Antigravity have their own switches. | On (turned on once at first launch; Off and unavailable in builds without agent provider support) |
 | Codex | Show `codex app-server --listen stdio://` support and seed Codex models into the picker. Independent from Agent providers. Auto-enabled when the `codex` CLI is detected unless manually turned off. | On |
 | Antigravity | Show the Antigravity CLI (`agy acp`) and its models in Settings > Models, the chat model picker, the new chat menu, and the Usage panel. Independent from Agent providers. Auto-enabled when the `agy` CLI is detected; turning it off by hand records an opt-out so detection leaves it off. | On (on upgrade, follows your previous Agent providers setting) |
 | Claude Code | Checks local Claude Code sign-in state with the official CLI. The refresh button performs an authenticated CLI validation request; sign-in runs `claude auth login`, streams progress back into Claudette, and accepts the pasted browser code when Claude Code asks for one. Used by chat and Usage panel auth failures. | — |
@@ -37,6 +37,7 @@ Which agent backends are available, and how you sign in to them. The values new 
 | OpenAI API: Models | Checklist of every model the endpoint reports. Unchecked models are left out of the chat model picker. Includes a filter, **Selected only**, **Select all** and **Select none**. See [Choosing which models appear in the picker](/claudette/features/providers/openai-codex/#choosing-which-models-appear-in-the-picker). | All checked |
 | OpenAI API: Add model ID | Adds a model id an OpenAI-compatible endpoint serves but does not report. Shown in the same list marked **Custom**, and kept across refreshes. | None |
 | API endpoints: tabs and **+** | Every API endpoint is a tab in the one **API endpoints** card. **+** adds an endpoint from a Base URL and API key, tested on add. Each has its own key, protocol and models; added ones have a **Remove** button. See [Several endpoints](/claudette/features/providers/openai-codex/#several-endpoints). | One endpoint |
+| [Grok Build](/claudette/features/providers/grok/) | Run agents through the local `grok` CLI. Sign in with `grok login`, enable the provider, then use **Refresh models** to load its catalog. Requires **Agent providers**. | Off |
 | Custom ACP agents | Add any local [Agent Client Protocol](https://agentclientprotocol.com) stdio CLI (presets for Gemini CLI, Goose, and OpenCode, or any custom command and arguments). Supports connectivity testing, ACP model discovery, manual fallback models, and removal. | None |
 
 See [Agent Configuration](/claudette/features/agent-configuration/) for detailed descriptions of each option.
@@ -47,7 +48,7 @@ Default values applied to all new agent sessions. Per-workspace overrides are av
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| Default model | Model for new chats (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2; older models such as Opus 5.5, Opus 5, Fable 5.1, Fable 5 / Fable 5 1M, Opus 4.8 / 4.7 / 4.6 / 4.5 and Sonnet 5.5 / 5 / 4.6 / 4.6 1M remain selectable behind the picker's "More" disclosure) | — |
+| Default model | Model for new chats (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2; Mythos 5.2 / 5.1 for verified accounts and older models such as Opus 5.5, Opus 5, Fable 5.1, Fable 5 / Fable 5 1M, Opus 4.8 / 4.7 / 4.6 / 4.5 and Sonnet 5.5 / 5 / 4.6 / 4.6 1M remain selectable behind the picker's "More" disclosure) | — |
 | Default effort / Codex intelligence | Claude models use effort levels (`auto`, `low`, `medium`, `high`, `xhigh`, `max` where supported). Codex and Antigravity use four levels (`low`, `medium`, `high`, `xhigh`). | Auto / High |
 | Default thinking | Enable extended thinking for Claude models. Codex and Antigravity do not expose a reasoning on/off toggle; use the effort / intelligence selector instead. | Off |
 | Show thinking / reasoning blocks | Display Claude thinking blocks, Codex reasoning summaries, or Antigravity thought chunks in the chat UI. | Off |
@@ -114,7 +115,7 @@ The form has these fields. A problem that stops a save is shown under its field.
 
 The import dialog in Settings > Bots, Settings > Factories and on the [Workflows page](/claudette/features/workflows-page/) takes any bundle. Check the preview first: it shows each bot's instructions and access, the commands a workflow runs and which of them run without approval, and the full contents of every item. Each argument of a command is in quotes. Characters that don't show, or that change the order text is shown in, appear as codes such as ⟨U+202E⟩. Only the text you previewed is imported, and it is saved all together or not at all. An item that can't be read or isn't valid is named in the preview and skipped, and the rest is still imported. A bundle has at most 500 items of each kind.
 
-- **Same name:** an item is marked when you already have one with its name, and also when a built-in one or one in any of your repositories has it. **Rename** imports it under a new name, **Skip** leaves it out, and **Overwrite** replaces yours. With **Overwrite**, an imported bot or workflow is used instead of the built-in or repository one with its name; those are not changed. The second of two items with one name in the same bundle is marked too, and never replaces the first. The dialog names each repository it couldn't read, because names used there may not be marked.
+- **Same name:** an item is marked when you already have one with its name, and also when a built-in one or one in any of your repositories has it. **Rename** imports it as a copy: a bot gets a new handle and a workflow a new id (ending in `-imported`), and a bot's name, a workflow's title or a recipe template's name ends in "(imported)", numbered when taken. The preview shows a bot's and a workflow's new ones. **Skip** leaves it out, and **Overwrite** replaces yours. With **Overwrite**, an imported bot or workflow is used instead of the built-in or repository one with its name; those are not changed. The second of two items with one name in the same bundle is marked too, and never replaces the first. The dialog names each repository it couldn't read, because names used there may not be marked.
 - **Renamed bots:** workflows are imported as they are. If a bot gets a new name, the bundle's workflows still use the bot that already has the old one, and the preview says so.
 - **Recipe for new factories:** new factories start from your first recipe template. When an import would change that, the dialog says so, and you must choose whether to keep your current one before you can import.
 
@@ -180,7 +181,7 @@ Native agent wakeups and routines are managed by the scheduler described in [Age
 
 #### Auto-Delete on Archive
 
-When enabled, archiving a workspace deletes its local branch, including commits that aren't merged anywhere, and removes the workspace instead of keeping it as archived, so it can't be restored. A branch Claudette didn't create is kept, but the workspace is still removed. The sidebar menu shows **Archive and delete branch** in red while this is on.
+When enabled, archiving a workspace deletes its local branch, including commits that aren't merged anywhere, and removes the workspace instead of keeping it as archived, so it can't be restored. A branch Claudette didn't create is kept, but the workspace is still removed. If the worktree has [uncommitted or untracked files](/claudette/features/git-worktrees/#uncommitted-work), it is kept, and the workspace is only archived, with its branch, so you can restore it. The sidebar menu shows **Archive and delete branch** in red while this is on.
 
 #### CI Auto-Fix
 
@@ -219,7 +220,7 @@ Per-repository settings (setup and archive scripts, branch overrides, Claude CLI
 | Rescan | Re-runs the orphan scan and refreshes every per-repo size. | — |
 | Repository card | One unified row per repository showing: icon + name, a **total** on-disk badge, and meta pills for `active X`, `archived Y · N archived`, and `orphaned Z · N orphaned` (only the pills that apply). | — |
 | Per-workspace breakdown chevron | Expands a repo card to list every workspace under it (with per-workspace size + active/archived status) **and** every orphaned worktree dir attributed to that repo (with size + path + per-row trash). | — |
-| Clean up… (per row) | Permanently deletes selected archived workspaces for that repo — worktree, branch, chat history. Lifetime metrics are preserved in `deleted_workspace_summaries`. Only rendered when the repo has at least one archived workspace. | — |
+| Clean up… (per row) | Permanently deletes selected archived workspaces for that repo — worktree, branch, chat history. Lifetime metrics are preserved in `deleted_workspace_summaries`. A worktree that was kept because of uncommitted files stays on disk with its branch. Only rendered when the repo has at least one archived workspace. | — |
 | Per-orphan trash icon | Inline destructive action on an expanded card. Opens a sticky confirm box at the bottom of the page, then permanently removes the orphan directory via `std::fs::remove_dir_all`. Refuses anything not strictly under the workspace base or still claimed by a workspace row. | — |
 | Bulk orphan delete: Cancel | While a per-repo or "Delete all N orphans" purge is running, the Cancel button signals cooperative cancellation. The currently-running `remove_dir_all` finishes (the OS call can't be safely interrupted partway), then the loop stops and every remaining orphan is preserved. The confirm box stays open with a partial-progress summary so the user can re-run on what's left. | — |
 | Unknown repository card | Synthetic card at the top of the list grouping orphans whose parent-dir slug doesn't match any registered repository. Styled to call attention (red border, alert icon). Same per-orphan trash interaction as known-repo cards. | — |
@@ -374,14 +375,24 @@ curl -X POST "$SLACK_WEBHOOK_URL" \
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| App version | Shows the installed version and an inline **Check for updates** button. When an update is available, **Install now** / **When idle** buttons replace it. | — |
+| App version | Shows the installed version and an inline **Check for updates** button. When an update is available, **Install now** / **When idle** buttons replace it. **When idle** installs once no agent is running and [nothing is unsaved](#quitting-with-unsaved-changes). | — |
 | Update channel | Build channel the updater follows: **Stable** or **Nightly**. Opting into Nightly is gated behind a confirmation dialog. Locked while an install is downloading or queued. | Stable |
 | Worktree base directory | Directory where new workspaces are created | `~/.claudette/workspaces` |
-| Archive on merge | Automatically archive a workspace when its pull request is merged. Only fires when the merge is attributable to that workspace — see [Auto-Archive on Merge](/claudette/features/scm-providers/#auto-archive-on-merge). | Off |
+| Archive on merge | Automatically archive a workspace when its pull request is merged, once nothing works in it any more. Only fires when the merge is attributable to that workspace — see [Auto-Archive on Merge](/claudette/features/scm-providers/#auto-archive-on-merge). | Off |
 | Claudette Terminal | Show a read-only terminal tab that mirrors workspace provisioning (env-providers + setup script), agent shell commands, and background task output. The tab joins the workspace tab strip when a setup script starts, or when you open a background process from the Agents panel. | On |
 | System tray | Enable/disable system tray integration | Enabled |
 | Tray icon style | Tray icon rendering: `Auto`, `Light`, `Dark`, or `Color`. Disabled when the system tray is off. | Auto |
 | Language | UI language: English, Spanish, Brazilian Portuguese, Japanese, Simplified Chinese, German, or French. See [Internationalization](/claudette/features/internationalization/). | English |
+
+#### Quitting with unsaved changes
+
+Claudette asks before it quits while agents run, or while you have changes that would be lost: in a file, a workflow, a bot, a factory recipe, a factory's setup, one of its tasks or a scheduled task that you are editing and haven't saved. There is one question for all of it, and none when nothing would be lost. Changes are not kept for the next start.
+
+- **Quit** in the app menu (macOS) or the tray menu asks.
+- Closing the window asks on Windows and Linux, where that quits the app. With the tray on and an agent running, the window hides instead. On macOS, closing always hides the window, and nothing is lost.
+- **Install now** asks before an update restarts Claudette over unsaved changes. An update set to **When idle** never installs over them: it waits until you save or discard them, and the update banner says so.
+
+Claudette can't ask when the system ends the app: on a logout, restart or shutdown, or with **Quit** in the macOS Dock menu.
 
 ### Apps
 

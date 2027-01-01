@@ -280,7 +280,8 @@ claudette-server regenerate-token
 # Print the current connection string (it pairs one device)
 claudette-server show-connection-string
 
-# Print a fresh connection string, optionally choosing the next device's role
+# Print a fresh connection string, optionally choosing the next device's role.
+# Refused if server.toml is missing while a server is running
 claudette-server new-pairing --role viewer
 
 # List paired devices, change one's role, or revoke one

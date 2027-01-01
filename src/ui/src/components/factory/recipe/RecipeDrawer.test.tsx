@@ -26,6 +26,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: mocks.writeText }));
 
 import { useAppStore } from "../../../stores/useAppStore";
+import { hasUnsavedWork } from "../../../utils/unsavedWork";
 import type { Factory, Recipe } from "../../../types/factory";
 import type { RecipeTemplate } from "../../../types/factoryRecipe";
 import { makeFactory } from "../testFixtures";
@@ -375,10 +376,32 @@ describe("RecipeDrawer", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it("discards edits back to the saved recipe", async () => {
+    it("counts a draft that is kept out of view as unsaved, until it is saved", async () => {
+      const unsaved = () => hasUnsavedWork(useAppStore.getState());
+      const leave = () => act(async () => root.render(null));
       await mount();
       await edit();
+      await leave();
+      expect(unsaved()).toBe(true);
+      // One that can't be saved any more is not lost by quitting.
+      useAppStore.setState({ factories: [{ ...factory, status: "archived" }] });
+      expect(unsaved()).toBe(false);
+      await mount();
+      expect(unsaved()).toBe(true);
+      await click(save());
+      await settle();
+      expect(unsaved()).toBe(false);
+      await leave();
+      expect(unsaved()).toBe(false);
+    });
+
+    it("discards edits back to the saved recipe", async () => {
+      await mount();
+      expect(hasUnsavedWork(useAppStore.getState())).toBe(false);
+      await edit();
+      expect(hasUnsavedWork(useAppStore.getState())).toBe(true);
       await click(mustField("drawer.discard", document.body));
+      expect(hasUnsavedWork(useAppStore.getState())).toBe(false);
       expect(mustField<HTMLInputElement>("fix.label", document.body).value).toBe("Fix");
       expect(save().disabled).toBe(true);
     });

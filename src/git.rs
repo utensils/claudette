@@ -216,7 +216,7 @@ pub use worktree_delete::{
 
 mod worktree_reclaim;
 pub use worktree_reclaim::{
-    Survivor, WorktreeRemoval, kept_worktree, remove_or_reclaim_worktree, surviving_worktree,
+    Survivor, WorktreeRemoval, holds_files, remove_or_reclaim_worktree, surviving_worktree,
 };
 
 async fn git_in(dir: &str) -> Result<tokio::process::Command, GitError> {
@@ -833,16 +833,21 @@ pub async fn restore_worktree(
     worktree_path: &str,
     code_trust: CodeTrust,
 ) -> Result<String, GitError> {
-    let _ = run_git(repo_path, &["worktree", "prune"]).await;
     // Archive keeps a worktree that held uncommitted work; pick it back up.
-    if let Some(kept) = worktree_reclaim::kept_worktree(repo_path, branch_name, worktree_path).await
-    {
-        if code_trust.is_untrusted() {
-            crate::code_trust::write_marker(Path::new(&kept))
-                .map_err(|e| GitError::CommandFailed(e.to_string()))?;
+    // Looked at before the prune: that would unregister a worktree whose
+    // `.git` file is gone, and a refusal must change nothing.
+    match surviving_worktree(repo_path, Path::new(worktree_path), branch_name).await {
+        Survivor::Ours(kept) => {
+            if code_trust.is_untrusted() {
+                crate::code_trust::write_marker(Path::new(&kept))
+                    .map_err(|e| GitError::CommandFailed(e.to_string()))?;
+            }
+            return Ok(kept);
         }
-        return Ok(kept);
+        Survivor::NotOurs(why) => return Err(GitError::CommandFailed(why)),
+        Survivor::None => {}
     }
+    let _ = run_git(repo_path, &["worktree", "prune"]).await;
     add_worktree(
         repo_path,
         worktree_path,
@@ -864,7 +869,9 @@ async fn add_worktree(
     code_trust: CodeTrust,
 ) -> Result<String, GitError> {
     if code_trust.is_trusted() {
-        run_git(repo_path, &[&["worktree", "add"], args].concat()).await?;
+        run_git(repo_path, &[&["worktree", "add"], args].concat())
+            .await
+            .map_err(worktree_reclaim::cause_only)?;
         return canonicalize_worktree_path(worktree_path);
     }
 
@@ -876,7 +883,8 @@ async fn add_worktree(
         &guard,
         &[&["worktree", "add", "--no-checkout"], args].concat(),
     )
-    .await?;
+    .await
+    .map_err(worktree_reclaim::cause_only)?;
     let filled = async {
         crate::code_trust::write_marker(Path::new(worktree_path))
             .map_err(|e| GitError::CommandFailed(e.to_string()))?;
@@ -906,17 +914,25 @@ fn canonicalize_worktree_path(worktree_path: &str) -> Result<String, GitError> {
     Ok(crate::path::strip_verbatim_prefix(&abs_path.to_string_lossy()).to_string())
 }
 
+/// `git worktree remove`. Without `force`, git refuses a worktree with
+/// modified or untracked files. It finds those with `git status`, which obeys
+/// the user's `status.showUntrackedFiles`: with `no`, git sees no untracked
+/// files and deletes them, so the setting is overridden here.
 pub async fn remove_worktree(
     repo_path: &str,
     worktree_path: &str,
     force: bool,
 ) -> Result<(), GitError> {
-    let args = if force {
-        vec!["worktree", "remove", "--force", worktree_path]
+    if force {
+        run_git(repo_path, &["worktree", "remove", "--force", worktree_path]).await?;
     } else {
-        vec!["worktree", "remove", worktree_path]
-    };
-    run_git(repo_path, &args).await?;
+        run_git_with(
+            repo_path,
+            &["-c".into(), "status.showUntrackedFiles=normal".into()],
+            &["worktree", "remove", worktree_path],
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -1295,6 +1311,9 @@ mod tests {
         run_git(path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
 
         // Create an initial commit so HEAD exists.
         let readme = dir.path().join("README.md");
@@ -1627,6 +1646,9 @@ mod tests {
         run_git(path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
         let readme = dir.path().join("README.md");
         std::fs::write(&readme, "# test").unwrap();
         run_git(path, &["add", "-A"]).await.unwrap();
@@ -1673,6 +1695,9 @@ mod tests {
         run_git(clone_path, &["config", "user.name", "Test"])
             .await
             .unwrap();
+        run_git(clone_path, &["config", "commit.gpgsign", "false"])
+            .await
+            .unwrap();
 
         // Push an initial commit.
         let file = clone_dir.path().join("a.txt");
@@ -1701,6 +1726,9 @@ mod tests {
             .await
             .unwrap();
         run_git(pusher_path, &["config", "user.name", "Test"])
+            .await
+            .unwrap();
+        run_git(pusher_path, &["config", "commit.gpgsign", "false"])
             .await
             .unwrap();
         std::fs::write(pusher.path().join("b.txt"), "v2").unwrap();
@@ -2157,6 +2185,7 @@ mod blob_at_revision_tests {
         git_cmd(dir, &["init", "-q", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "t@t"]);
         git_cmd(dir, &["config", "user.name", "t"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
     }
 
     #[tokio::test]

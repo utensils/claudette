@@ -636,3 +636,75 @@ fn the_desktop_host_answers_with_the_callers_role() {
         "{gui}"
     );
 }
+
+/// Every Rust source of the desktop app, without its test modules.
+fn desktop_sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            desktop_sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && !path.to_string_lossy().ends_with("tests.rs")
+        {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+            out.push((path.to_string_lossy().replace('\\', "/"), code.into()));
+        }
+    }
+}
+
+/// Prompts typed on claude.ai are saved without an author, so they count as
+/// the owner's (D101). That holds while only this machine can turn Claude
+/// Remote Control on: no paired or relayed device, and nothing that serves
+/// one, may reach the command.
+#[test]
+fn no_remote_caller_can_turn_claude_remote_control_on() {
+    let mut sources = Vec::new();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/src");
+    desktop_sources(&root, &mut sources);
+    let using = |name: &str| -> Vec<&str> {
+        let mut files: Vec<&str> = sources
+            .iter()
+            .filter(|(_, code)| code.contains(name))
+            .map(|(path, _)| path.split("src-tauri/src/").last().unwrap())
+            .collect();
+        files.sort_unstable();
+        files
+    };
+    let module = "commands/chat/remote_control.rs";
+    // The window's command, registered in `main.rs`.
+    assert_eq!(using("set_claude_remote_control"), [module, "main.rs"]);
+    // What switches it on in the agent, and what saves what is typed there.
+    assert_eq!(using(".set_remote_control("), [module]);
+    assert_eq!(using("ensure_remote_control_monitor("), [module]);
+    // Turned on again after a restart only for a chat that had it on.
+    let send = "commands/chat/send.rs";
+    let again = "reenable_remote_control_after_respawn(";
+    assert_eq!(using(again), [module, send]);
+    for method in [
+        "set_claude_remote_control",
+        "get_claude_remote_control_status",
+    ] {
+        assert_eq!(required_role(method), None, "{method}");
+    }
+}
+
+/// The CLI echoes a steer. One it runs as a turn of its own must not pass
+/// for a prompt typed on claude.ai: it would be saved a second time, without
+/// the author who sent it.
+#[test]
+fn a_steer_is_known_to_the_remote_control_monitor_before_it_is_written() {
+    let send = include_str!("../../src-tauri/src/commands/chat/send.rs");
+    let steer = &send[send
+        .find("pub async fn steer_queued_chat_message(")
+        .unwrap()..];
+    let known = steer.find("remember_steer_uuid(").unwrap();
+    assert!(known < steer.find(".steer_user_message(").unwrap());
+    let monitor = include_str!("../../src-tauri/src/commands/chat/remote_control.rs");
+    let monitor = &monitor[monitor
+        .find("async fn ensure_remote_control_monitor(")
+        .unwrap()..];
+    let saved = monitor.find("db.insert_chat_message(&msg)").unwrap();
+    let guard = monitor.find("if typed_on_claude_ai && let Ok(db)").unwrap();
+    assert!(guard < saved && saved - guard < 120);
+}

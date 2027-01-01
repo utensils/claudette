@@ -33,27 +33,21 @@ The CLI's `--plan` / `--no-plan` flags are tri-state: pass `--plan` to force on,
 
 ## The plan card
 
-When the agent finishes drafting, the chat surfaces a **plan card** with:
-
-- The plan body — usually a stepwise outline of intended changes.
-- The list of files the agent expects to touch.
-- **Approve** and **Deny** buttons.
+When the agent finishes drafting, a **plan card** appears in chat. Select **View plan** to read the plan or **Hide plan** to collapse it. If the preview loads from a file, the button also shows the parent folder and filename.
 
 While the card is unresolved, the session sits in **attention** state — the workspace tab gets a pulsing dot, the system tray badge updates, and (if enabled in settings) a notification fires. This is the same attention pathway used for [AskUserQuestion](#asking-questions-mid-turn) prompts.
 
 ### Approving
 
-Click **Approve** and the agent re-enters tool-use mode immediately, executing the plan it drafted. No re-prompting needed. For Codex Native, approval sends the follow-up `Implement the plan.` turn outside plan mode.
+Click **Approve plan** to let the agent start implementation. For Codex Native, approval sends the follow-up `Implement the plan.` turn outside plan mode.
 
 ### Denying with feedback
 
-Click **Deny** to open a feedback box. Whatever you type is sent to the agent as the next user turn, while Codex Native stays in plan mode for revisions — so this is the right path when you want a different approach, not a full restart. Examples that work well:
+To request changes, type your feedback below **Approve plan** and click **Send**. Codex Native stays in plan mode for revisions. For example, you could ask for any of these changes.
 
 - "Use middleware composition instead of inheritance — see `src/auth/wrap.ts` for the pattern."
 - "The test plan is fine but skip the legacy adapter for now."
 - "Read `docs/onboarding.md` first, then redo the plan."
-
-Denying without feedback is allowed but rarely useful — the agent has no signal about *why* you said no.
 
 ## Asking questions mid-turn
 

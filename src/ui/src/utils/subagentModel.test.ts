@@ -15,6 +15,8 @@ describe("subagentModelLabel", () => {
     expect(subagentModelLabel("claude-sonnet-5-5")).toBe("Sonnet 5.5");
     expect(subagentModelLabel("claude-haiku-5-5")).toBe("Haiku 5.5");
     expect(subagentModelLabel("claude-fable-5-2")).toBe("Fable 5.2");
+    expect(subagentModelLabel("claude-mythos-5-2")).toBe("Mythos 5.2");
+    expect(subagentModelLabel("claude-mythos-5-1")).toBe("Mythos 5.1");
   });
 
   it("names other Claude ids from the id, ignoring [1m] and dates", () => {
@@ -39,6 +41,7 @@ describe("modelFamily", () => {
     expect(modelFamily("sonnet[1m]")).toBe("sonnet");
     expect(modelFamily("claude-haiku-4-5-20251001")).toBe("haiku");
     expect(modelFamily("claude-fable-5-2")).toBe("fable");
+    expect(modelFamily("claude-mythos-5-2")).toBe("mythos");
     expect(modelFamily("gpt-5.5")).toBe("other");
   });
 

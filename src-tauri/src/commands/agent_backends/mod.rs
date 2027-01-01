@@ -262,6 +262,7 @@ pub async fn delete_agent_backend(
             | "codex"
             | "experimental-codex"
             | "antigravity"
+            | "grok"
     ) {
         return Err("Built-in backends can be disabled but not deleted".to_string());
     }
@@ -315,11 +316,14 @@ pub async fn test_agent_backend(
     ensure_backend_id_allowed_by_gate(&db, &backend_id)?;
     let backend = find_backend(&db, Some(&backend_id))?;
     ensure_backend_allowed_by_gate(&db, &backend)?;
-    let mut status = test_backend_connectivity(&backend).await?;
+    let (mut status, tested_models) = test_backend_connectivity(&backend).await?;
     if status.ok && backend.model_discovery {
         let mut backends = load_backend_configs(&db)?;
         if let Some(idx) = backends.iter().position(|item| item.id == backend_id) {
-            let discovered = discover_models(&backends[idx]).await?;
+            let discovered = match tested_models {
+                Some(models) => models,
+                None => discover_models(&backends[idx]).await?,
+            };
             apply_discovered_models(&mut backends[idx], discovered);
             if api_protocol::refresh_detected_api_protocol(&mut backends[idx]).await {
                 // Listing models is often public, so it proves nothing
@@ -668,6 +672,7 @@ mod tests {
             label: id.to_string(),
             context_window_tokens: 400_000,
             discovered: true,
+            cyber_access: None,
         }
     }
 
@@ -846,18 +851,21 @@ mod tests {
                     label: "Hidden".to_string(),
                     hidden: true,
                     is_default: false,
+                    cyber_access: None,
                 },
                 claudette::agent::codex_app_server::CodexAppServerModel {
                     id: "gpt-5.3-codex".to_string(),
                     label: "GPT-5.3 Codex".to_string(),
                     hidden: false,
                     is_default: false,
+                    cyber_access: None,
                 },
                 claudette::agent::codex_app_server::CodexAppServerModel {
                     id: "gpt-5.4".to_string(),
                     label: "GPT-5.4".to_string(),
                     hidden: false,
                     is_default: true,
+                    cyber_access: None,
                 },
             ],
             &[
@@ -866,12 +874,14 @@ mod tests {
                     label: "gpt-5.4".to_string(),
                     context_window_tokens: 272_000,
                     discovered: true,
+                    cyber_access: None,
                 },
                 AgentBackendModel {
                     id: "gpt-5.3-codex".to_string(),
                     label: "gpt-5.3-codex".to_string(),
                     context_window_tokens: 128_000,
                     discovered: true,
+                    cyber_access: None,
                 },
             ],
         );
@@ -882,6 +892,49 @@ mod tests {
         assert!(models.iter().all(|model| model.discovered));
         assert_eq!(models[0].context_window_tokens, 272_000);
         assert_eq!(models[1].context_window_tokens, 128_000);
+    }
+
+    #[test]
+    fn codex_access_programs_reach_the_turn_and_count_as_a_model_change() {
+        let catalog = |programs: serde_json::Value| {
+            codex_models_from_debug_catalog(&json!({
+                "models": [{
+                    "slug": "gpt-6-sol",
+                    "visibility": "list",
+                    "available_access_programs": {
+                        "cyber": programs,
+                        "daybreak_availability": "available"
+                    }
+                }]
+            }))
+            .unwrap()
+        };
+        let mut backend = AgentBackendConfig::builtin_codex_native();
+        apply_discovered_models(&mut backend, catalog(json!(["standard"])));
+        let before = config::backend_models_signature(&backend);
+
+        apply_discovered_models(&mut backend, catalog(json!(["standard", "daybreak_blue"])));
+        assert_ne!(
+            config::backend_models_signature(&backend),
+            before,
+            "a new enrollment must be saved"
+        );
+
+        let runtime = |model| runtime_dispatch::build_codex_app_server_runtime(&backend, model);
+        let sol = runtime(Some("gpt-6-sol"));
+        assert_eq!(
+            sol.cyber_access.as_ref().unwrap().programs,
+            ["standard", "daybreakBlue"]
+        );
+        assert_eq!(runtime(Some("gpt-other")).cyber_access, None);
+
+        // A stored config from an older release has no access data.
+        let stored: AgentBackendModel = serde_json::from_value(json!({
+            "id": "gpt-6-sol", "label": "GPT-6 Sol",
+            "context_window_tokens": 272_000, "discovered": true
+        }))
+        .unwrap();
+        assert_eq!(stored.cyber_access, None);
     }
 
     #[test]
@@ -1941,6 +1994,7 @@ mod tests {
             label: "qwen3.6-35b-a3b-ud-mlx".to_string(),
             context_window_tokens: 4096,
             discovered: true,
+            cyber_access: None,
         }];
         let small = runtime_hash(&backend, None, Some("qwen3.6-35b-a3b-ud-mlx"));
         backend.discovered_models[0].context_window_tokens = 262_144;
@@ -2784,6 +2838,7 @@ data: [DONE]
             label: "qwen3.6-35b-a3b-ud-mlx".to_string(),
             context_window_tokens: 4096,
             discovered: true,
+            cyber_access: None,
         }];
 
         // Small request → passes pre-flight.
@@ -2823,6 +2878,7 @@ data: [DONE]
             label: "custom-model".to_string(),
             context_window_tokens: 0,
             discovered: false,
+            cyber_access: None,
         }];
         let req = json!({"model": "custom-model", "input": "x".repeat(100_000)});
         assert!(preflight_context_window_check(&backend, "custom-model", &req).is_none());
@@ -2858,12 +2914,14 @@ data: [DONE]
             label: "Stale".to_string(),
             context_window_tokens: 8_000,
             discovered: false,
+            cyber_access: None,
         }];
         let discovered = vec![AgentBackendModel {
             id: "llama3".to_string(),
             label: "Llama 3".to_string(),
             context_window_tokens: 128_000,
             discovered: true,
+            cyber_access: None,
         }];
         apply_discovered_models(&mut ollama, discovered);
         assert!(

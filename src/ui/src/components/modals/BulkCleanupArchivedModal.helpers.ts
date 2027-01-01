@@ -139,3 +139,8 @@ export function filterByAge(
     return c !== null && c < cutoffSecs;
   });
 }
+
+/** The worktrees a cleanup left on disk, as text; `null` for none. */
+export function keptPaths(kept: readonly { path: string }[]): string | null {
+  return kept.length > 0 ? kept.map((worktree) => worktree.path).join(", ") : null;
+}

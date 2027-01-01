@@ -10,6 +10,7 @@
 use crate::db::Database;
 use crate::model::{FactoryEvent, TaskStage};
 
+use super::decided_by::{self, DecidedBy};
 use super::outcome::ChangeRequestOutcome;
 use super::{FactoryError, Result};
 
@@ -59,6 +60,17 @@ pub fn request_task_changes(
     task_id: &str,
     note: &str,
 ) -> Result<FactoryEvent> {
+    request_task_changes_by(db, factory_id, task_id, note, None)
+}
+
+/// [`request_task_changes`] for the remote caller `by`, recorded with it.
+pub fn request_task_changes_by(
+    db: &Database,
+    factory_id: &str,
+    task_id: &str,
+    note: &str,
+    by: Option<&DecidedBy>,
+) -> Result<FactoryEvent> {
     let note = note.trim();
     if note.is_empty() {
         return Err(FactoryError::Invalid("say what should change".into()));
@@ -88,8 +100,11 @@ pub fn request_task_changes(
         task_id,
         CHANGES_REQUESTED_REASON,
         OWNER_CHANGES_REQUESTED,
-        &format!("Owner requested changes: {note}"),
-        &serde_json::json!({ "event": OWNER_CHANGES_REQUESTED, "note": note }),
+        &format!("{} requested changes: {note}", decided_by::who(by)),
+        &decided_by::with_author(
+            serde_json::json!({ "event": OWNER_CHANGES_REQUESTED, "note": note }),
+            by,
+        ),
     )? {
         ChangeRequestOutcome::Written(note) | ChangeRequestOutcome::Existing(note) => Ok(note),
         ChangeRequestOutcome::WrongStage(stage) => match stage.and_then(|s| s.parse().ok()) {

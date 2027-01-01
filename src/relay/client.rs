@@ -38,6 +38,7 @@ use super::enrol::{
 use super::error::{ErrorCode, RelayError};
 use super::http::{HttpBackend, ReqwestBackend, Secret};
 use super::layouts::{ConnectDecision, socket_auth};
+use super::own_log::OwnLog;
 use super::pins::{FirstContact, IdentityChange, PinCheck, PinStore};
 use super::root_check::explain_refusal;
 use super::signaling::{
@@ -262,6 +263,9 @@ pub(super) struct Inner {
     /// True while both `device:` and `user:` topics are joined and the last
     /// own-log resync succeeded.
     pub(super) ready: watch::Sender<bool>,
+    /// Why the last own-log check failed; `None` once one passed and while
+    /// the socket is down.
+    pub(super) own_log_error: watch::Sender<Option<RelayError>>,
     tracker: std::sync::Mutex<PresenceTracker>,
     connectable: std::sync::Mutex<bool>,
     replay: ReplayCache,
@@ -372,6 +376,7 @@ impl RelayClient {
             events,
             presence,
             ready,
+            own_log_error: watch::channel(None).0,
             tracker: std::sync::Mutex::new(PresenceTracker::default()),
             connectable: std::sync::Mutex::new(false),
             replay: ReplayCache::new(),
@@ -732,9 +737,15 @@ impl RelayClient {
     /// succeeded; false while connecting or reconnecting, and while the
     /// relay serves an own log that fails the pin checks (rollback, fork,
     /// invalid). A later `device_log_updated` that checks out sets it
-    /// again.
+    /// again, and a check that only failed for a moment is repeated.
     pub fn ready(&self) -> watch::Receiver<bool> {
         self.inner.ready.subscribe()
+    }
+
+    /// Why the own log did not check out the last time, while the socket is
+    /// up and [`RelayClient::ready`] is false.
+    pub fn own_log_error(&self) -> watch::Receiver<Option<RelayError>> {
+        self.inner.own_log_error.subscribe()
     }
 
     /// Wait until [`RelayClient::ready`] is true, or fail with
@@ -1412,7 +1423,10 @@ const LOG_FETCH_REPLIES: u32 = 3;
 /// Upper bound on `device_log_get` pages for one fetch.
 const MAX_LOG_PAGES: usize = 1024;
 
-async fn refresh_own_log_with(inner: &Inner, ch: &ChannelsClient) -> Result<Pin, RelayError> {
+pub(super) async fn refresh_own_log_with(
+    inner: &Inner,
+    ch: &ChannelsClient,
+) -> Result<Pin, RelayError> {
     let account = (*inner.own_account.read().expect("lock")).ok_or(RelayError::NotEnrolled)?;
     let since = match inner.pins.load(account)? {
         Some(p) => p.head().0,
@@ -1476,28 +1490,31 @@ async fn pump_events(
     // Ready = both topics joined and the last own-log resync succeeded.
     // `device_log_get` goes over the device topic, so the resync runs once
     // both joins are in, whichever comes second.
-    let (mut device_joined, mut user_joined, mut log_ok) = (false, false, false);
+    let (mut device_joined, mut user_joined) = (false, false);
+    let mut own_log = OwnLog::new(Arc::clone(&inner), channels.clone());
     let set_ready = |next: bool| {
         inner
             .ready
             .send_if_modified(|r| std::mem::replace(r, next) != next);
     };
-    async fn resync(inner: &Inner, ch: &ChannelsClient) -> bool {
-        match refresh_own_log_with(inner, ch).await {
-            Ok(_) => true,
-            Err(e) => {
-                tracing::warn!(target: "claudette::relay", error = %e, "own device log check failed");
-                false
-            }
-        }
-    }
     loop {
-        let ev = match rx.recv().await {
+        let received = tokio::select! {
+            received = rx.recv() => received,
+            () = own_log.retried() => {
+                set_ready(device_joined && user_joined && own_log.ok());
+                continue;
+            }
+        };
+        let ev = match received {
             Ok(ev) => ev,
             Err(broadcast::error::RecvError::Lagged(n)) => {
                 tracing::warn!(target: "claudette::relay", n, "relay events lagged; resyncing");
-                if let Some(ch) = channels.upgrade() {
-                    let _ = refresh_own_log_with(&inner, &ch).await;
+                if let Some(ch) = channels.upgrade()
+                    && device_joined
+                    && user_joined
+                {
+                    own_log.check(&ch).await;
+                    set_ready(own_log.ok());
                 }
                 let _ = inner.events.send(RelayEvent::Lagged { missed: n });
                 inner.teams.request_sync();
@@ -1516,7 +1533,8 @@ async fn pump_events(
         }
         match ev {
             ChannelEvent::Connected | ChannelEvent::Disconnected => {
-                (device_joined, user_joined, log_ok) = (false, false, false);
+                (device_joined, user_joined) = (false, false);
+                own_log.reset();
                 set_ready(false);
                 inner.tracker.lock().expect("lock").reset();
                 inner.publish_presence_from_store(account_id);
@@ -1532,18 +1550,20 @@ async fn pump_events(
                     .await;
                 device_joined = true;
                 if user_joined {
-                    log_ok = resync(&inner, &ch).await;
+                    let _ = inner.events.send(RelayEvent::Joined);
+                    own_log.check(&ch).await;
+                    set_ready(own_log.ok());
                 }
-                set_ready(device_joined && user_joined && log_ok);
             }
             ChannelEvent::Joined { topic, .. } if topic == user_topic => {
                 // Resync the own log after every (re)join. Ready only if the
                 // relay's log checks out against the pin.
                 user_joined = true;
                 if device_joined {
-                    log_ok = resync(&inner, &ch).await;
+                    let _ = inner.events.send(RelayEvent::Joined);
+                    own_log.check(&ch).await;
+                    set_ready(own_log.ok());
                 }
-                set_ready(device_joined && user_joined && log_ok);
             }
             ChannelEvent::Message {
                 topic,
@@ -1567,8 +1587,11 @@ async fn pump_events(
                         account_id: updated,
                         head,
                     }) if updated == account_id.to_string() => {
-                        log_ok = resync(&inner, &ch).await;
-                        set_ready(device_joined && user_joined && log_ok);
+                        // Before both joins it is their check that counts.
+                        if device_joined && user_joined {
+                            own_log.check(&ch).await;
+                            set_ready(own_log.ok());
+                        }
                         let _ = inner.events.send(RelayEvent::DeviceLogUpdated {
                             account_id: updated,
                             head,

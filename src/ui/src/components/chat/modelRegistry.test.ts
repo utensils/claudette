@@ -15,6 +15,7 @@ import {
 const NATIVELY_1M_IDS = [
   "opus", "claude-opus-5-5", "claude-opus-5", "sonnet", "claude-sonnet-5-5", "claude-sonnet-5", "haiku",
   "claude-fable-5-2", "claude-fable-5-1",
+  "claude-mythos-5-2", "claude-mythos-5-1",
 ];
 const isNatively1m = (id: string) => NATIVELY_1M_IDS.includes(id);
 
@@ -112,6 +113,14 @@ describe("modelRegistry", () => {
       expect(get1mFallback("claude-fable-5[1m]")).toBe("claude-fable-5");
     });
 
+    it("marks only Mythos as limited access, under More and natively 1M", () => {
+      expect(MODELS.filter((m) => m.limitedAccess).map((m) => [m.id, m.label, m.legacy])).toEqual([
+        ["claude-mythos-5-2", "Mythos 5.2", true],
+        ["claude-mythos-5-1", "Mythos 5.1", true],
+      ]);
+      expect(get1mFallback("claude-mythos-5-2")).toBe("claude-mythos-5-2");
+    });
+
     it("returns non-1M models unchanged", () => {
       expect(get1mFallback("claude-sonnet-4-6")).toBe("claude-sonnet-4-6");
       expect(get1mFallback("claude-opus-4-7")).toBe("claude-opus-4-7");
@@ -187,6 +196,26 @@ describe("modelRegistry", () => {
   });
 
   describe("buildModelRegistry", () => {
+    it("offers Grok Auto only when enabled and routes discovered models through ACP", () => {
+      const grok: BackendRegistrySource = {
+        id: "grok", label: "Grok Build", kind: "grok", enabled: true,
+        capabilities: { thinking: true, effort: false, fast_mode: false },
+        manual_models: [{ id: "default", label: "Auto", context_window_tokens: 200_000 }],
+        discovered_models: [],
+      };
+      expect(buildModelRegistry(false, [grok])).toBe(MODELS);
+      expect(buildModelRegistry(true, [{ ...grok, enabled: false }])).toBe(MODELS);
+      expect(getHarnessForModel(buildModelRegistry(true, [grok]), "default", "grok")).toBe("acp");
+      const registry = buildModelRegistry(true, [{
+        ...grok,
+        discovered_models: [{ id: "grok-4.7", label: "Grok 4.7", context_window_tokens: 200_000 }],
+      }]);
+      expect(registry.find((model) => model.providerQualifiedId === "grok/default")).toBeUndefined();
+      expect(registry.find((model) => model.providerQualifiedId === "grok/grok-4.7")).toMatchObject({
+        runtimeHarness: "acp", providerLabel: "Grok Build", supportsEffort: false, supportsFastMode: false,
+      });
+    });
+
     const antigravityBackend: BackendRegistrySource = {
       id: "antigravity",
       label: "Antigravity",

@@ -37,6 +37,9 @@ mod conflict;
 mod default_recipe_tests;
 mod export;
 mod names;
+mod saved_as;
+#[cfg(test)]
+mod saved_as_tests;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -59,6 +62,8 @@ use crate::workflow::format::{Definition as WorkflowDefinition, Step};
 pub use conflict::NameHolder;
 pub use export::{BotRow, WorkflowRow};
 use names::{Naming, template_key};
+use saved_as::Placer;
+pub use saved_as::{Renames, SavedAs};
 
 pub const BUNDLE_SCHEMA: &str = "claudette.bundle";
 pub const BUNDLE_VERSION: u32 = 1;
@@ -198,6 +203,8 @@ pub struct BotImportPreview {
     /// The ids of this bundle's workflows that name it. Under another name,
     /// it is not the bot they use.
     pub used_by: Vec<String>,
+    /// The handle and name it gets instead of its own.
+    pub saved_as: Renames,
     pub issues: Vec<String>,
     pub bot: Bot,
 }
@@ -205,10 +212,13 @@ pub struct BotImportPreview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorkflowImportPreview {
     pub id: String,
+    /// Without the end steps, as the Workflows page counts them.
     pub step_count: usize,
     pub conflict: bool,
     /// What has its name already.
     pub conflict_with: Vec<NameHolder>,
+    /// The id and title it gets instead of its own.
+    pub saved_as: Renames,
     pub issues: Vec<String>,
     pub definition: WorkflowDefinition,
 }
@@ -707,6 +717,8 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
 
     let mut in_use = conflict::names_outside_app(db)?;
     in_use.add_app(db)?;
+    // Without the names of the bundle's own items.
+    let saved = in_use.clone();
 
     let saved_templates: Vec<String> = load_recipe_templates(db)
         .map_err(|e| BundleError::Storage(e.to_string()))?
@@ -731,7 +743,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
         });
         using.map(|w| w.id.clone()).collect()
     };
-    let bots_preview: Vec<BotImportPreview> = bundle
+    let mut bots_preview: Vec<BotImportPreview> = bundle
         .bots
         .into_iter()
         .map(|bot| {
@@ -757,13 +769,14 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                 conflict: !conflict_with.is_empty(),
                 conflict_with,
                 used_by,
+                saved_as: Renames::default(),
                 issues,
                 bot,
             }
         })
         .collect();
 
-    let workflows_preview: Vec<WorkflowImportPreview> = bundle
+    let mut workflows_preview: Vec<WorkflowImportPreview> = bundle
         .workflows
         .into_iter()
         .map(|def| {
@@ -781,14 +794,17 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             }
             WorkflowImportPreview {
                 id: def.id.clone(),
-                step_count: def.steps.len(),
+                step_count: def.step_count(),
                 conflict: !conflict_with.is_empty(),
                 conflict_with,
+                saved_as: Renames::default(),
                 issues,
                 definition: def,
             }
         })
         .collect();
+
+    preview_saved_as(&saved, &mut bots_preview, &mut workflows_preview);
 
     let templates_preview: Vec<RecipeTemplateImportPreview> = bundle
         .recipe_templates
@@ -905,6 +921,45 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
     })
 }
 
+/// Fill in what each bot and workflow is saved as when all are imported.
+fn preview_saved_as(
+    saved: &conflict::InUse,
+    bots: &mut [BotImportPreview],
+    workflows: &mut [WorkflowImportPreview],
+) {
+    for policy in [ConflictResolution::Rename, ConflictResolution::Overwrite] {
+        let pick = |renames: &mut Renames, value: Option<SavedAs>| match policy {
+            ConflictResolution::Overwrite => renames.overwrite = value,
+            _ => renames.rename = value,
+        };
+        let names: Vec<String> = bot_names(bots);
+        let mut placer = Placer::bots(policy, saved, names.iter().map(String::as_str));
+        for item in bots.iter_mut().filter(|item| item.issues.is_empty()) {
+            let value = placer.renamed(&item.handle, Some(&item.name));
+            pick(&mut item.saved_as, value);
+        }
+        let titles: Vec<String> = workflow_titles(workflows);
+        let mut placer = Placer::workflows(policy, saved, titles.iter().map(String::as_str));
+        for item in workflows.iter_mut().filter(|item| item.issues.is_empty()) {
+            let value = placer.renamed(&item.id, item.definition.title.as_deref());
+            pick(&mut item.saved_as, value);
+        }
+    }
+}
+
+/// The names of the bots that would be saved.
+fn bot_names(bots: &[BotImportPreview]) -> Vec<String> {
+    let valid = bots.iter().filter(|item| item.issues.is_empty());
+    valid.map(|item| item.name.clone()).collect()
+}
+
+fn workflow_titles(workflows: &[WorkflowImportPreview]) -> Vec<String> {
+    let valid = workflows.iter().filter(|item| item.issues.is_empty());
+    valid
+        .filter_map(|item| item.definition.title.clone())
+        .collect()
+}
+
 /// Apply an import bundle using the caller's options and conflict resolution.
 /// Factory Blueprints are validated and returned for interactive setup rather
 /// than auto-started.
@@ -956,7 +1011,8 @@ pub fn apply_import(
 
     // 1. Import bots
     if options.import_bots {
-        let mut naming = Naming::bots(policy, in_use.bots.keys());
+        let names = bot_names(&preview.bots);
+        let mut placer = Placer::bots(policy, &in_use, names.iter().map(String::as_str));
 
         for item in preview.bots {
             if let Some(ref filter) = options.selected_bot_handles
@@ -976,11 +1032,13 @@ pub fn apply_import(
                 continue;
             }
             let mut bot = item.bot;
-            let Some(handle) = naming.place(&bot.handle) else {
+            let Some(place) = placer.place(&bot.handle, Some(&bot.name)) else {
                 result.skipped_bots.push(bot.handle);
                 continue;
             };
+            let handle = place.id;
             bot.handle = handle.clone();
+            bot.name = place.title.unwrap_or_default();
             for warning in bots::model::check_command_native(&bot, lacks_commands) {
                 result.warnings.push(format!("Bot {handle:?}: {warning}"));
             }
@@ -991,7 +1049,8 @@ pub fn apply_import(
 
     // 2. Import workflows
     if options.import_workflows {
-        let mut naming = Naming::workflows(policy, in_use.workflows.keys());
+        let titles = workflow_titles(&preview.workflows);
+        let mut placer = Placer::workflows(policy, &in_use, titles.iter().map(String::as_str));
 
         for item in preview.workflows {
             if let Some(ref filter) = options.selected_workflow_ids
@@ -1011,11 +1070,13 @@ pub fn apply_import(
                 continue;
             }
             let mut def = item.definition;
-            let Some(id) = naming.place(&def.id) else {
+            let Some(place) = placer.place(&def.id, def.title.as_deref()) else {
                 result.skipped_workflows.push(def.id);
                 continue;
             };
+            let id = place.id;
             def.id = id.clone();
+            def.title = place.title;
             workflow_catalog::put_in_tx(db, &def).map_err(|e| storage(&e))?;
             result.imported_workflows.push(id);
         }
@@ -1387,6 +1448,7 @@ mod tests {
             ["titled-imported"]
         );
         def.id = "titled-imported".into();
+        def.title = def.title.map(|title| format!("{title} (imported)"));
         let renamed = workflow_catalog::get(&target, None, &def.id).unwrap();
         assert_eq!(renamed.definition, Some(def));
     }

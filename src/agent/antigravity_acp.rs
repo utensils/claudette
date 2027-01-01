@@ -317,6 +317,7 @@ pub fn group_antigravity_model_families(raw_models: &[(String, String)]) -> Vec<
                     label: clean_label.to_string(),
                     context_window_tokens: ANTIGRAVITY_DEFAULT_CONTEXT_WINDOW,
                     discovered: true,
+                    cyber_access: None,
                 });
             }
         } else if seen.insert(id.clone()) {
@@ -325,6 +326,7 @@ pub fn group_antigravity_model_families(raw_models: &[(String, String)]) -> Vec<
                 label: label.clone(),
                 context_window_tokens: ANTIGRAVITY_DEFAULT_CONTEXT_WINDOW,
                 discovered: true,
+                cyber_access: None,
             });
         }
     }

@@ -12,6 +12,7 @@ use std::path::Path;
 use crate::db::Database;
 use crate::git;
 use crate::model::WorkspaceStatus;
+use crate::ops::kept_worktree::{Kept, KeptLookup};
 use crate::ops::workspace as ops_workspace;
 use crate::ops::{OpsHooks, WorkspaceChangeKind};
 
@@ -56,7 +57,7 @@ pub async fn restore_archived(
 ) -> Result<RestoredWorkspace, RestoreError> {
     let failed = |e: &dyn std::fmt::Display| RestoreError::Failed(e.to_string());
     let mut db = Database::open(db_path).map_err(|e| failed(&e))?;
-    let (branch, repo_path, expected) = {
+    let (branch, repo_path, default_path, lookup) = {
         let ws = db
             .list_workspaces()
             .map_err(|e| failed(&e))?
@@ -67,9 +68,10 @@ pub async fn restore_archived(
             .get_repository(&ws.repository_id)
             .map_err(|e| failed(&e))?
             .ok_or_else(|| RestoreError::Lost("its repository was removed".into()))?;
-        // Where `ops_workspace::restore` puts the worktree.
-        let expected = worktree_base.join(&repo.path_slug).join(&ws.name);
-        (ws.branch_name, repo.path, expected)
+        // Where `ops_workspace::restore` puts a new worktree.
+        let default_path = worktree_base.join(&repo.path_slug).join(&ws.name);
+        let lookup = KeptLookup::load(&db, worktree_base, &ws, &repo).map_err(|e| failed(&e))?;
+        (ws.branch_name, repo.path, default_path, lookup)
     };
     // Checked first so the refusal names the branch, not a git error. The
     // exact ref: a tag of the same name must not hide the branch.
@@ -91,9 +93,11 @@ pub async fn restore_archived(
     }
     // `restore` reuses a worktree the archive kept; ask first so the
     // result can say the uncommitted work came along.
-    let adopted = git::kept_worktree(&repo_path, &branch, &expected.to_string_lossy())
-        .await
-        .is_some();
+    let (expected, adopted) = match lookup.find().await {
+        Kept::At(path) => (path, true),
+        Kept::Unusable { path, .. } => (path, false),
+        Kept::Nothing => (default_path, false),
+    };
     let restore_error = match ops_workspace::restore(
         &mut db,
         hooks,
@@ -448,6 +452,7 @@ mod tests {
         let f = fx().await;
         // With this tag `git branch --format=%(refname:short)` prints
         // `heads/factory/worker`, and `rev-parse --abbrev-ref HEAD` too.
+        git_in(f.repo_dir.path(), &["config", "tag.gpgsign", "false"]).await;
         git_in(f.repo_dir.path(), &["tag", "factory/worker", "main"]).await;
         f.archive().await;
         let back = f.restore().await.unwrap();

@@ -7,6 +7,7 @@ import {
   getRecipeForNewFactory,
   validateFactorySetup,
 } from "../../services/tauri";
+import { useUnsavedEditor } from "../../hooks/useUnsavedEditor";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type {
   DeliveryMode,
@@ -21,6 +22,7 @@ import type {
 import { Button, Icon, SegmentedControl } from "../ui";
 import { openFactoryBoard } from "../factory/openFactory";
 import { promptProblemText, recipeIssueText } from "../factory/recipe/recipeIssueText";
+import { sameRecipe } from "../factory/recipe/recipeModel";
 import { blockingIssues } from "../factory/recipe/recipeIssues";
 import { useRecipeIssues } from "../factory/recipe/useRecipeIssues";
 import { PlanStep } from "../factory/start/PlanStep";
@@ -190,6 +192,23 @@ export function SetupFactorySheet() {
 
   const ready = recipe.kind === "ready" ? recipe.value : null;
   const effectiveRecipe: Recipe = edited ?? ready?.recipe ?? EMPTY_RECIPE;
+  const entered = JSON.stringify([
+    name,
+    goal,
+    tasks,
+    workers,
+    budget,
+    deliveryMode,
+    integrationBranch,
+    permissions,
+  ]);
+  // What the sheet opened with is still in the chat or proposal it came from.
+  const [opened] = useState(entered);
+  const openedRecipe = data.recipe ?? ready?.recipe;
+  useUnsavedEditor(
+    entered !== opened ||
+      (edited !== null && !!openedRecipe && !sameRecipe(edited, openedRecipe)),
+  );
   // Until the recipe is edited the backend's own verdict (`ready.issues`) stands.
   const loadedLua = (applied ?? data.recipe ?? ready?.recipe)?.workflow_lua;
   const live = useRecipeIssues(effectiveRecipe, repoId || null, loadedLua, {

@@ -525,6 +525,8 @@ fn finished(
             pr_url: t.pr_url.clone(),
             pending_approval_action_id: card.and_then(|c| c.pending_approval_action_id),
             changes_requested: card.is_some_and(|c| c.changes_requested.is_some()),
+            changes_requested_by_someone_else: card
+                .is_some_and(|c| c.changes_requested_by_someone_else),
         }
     };
     let at = |t: &FactoryTask, pick: fn(&StageTimes) -> Option<DateTime<Utc>>| {

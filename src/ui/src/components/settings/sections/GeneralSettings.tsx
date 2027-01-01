@@ -9,6 +9,7 @@ import {
   checkForUpdate,
   installNow,
   installWhenIdle,
+  waitsForSaving,
 } from "../../../hooks/useAutoUpdater";
 import i18n, { isSupportedLanguage } from "../../../i18n";
 import { SettingGroup, SettingRow, SettingToggle } from "../SettingRow";
@@ -37,6 +38,7 @@ export function GeneralSettings() {
   const updateDownloading = useAppStore((s) => s.updateDownloading);
   const updateProgress = useAppStore((s) => s.updateProgress);
   const updateInstallWhenIdle = useAppStore((s) => s.updateInstallWhenIdle);
+  const updateWaitsForSave = useAppStore(waitsForSaving);
   const openModal = useAppStore((s) => s.openModal);
 
   // While an install is in flight (downloading, or queued to install when
@@ -224,6 +226,7 @@ export function GeneralSettings() {
               {updateAvailable && updateVersion
                 ? ` ${t("general_update_available_suffix", { version: updateVersion })}`
                 : ""}
+              {updateWaitsForSave ? <div>{tCommon("update_install_when_saved")}</div> : null}
             </>
           }
         >

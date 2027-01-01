@@ -3,7 +3,9 @@ import {
   resetAgentSession,
   setAppSetting,
 } from "../../services/tauri";
+import i18n from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { daybreakSettingKey, modelDaybreakSupport } from "./daybreak";
 import {
   isEffortSupported,
   isFastSupported,
@@ -82,7 +84,7 @@ export async function applySelectedModel(
   // Decide whether to fire the cross-harness migration path:
   //
   // - **Both harnesses known + different** → migrate. Same as before.
-  // - **Both harnesses known + same** → skip migration (same-harness
+  // - **Both harnesses known + same provider protocol and session store** → skip migration (same-harness
   //   swap; the persistent subprocess respawns on `--model` drift and
   //   the existing session id resumes the prior transcript).
   // - **No prior selection** (`prevModel` undefined) → skip migration
@@ -105,6 +107,9 @@ export async function applySelectedModel(
     if (!nextHarness) return false;
     if (!prevModel) return false;
     if (!prevHarness) return true;
+    // ACP providers share a protocol, but their session IDs are private
+    // to each CLI. A Grok session cannot be resumed by another ACP agent.
+    if (prevHarness === "acp" && nextHarness === "acp") return prevProvider !== nextProvider;
     return prevHarness !== nextHarness;
   })();
 
@@ -136,6 +141,18 @@ export async function applySelectedModel(
   if (prevFastMode && !supportsFast) {
     store.setFastMode(sessionId, false);
     await setAppSetting(`fast_mode:${sessionId}`, "false");
+  }
+
+  // Like the Codex CLI: moving to a model without Daybreak turns it off for
+  // the chat, and says so, instead of leaving a setting that does nothing.
+  const support = modelDaybreakSupport(selectedEntry);
+  const daybreakOn = store.daybreak[sessionId] ?? store.codexDaybreakDefault ?? false;
+  if (daybreakOn && (support === "unsupported" || support === "not-enrolled")) {
+    store.setDaybreak(sessionId, false);
+    await setAppSetting(daybreakSettingKey(sessionId), "false");
+    store.addToast(
+      i18n.t("chat:daybreak_turned_off", { model: selectedEntry?.label ?? model }),
+    );
   }
 
   const prevEffort = store.effortLevel[sessionId] ?? "auto";

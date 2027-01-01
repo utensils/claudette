@@ -5,6 +5,7 @@
 //! events.
 
 use super::*;
+use crate::factory::decided_by::is_the_owners;
 
 /// How many of a task's events one page reads.
 const EVENTS_PAGE: u32 = 500;
@@ -86,13 +87,13 @@ pub(crate) fn story(
 
     // ----- entries -----
     let mut entries: Vec<(Option<DateTime<Utc>>, StoryEntry)> = Vec::new();
-    let done_at: HashMap<i64, &str> = f
+    let done: HashMap<i64, &FactoryEvent> = f
         .events
         .iter()
         .filter(|e| e.kind == FactoryEventKind::OwnerActionDone)
         .filter_map(|e| {
             let id = e.data.as_ref()?.get("action_id")?.as_i64()?;
-            Some((id, e.created_at.as_str()))
+            Some((id, e))
         })
         .collect();
     let mut stage: Option<TaskStage> = None;
@@ -124,13 +125,15 @@ pub(crate) fn story(
                 event_id: e.id,
                 summary: one_line(&e.body, SUMMARY_CHARS),
                 approval: stage == Some(TaskStage::AwaitingApproval),
-                done_at: done_at.get(&e.id).map(|s| s.to_string()),
+                done_at: done.get(&e.id).map(|d| d.created_at.clone()),
+                done_by_someone_else: done.get(&e.id).is_some_and(|d| !is_the_owners(d)),
                 at: at(),
             }),
             FactoryEventKind::Note if data_str(e, "event") == Some(OWNER_CHANGES_REQUESTED) => {
                 Some(StoryEntry::ChangeRequest {
                     event_id: e.id,
                     note: one_line(data_str(e, "note").unwrap_or(&e.body), SUMMARY_CHARS),
+                    by_someone_else: !is_the_owners(e),
                     at: at(),
                 })
             }

@@ -95,7 +95,7 @@ Output formats vary by subcommand:
 claudette workspace list                          # Active workspaces
 claudette workspace list --json                   # Scriptable output
 claudette workspace create <repo-id> <name>       # New workspace on a fresh worktree
-claudette workspace archive <id>                  # Archive (worktree removed; chat preserved)
+claudette workspace archive <id>                  # Archive (chat preserved; worktree removed unless it has uncommitted files)
 claudette workspace archive <id> --delete-branch  # Also force-delete the branch, if Claudette created it
 claudette workspace allow-code <id>               # Let code from a fork run its scripts and env
 claudette workspace purge --repo <repo-id>        # Permanently delete archived workspaces in a repo
@@ -103,6 +103,8 @@ claudette workspace purge --repo <repo-id> --older-than-days 90 --dry-run
 ```
 
 `workspace purge` only ever removes **archived** workspaces — the server rejects Active IDs. Add `--older-than-days N` to restrict by age, and `--dry-run` to preview the IDs without deleting.
+
+`workspace archive` keeps a worktree that has uncommitted or untracked files, also with `--delete-branch`: the output's `kept_worktree_path` says where it is (and `workspace_deleted` is `false`), and restoring the workspace reopens it. `workspace purge` leaves such a worktree and its branch in place and prints its path (`kept_worktrees` with `--json`). See [Uncommitted Work](/claudette/features/git-worktrees/#uncommitted-work).
 
 `workspace allow-code` allows the code of a [fork's workspace](/claudette/features/untrusted-code/#allow-the-code) once you confirm in the app.
 
@@ -160,12 +162,12 @@ Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force 
 
 | Flag | Values | Effect |
 |---|---|---|
-| `--model` | `opus`, `sonnet`, `haiku`, `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-opus-5`, `claude-opus-4-8`, ... | Override model for this turn |
+| `--model` | `opus`, `sonnet`, `haiku`, `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-fable-5-2`, `claude-fable-5-1`, `claude-mythos-5-2`, `claude-opus-5`, `claude-opus-4-8`, ... | Override model for this turn |
 | `--backend` | A backend id: `anthropic`, `codex`, `ollama`, `openai-api`, ... (Settings > Models) | Agent backend for this turn. Without `--model`, the backend's default model is used. Omit to use the app's default backend |
 | `--plan` / `--no-plan` | — | Plan mode (read-only until approved) |
 | `--thinking` / `--no-thinking` | — | Extended thinking |
-| `--fast` / `--no-fast` | — | Fast mode (built-in support: Fable 5.2, Opus 5.5, Opus 5, Opus 4.8) |
-| `--effort` | `low`, `medium`, `high`, `xhigh`, `max` | Reasoning effort (`xhigh` requires Opus 4.7+, Fable 5+, or Sonnet 5+) |
+| `--fast` / `--no-fast` | — | Fast mode (built-in support: Fable 5.2, Mythos 5.2, Opus 5.5, Opus 5, Opus 4.8) |
+| `--effort` | `low`, `medium`, `high`, `xhigh`, `max` | Reasoning effort (`xhigh` requires Opus 4.7+, Fable 5+, Mythos 5.1+, or Sonnet 5+) |
 | `--chrome` / `--no-chrome` | — | Chrome browser tool |
 | `--disable-1m-context` | — | Suppress Max-plan auto-upgrade to a 1M context window |
 | `--permission` | `readonly`, `standard`, `full`, `review` | Permission level. `review` is the read-only profile factory reviewers use; an unknown value falls back to `readonly` |
@@ -186,6 +188,8 @@ claudette chat approve-plan <session-id> <tool-use-id>
 claudette chat deny-plan <session-id> <tool-use-id> \
   "Use middleware composition instead of inheritance"
 ```
+
+Some agents ask for a permission as a question, with options such as **Allow** and **Always allow**. The answer text can then be an option's id instead of its name: `--answers-json '{"Allow this command?":"allow-once"}'`. Use the id when two options have the same name, since an answer that fits more than one is refused with `answer_ambiguous`. The ids are in the control's `input` (`acpOptions`, or `optionId` on each of the question's options), in the `pending_controls` of `chat show`.
 
 `approve-plan` and `deny-plan` also settle a control whose `kind` is `approval`, such as a Bash command in a `standard` chat. A script that starts `standard` chats has to answer these, or the agent waits.
 

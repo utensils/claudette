@@ -7,6 +7,7 @@ pub mod agent_files;
 pub mod app_chat;
 pub mod apps;
 pub mod auth;
+pub(crate) mod auto_archive;
 pub mod boot;
 pub mod bots;
 pub mod bundle;
@@ -15,6 +16,7 @@ pub mod chat;
 pub mod claude_accounts;
 pub mod claude_flags;
 pub mod cli;
+pub mod codex_daybreak;
 pub mod community;
 pub mod data;
 #[cfg(debug_assertions)]

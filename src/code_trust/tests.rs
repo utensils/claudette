@@ -608,16 +608,9 @@ mod git_gate {
         assert_eq!(fx.ran(), [".tools-textconv"]);
     }
 
-    /// The phone's commit list. `log.showSignature` makes `git log` check
-    /// signatures, and the pull request's author can sign.
-    #[tokio::test]
-    async fn the_commit_list_runs_no_signature_program() {
-        let fx = Fixture::new(&[
-            ("log.showSignature", "true"),
-            ("gpg.program", ".tools/filter"),
-        ]);
-        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
-        let raw = git(&wt, &["cat-file", "commit", "HEAD"]).stdout;
+    /// Give the head of `wt` a signature, which its author can choose freely.
+    fn sign_head(fx: &Fixture, wt: &str) {
+        let raw = git(wt, &["cat-file", "commit", "HEAD"]).stdout;
         let raw = String::from_utf8(raw).unwrap();
         let (headers, message) = raw.split_once("\n\n").unwrap();
         let signature = "-----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----";
@@ -631,8 +624,20 @@ mod git_gate {
             "-w",
             object.to_str().unwrap(),
         ];
-        let id = String::from_utf8(git(&wt, &args).stdout).unwrap();
-        git(&wt, &["update-ref", "HEAD", id.trim()]);
+        let id = String::from_utf8(git(wt, &args).stdout).unwrap();
+        git(wt, &["update-ref", "HEAD", id.trim()]);
+    }
+
+    /// The phone's commit list. `log.showSignature` makes `git log` check
+    /// signatures, and the pull request's author can sign.
+    #[tokio::test]
+    async fn the_commit_list_runs_no_signature_program() {
+        let fx = Fixture::new(&[
+            ("log.showSignature", "true"),
+            ("gpg.program", ".tools/filter"),
+        ]);
+        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
+        sign_head(&fx, &wt);
         fx.ran();
 
         let log = crate::ops::changes::git_log_numstat(&wt, "main", 10)
@@ -643,6 +648,105 @@ mod git_gate {
             log.starts_with('\x1e') && log.contains("from a fork"),
             "{log}"
         );
+    }
+
+    /// With signature checking on, a relative `gpg.program` is a file of the
+    /// pull request: neither our own git commands nor a child's run it.
+    #[tokio::test]
+    async fn no_relative_signature_program_runs() {
+        let fx = Fixture::new(&[
+            ("log.showSignature", "true"),
+            ("gpg.program", ".tools/filter"),
+        ]);
+        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
+        sign_head(&fx, &wt);
+        fx.ran();
+        let log = |wt: String| async move {
+            let mut own = git_guard::command_in(&wt).await.unwrap();
+            let mut child = crate::process::command("git");
+            child.current_dir(&wt);
+            git_guard::guard_command_env(&mut child, Path::new(&wt)).await;
+            for cmd in [&mut own, &mut child] {
+                let out = cmd.args(["log", "-1", "--format=%s"]).output().await;
+                let out = out.unwrap();
+                let text = String::from_utf8_lossy(&out.stdout).into_owned();
+                assert!(text.contains("from a fork"), "{out:?}");
+            }
+        };
+        log(wt.clone()).await;
+        assert_eq!(fx.ran(), [""; 0]);
+
+        clear_marker(Path::new(&wt)).unwrap();
+        log(wt).await;
+        assert_eq!(fx.ran(), [".tools-filter"]);
+    }
+
+    /// The user's own program is not in the worktree, and signs there too.
+    #[tokio::test]
+    async fn an_absolute_signing_program_keeps_working() {
+        let fx = Fixture::new(&[]);
+        let program = fx.root.join("my-gpg");
+        let mark = fx.root.join("ran/my-gpg");
+        let body = format!(
+            "#!/bin/sh\necho ran > '{}'\ncat > /dev/null\necho '[GNUPG:] SIG_CREATED ' >&2\necho signature\n",
+            mark.display()
+        );
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (key, value) in [
+            ("gpg.format", "openpgp"),
+            ("gpg.program", program.to_str().unwrap()),
+        ] {
+            git(&fx.repo, &["config", key, value]);
+        }
+        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
+        let mut cmd = git_guard::command_in(&wt).await.unwrap();
+        cmd.args(["commit", "-q", "-S", "--allow-empty", "-m", "signed"]);
+        let out = cmd.output().await.unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(fx.ran(), ["my-gpg"]);
+        let commit = git(&wt, &["cat-file", "commit", "HEAD"]).stdout;
+        assert!(String::from_utf8_lossy(&commit).contains("gpgsig signature"));
+    }
+
+    /// `gpg.ssh.defaultKeyCommand` keeps working with the user's own files,
+    /// and never runs a script of the pull request.
+    #[tokio::test]
+    async fn a_key_command_reads_the_users_files_and_runs_none_of_the_worktrees() {
+        let fx = Fixture::new(&[]);
+        let program = fx.root.join("my-key");
+        let mark = fx.root.join("ran/my-key");
+        let body = format!("#!/bin/sh\necho \"$1\" > '{}'\n", mark.display());
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(&fx.repo, &["config", "gpg.format", "ssh"]);
+        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
+        let sign = |command: String| {
+            git(&fx.repo, &["config", "gpg.ssh.defaultKeyCommand", &command]);
+            let wt = wt.clone();
+            async move {
+                let mut cmd = git_guard::command_in(&wt).await.unwrap();
+                // The fixture's script reads its input to the end.
+                cmd.stdin(std::process::Stdio::null());
+                // No key of the machine's own, or the command is not asked.
+                cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_NOSYSTEM", "1");
+                cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]);
+                cmd.args(["commit", "-S", "--allow-empty", "-m", "signed"]);
+                cmd.output().await.unwrap();
+            }
+        };
+        let theirs = "sh .tools/filter".to_string();
+        fx.ran();
+        sign(theirs.clone()).await;
+        assert_eq!(fx.ran(), [""; 0]);
+        sign(format!("{} /my/id.pub", program.display())).await;
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), "/my/id.pub\n");
+        assert_eq!(fx.ran(), ["my-key"]);
+
+        clear_marker(Path::new(&wt)).unwrap();
+        sign(theirs).await;
+        assert_eq!(fx.ran(), [".tools-filter"]);
     }
 
     /// Agents, terminals and `gh` run git themselves.
@@ -721,6 +825,64 @@ mod git_gate {
             .unwrap();
         assert!(trust_at(Path::new(&kept)).is_untrusted());
     }
+}
+
+/// What replaces each configured signing program in an untrusted worktree.
+#[cfg(unix)]
+#[test]
+fn only_signing_programs_from_the_worktree_are_replaced() {
+    let home = Path::new("/home/me");
+    let replaced = |config: &[(&str, &str)]| -> Vec<(String, String)> {
+        git_guard::signing_overrides(config, Some(home))
+    };
+    for own in ["gpg", "/usr/local/bin/gpg", "gpg2"] {
+        assert_eq!(replaced(&[("gpg.program", own)]), [], "{own}");
+    }
+    let one = |key: &str, value: &str| {
+        let all = replaced(&[(key, value)]);
+        assert_eq!(all.len(), 1, "{key}={value}");
+        assert_eq!(all[0].0, key);
+        all[0].1.clone()
+    };
+    for theirs in ["tools/gpg", "./gpg", "../x/gpg", "~me/gpg"] {
+        assert_eq!(one("gpg.program", theirs), "gpg", "{theirs}");
+    }
+    assert_eq!(one("gpg.openpgp.program", "./gpg"), "gpg");
+    assert_eq!(one("gpg.x509.program", "./gpgsm"), "gpgsm");
+    assert_eq!(one("gpg.ssh.program", "./sign"), "ssh-keygen");
+    // This one is a command line: none of its words may name a workspace file.
+    let key = "gpg.ssh.defaultkeycommand";
+    for own in [
+        "ssh-add -L",
+        "/opt/key",
+        "cat /home/me/.ssh/id.pub",
+        "/opt/key --first-key /etc/k",
+    ] {
+        assert_eq!(replaced(&[(key, own)]), [], "{own}");
+    }
+    assert_eq!(one(key, "cat ~/.ssh/id.pub"), "cat /home/me/.ssh/id.pub");
+    for theirs in [
+        "./key",
+        "sh key.sh",
+        "sh tools/key.sh",
+        "/bin/sh ./key.sh",
+        "python3 -mkey",
+        "python3 -m key",
+        "tool --file=key",
+        "sh \"key.sh\"",
+        "sh -c /opt/key;./key",
+    ] {
+        assert_eq!(one(key, theirs), "", "{theirs}");
+    }
+    // git may run this one from a directory named `~` in the worktree.
+    assert_eq!(one("gpg.program", "~/bin/gpg"), "/home/me/bin/gpg");
+
+    // Two keys set one program, and the last one wins.
+    let (relative, absolute) = ("./gpg", "/opt/gpg");
+    let both = |a, b| replaced(&[("gpg.program", a), ("gpg.openpgp.program", b)]);
+    assert_eq!(both(relative, absolute), []);
+    let wins = ("gpg.openpgp.program".to_string(), "gpg".to_string());
+    assert_eq!(both(absolute, relative), [wins]);
 }
 
 #[test]

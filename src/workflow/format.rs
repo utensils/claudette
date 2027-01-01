@@ -59,6 +59,15 @@ pub struct Definition {
     pub steps: BTreeMap<String, Step>,
 }
 
+impl Definition {
+    /// How many steps people are told it has: those that do something, so not
+    /// the end steps.
+    pub fn step_count(&self) -> usize {
+        let steps = self.steps.values();
+        steps.filter(|step| !matches!(step, Step::End(_))).count()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Defaults {

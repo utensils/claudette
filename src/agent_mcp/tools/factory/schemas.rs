@@ -346,7 +346,7 @@ pub fn definitions() -> Vec<ToolDef> {
         ToolDef {
             name: ROLES,
             description: "The roles your factory's recipe offers for run_spawn and review_spawn \
-                          (`roles`: who runs each and when to pick it) and the owner's current \
+                          (`roles`: who runs each and when to pick it) and the recipe's current \
                           `guidance` on choosing between them.",
             input_schema: object(json!({}), &[]),
             example: json!({}),

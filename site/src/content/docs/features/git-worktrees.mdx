@@ -17,7 +17,17 @@ When you create a workspace in Claudette:
 2. A **worktree** is checked out to a directory under your configured worktree base path (default: `~/.claudette/workspaces`)
 3. Your **setup script** runs in the new worktree (if configured)
 
-When you archive a workspace, the worktree and its directory are cleaned up automatically.
+When you archive a workspace, the worktree and its directory are cleaned up automatically, unless that would lose work. See [Uncommitted Work](#uncommitted-work).
+
+## Uncommitted Work
+
+Archiving never deletes changes you haven't committed. If the worktree has modified or untracked files, Claudette keeps its directory, tells you where it is, and deletes only the files git ignores, such as build output and `.env`. This holds for every way a workspace is archived: the sidebar, the phone, the CLI, a remote client, a factory and [archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge).
+
+- **Restore** reopens that directory with your changes in it, also if you renamed the workspace or imported the worktree from elsewhere.
+- If the directory no longer holds a worktree on the workspace's branch (say, you checked out another branch in it), Restore says so and changes nothing. Check the branch out again and retry. If you deleted the directory, Restore makes a new worktree from the branch.
+- With **Delete branch on archive** on, a workspace whose worktree was kept is archived with its branch instead of being removed, so you can still restore it.
+- While the archived workspace exists, its directory isn't listed as an orphan under **Settings › Storage** or as a worktree to import.
+- **Deleting** the archived workspace, alone or in a bulk cleanup, leaves the directory and its branch in place. No workspace leads to it afterwards. If it is under Claudette's worktree base path, **Settings › Storage** then lists it as an orphan you can delete.
 
 ## Discovering Existing Worktrees
 
@@ -40,7 +50,7 @@ You can configure branch naming behavior in [Settings > Git](/claudette/features
 
 ## Branch Cleanup
 
-When archiving a workspace, Claudette can also delete its local branch (**Settings › Git › Delete branch on archive**). With this on, archiving can't be undone: the branch is deleted even if it has commits that aren't merged anywhere, and the workspace is removed rather than kept as archived, so there is nothing to restore. The sidebar menu says so: **Archive** becomes **Archive and delete branch**, shown in red.
+When archiving a workspace, Claudette can also delete its local branch (**Settings › Git › Delete branch on archive**). With this on, archiving can't be undone: the branch is deleted even if it has commits that aren't merged anywhere, and the workspace is removed rather than kept as archived, so there is nothing to restore. The exception is a worktree with [uncommitted work](#uncommitted-work). The sidebar menu says so: **Archive** becomes **Archive and delete branch**, shown in red.
 
 Claudette only ever deletes a branch it created. That holds for this setting, for deleting a workspace, and for bulk cleanup. A branch you or an agent checked out or created inside the workspace is kept, and so is the branch of an imported worktree. Renaming the workspace's branch with `git branch -m` doesn't change this: it's still the branch Claudette created.
 

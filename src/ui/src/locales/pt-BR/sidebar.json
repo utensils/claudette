@@ -167,6 +167,8 @@
   "child_processes_show_all": "Mostrar todos os processos (mais {{count}})",
   "child_processes_show_agents": "Mostrar apenas agentes",
   "archive_workspace_failed": "Não foi possível arquivar o workspace: {{error}}",
+  "archive_kept_files": "Os arquivos sem commit de “{{name}}” foram mantidos em {{path}}. Restaure o workspace para voltar a eles.",
+  "restore_workspace_failed": "Não foi possível restaurar o workspace: {{error}}",
   "factory_collapse_aria": "Recolher a fábrica {{name}}",
   "factory_expand_aria": "Expandir a fábrica {{name}}",
   "factory_running_pill_one": "{{count}} em execução",

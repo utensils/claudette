@@ -27,6 +27,12 @@ const appStore = vi.hoisted(() => ({
   agentBackends: [] as AgentBackendConfig[],
   codexEnabled: true,
   pushToast: vi.fn(),
+  addToast: vi.fn(),
+  daybreak: {} as Record<string, boolean | null>,
+  codexDaybreakDefault: null as boolean | null,
+  setDaybreak: vi.fn((sid: string, v: boolean | null) => {
+    appStore.daybreak[sid] = v;
+  }),
 }));
 
 const serviceMocks = vi.hoisted(() => ({
@@ -91,6 +97,10 @@ function resetState() {
   appStore.clearPlanApproval.mockClear();
   appStore.clearAgentApproval.mockClear();
   appStore.pushToast.mockClear();
+  appStore.addToast.mockClear();
+  appStore.daybreak = {};
+  appStore.codexDaybreakDefault = null;
+  appStore.setDaybreak.mockClear();
   serviceMocks.resetAgentSession.mockClear();
   serviceMocks.setAppSetting.mockClear();
   serviceMocks.prepareCrossHarnessMigration.mockClear();
@@ -150,6 +160,21 @@ describe("applySelectedModel", () => {
   });
 
   describe("cross-harness model swap", () => {
+    it("migrates across ACP providers and preserves the session between Grok models", async () => {
+      appStore.agentBackends = [
+        backend("acp-other", "custom_acp", [{ id: "other" }]),
+        backend("grok", "grok", [{ id: "default" }, { id: "grok-4.7" }]),
+      ];
+      appStore.selectedModel["sess-1"] = "other";
+      appStore.selectedModelProvider["sess-1"] = "acp-other";
+      await applySelectedModel("sess-1", "default", "grok");
+      expect(serviceMocks.prepareCrossHarnessMigration).toHaveBeenCalledWith("sess-1");
+      await applySelectedModel("sess-1", "grok-4.7", "grok");
+      expect(serviceMocks.prepareCrossHarnessMigration).toHaveBeenCalledTimes(1);
+      await applySelectedModel("sess-1", "other", "acp-other");
+      expect(serviceMocks.prepareCrossHarnessMigration).toHaveBeenCalledTimes(2);
+    });
+
     it("prepares cross-harness migration when crossing from Claude Code -> Codex app server", async () => {
       appStore.agentBackends = [
         backend("codex-native", "codex_native", [
@@ -328,6 +353,65 @@ describe("applySelectedModel", () => {
       expect(appStore.clearAgentQuestion).toHaveBeenCalledWith("sess-1");
       expect(appStore.clearPlanApproval).toHaveBeenCalledWith("sess-1");
       expect(appStore.clearAgentApproval).toHaveBeenCalledWith("sess-1");
+    });
+  });
+
+  describe("Daybreak", () => {
+    const DAYBREAK = { programs: ["standard", "daybreakBlue"], availability: "available" };
+    const STANDARD_ONLY = { programs: ["standard"], availability: "unavailableForModel" };
+
+    beforeEach(() => {
+      const codex = backend("codex", "codex_native");
+      const model = (id: string, cyber_access?: typeof DAYBREAK) => ({
+        id,
+        label: id.toUpperCase(),
+        context_window_tokens: 272_000,
+        discovered: true,
+        cyber_access,
+      });
+      codex.discovered_models = [
+        model("gpt-6-sol", DAYBREAK),
+        model("gpt-6-luna", DAYBREAK),
+        model("gpt-6.3-astra", STANDARD_ONLY),
+        model("gpt-unknown"),
+      ];
+      appStore.agentBackends = [codex];
+      appStore.selectedModel["sess-1"] = "gpt-6-sol";
+      appStore.selectedModelProvider["sess-1"] = "codex";
+    });
+
+    it("turns off, saves and says so when the new model doesn't support it", async () => {
+      appStore.daybreak["sess-1"] = true;
+
+      await applySelectedModel("sess-1", "gpt-6.3-astra", "codex");
+
+      expect(appStore.daybreak["sess-1"]).toBe(false);
+      expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("daybreak:sess-1", "false");
+      expect(appStore.addToast).toHaveBeenCalledWith(
+        "Daybreak is off for this chat because GPT-6.3-ASTRA doesn't support it.",
+      );
+    });
+
+    it("also turns off when it was only on through the Codex CLI's preference", async () => {
+      appStore.codexDaybreakDefault = true;
+
+      await applySelectedModel("sess-1", "gpt-6.3-astra", "codex");
+
+      expect(serviceMocks.setAppSetting).toHaveBeenCalledWith("daybreak:sess-1", "false");
+    });
+
+    it.each([
+      ["supports it", "gpt-6-luna", true],
+      ["didn't report access", "gpt-unknown", true],
+      ["doesn't support it but Daybreak was off", "gpt-6.3-astra", false],
+      ["doesn't support it but nothing was chosen", "gpt-6.3-astra", null],
+    ])("leaves it alone when the new model %s", async (_name, model, choice) => {
+      appStore.daybreak["sess-1"] = choice;
+
+      await applySelectedModel("sess-1", model, "codex");
+
+      expect(appStore.setDaybreak).not.toHaveBeenCalled();
+      expect(appStore.addToast).not.toHaveBeenCalled();
     });
   });
 });

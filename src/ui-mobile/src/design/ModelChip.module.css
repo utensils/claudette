@@ -25,6 +25,7 @@
 .chip[data-family="sonnet"] { --swatch: var(--model-sonnet); }
 .chip[data-family="haiku"]  { --swatch: var(--model-haiku); }
 .chip[data-family="fable"]  { --swatch: var(--model-fable); }
+.chip[data-family="mythos"] { --swatch: var(--model-mythos); }
 
 .swatch {
   display: block;

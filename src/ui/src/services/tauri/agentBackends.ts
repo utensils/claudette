@@ -7,6 +7,7 @@ export type AgentBackendKind =
   | "codex_subscription"
   | "codex_native"
   | "antigravity"
+  | "grok"
   | "custom_anthropic"
   | "custom_openai"
   | "custom_acp";
@@ -25,6 +26,17 @@ export interface AgentBackendModel {
   label: string;
   context_window_tokens: number;
   discovered: boolean;
+  /** Codex only; missing when Codex didn't report it. */
+  cyber_access?: ModelCyberAccess;
+}
+
+/** Access programs Codex offers for a model. Mirrors the Rust
+ *  `ModelCyberAccess`; both fields can hold values this build doesn't know. */
+export interface ModelCyberAccess {
+  /** e.g. `standard`, `daybreakBlue`, `daybreakRed` */
+  programs: string[];
+  /** e.g. `available`, `enrollmentRequired`, `unavailableForModel` */
+  availability?: string;
 }
 
 /**
@@ -35,7 +47,7 @@ export interface AgentBackendModel {
  *    gateway env when the backend isn't Anthropic itself).
  *  - `codex_app_server` — the Codex CLI's debug app-server.
  *  - `antigravity_acp` — the Antigravity CLI's ACP server (`agy acp`).
- *  - `acp` — a user-configured Agent Client Protocol (`agentclientprotocol.com`) stdio server.
+ *  - `acp` — Grok Build or a user-configured Agent Client Protocol (`agentclientprotocol.com`) stdio server.
  */
 export type AgentBackendRuntimeHarness =
   | "claude_code"
@@ -144,6 +156,11 @@ export function refreshAgentBackendModels(
   return invoke("refresh_agent_backend_models", { backendId });
 }
 
+/** The Daybreak preference saved in the Codex CLI; `null` if never saved. */
+export function getCodexDaybreakDefault(): Promise<boolean | null> {
+  return invoke("get_codex_daybreak_default");
+}
+
 export function testAgentBackend(backendId: string): Promise<BackendStatus> {
   return invoke("test_agent_backend", { backendId });
 }
@@ -180,6 +197,7 @@ export function defaultHarnessForKind(
       return "codex_app_server";
     case "antigravity":
       return "antigravity_acp";
+    case "grok":
     case "custom_acp":
       return "acp";
   }
@@ -205,6 +223,7 @@ export function availableHarnessesForKind(
       return ["codex_app_server"];
     case "antigravity":
       return ["antigravity_acp"];
+    case "grok":
     case "custom_acp":
       return ["acp"];
   }

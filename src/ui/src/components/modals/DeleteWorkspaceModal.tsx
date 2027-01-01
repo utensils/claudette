@@ -71,6 +71,8 @@ export function DeleteWorkspaceModal() {
           components={{ strong: <strong /> }}
         />
       </div>
+      {/* An archived workspace: its worktree is gone, or was kept. */}
+      {!checkLoss && <div className={styles.loss}>{t("delete_workspace_kept_note")}</div>}
       {lossState.status === "checking" && (
         <div className={styles.loss}>
           <LoadingLabel label={t("delete_workspace_checking")} />

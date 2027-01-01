@@ -8,6 +8,7 @@ import {
   scheduleWakeup,
   updateScheduledRoutine,
 } from "../../services/tauri";
+import { useUnsavedEditor } from "../../hooks/useUnsavedEditor";
 import { findProviderQualifiedModel, type Model } from "../chat/modelRegistry";
 import { useModelRegistry } from "../chat/useModelRegistry";
 import { Modal } from "./Modal";
@@ -170,6 +171,10 @@ export function CreateScheduledTaskModal() {
     editTask && editTask.kind === "cron" ? editTask.recurring : true,
   );
   const [prompt, setPrompt] = useState<string>(prefillPrompt);
+  // What was typed; the choices beside it also change by themselves.
+  const typed = JSON.stringify([name, prompt, cronExpr, fireAt]);
+  const [opened] = useState(typed);
+  useUnsavedEditor(typed !== opened);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -1,8 +1,10 @@
 import i18n from "../i18n";
 import { useEffect } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { useAppStore } from "../stores/useAppStore";
+import { useAppStore, type AppState } from "../stores/useAppStore";
 import { isAgentBusy } from "../utils/agentStatus";
+import { hasUnsavedWork } from "../utils/unsavedWork";
+import { syncWindowWork } from "./useWindowWork";
 import {
   checkForUpdatesWithChannel,
   installPendingUpdate,
@@ -12,6 +14,9 @@ import {
 } from "../services/tauri";
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+/** When an update that was held just now looks again. A later save or discard
+ *  is noticed at once. */
+const HELD_RETRY_MS = 5_000;
 
 export type UpdateCheckResult = "available" | "up-to-date" | "error";
 
@@ -33,7 +38,13 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-export async function installNow(): Promise<void> {
+/** Install when somebody asks for it. They are asked first if that loses
+ *  changes. */
+export function installNow(): Promise<void> {
+  return install(false);
+}
+
+async function install(automatic: boolean): Promise<void> {
   const store = useAppStore.getState();
   if (store.updateDownloading) return;
   if (!store.updateAvailable) return;
@@ -42,10 +53,17 @@ export async function installNow(): Promise<void> {
   store.setUpdateProgress(0);
 
   try {
-    await installPendingUpdate();
-    // The Rust side calls app.restart() after install completes, so this
-    // line typically isn't reached. If it is (e.g. install failed silently),
-    // fall through to the catch on the next tick.
+    // The app decides by what it was told, so tell it of the last change.
+    await syncWindowWork();
+    // Restarts the app, or comes back when there are unsaved changes.
+    await installPendingUpdate(automatic);
+    const s = useAppStore.getState();
+    s.setUpdateDownloading(false);
+    s.setUpdateProgress(0);
+    if (automatic) {
+      s.setUpdateInstallWhenIdle(true);
+      window.setTimeout(installIfReady, HELD_RETRY_MS);
+    }
   } catch (e) {
     console.error("[updater] Install failed:", e);
     const s = useAppStore.getState();
@@ -53,6 +71,24 @@ export async function installNow(): Promise<void> {
     s.setUpdateProgress(0);
     s.setUpdateError(String(e));
   }
+}
+
+const agentsRun = (s: AppState) => s.workspaces.some((ws) => isAgentBusy(ws.agent_status));
+
+/** The update installs by itself now: it was asked to, and nothing is lost. */
+const isReady = (s: AppState) =>
+  s.updateInstallWhenIdle && s.updateAvailable && !agentsRun(s) && !hasUnsavedWork(s);
+
+/** Only unsaved changes keep the update from installing by itself. */
+export const waitsForSaving = (s: AppState) =>
+  s.updateInstallWhenIdle &&
+  s.updateAvailable &&
+  !s.updateDownloading &&
+  !agentsRun(s) &&
+  hasUnsavedWork(s);
+
+function installIfReady() {
+  if (isReady(useAppStore.getState())) void install(true);
 }
 
 /**
@@ -80,15 +116,13 @@ export async function retryInstall(): Promise<void> {
 }
 
 export function installWhenIdle(): void {
-  const hasRunning = useAppStore.getState().workspaces.some(
-    (ws) => isAgentBusy(ws.agent_status)
-  );
-  if (!hasRunning) {
-    installNow();
+  const state = useAppStore.getState();
+  if (!agentsRun(state) && !hasUnsavedWork(state)) {
+    void install(true);
     return;
   }
-  useAppStore.getState().setUpdateInstallWhenIdle(true);
-  useAppStore.getState().setUpdateDismissed(true);
+  state.setUpdateInstallWhenIdle(true);
+  state.setUpdateDismissed(true);
 }
 
 export function dismiss(): void {
@@ -123,11 +157,7 @@ export async function loadUpdateChannel(): Promise<UpdateChannel> {
 }
 
 export function useAutoUpdater() {
-  const updateInstallWhenIdle = useAppStore((s) => s.updateInstallWhenIdle);
-  const updateAvailable = useAppStore((s) => s.updateAvailable);
-  const hasRunningAgents = useAppStore(
-    (s) => s.workspaces.some((ws) => isAgentBusy(ws.agent_status))
-  );
+  const ready = useAppStore(isReady);
 
   // Subscribe to the Rust-side download progress event.
   useEffect(() => {
@@ -168,8 +198,6 @@ export function useAutoUpdater() {
   }, []);
 
   useEffect(() => {
-    if (updateInstallWhenIdle && updateAvailable && !hasRunningAgents) {
-      installNow();
-    }
-  }, [updateInstallWhenIdle, updateAvailable, hasRunningAgents]);
+    if (ready) void install(true);
+  }, [ready]);
 }

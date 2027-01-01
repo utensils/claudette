@@ -248,8 +248,28 @@ describe("stop, archive and restore", () => {
     swipe(rowOf("Saved payment methods"));
     await userEvent.click(within(rowOf("Saved payment methods")).getByRole("button", { name: "Archive" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("The workspace is archived and the desktop tries to remove its worktree. A worktree with uncommitted changes can stay on disk. You can restore the workspace from Archived.")).toBeInTheDocument();
+    expect(within(dialog).getByText("The desktop removes the workspace's worktree, unless it has uncommitted or untracked files. Then the worktree stays on the desktop, without the files git ignores (such as build output and .env), and Restore reopens it. If the desktop is set to delete branches on archive, a workspace without such files can't be restored.")).toBeInTheDocument();
     expect(within(dialog).queryByText(/its worktree is removed/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["says where files were kept", { kept_worktree_path: "/wt/payments" }, true],
+    ["says nothing when the worktree was removed", { kept_worktree_path: null }, false],
+    ["says nothing for an older host", null, false],
+  ])("after an archive it %s", async (_, reply, shown) => {
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("archive_workspace", () => reply) });
+    renderUi(ui());
+    await screen.findByText("Saved payment methods");
+    await userEvent.click(actionsOf("Saved payment methods"));
+    await userEvent.click(screen.getByRole("button", { name: /^Archive/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(host.rpcCalls("archive_workspace")).toHaveLength(1));
+    if (shown) {
+      expect(await screen.findByRole("status")).toHaveTextContent("Saved payment methods has files that aren't committed. They were kept on the desktop at /wt/payments.");
+    } else {
+      await waitFor(() => expect(actionsOf("Saved payment methods")).toBeEnabled());
+      expect(screen.queryByText(/kept on the desktop at/)).not.toBeInTheDocument();
+    }
   });
 
   it("shows the host's whole reason when Restore fails", async () => {

@@ -71,6 +71,7 @@
   "update_downloading": "Downloading update...",
   "update_ready": "<version>v{{version}}</version> ready",
   "update_install_when_idle": "Will install when all agents finish",
+  "update_install_when_saved": "Will install when your changes are saved or discarded",
   "update_install_now": "Install Now",
   "update_available": "{{product}} <version>v{{version}}</version> is available",
   "update_when_idle": "When Idle",

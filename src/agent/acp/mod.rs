@@ -9,6 +9,7 @@
 //! [`AcpDialect`] so the core protocol implementation stays provider-neutral.
 
 mod elicitation;
+mod grok;
 pub mod protocol;
 mod stdout_dispatch;
 mod subagents;
@@ -74,26 +75,34 @@ const ACP_CONTROL_TIMEOUT: Duration = Duration::from_secs(20);
 const ACP_STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Provider-specific behavior hooks for an [`AcpSession`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AcpDialect {
     /// Standard ACP v1 server (Gemini CLI, Goose, OpenCode, Kiro, custom CLIs).
     #[default]
     Generic,
+    /// Grok Build CLI (`grok agent stdio`).
+    Grok,
     /// Google Antigravity CLI (`agy acp`).
     Antigravity,
 }
 
 impl AcpDialect {
+    pub(crate) fn is_generic(&self) -> bool {
+        *self == Self::Generic
+    }
+
     fn default_label(self) -> &'static str {
         match self {
             Self::Generic => "ACP",
+            Self::Grok => "Grok Build",
             Self::Antigravity => "Antigravity",
         }
     }
 
     fn default_harness_name(self) -> &'static str {
         match self {
-            Self::Generic => "acp",
+            Self::Generic | Self::Grok => "acp",
             Self::Antigravity => "antigravity",
         }
     }
@@ -101,6 +110,7 @@ impl AcpDialect {
     fn log_subsystem(self) -> &'static str {
         match self {
             Self::Generic => "acp",
+            Self::Grok => "grok-acp",
             Self::Antigravity => "antigravity-acp",
         }
     }
@@ -300,6 +310,10 @@ impl AcpSession {
             .unwrap_or_else(|| dialect.default_harness_name())
             .to_string();
 
+        let instructions = crate::session_dirs::append_additional_dirs_instructions(
+            options.custom_instructions.as_deref(),
+            &options.additional_dirs,
+        );
         let (program, args) = match dialect {
             AcpDialect::Antigravity => {
                 let agy_path = match options.program {
@@ -314,12 +328,25 @@ impl AcpSession {
                 );
                 (agy_path, args)
             }
-            AcpDialect::Generic => {
+            AcpDialect::Generic | AcpDialect::Grok => {
                 let program = options
                     .program
                     .filter(|p| !p.as_os_str().is_empty())
                     .ok_or_else(|| "ACP backend is missing a command to execute".to_string())?;
-                (program, options.args)
+                let mut args = options.args;
+                if dialect == AcpDialect::Grok
+                    && let Some(rules) = &instructions
+                {
+                    // Global flag, before the agent subcommand. The command
+                    // banner redacts this flag, just as it does for Claude.
+                    // A leading newline keeps Markdown bullets from being
+                    // parsed as CLI options while preserving a separate value.
+                    args.splice(
+                        0..0,
+                        ["--append-system-prompt".into(), format!("\n{rules}")],
+                    );
+                }
+                (program, args)
             }
         };
 
@@ -339,7 +366,7 @@ impl AcpSession {
             AcpDialect::Antigravity => {
                 apply_antigravity_acp_env(&mut cmd, agy_uses_api_key(dirs::home_dir().as_deref()));
             }
-            AcpDialect::Generic => {
+            AcpDialect::Generic | AcpDialect::Grok => {
                 // Never leak an outer Claudette MCP token into an ACP server's
                 // environment (its shell commands would inherit it).
                 cmd.env_remove(crate::agent_mcp::server::ENV_TOKEN);
@@ -355,9 +382,14 @@ impl AcpSession {
             .as_ref()
             .map(|identity| identity.child_auth().to_string());
 
+        let grok_key = dialect == AcpDialect::Grok && grok::key_present(&cmd);
         let program_display = program.to_string_lossy().into_owned();
         let mut child = cmd.spawn().map_err(|e| {
-            if dialect == AcpDialect::Antigravity {
+            if dialect == AcpDialect::Grok {
+                crate::missing_cli::map_spawn_err(&e, "grok", || {
+                    format!("Failed to start Grok Build: {e}")
+                })
+            } else if dialect == AcpDialect::Antigravity {
                 crate::missing_cli::map_spawn_err(&e, "agy", || {
                     format!("Failed to spawn Antigravity ACP server: {e}")
                 })
@@ -405,10 +437,7 @@ impl AcpSession {
                 options.reasoning_effort.as_deref(),
             ))),
             resume_session_id: options.resume_session_id,
-            custom_instructions: crate::session_dirs::append_additional_dirs_instructions(
-                options.custom_instructions.as_deref(),
-                &options.additional_dirs,
-            ),
+            custom_instructions: instructions,
             mcp_config: options.mcp_config,
             known_mcp_servers,
             child_auth: child_auth.clone(),
@@ -434,7 +463,7 @@ impl AcpSession {
                 command_line,
             )));
 
-        if let Err(err) = session.initialize(client_version).await {
+        if let Err(err) = session.initialize(client_version, grok_key).await {
             fail_pending_requests(&session.pending, "ACP initialize failed").await;
             let _ = crate::agent::process::stop_agent_graceful(pid).await;
             return Err(err);
@@ -917,7 +946,7 @@ impl AcpSession {
         Ok(())
     }
 
-    async fn initialize(&self, client_version: &str) -> Result<(), String> {
+    async fn initialize(&self, client_version: &str, grok_key: bool) -> Result<(), String> {
         let request = build_acp_initialize_request(self.next_id(), client_version);
         let response = self.send_request(request, Some(ACP_INIT_TIMEOUT)).await?;
         let protocol_version = response
@@ -930,6 +959,13 @@ impl AcpSession {
                 "Unsupported {} ACP protocol version: {protocol_version}",
                 self.agent_label
             ));
+        }
+        if self.dialect == AcpDialect::Grok {
+            let request = grok::authenticate(self.next_id(), &response.result, grok_key)?;
+            self.send_request(request, Some(ACP_CONTROL_TIMEOUT))
+                .await?;
+            *self.available_commands.lock().await =
+                parse_available_commands(&response.result["_meta"]);
         }
         let caps = parse_acp_capabilities(&response.result);
         *self.capabilities.lock().await = caps;
@@ -1035,8 +1071,14 @@ impl AcpSession {
             };
 
         *self.acp_session_id.lock().await = Some(session_id.clone());
-        self.apply_session_options(&session_id, &response_value)
-            .await;
+        if let Err(error) = self
+            .apply_session_options(&session_id, &response_value)
+            .await
+        {
+            let _ = self.close_session().await;
+            *self.acp_session_id.lock().await = None;
+            return Err(error);
+        }
         Ok(session_id)
     }
 
@@ -1060,11 +1102,14 @@ impl AcpSession {
         let cached = self.config_options.lock().await.clone();
         let synthetic_result = json!({ "configOptions": cached });
         self.apply_session_options(&session_id, &synthetic_result)
-            .await;
-        Ok(())
+            .await
     }
 
-    async fn apply_session_options(&self, session_id: &str, session_result: &Value) {
+    async fn apply_session_options(
+        &self,
+        session_id: &str,
+        session_result: &Value,
+    ) -> Result<(), String> {
         let mut config_options = session_result
             .get("configOptions")
             .and_then(Value::as_array)
@@ -1087,12 +1132,12 @@ impl AcpSession {
                 }
                 if let Some(updated) = self
                     .set_config_option(session_id, &config_id, &target_value)
-                    .await
+                    .await?
                 {
                     config_options = updated;
                 }
             } else {
-                let _ = self
+                let selection = self
                     .send_request(
                         AcpRpcRequest {
                             id: AcpRpcId::Integer(self.next_id()),
@@ -1105,13 +1150,18 @@ impl AcpSession {
                         Some(ACP_CONTROL_TIMEOUT),
                     )
                     .await;
+                if self.dialect == AcpDialect::Grok {
+                    selection?;
+                }
             }
         }
 
         // 2. Reasoning effort (`category: "thought_level"`).
         if let Some(effort) = effective_effort.as_deref()
             && let Some((config_id, value)) = resolve_effort_config_option(&config_options, effort)
-            && let Some(updated) = self.set_config_option(session_id, &config_id, &value).await
+            && let Some(updated) = self
+                .set_config_option(session_id, &config_id, &value)
+                .await?
         {
             config_options = updated;
         }
@@ -1119,19 +1169,27 @@ impl AcpSession {
         // 3. Session mode (`plan`, `accept-edits`, `auto`, `default`).
         let permission_level = *self.permission_level.lock().await;
         let plan_mode = *self.plan_mode.lock().await;
-        let desired_modes = desired_acp_mode_candidates(permission_level, plan_mode);
+        let grok_mode =
+            (self.dialect == AcpDialect::Grok).then(|| grok::mode(permission_level, plan_mode));
+        let desired_modes = match grok_mode {
+            Some(mode) => vec![mode],
+            None => desired_acp_mode_candidates(permission_level, plan_mode),
+        };
         if let Some((config_id, mode_value)) =
             resolve_mode_config_option(&config_options, &desired_modes)
         {
             if let Some(updated) = self
                 .set_config_option(session_id, &config_id, &mode_value)
-                .await
+                .await?
             {
                 config_options = updated;
             }
             *self.current_mode.lock().await = Some(mode_value);
-        } else if let Some(mode_id) = resolve_legacy_mode_id(session_result, &desired_modes) {
-            let _ = self
+        } else if let Some(mode_id) = grok_mode
+            .map(str::to_string)
+            .or_else(|| resolve_legacy_mode_id(session_result, &desired_modes))
+        {
+            let selection = self
                 .send_request(
                     AcpRpcRequest {
                         id: AcpRpcId::Integer(self.next_id()),
@@ -1144,12 +1202,16 @@ impl AcpSession {
                     Some(ACP_CONTROL_TIMEOUT),
                 )
                 .await;
+            if self.dialect == AcpDialect::Grok {
+                selection?;
+            }
             *self.current_mode.lock().await = Some(mode_id);
         }
 
         if !config_options.is_empty() {
             *self.config_options.lock().await = config_options;
         }
+        Ok(())
     }
 
     async fn set_config_option(
@@ -1157,7 +1219,7 @@ impl AcpSession {
         session_id: &str,
         config_id: &str,
         value: &str,
-    ) -> Option<Vec<Value>> {
+    ) -> Result<Option<Vec<Value>>, String> {
         let response = self
             .send_request(
                 AcpRpcRequest {
@@ -1173,11 +1235,14 @@ impl AcpSession {
             )
             .await;
         match response {
-            Ok(resp) => resp
+            Ok(resp) => Ok(resp
                 .result
                 .get("configOptions")
                 .and_then(Value::as_array)
-                .cloned(),
+                .cloned()),
+            // A rejected Grok selection must not send the prompt to Auto
+            // (or to the old model). Keep existing ACP dialects best-effort.
+            Err(err) if self.dialect == AcpDialect::Grok => Err(err),
             Err(err) => {
                 tracing::warn!(
                     target: "claudette::agent",
@@ -1188,7 +1253,7 @@ impl AcpSession {
                     error = %err,
                     "failed to apply ACP config option"
                 );
-                None
+                Ok(None)
             }
         }
     }
@@ -1419,6 +1484,7 @@ fn acp_init_system_event(session_id: &str) -> AgentEvent {
         compact_result: None,
         compact_metadata: None,
         command_line: None,
+        model_switch: None,
     })
 }
 
@@ -1429,6 +1495,9 @@ pub fn format_acp_rpc_error_for_dialect(
     error: &AcpRpcError,
 ) -> String {
     if error.error.code == ACP_AUTH_REQUIRED_CODE {
+        if dialect == AcpDialect::Grok {
+            return grok::AUTH_REQUIRED.to_string();
+        }
         if dialect == AcpDialect::Antigravity {
             return ANTIGRAVITY_AUTH_REQUIRED_MESSAGE.to_string();
         }
@@ -1887,6 +1956,7 @@ fn acp_system_event(subtype: &str, state: Option<String>) -> AgentEvent {
         compact_result: None,
         compact_metadata: None,
         command_line: None,
+        model_switch: None,
     })
 }
 

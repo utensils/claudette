@@ -44,6 +44,7 @@ import {
   setText,
   settle,
 } from "../factory/recipe/recipeTestKit";
+import { hasUnsavedWork } from "../../utils/unsavedWork";
 import { SetupFactorySheet } from "./SetupFactorySheet";
 import { settleSheet, toGuardrails } from "./setupSheetTestKit";
 
@@ -54,14 +55,14 @@ const submitButton = () => document.querySelector<HTMLButtonElement>("button[typ
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
 
-async function mount() {
-  useAppStore.setState({ activeModal: "createFactory", modalData: { repoId: "repo-1" } });
+async function mount(name?: string) {
+  useAppStore.setState({ activeModal: "createFactory", modalData: { repoId: "repo-1", name } });
   await act(async () => {
     root.render(<SetupFactorySheet />);
   });
   await flush();
   await settle();
-  await setText(document.getElementById("factory-name") as HTMLInputElement, "Ship");
+  if (!name) await setText(document.getElementById("factory-name") as HTMLInputElement, "Ship");
   await toGuardrails();
 }
 
@@ -134,6 +135,22 @@ describe("SetupFactorySheet recipe editor", () => {
     await settleSheet();
     await settleSheet();
     expect(mocks.createFactory.mock.calls[0][0].recipe).toEqual(makeRecipe());
+  });
+
+  it("counts an edited recipe as unsaved until the edit is undone or the sheet closes", async () => {
+    await mount("Ship");
+    const unsaved = () => hasUnsavedWork(useAppStore.getState());
+    await openEditor();
+    expect(unsaved()).toBe(false);
+    const guidance = mustField<HTMLTextAreaElement>("guidance", document);
+    const before = guidance.value;
+    await setText(guidance, "Edited here.");
+    expect(unsaved()).toBe(true);
+    await setText(guidance, before);
+    expect(unsaved()).toBe(false);
+    await setText(guidance, "Edited here.");
+    await act(async () => root.render(null));
+    expect(unsaved()).toBe(false);
   });
 
   it("creates the factory with the edited recipe, once the backend has checked it", async () => {

@@ -127,6 +127,16 @@ impl SessionRole {
             SessionRole::Unrecognized(role) => role,
         }
     }
+
+    /// The one that allows less. A role this build doesn't know allows
+    /// nothing here.
+    fn lesser(&self, other: &Self) -> Self {
+        match (self, other) {
+            (SessionRole::Known(a), SessionRole::Known(b)) => SessionRole::Known(*a.min(b)),
+            (SessionRole::Unrecognized(_), _) => self.clone(),
+            (_, SessionRole::Unrecognized(_)) => other.clone(),
+        }
+    }
 }
 
 impl SessionEntry {
@@ -244,6 +254,39 @@ impl ServerConfig {
         Ok(result)
     }
 
+    /// A fresh connection string for the config at `path`, for a device that
+    /// gets `role` (`None`: the role set before). Paired devices are kept.
+    /// Creates the config before a first start, but not while a server uses
+    /// `path`: that server would take a new, empty one as every device
+    /// revoked.
+    pub fn new_pairing(
+        path: &Path,
+        role: Option<Role>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
+        // Under the lock: a server marks the config before it creates it.
+        if !path.exists() && is_in_use(path) {
+            return Err(format!(
+                "there is no server config at {}, but a server is running with it (claudette-server \
+                 or a Claudette app that shares this machine). A new config would unpair every \
+                 device, so nothing was changed. The running server usually writes the file back \
+                 within a second: try again. If it stays missing, stop the server first.",
+                path.display()
+            )
+            .into());
+        }
+        let mut config = Self::load_or_create(path)?;
+        match role {
+            // Rotates the token when the role changes.
+            Some(role) if config.auth.pairing_role.as_str() != role.as_str() => {
+                config.set_pairing_role(role)
+            }
+            _ => config.rotate_pairing_token(),
+        }
+        lock.save(path, &toml::to_string_pretty(&config)?)?;
+        Ok(config)
+    }
+
     fn require_file(path: &Path) -> Result<(), String> {
         if path.exists() {
             return Ok(());
@@ -329,6 +372,41 @@ impl ServerConfig {
             }
         }
         found
+    }
+
+    /// Whether `other` has the same sessions, roles and pairing token: the
+    /// usual case, told without hashing every pair of tokens. Both are this
+    /// server's own files, so the comparison need not be constant-time.
+    fn gives_same_access(&self, other: &ServerConfig) -> bool {
+        self.auth.pairing_token == other.auth.pairing_token
+            && self.auth.pairing_role == other.auth.pairing_role
+            && self.sessions.len() == other.sessions.len()
+            && self
+                .sessions
+                .iter()
+                .zip(&other.sessions)
+                .all(|(a, b)| a.token == b.token && a.role == b.role)
+    }
+
+    /// Take away all access that `other` does not give too: sessions it
+    /// doesn't hold, and the higher of two roles. A pairing token that
+    /// `other` replaced pairs nobody; neither does `other`'s, since either
+    /// may be the newer one.
+    pub(crate) fn limit_to(&mut self, other: &ServerConfig) {
+        if self.gives_same_access(other) {
+            return;
+        }
+        self.sessions.retain_mut(|session| {
+            let Some(i) = other.session_index(&session.token) else {
+                return false;
+            };
+            session.role = session.role.lesser(&other.sessions[i].role);
+            true
+        });
+        self.auth.pairing_role = self.auth.pairing_role.lesser(&other.auth.pairing_role);
+        if !tokens_match(&self.auth.pairing_token, &other.auth.pairing_token) {
+            self.rotate_pairing_token();
+        }
     }
 
     /// Forget a session token. Returns whether it existed.
@@ -492,6 +570,56 @@ impl ConfigLock {
             })?;
         Ok(stamp)
     }
+}
+
+fn in_use_path(path: &Path) -> PathBuf {
+    let mut marker = path.as_os_str().to_owned();
+    marker.push(".running");
+    PathBuf::from(marker)
+}
+
+/// Marks the config at `path` as used by a running server until dropped: a
+/// shared lock on a sibling `server.toml.running` file, which the system
+/// releases if the process dies. `None`, with a warning, when it can't be
+/// set; the server works without it.
+pub(crate) fn mark_in_use(path: &Path) -> Option<File> {
+    let marked = || -> std::io::Result<File> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(in_use_path(path))?;
+        let deadline = Instant::now() + CONFIG_LOCK_WAIT;
+        loop {
+            match file.try_lock_shared() {
+                Ok(()) => return Ok(file),
+                // Another process is asking [`is_in_use`], for an instant.
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(CONFIG_LOCK_POLL);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    };
+    marked()
+        .inspect_err(|e| {
+            tracing::warn!(target: "claudette::ws", error = %e, "could not mark the pairing config as in use");
+        })
+        .ok()
+}
+
+/// Whether a running server marked the config at `path` ([`mark_in_use`]).
+/// One from a release without the mark is not seen.
+fn is_in_use(path: &Path) -> bool {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(in_use_path(path))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// Take the cross-process lock that guards `server.toml` (a sibling
@@ -771,5 +899,101 @@ last_seen = "2026-01-02T00:00:00Z"
         assert_eq!(caller.session_id.len(), 16);
         assert_eq!(caller.role, Role::Owner);
         assert!(config.session_caller("not-a-session").is_none());
+    }
+
+    /// What a repair may give is the least that any file gave.
+    #[test]
+    fn limiting_keeps_only_the_access_both_give() {
+        let role = |text: &str| -> SessionRole {
+            Role::ALL
+                .into_iter()
+                .find(|r| r.as_str() == text)
+                .map_or(SessionRole::Unrecognized(text.into()), SessionRole::Known)
+        };
+        let config = |sessions: &[(&str, &str)], pairing: &str| -> ServerConfig {
+            let mut config = ServerConfig {
+                server: ServerSection {
+                    name: "s".into(),
+                    port: 1,
+                    bind: "b".into(),
+                },
+                auth: AuthSection {
+                    pairing_token: "same".into(),
+                    pairing_role: role(pairing),
+                },
+                sessions: Vec::new(),
+            };
+            for (token, held) in sessions {
+                config.sessions.push(SessionEntry {
+                    token: token.to_string(),
+                    name: token.to_string(),
+                    created_at: String::new(),
+                    last_seen: String::new(),
+                    role: role(held),
+                });
+            }
+            config
+        };
+        let mut memory = config(
+            &[
+                ("a", "owner"),
+                ("b", "viewer"),
+                ("c", "owner"),
+                ("d", "newer"),
+                ("e", "owner"),
+            ],
+            "owner",
+        );
+        let file = config(
+            &[
+                ("a", "viewer"),
+                ("b", "owner"),
+                ("c", "newer"),
+                ("d", "owner"),
+                ("new", "owner"),
+            ],
+            "viewer",
+        );
+        memory.limit_to(&file);
+        let left: Vec<_> = memory
+            .sessions
+            .iter()
+            .map(|s| (s.token.as_str(), s.role.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                ("a", "viewer"),
+                ("b", "viewer"),
+                ("c", "newer"),
+                ("d", "newer")
+            ]
+        );
+        assert_eq!(memory.auth.pairing_role.as_str(), "viewer");
+        assert_eq!(memory.auth.pairing_token, "same");
+
+        let mut replaced = file.clone();
+        replaced.auth.pairing_token = "other".into();
+        memory.limit_to(&replaced);
+        let token = memory.auth.pairing_token;
+        assert!(token != "same" && token != "other");
+
+        // One difference is enough, whatever else is the same.
+        let base = config(&[("a", "owner")], "owner");
+        for other in [
+            config(&[("b", "owner")], "owner"),
+            config(&[("a", "viewer")], "owner"),
+            config(&[("a", "owner")], "viewer"),
+            config(&[], "owner"),
+        ] {
+            let mut limited = base.clone();
+            limited.limit_to(&other);
+            assert!(!limited.gives_same_access(&base), "{other:?}");
+        }
+        let mut other = base.clone();
+        other.auth.pairing_token = "other".into();
+        let mut limited = base.clone();
+        limited.limit_to(&other);
+        assert_ne!(limited.auth.pairing_token, "same");
     }
 }

@@ -55,11 +55,14 @@ export function AppChatQuestionCard({
     return out;
   };
 
+  // Another agent's options could only imitate an id and a kind.
+  const permission = typeof pendingQuestion.acp_method === "string";
+
   /** The option picked for a permission asked as a question, unless something was typed too. */
   const chosenOptionId = (): string | undefined => {
     const [item, ...others] = pendingQuestion.questions;
     const [option, ...more] = selectedByIdx[0] ?? [];
-    if (others.length > 0 || more.length > 0 || (customByIdx[0] ?? "").trim()) return undefined;
+    if (!permission || others.length > 0 || more.length > 0 || (customByIdx[0] ?? "").trim()) return undefined;
     return option === undefined ? undefined : item?.options[option]?.optionId;
   };
 
@@ -103,7 +106,7 @@ export function AppChatQuestionCard({
                       aria-pressed={selected}
                       onClick={() => toggleOption(idx, option, multi)}
                     >
-                      <span className={styles.optionLabel}>{questionOptionLabel(tChat, opt)}</span>
+                      <span className={styles.optionLabel}>{permission ? questionOptionLabel(tChat, opt) : opt.label}</span>
                       {opt.description && (
                         <span className={styles.optionDesc}>{opt.description}</span>
                       )}

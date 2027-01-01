@@ -72,6 +72,7 @@ mod tests {
             &["init", "-b", "main"][..],
             &["config", "user.email", "test@example.com"],
             &["config", "user.name", "Test"],
+            &["config", "commit.gpgsign", "false"],
             &["commit", "--allow-empty", "-m", "initial"],
             &["branch", "test/ws"],
             &["branch", "feature"],

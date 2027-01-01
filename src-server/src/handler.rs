@@ -1291,6 +1291,17 @@ pub fn spawn_turn_event_bridge(
                 got_init = true;
             }
 
+            if let AgentEvent::Stream(stream) = &event
+                && let Some(notice) = claudette::agent::model_switch::notice(
+                    stream,
+                    &ws_id,
+                    &chat_session_id_for_stream,
+                    now_iso(),
+                )
+            {
+                post_chat_message(&state, notice);
+            }
+
             // Persist the captured `claude` invocation on first emit.
             // Mirrors the desktop path's `set_session_cli_invocation` Tauri
             // command — the underlying DB helper is first-emit-wins, so a
@@ -1842,6 +1853,10 @@ pub(crate) fn post_system_message(
         scheduled_task_id: None,
         author: None,
     };
+    post_chat_message(state, message);
+}
+
+fn post_chat_message(state: &ServerState, message: ChatMessage) {
     let saved =
         open_db(state).and_then(|db| db.insert_chat_message(&message).map_err(|e| e.to_string()));
     if let Err(e) = saved {
@@ -2021,7 +2036,7 @@ async fn handle_create_workspace(
     }))
 }
 
-async fn handle_archive_workspace(
+pub async fn handle_archive_workspace(
     state: &ServerState,
     workspace_id: &str,
     delete_branch_override: Option<bool>,
@@ -2064,7 +2079,7 @@ async fn handle_archive_workspace(
             .as_deref()
             == Some("true")
     });
-    let _ = ops_workspace::archive(
+    let out = ops_workspace::archive(
         &mut db,
         &NoopHooks,
         ops_workspace::ArchiveParams {
@@ -2075,7 +2090,12 @@ async fn handle_archive_workspace(
     .await
     .map_err(|e| e.to_string())?;
 
-    Ok(json!(null))
+    // Older hosts answer `null`; these are what the client has to show.
+    Ok(json!({
+        "branch_deleted": out.branch_deleted,
+        "workspace_deleted": out.workspace_deleted,
+        "kept_worktree_path": out.kept_worktree_path,
+    }))
 }
 
 async fn handle_read_plan_file(path: String) -> Result<serde_json::Value, String> {

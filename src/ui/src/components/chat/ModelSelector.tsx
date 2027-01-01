@@ -4,6 +4,8 @@ import { Icon } from "../ui";
 import styles from "./ModelSelector.module.css";
 import { type Model } from "./modelRegistry";
 import { useModelRegistry } from "./useModelRegistry";
+import { modelAccessBadge } from "./modelAccess";
+import type { ClaudeModelAccess } from "../../services/tauri/claudeAccounts";
 import { useAppStore } from "../../stores/useAppStore";
 
 export { MODELS, is1mContextModel, get1mFallback } from "./modelRegistry";
@@ -11,6 +13,8 @@ export { MODELS, is1mContextModel, get1mFallback } from "./modelRegistry";
 interface ModelSelectorProps {
   selected: string;
   selectedProvider?: string;
+  /** Access badges for the login Claude Code models run as. */
+  modelAccess?: ClaudeModelAccess;
   onSelect: (model: string, providerId?: string) => void;
   onClose: () => void;
 }
@@ -61,6 +65,7 @@ function buildSections(models: readonly Model[]): Section[] {
 export function ModelSelector({
   selected,
   selectedProvider = "anthropic",
+  modelAccess,
   onSelect,
   onClose,
 }: ModelSelectorProps) {
@@ -153,6 +158,10 @@ export function ModelSelector({
     });
   }
 
+  // Only Claude Code's own models run on the Claude login.
+  const badgeFor = (model: Model) =>
+    model.providerId ? null : modelAccessBadge(model.id, modelAccess);
+
   function rowsForSection(section: Section): React.ReactElement[] {
     // Primary rows + a single "More" disclosure for legacy.
     const rows: React.ReactElement[] = [];
@@ -161,6 +170,7 @@ export function ModelSelector({
         <ModelRow
           key={model.providerQualifiedId ?? model.id}
           model={model}
+          accessBadge={badgeFor(model)}
           selected={isSelectedModel(model, selected, selectedProvider)}
           onSelect={onSelect}
           showProviderBadge={model.providerLabel !== section.key}
@@ -190,6 +200,7 @@ export function ModelSelector({
             <ModelRow
               key={model.providerQualifiedId ?? model.id}
               model={model}
+              accessBadge={badgeFor(model)}
               selected={isSelectedModel(model, selected, selectedProvider)}
               onSelect={onSelect}
               showProviderBadge={Boolean(model.providerLabel)}
@@ -204,6 +215,7 @@ export function ModelSelector({
           <ModelRow
             key={model.providerQualifiedId ?? model.id}
             model={model}
+            accessBadge={badgeFor(model)}
             selected={isSelectedModel(model, selected, selectedProvider)}
             onSelect={onSelect}
             showProviderBadge={Boolean(model.providerLabel)}
@@ -277,11 +289,13 @@ export function ModelSelector({
 
 function ModelRow({
   model,
+  accessBadge,
   selected,
   onSelect,
   showProviderBadge,
 }: {
   model: Model;
+  accessBadge: string | null;
   selected: boolean;
   onSelect: (id: string, providerId?: string) => void;
   showProviderBadge?: boolean;
@@ -298,6 +312,17 @@ function ModelRow({
       <span className={styles.modelLabel} title={model.label}>{model.label}</span>
       {shouldShowProviderBadge && (
         <span className={styles.providerBadge}>{model.providerLabel}</span>
+      )}
+      {accessBadge ? (
+        <span className={styles.accessBadge} title={t("model_access_badge_tip")}>
+          {accessBadge}
+        </span>
+      ) : (
+        model.limitedAccess && (
+          <span className={styles.accessBadge} title={t("model_limited_access_tip")}>
+            {t("model_limited_access")}
+          </span>
+        )
       )}
       {model.extraUsage && (
         <span

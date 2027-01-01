@@ -4,6 +4,7 @@ import {
   ageBucket,
   filterByAge,
   groupByRepository,
+  keptPaths,
   parseCreatedAt,
 } from "./BulkCleanupArchivedModal.helpers";
 
@@ -236,5 +237,12 @@ describe("groupByRepository", () => {
     const out = groupByRepository(ws, repos);
     expect(out).toHaveLength(1);
     expect(out[0].workspaces.map((w) => w.id)).toEqual(["w1"]);
+  });
+});
+
+describe("keptPaths", () => {
+  it("names every worktree left on disk, and nothing when there is none", () => {
+    expect(keptPaths([{ path: "/wt/a" }, { path: "/wt/b" }])).toBe("/wt/a, /wt/b");
+    expect(keptPaths([])).toBeNull();
   });
 });

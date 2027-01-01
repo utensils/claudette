@@ -114,6 +114,15 @@ pub(super) fn build_codex_app_server_runtime(
         harness: AgentBackendRuntimeHarness::CodexAppServer,
         env: Vec::new(),
         hash: runtime_hash(backend, None, model),
+        cyber_access: model.and_then(|id| {
+            backend
+                .discovered_models
+                .iter()
+                .chain(&backend.manual_models)
+                .find(|candidate| candidate.id == id)?
+                .cyber_access
+                .clone()
+        }),
         ..Default::default()
     }
 }
@@ -137,26 +146,38 @@ pub(super) fn build_acp_runtime(
     backend: &AgentBackendConfig,
     _model: Option<&str>,
 ) -> Result<AgentBackendRuntime, String> {
-    let command = backend
-        .command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "ACP backend `{}` is missing a command in Settings → Models",
-                backend.label
-            )
-        })?;
+    use claudette::agent::AcpDialect;
+    let (command, args, dialect) = if backend.kind == AgentBackendKind::Grok {
+        // The built-in provider never executes user-supplied command fields.
+        (
+            "grok",
+            vec!["--no-auto-update".into(), "agent".into(), "stdio".into()],
+            AcpDialect::Grok,
+        )
+    } else {
+        let command = backend
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "ACP backend `{}` is missing a command in Settings → Models",
+                    backend.label
+                )
+            })?;
+        (command, backend.args.clone(), AcpDialect::Generic)
+    };
     Ok(AgentBackendRuntime {
         backend_id: Some(backend.id.clone()),
         harness: AgentBackendRuntimeHarness::Acp,
         env: Vec::new(),
         hash: runtime_hash(backend, None, None),
         acp_command: Some(command.to_string()),
-        acp_args: backend.args.clone(),
+        acp_args: args,
+        acp_dialect: dialect,
         acp_label: Some(backend.label.clone()),
-        claude_config_dir: None,
+        ..Default::default()
     })
 }
 
@@ -507,6 +528,38 @@ mod tests {
     use claudette::agent_backend::AgentBackendModel;
 
     #[test]
+    fn grok_is_opt_in_and_uses_the_same_fixed_launch_after_reload() {
+        use claudette::agent::AcpDialect;
+        let db = Database::open_in_memory().unwrap();
+        let mut backend = select_runtime_backend(&db, Some("grok"), None).unwrap();
+        assert!(!backend.enabled);
+        assert_eq!(backend.effective_harness(), AgentBackendRuntimeHarness::Acp);
+        assert!(!claudette::pr_review::model::harness_allowed(
+            backend.effective_harness()
+        ));
+        backend.enabled = true;
+        backend.command = Some("other".into());
+        backend.args = vec!["--always-approve".into()];
+        backend.runtime_harness = Some(AgentBackendRuntimeHarness::ClaudeCode);
+        save_backend_configs(&db, &[backend]).unwrap();
+        let (id, model) = resolve_backend_request_defaults(&db, Some("grok"), None).unwrap();
+        assert_eq!(model.as_deref(), Some("default"));
+        let backend = select_runtime_backend(&db, id.as_deref(), model.as_deref()).unwrap();
+        assert!(backend.enabled);
+        assert_eq!(backend.effective_harness(), AgentBackendRuntimeHarness::Acp);
+        let runtime = build_acp_runtime(&backend, model.as_deref()).unwrap();
+        assert_eq!(runtime.acp_command.as_deref(), Some("grok"));
+        assert_eq!(runtime.acp_args, ["--no-auto-update", "agent", "stdio"]);
+        assert_eq!(runtime.acp_dialect, AcpDialect::Grok);
+        assert!(runtime.env.is_empty());
+        let target = resolve_naming_target(&db, &runtime, model.as_deref());
+        assert_eq!(target.runtime.acp_dialect, AcpDialect::Grok);
+        assert_eq!(target.model, model);
+        let default = select_runtime_backend(&db, Some("anthropic"), Some("default")).unwrap();
+        assert_eq!(default.kind, AgentBackendKind::Anthropic);
+    }
+
+    #[test]
     fn resolve_naming_target_uses_group_defaults_without_requiring_haiku() {
         let db = Database::open_in_memory().expect("in-memory db");
 
@@ -546,12 +599,14 @@ mod tests {
                 label: "Gemini 4 Neon".to_string(),
                 context_window_tokens: 1_048_576,
                 discovered: true,
+                cyber_access: None,
             },
             AgentBackendModel {
                 id: "gemini-4-carbon".to_string(),
                 label: "Gemini 4 Carbon".to_string(),
                 context_window_tokens: 1_048_576,
                 discovered: true,
+                cyber_access: None,
             },
         ];
         save_backend_configs(&db, &[agy]).expect("save antigravity");

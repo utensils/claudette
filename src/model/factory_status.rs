@@ -98,11 +98,16 @@ pub struct TaskSummary {
     /// Completing it approves the task. `None` in every other stage.
     #[serde(default)]
     pub pending_approval_action_id: Option<i64>,
-    /// For an `awaiting_approval` task: the owner's latest "request
-    /// changes" note since its latest move into that stage, first line
-    /// only. `None` in every other stage.
+    /// For an `awaiting_approval` task: the latest "request
+    /// changes" note since its latest move into that stage, in full. The
+    /// owner's, unless [`Self::changes_requested_by_someone_else`]. `None`
+    /// in every other stage.
     #[serde(default)]
     pub changes_requested: Option<String>,
+    /// Whether another account's Owner asked, not the machine's owner
+    /// (D101). Left out, and `false` from an older host, for the owner's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changes_requested_by_someone_else: bool,
     /// Why the task is not moving and what to do about it, when it is
     /// stuck. `None` for a task that is moving or simply waiting its turn.
     #[serde(default)]
@@ -130,7 +135,7 @@ pub enum ReviewLoopState {
     Converged,
     /// The change was accepted with its findings open.
     AcceptedOpen,
-    /// The owner took the task over: no further rounds.
+    /// A person took the task over: no further rounds.
     Stopped,
 }
 
