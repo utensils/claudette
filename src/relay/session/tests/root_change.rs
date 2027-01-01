@@ -254,6 +254,16 @@ async fn a_pin_replaced_during_the_check_is_not_in_rollback() {
 /// back, not only at the next interval (§11.5).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_missed_revocation_counts_when_the_socket_is_back() {
+    a_missed_revocation_ends_the_session_at(RelayEvent::Joined).await;
+}
+
+/// The same when the client fell behind and dropped events.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missed_revocation_counts_when_events_were_dropped() {
+    a_missed_revocation_ends_the_session_at(RelayEvent::Lagged { missed: 1 }).await;
+}
+
+async fn a_missed_revocation_ends_the_session_at(event: RelayEvent) {
     let relay = LoopbackRelay::new(origin());
     let account = Uuid::new_v4();
     let log = account_log(account, &device_a(), &[&device_b()]);
@@ -274,7 +284,7 @@ async fn a_missed_revocation_counts_when_the_socket_is_back() {
     relay.append_log(account, revoke);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(live.ended_reason(), None, "nobody told the host");
-    relay.inject_event(&host.device_id(), RelayEvent::Joined);
+    relay.inject_event(&host.device_id(), event);
     assert_eq!(
         wait_for("the session's end", || live.ended_reason()).await,
         end_reason::DEVICE_REVOKED

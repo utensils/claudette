@@ -82,6 +82,10 @@ pub struct SocketTarget {
 pub enum AuthFailure {
     /// Back off and try again.
     Retry(String),
+    /// The relay refused this device's proof where it hands out tokens
+    /// (§5.4). As [`Self::Retry`], and it counts like the same refusal of
+    /// the socket (`refusals`).
+    Refused { status: u16, code: ErrorCode },
     /// Stop reconnecting (for example `device_revoked`).
     Fatal(RelayError),
 }
@@ -115,7 +119,8 @@ pub enum ConnectionState {
         attempt: u32,
         delay_ms: u64,
     },
-    /// The relay refused the socket with this same code (for example
+    /// The relay refused the socket, or the tokens for it, with this same
+    /// code (for example
     /// `signature_invalid`) many times in a row
     /// (`refusals::MAX_SAME_REFUSALS`). The next attempt comes after a long
     /// delay, and this stays the state while it runs. Nothing local is
@@ -558,6 +563,11 @@ impl Runner {
                     streak.reset();
                     None
                 }
+                Err(AuthFailure::Refused { status, code }) => {
+                    tracing::info!(target: "claudette::relay", status, code = code.as_str(), "relay refused tokens");
+                    streak.refused(status, Some(code));
+                    None
+                }
             };
             if let Some(target) = target {
                 let config = self.config.clone();
@@ -600,6 +610,10 @@ impl Runner {
                             AuthFailure::Retry(why) => {
                                 tracing::info!(target: "claudette::relay", status, %why, "relay refused socket");
                                 streak.refused(status, code);
+                            }
+                            AuthFailure::Refused { status, code } => {
+                                tracing::info!(target: "claudette::relay", status, code = code.as_str(), "relay refused the socket and then new tokens");
+                                streak.refused(status, Some(code));
                             }
                         }
                     }

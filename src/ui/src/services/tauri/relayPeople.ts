@@ -62,6 +62,11 @@ export function relayInvite(
   return invoke("relay_team_invite", { teamId, accountId, role, scope });
 }
 
+/** Re-read the teams in the background. Does nothing unless the relay client runs. */
+export function relayRefreshTeams(): Promise<void> {
+  return invoke("relay_teams_refresh");
+}
+
 export function relayCreateTeam(name: string): Promise<string> {
   return invoke("relay_team_create", { name });
 }

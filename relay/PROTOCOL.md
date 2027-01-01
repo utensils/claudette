@@ -433,6 +433,8 @@ The relay consumes the nonce first. It then checks that the device is active in 
 - `/tokens/nonce`: per IP only (30 per hour).
 - `/tokens/device`: per IP (30 per hour), plus a per-device limit (10 per hour) that counts **only calls whose signature verifies**. An attacker who knows a public `device_id` cannot use up the real device's budget.
 
+A client does not repeat a refused request without bound: `signature_invalid` and `nonce_invalid` count towards the slow retry of 7.2.
+
 ## 6. Device log: enrolment, revocation and verification
 
 ### 6.1 Model
@@ -779,9 +781,9 @@ A socket lives on after its access token expires. Revocation closes it actively 
 
 Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. The app's own shutdown is not a stop reason the user sees.
 
-**When the relay keeps refusing.** Other refusals are retried with the backoff of 7.1. After **10** consecutive refusals with the same code, `signature_invalid` or `nonce_invalid`, a client goes to a **slow retry**: one attempt about every **15 minutes**, with jitter (12 to 18 minutes), and it tells the user that the relay keeps refusing the device instead of showing "Reconnecting" forever. With the backoff of 7.1 the ten attempts take 2 to 3 minutes on average and about 5 minutes at most, so a relay restart, or a nonce lost to one, recovers before that.
+**When the relay keeps refusing.** Other refusals are retried with the backoff of 7.1. After **10** consecutive refusals of the socket, or of the tokens it needs (`/tokens/device`, 5.4), with the same code, `signature_invalid` or `nonce_invalid`, a client goes to a **slow retry**: one attempt about every **15 minutes**, with jitter (12 to 18 minutes), and it tells the user that the relay keeps refusing the device instead of showing "Reconnecting" forever. With the backoff of 7.1 the ten attempts take 2 to 3 minutes on average and about 5 minutes at most, so a relay restart, or a nonce lost to one, recovers before that.
 
-- Only a `403` with one of those two codes counts. A socket that opens, another code (one the client does not know included), a refusal without a code, a `429` or `5xx`, and a network failure all start the count again and, in the slow retry, return the client to the backoff of 7.1.
+- Only a `403` with one of those two codes counts, from the socket and from `/tokens/device` alike. A socket that opens, another code (one the client does not know included), a refusal without a code, a `429` or `5xx`, and a network failure all start the count again and, in the slow retry, return the client to the backoff of 7.1.
 - A client MUST NOT stop for good because of these refusals. The cause is usually at the relay (for example a wrong public origin), so the devices have to come back by themselves once it is repaired, and a host that stopped would never learn that a live session's guest was revoked (11.5).
 - The device keeps its keys, tokens and pins. Starting the client again (turning the relay off and on) tries again at once.
 
@@ -2132,6 +2134,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | A client repeats an own-log check that failed for a passing reason, on the same socket and with backoff; a host re-checks live peers once its socket is back; re-verifying an account under a new root clears its rollback floor (client-side) | 6.6, 6.7, 7.4, 11.5 | #1488, #1465 |
 | An item is also held while its sender is about to be pinned, and while `team_list` cannot be read; the teams a failed redeem quarantined are left without holding up the next redeem (client-side; nothing on the wire changes) | 12.3, 21.9 | #1473 |
 | A listed team that was not created, joined or confirmed on this device is unconfirmed: only named for the user to confirm or leave, and items from its members are held (amends D71 and D72; client-side; nothing on the wire changes) | 12.3, 21.8, 21.9 | D105, #1542 |
+| Tokens refused with `signature_invalid` or `nonce_invalid` at `/tokens/device` count towards the slow retry like refusals of the socket; a host re-checks live peers also when its client dropped relay events (client-side) | 5.4, 7.2, 11.5 | #1465 |
 
 ## 21. Mailbox (phase 3)
 

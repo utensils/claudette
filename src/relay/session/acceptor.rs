@@ -335,9 +335,10 @@ async fn event_loop(
                             ));
                         }
                     }
-                    // While the socket was down, a revocation or a log update
-                    // may have been missed (§11.5).
-                    RelayEvent::Joined => {
+                    // While the socket was down, or among the events the
+                    // client dropped, a revocation or a log update may have
+                    // been missed (§11.5).
+                    RelayEvent::Joined | RelayEvent::Lagged { .. } => {
                         recheck_all(&registry, &signaling, config.access.as_ref(), &mut tasks);
                     }
                     RelayEvent::DeviceRevoked { device_id } => {

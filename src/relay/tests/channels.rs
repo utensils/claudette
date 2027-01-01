@@ -664,6 +664,26 @@ async fn a_revocation_during_the_slow_retry_stops_the_client() {
     .await;
 }
 
+/// The user turns the relay off, or signs out, while the socket is only
+/// retried slowly: no attempt follows.
+#[tokio::test]
+async fn a_shutdown_ends_the_slow_retry() {
+    let r = rig().await;
+    r.phoenix.relay.lock().refuse_sockets = Some(("signature_invalid", u32::MAX));
+    r.phoenix.drop_all();
+    let delay = wait_refused(&r.client, "signature_invalid").await;
+    let state = r.client.state();
+    let prepared = r.auth.prepared.load(Ordering::SeqCst);
+    r.client.shutdown().await;
+    assert_eq!(
+        *state.borrow(),
+        ConnectionState::Stopped(StopReason::ShutDown)
+    );
+    tokio::time::pause();
+    pass(delay * 2).await;
+    assert_eq!(r.auth.prepared.load(Ordering::SeqCst), prepared);
+}
+
 /// Wait for the `n`th failure in a row and return its delay.
 async fn wait_reconnecting(client: &ChannelsClient, n: u32) -> Duration {
     let nth = |s: &ConnectionState| matches!(s, ConnectionState::Reconnecting { attempt, .. } if *attempt == n);
