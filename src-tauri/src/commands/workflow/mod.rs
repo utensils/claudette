@@ -1,8 +1,9 @@
 //! Workflow runs in the app: the commands the window calls, and the hooks the
 //! chat calls. Everything that decides is in `claudette::workflow::executor`.
 //!
-//! Only the window starts bots. No agent tool, IPC method or paired client
-//! reaches [`start_bot_run`]; a test in the core crate checks that.
+//! Only the window starts bots and workflows. No agent tool, IPC method or
+//! paired client reaches [`start_bot_run`] or
+//! [`workflows::start_workflow_run`]; a test in the core crate checks that.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -258,7 +259,7 @@ pub async fn stop_workflow_run(
 
 /// The owner answers a run's question, and may write why or what to change
 /// (`comment`, at most 10,000 characters). One that is no longer open changes
-/// nothing, and the run comes back as it is now.
+/// nothing, and the run comes back as it is now. Wakes a sleeping workspace.
 #[tauri::command]
 pub async fn answer_workflow_run(
     run_id: String,
@@ -269,9 +270,11 @@ pub async fn answer_workflow_run(
     state: State<'_, AppState>,
 ) -> CmdResult<RunDetail> {
     let executor = executor(&app);
-    let answered =
-        executor.answer_run_question_with(&run_id, &action_id, &answer, comment.as_deref());
-    let answered = answered.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    let comment = comment.as_deref();
+    let answered = executor.answer_and_wake(&run_id, &action_id, &answer, comment);
+    let answered = answered
+        .await
+        .map_err(|e| CommandError::new(e.code(), e.to_string()))?;
     if let Applied::Ignored(why @ Ignored::UnknownOutcome { .. }) = answered {
         return Err(CommandError::new("invalid", why.to_string()));
     }
@@ -333,10 +336,16 @@ pub(crate) async fn on_session_closed(app: &AppHandle, chat_session_id: &str) {
     }
 }
 
-/// A workspace is about to be archived, or was just put to sleep. Call it
-/// before its agents are stopped, or the runs count as failed.
+/// A workspace is about to be archived. Call it before its agents are stopped,
+/// or the runs count as failed.
 pub(crate) async fn stop_workspace_runs(app: &AppHandle, workspace_id: &str) {
     executor(app).stop_workspace_runs(workspace_id).await;
+}
+
+/// A workspace was just put to sleep: stop its runs, except a workflow that
+/// only waits for the owner. Call it before its agents are stopped, as above.
+pub(crate) async fn sleep_workspace_runs(app: &AppHandle, workspace_id: &str) {
+    executor(app).sleep_workspace_runs(workspace_id).await;
 }
 
 /// A workspace is about to be deleted. Only writes to the database; the caller
@@ -650,7 +659,9 @@ mod tests {
         );
 
         let sleep = include_str!("../workspace_sleep.rs");
-        let steps = ["set_sleeping(", runs, bots, "stop_workspace_agents(id"];
+        // A workflow that only waits for the owner is kept.
+        let some = "workflow::sleep_workspace_runs(";
+        let steps = ["set_sleeping(", some, bots, "stop_workspace_agents(id"];
         in_order(sleep, "async fn sleep_workspace_inner(", &steps);
         let workspace = include_str!("../workspace.rs");
         let steps = [runs, bots, "agents.remove(", "ops_workspace::archive("];

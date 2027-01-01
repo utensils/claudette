@@ -1,8 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ActiveWorkflowRun,
   StartBotRunInput,
+  StartedWorkflow,
+  StartWorkflowInput,
+  WorkflowPreflight,
   WorkflowRunDetail,
+  WorkflowRunEnding,
   WorkflowRunUpdated,
   WorkspaceEditor,
   WorkspaceTurnChanged,
@@ -23,13 +28,37 @@ export function stopWorkflowRun(runId: string): Promise<WorkflowRunDetail> {
   return invoke("stop_workflow_run", { runId });
 }
 
-/** Answer the question a run asks: `retry` or `stop`. */
+/** Everything that speaks against the start. Changes nothing. */
+export function preflightWorkflowRun(input: StartWorkflowInput): Promise<WorkflowPreflight> {
+  return invoke("preflight_workflow_run", { input });
+}
+
+/** Start a workflow, after the same checks as `preflightWorkflowRun`. */
+export function startWorkflowRun(input: StartWorkflowInput): Promise<StartedWorkflow> {
+  return invoke("start_workflow_run", { input });
+}
+
+/** Every workflow that is not over, in any workspace, oldest first. */
+export function listActiveWorkflowRuns(): Promise<ActiveWorkflowRun[]> {
+  return invoke("list_active_workflow_runs");
+}
+
+/** The workflows that this would stop, to ask the owner first. */
+export function listWorkflowRunsEndedBy(ending: WorkflowRunEnding): Promise<ActiveWorkflowRun[]> {
+  return invoke("list_workflow_runs_ended_by", { ending });
+}
+
+/**
+ * Answer the question a run asks, with one of its `answers`. Wakes a workspace
+ * that sleeps. Only some answers take a comment.
+ */
 export function answerWorkflowRun(
   runId: string,
   actionId: string,
   answer: string,
+  comment?: string,
 ): Promise<WorkflowRunDetail> {
-  return invoke("answer_workflow_run", { runId, actionId, answer });
+  return invoke("answer_workflow_run", { runId, actionId, answer, comment });
 }
 
 export function getWorkflowRun(runId: string): Promise<WorkflowRunDetail> {

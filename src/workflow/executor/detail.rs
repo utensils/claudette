@@ -2,8 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::catalog::WorkflowSource;
 use super::super::combine::{CombineOptions, CombinedReview, ReviewerResult, combine};
-use super::super::format::{RETRY, STOP, Step};
+use super::super::format::{Definition, RETRY, STOP, Step};
 use super::super::routing::Choice;
 use super::super::state::{Position, Problem};
 use super::super::store;
@@ -15,6 +16,11 @@ use crate::model::ReviewerReport;
 use crate::model::workflow::{
     OwnerAnswer, WorkflowAgentStatus, WorkflowRun, WorkflowRunAgent, WorkflowRunStatus,
 };
+
+pub mod active;
+pub mod progress;
+
+use progress::{StepState, StepVisit};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunDetail {
@@ -33,6 +39,25 @@ pub struct RunDetail {
     pub choice: Option<Choice>,
     /// What the owner answered so far, with what they wrote.
     pub answers: Vec<OwnerAnswer>,
+    /// `None` for bots called from a chat, which then also have no steps.
+    pub workflow: Option<RunWorkflow>,
+    /// Where the run is now: the step at work, the gate, or the step the run
+    /// asks about. `None` once it is over.
+    pub current_step: Option<String>,
+    /// Every step of the definition, also those not reached.
+    pub steps: Vec<StepState>,
+    /// Every time the run was at a step, oldest first.
+    pub history: Vec<StepVisit>,
+}
+
+/// The workflow as it was when the run began, whatever became of it since.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunWorkflow {
+    pub source: WorkflowSource,
+    pub id: String,
+    pub title: Option<String>,
+    /// With the commands the owner gave at the start.
+    pub definition: Definition,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,14 +75,48 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
         WorkflowRunStatus::NeedsOwner => question(db, &run.id),
         _ => None,
     };
-    Ok(RunDetail {
+    let mut detail = RunDetail {
         question,
         combined: combined_review(&agents),
         choice: choice(db, &run.id)?,
         answers: db.list_workflow_answers(&run.id)?,
         agents,
         run,
-    })
+        workflow: None,
+        current_step: None,
+        steps: Vec::new(),
+        history: Vec::new(),
+    };
+    add_workflow(db, &mut detail)?;
+    Ok(detail)
+}
+
+/// Nothing is added to a run that cannot be read: its agents, and why it ended,
+/// are still worth showing.
+fn add_workflow(db: &Database, detail: &mut RunDetail) -> Done {
+    let loaded = match store::load(db, &detail.run.id) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            warn(&detail.run.id, "could not read a run's workflow", &e);
+            return Ok(());
+        }
+    };
+    let Some(origin) = &loaded.origin else {
+        return Ok(());
+    };
+    let definition = loaded.workflow.definition();
+    detail.history = progress::history(db, &detail.run, &loaded, &detail.agents)?;
+    detail.steps = progress::steps(definition, &detail.history);
+    if detail.run.ended_at.is_none() {
+        detail.current_step = loaded.state.step().map(str::to_string);
+    }
+    detail.workflow = Some(RunWorkflow {
+        source: origin.source,
+        id: definition.id.clone(),
+        title: definition.title.clone(),
+        definition: definition.clone(),
+    });
+    Ok(())
 }
 
 fn choice(db: &Database, run_id: &str) -> Done<Option<Choice>> {

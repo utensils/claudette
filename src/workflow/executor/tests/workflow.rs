@@ -14,8 +14,10 @@ mod access;
 mod action;
 mod answer;
 mod commit;
+mod progress;
 mod prompt;
 mod session;
+mod sleep;
 
 /// Plan, approve, build, check, review, and fix in the builder's chat.
 pub(super) fn steps() -> Value {

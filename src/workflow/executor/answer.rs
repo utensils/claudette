@@ -12,7 +12,11 @@ pub const MAX_COMMENT_CHARS: usize = 10_000;
 /// Why an answer was not taken. The question is still open.
 #[derive(Debug)]
 pub enum AnswerError {
-    CommentTooLong { chars: usize },
+    CommentTooLong {
+        chars: usize,
+    },
+    /// The workspace could not be woken.
+    StillAsleep(String),
     Store(StoreError),
 }
 
@@ -20,6 +24,7 @@ impl AnswerError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::CommentTooLong { .. } => "comment_too_long",
+            Self::StillAsleep(_) => "workspace_unavailable",
             Self::Store(e) => e.code(),
         }
     }
@@ -32,6 +37,7 @@ impl std::fmt::Display for AnswerError {
                 f,
                 "the comment has {chars} characters, and the limit is {MAX_COMMENT_CHARS}"
             ),
+            Self::StillAsleep(e) => write!(f, "the workspace could not be woken: {e}"),
             Self::Store(e) => e.fmt(f),
         }
     }
@@ -42,6 +48,22 @@ impl std::error::Error for AnswerError {}
 impl From<StoreError> for AnswerError {
     fn from(e: StoreError) -> Self {
         Self::Store(e)
+    }
+}
+
+impl From<rusqlite::Error> for AnswerError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Store(e.into())
+    }
+}
+
+/// What counts of a comment, if it is not too long.
+pub(super) fn checked(comment: Option<&str>) -> Result<Option<&str>, AnswerError> {
+    let comment = comment.map(str::trim).filter(|c| !c.is_empty());
+    let chars = comment.map_or(0, |c| c.chars().count());
+    match chars > MAX_COMMENT_CHARS {
+        true => Err(AnswerError::CommentTooLong { chars }),
+        false => Ok(comment),
     }
 }
 
@@ -64,11 +86,7 @@ impl Executor {
         answer: &str,
         comment: Option<&str>,
     ) -> Result<Applied, AnswerError> {
-        let comment = comment.map(str::trim).filter(|c| !c.is_empty());
-        let chars = comment.map_or(0, |c| c.chars().count());
-        if chars > MAX_COMMENT_CHARS {
-            return Err(AnswerError::CommentTooLong { chars });
-        }
+        let comment = checked(comment)?;
         Ok(self.answered(run_id, action, answer, comment)?)
     }
 

@@ -70,9 +70,9 @@ pub(crate) async fn sleep_workspace_inner(
             .and_then(|w| w.worktree_path)
     };
 
-    // Bots first: their runs end as stopped, also those that wait, and nothing
-    // starts one again in a sleeping workspace.
-    crate::commands::workflow::stop_workspace_runs(app, id).await;
+    // Bots first: their runs end as stopped, and nothing starts one again in a
+    // sleeping workspace. Only a workflow that waits for the owner is kept.
+    crate::commands::workflow::sleep_workspace_runs(app, id).await;
     background_stop::end_editing_bots(
         app,
         id,

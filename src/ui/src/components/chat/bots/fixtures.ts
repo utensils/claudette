@@ -82,6 +82,11 @@ export function run(over: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
     question: null,
     combined: null,
     choice: null,
+    answers: [],
+    workflow: null,
+    current_step: null,
+    steps: [],
+    history: [],
     ...over,
   };
 }

@@ -27,9 +27,9 @@
 //!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
 //! up: runs that never started, claims, agents out of time, `cancel` actions,
-//! and runs whose chat or workspace was archived or put to sleep. The one thing nobody cleans
-//! up is an empty chat tab, when the app dies between creating it and
-//! recording it.
+//! and runs whose chat or workspace was archived or put to sleep ([`sleep`] says
+//! which). The one thing nobody cleans up is an empty chat tab, when the app dies
+//! between creating it and recording it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -62,11 +62,12 @@ mod brief;
 mod choose;
 mod commit;
 mod context;
-mod detail;
+pub mod detail;
 mod output;
 mod report;
 mod runtime;
 mod session;
+mod sleep;
 mod start;
 mod step;
 mod task;
@@ -1130,8 +1131,8 @@ impl Executor {
         }
     }
 
-    /// Stop every run of a workspace that is being archived or put to sleep,
-    /// also those that wait.
+    /// Stop every run of a workspace that is being archived, also those that
+    /// wait. For sleep, see [`Self::sleep_workspace_runs`].
     pub async fn stop_workspace_runs(&self, workspace_id: &str) {
         self.stop_all(|db| db.active_workflow_runs_of_workspace(workspace_id))
             .await;

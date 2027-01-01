@@ -15,6 +15,7 @@ use crate::model::workflow::{
 
 use super::{Database, retry_on_busy};
 
+mod active;
 mod record;
 
 const RUN_COLUMNS: &str = "id, workspace_id, origin_kind, origin_session_id, origin_message_id, message, quote, status, waiting_for, end_reason, error, created_at, updated_at, ended_at";
@@ -764,25 +765,6 @@ impl Database {
         stmt.query_map([workspace_id], |row| row.get(0))?.collect()
     }
 
-    /// Active runs whose workspace, whose chat, or the chat of an agent still
-    /// at work was archived, or whose workspace is asleep.
-    pub(crate) fn abandoned_workflow_runs(&self) -> rusqlite::Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id FROM workflow_runs r WHERE ended_at IS NULL
-               AND (EXISTS (SELECT 1 FROM workspaces w
-                            WHERE w.id = r.workspace_id
-                              AND (w.status = 'archived' OR w.sleeping = 1))
-                    OR EXISTS (SELECT 1 FROM chat_sessions s
-                               WHERE s.id = r.origin_session_id AND s.status = 'archived')
-                    OR EXISTS (SELECT 1 FROM workflow_run_agents a
-                               JOIN chat_sessions s ON s.id = a.chat_session_id
-                               WHERE a.run_id = r.id AND a.finished_at IS NULL
-                                 AND s.status = 'archived'))
-             ORDER BY created_at, id",
-        )?;
-        stmt.query_map([], |row| row.get(0))?.collect()
-    }
-
     /// Everyone who holds a claim.
     pub(crate) fn workflow_claim_owners(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
@@ -790,6 +772,32 @@ impl Database {
              WHERE status = 'claimed' AND claimed_by IS NOT NULL ORDER BY claimed_by",
         )?;
         stmt.query_map([], |row| row.get(0))?.collect()
+    }
+
+    /// Every event of a run, in order, and when it was saved.
+    pub(crate) fn workflow_events_with_time(
+        &self,
+        run_id: &str,
+    ) -> rusqlite::Result<Vec<(StoredText, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT event_json, created_at FROM workflow_events WHERE run_id = ?1 ORDER BY seq",
+        )?;
+        stmt.query_map([run_id], |row| Ok((stored_text(row, 0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// The first action a run asked for.
+    pub(crate) fn first_workflow_action(
+        &self,
+        run_id: &str,
+    ) -> rusqlite::Result<Option<StoredText>> {
+        self.conn
+            .query_row(
+                "SELECT action_json FROM workflow_actions WHERE run_id = ?1 ORDER BY seq LIMIT 1",
+                [run_id],
+                |row| stored_text(row, 0),
+            )
+            .optional()
     }
 
     pub(crate) fn workflow_event_rows(&self, run_id: &str) -> rusqlite::Result<Vec<StoredText>> {

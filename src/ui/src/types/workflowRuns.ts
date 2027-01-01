@@ -2,6 +2,11 @@
 // `src-tauri/src/commands/workflow/mod.rs`.
 import type { Bot, BotSource } from "./bots";
 import type { RecipeAgent } from "./factory";
+import type {
+  CommandApproval,
+  WorkflowDefinition,
+  WorkflowSource,
+} from "./workflowDefinitions";
 
 export type WorkflowRunStatus =
   | "pending"
@@ -71,6 +76,119 @@ export interface WorkflowRunDetail {
   combined: CombinedReview | null;
   /** The plugin's choice the newest agents come from, when a plugin chose them. */
   choice: WorkflowRunChoice | null;
+  /** What the owner answered so far. */
+  answers: WorkflowRunAnswer[];
+  /** Null for bots called from a chat, which then also have no steps. */
+  workflow: RunWorkflow | null;
+  /** The step at work, the gate, or the step the run asks about. Null once it
+   *  is over. */
+  current_step: string | null;
+  /** Every step of the definition, also those not reached. */
+  steps: WorkflowStepState[];
+  /** Every time the run was at a step, oldest first. */
+  history: WorkflowStepVisit[];
+}
+
+/** Mirrors `OwnerAnswer` in `src/model/workflow.rs`. */
+export interface WorkflowRunAnswer {
+  /** The question's. */
+  action_id: string;
+  /** The gate, or the step the run asked about. */
+  step: string;
+  answer: string;
+  comment: string | null;
+  answered_at: string;
+}
+
+/** The workflow as it was when the run began, whatever became of it since. */
+export interface RunWorkflow {
+  source: WorkflowSource;
+  id: string;
+  title: string | null;
+  /** With the commands the owner gave at the start. */
+  definition: WorkflowDefinition;
+}
+
+export type WorkflowStepStatus =
+  | "not_reached"
+  | "running"
+  /** It waits for the owner's answer. */
+  | "needs_owner"
+  | "done"
+  /** It failed, or found problems. */
+  | "problem"
+  /** The commit moved while it was at work, so it began again. */
+  | "replaced"
+  /** The run ended before the step did. */
+  | "stopped";
+
+/** A step of the definition as it stands now. */
+export interface WorkflowStepState {
+  step: string;
+  status: WorkflowStepStatus;
+  /** How often it began. 0 when it was not reached. */
+  round: number;
+  /** Its last result, or the owner's last answer at a gate. */
+  outcome: string | null;
+  commit: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+/** One time the run was at a step. */
+export interface WorkflowStepVisit {
+  /** Matches `WorkflowRunAgent.visit`. Grows, with gaps. */
+  visit: number;
+  step: string;
+  /** `ask_owner`: the run asked the owner how to go on with the step. */
+  kind: "step" | "ask_owner";
+  /** 1 the first time the step began. */
+  round: number;
+  status: WorkflowStepStatus;
+  /** The result or the owner's answer. With the step, it names the line of the
+   *  definition the run took from here. */
+  outcome: string | null;
+  commit: string | null;
+  started_at: string;
+  finished_at: string | null;
+  /** What went wrong, or why the owner was asked. */
+  problem: WorkflowRunProblem | null;
+  /** For a gate: what the owner was shown. */
+  shown: WorkflowGateShown | null;
+  /** For a command step that ended. */
+  command: WorkflowCommandResult | null;
+}
+
+/** What a gate lays before the owner. */
+export interface WorkflowGateShown {
+  /** The plan nobody worked by yet. */
+  plan: string | null;
+  /** Every result about the commit of the question. */
+  results: WorkflowStepResult[];
+  /** The steps whose result about it is missing. While there are any,
+   *  `approve` runs them again rather than approving. */
+  missing: string[];
+}
+
+export interface WorkflowStepResult {
+  step: string;
+  outcome: string;
+  commit: string | null;
+  /** The visit it came from. */
+  visit: number;
+}
+
+/** Mirrors `CommandResult` in `src/workflow/command.rs`. */
+export interface WorkflowCommandResult {
+  outcome:
+    | { type: "passed" }
+    | { type: "failed"; exit_code: number }
+    | { type: "no_result"; reason: { code: string } };
+  /** The end of what it printed. */
+  output: { text: string; dropped_bytes: number };
+  duration_ms: number;
+  /** Something it started could not be stopped. */
+  still_running: boolean;
 }
 
 /** Mirrors `Choice` in `src/workflow/routing.rs`. */
@@ -141,6 +259,118 @@ export interface StartBotRunInput {
   quote: string | null;
   handles: string[];
 }
+
+/** What the owner starts a workflow with. Mirrors `StartWorkflow` in
+ *  `src/workflow/executor/preflight.rs`. */
+export interface StartWorkflowInput {
+  workspace_id: string;
+  /** The chat the run belongs to. Only a preflight may leave it out. */
+  chat_session_id: string | null;
+  chat_message_id: string | null;
+  source: WorkflowSource;
+  workflow_id: string;
+  /** The `shown_revision` of the version the owner saw. */
+  shown_revision: string;
+  /** What the run is to do. */
+  request: string | null;
+  quote: string | null;
+  /** The owner's own commands, by step, for the steps in
+   *  `WorkflowPreflight.check_commands`. */
+  commands?: Record<string, string[]>;
+}
+
+/** Mirrors `code` in `src/workflow/executor/preflight.rs`. */
+export type WorkflowStartProblemCode =
+  | "workspace_not_found"
+  | "workspace_unavailable"
+  | "workspace_not_trusted"
+  | "review_workspace"
+  | "uncommitted_changes"
+  | "changes_unknown"
+  | "workflow_run_active"
+  | "chat_not_found"
+  | "chat_closed"
+  | "chat_of_bot"
+  | "workflow_not_found"
+  | "workflow_changed"
+  | "workflow_invalid"
+  | "commands_need_approval"
+  | "command_not_replaceable"
+  | "command_empty"
+  | "step_not_supported"
+  | "bot_unknown"
+  | "bot_invalid"
+  | "bot_needs_approval"
+  | "bot_approval_outdated"
+  | "bot_approved_gone"
+  | "bots_unreadable"
+  | "bot_instructions"
+  | "bot_agent_unavailable"
+  | "bot_cannot_edit"
+  | "plugin_missing"
+  | "no_bot_to_choose";
+
+/** One reason not to start. */
+export interface WorkflowStartProblem {
+  code: WorkflowStartProblemCode;
+  message: string;
+  step: string | null;
+  /** The bot's handle, as the step spells it. */
+  bot: string | null;
+}
+
+/** What a start would meet. */
+export interface WorkflowPreflight {
+  /** Empty when the workflow can start now. */
+  problems: WorkflowStartProblem[];
+  /** The workflow's commands, to show before approving them. Null when there
+   *  is no such workflow, or it is not valid. */
+  approval: CommandApproval | null;
+  /** The commands the owner may replace at the start. */
+  check_commands: WorkflowCheckCommand[];
+}
+
+export interface WorkflowCheckCommand {
+  step: string;
+  title: string | null;
+  /** The workflow's own. */
+  run: string[];
+  /** The owner's last one for this step in this repository. Offer it: it is
+   *  not used unless it is sent. */
+  remembered: string[] | null;
+}
+
+/** A refused start saved nothing. */
+export type StartedWorkflow =
+  | { result: "started"; run_id: string }
+  | ({ result: "refused" } & WorkflowPreflight);
+
+/** A workflow that is not over. */
+export interface ActiveWorkflowRun {
+  id: string;
+  workspace_id: string;
+  workspace_name: string;
+  repository_id: string;
+  /** The workspace sleeps, and the run with it until it is answered. */
+  sleeping: boolean;
+  chat_session_id: string | null;
+  source: WorkflowSource;
+  workflow_id: string;
+  title: string | null;
+  status: WorkflowRunStatus;
+  /** As `WorkflowRunDetail.waiting_for`. */
+  waiting_for: string | null;
+  current_step: string | null;
+  current_step_title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What the owner is about to do. Sleep ends only a run that is at work. */
+export type WorkflowRunEnding =
+  | { kind: "sleep"; workspace_id: string }
+  | { kind: "archive"; workspace_id: string }
+  | { kind: "close_chat"; chat_session_id: string };
 
 /** The bot that edits files in a workspace now. Nothing else starts there. */
 export interface WorkspaceEditor {

@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 use super::super::combine::{CombineOptions, CombinedFinding, ReviewerResult, combine};
 use super::super::command::CommandResult;
-use super::super::format::{APPROVE, Report, Step, outcome};
+use super::super::format::{APPROVE, Definition, Report, Step, outcome};
 use super::super::store::LoadedRun;
 use super::Done;
 use super::output;
@@ -113,6 +113,29 @@ pub(super) fn told(
         comments,
         plan,
     })
+}
+
+/// The plan a gate at `visit` asks about: the newest one, unless somebody
+/// worked by it already and the gate asks about that work.
+pub(super) fn plan_asked_about<'a>(
+    definition: &Definition,
+    rows: &'a [WorkflowRunAgent],
+    visit: u32,
+) -> Option<&'a str> {
+    let newest = rows.iter().rev().filter(|r| r.visit < visit).find(|r| {
+        let step = definition.steps.get(&r.step);
+        matches!(step, Some(Step::Agents(step)) if step.report() == Report::Plan)
+            && r.status == WorkflowAgentStatus::Finished
+    })?;
+    let mut since = (rows.iter()).filter(|r| newest.visit < r.visit && r.visit < visit);
+    match since.any(|r| definition.steps.get(&r.step).is_some_and(Step::writes)) {
+        true => None,
+        false => plan_text(newest),
+    }
+}
+
+fn plan_text(row: &WorkflowRunAgent) -> Option<&str> {
+    row.report.as_ref()?.get("plan")?.as_str()
 }
 
 struct Gathering<'a> {
@@ -228,7 +251,7 @@ impl Gathering<'_> {
                 && self.report_of(&r.step) == Some(Report::Plan)
         });
         let mut earlier = earlier.filter_map(|r| {
-            let text = r.report.as_ref()?.get("plan")?.as_str()?.to_string();
+            let text = plan_text(r)?.to_string();
             let answer = answers.iter().find(|a| {
                 visit_of(&a.action_id) > r.visit
                     && matches!(self.step(&a.step), Some(Step::Gate(_)))
