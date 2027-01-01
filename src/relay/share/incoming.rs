@@ -131,7 +131,8 @@ pub struct MailboxState {
     received: broadcast::Sender<DocumentReceived>,
     held: Mutex<HashMap<Uuid, Vec<u8>>>,
     /// Senders whose items are held because a team they are known through is
-    /// pending quarantine, with every team they were in (#1473). Those of them that are pending quarantine or
+    /// pending quarantine or not confirmed, with every team they were in
+    /// (#1473, #1542). Those of them that are pending quarantine or
     /// quarantined by now still count when the list no longer has the sender
     /// in them: this device leaves a team it quarantines, and a relay may
     /// hide one. In memory only: after a restart the list alone counts. Kept
@@ -468,8 +469,8 @@ enum AccountCheck {
     Drop,
     /// Leave its items on the relay, unacknowledged, for a later listing:
     /// no answer, an identity change, a log that does not check out (D93),
-    /// known only through a team that is not settled (#1473),
-    /// or not pinned yet though its team is fine.
+    /// known only through a team that is not settled (#1473) or confirmed
+    /// (#1542), or not pinned yet though its team is fine.
     Leave,
 }
 
@@ -799,8 +800,9 @@ impl Drain<'_> {
                 Standing::Withheld(Withheld::Quarantined) => return AccountCheck::Drop,
                 // Not known yet whether the team is one of this account's,
                 // or which teams the sender is in, and a drop could not be
-                // undone. The sync that settles it
-                // asks for another listing (#1473).
+                // undone. The sync that settles it, or the one after the
+                // user confirmed the team, asks for another listing (#1473,
+                // #1542).
                 Standing::Withheld(Withheld::Pending) | Standing::Unknown => {
                     self.waiting = true;
                     return AccountCheck::Leave;
@@ -874,7 +876,7 @@ impl Drain<'_> {
         if teams.is_empty()
             && let Some(before) = MailboxState::lock(&mailbox.undecided).get(&account)
         {
-            teams.extend(before.iter().filter(|t| withheld.contains(t)));
+            teams.extend(before.iter().filter(|t| withheld.outlasts_the_list(t)));
         }
         let standing = match withheld.all_of(&teams) {
             Some(w) => Standing::Withheld(w),

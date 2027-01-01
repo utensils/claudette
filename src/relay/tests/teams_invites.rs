@@ -3,6 +3,7 @@
 //! built from the cached team list, and a targeted accept that keeps its
 //! membership on a transport error.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -11,7 +12,8 @@ use super::client::add_record;
 use super::fake::FakePhoenix;
 use super::fake_pages::ListGate;
 use super::teams::{
-    add_member, contact, enable_teams, kim, platform, report_head, sean, wait_teams, with_param,
+    add_member, confirm, contact, enable_teams, joined_elsewhere, kim, know, platform, report_head,
+    sean, wait_teams, with_param,
 };
 use super::{device_a, device_c, device_mallory};
 use crate::relay::control::RelayUiError;
@@ -475,7 +477,7 @@ async fn a_binding_that_blocks_someone_shows_both_fingerprints_until_forgotten()
     // Unquarantined (the user rejoins), Sean shows as refused with both.
     b.client.inner.pins.unquarantine(other).unwrap();
     add_member(&phoenix, other, kim_id);
-    b.client.refresh_teams();
+    confirm(&b, other).await;
     let s = wait_teams(&b, "Sean refused", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
     })
@@ -638,35 +640,25 @@ async fn a_sync_that_listed_a_team_before_the_leave_does_not_remember_it() {
     b.client.shutdown().await;
 }
 
-/// A sync remembers the teams it listed under the teams lock, so it
-/// writes them only when one is new: a sync that found nothing new opens
-/// no database connection there.
+/// Being listed makes no team known (D105): what a sync finds is written
+/// nowhere, however often the relay lists it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_sync_that_lists_nothing_new_writes_no_known_teams() {
+async fn a_sync_writes_no_known_teams() {
     let phoenix = FakePhoenix::start().await;
     enable_teams(&phoenix);
-    let (b, _kim_id) = kim(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
     let teams = &b.client.inner.teams;
-    let writes = || teams.known_writes.load(Ordering::Relaxed);
-    b.client.refresh_teams();
-    teams.synced().await;
-    assert_eq!(writes(), 0, "no team yet");
-
     let home = b.client.create_team("Home").await.unwrap();
-    teams.synced().await;
-    assert!(b.client.inner.pins.known_teams().unwrap().contains(&home));
-    let after_home = writes();
-    assert!(after_home >= 1);
+    let known = || b.client.inner.pins.known_teams().unwrap();
+    assert_eq!(known(), HashSet::from([home]), "creating it did");
+
+    let work = joined_elsewhere(&phoenix, "Work", &[kim_id]);
     for _ in 0..3 {
         b.client.refresh_teams();
         teams.synced().await;
     }
-    assert_eq!(writes(), after_home, "nothing new was listed");
-
-    let work = b.client.create_team("Work").await.unwrap();
-    teams.synced().await;
-    assert!(b.client.inner.pins.known_teams().unwrap().contains(&work));
-    assert!(writes() > after_home);
+    assert_eq!(teams.snapshot().unconfirmed[0].team_id, work);
+    assert_eq!(known(), HashSet::from([home]));
     b.client.shutdown().await;
 }
 
@@ -700,8 +692,11 @@ async fn a_sync_overtaken_by_a_failed_redeem_does_not_remember_its_team() {
         .unwrap()
         .members
         .push(kim_id);
+    know(&b, team);
     b.client.refresh_teams();
     arrived(&gate).await;
+    // As when another process left it: the redeem finds it unknown.
+    b.client.inner.pins.forget_known_team(team).unwrap();
     assert!(b.client.inner.pins.load(sean_id).unwrap().is_none());
 
     // It hides Platform from the redeem's own lists, refuses the redeem
@@ -893,7 +888,7 @@ async fn forget_never_pins_a_forged_key_without_its_own_fingerprint() {
     );
     let other = a.client.create_team("Other").await.unwrap();
     add_member(&phoenix, other, kim_id);
-    b.client.refresh_teams();
+    confirm(&b, other).await;
     wait_teams(&b, "Sean refused", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
     })
@@ -983,7 +978,7 @@ async fn an_outright_refusal_keeps_the_binding_against_a_forged_log() {
     report_head(&phoenix, sean_id, &root);
     let other = a.client.create_team("Other").await.unwrap();
     add_member(&phoenix, other, kim_id);
-    b.client.refresh_teams();
+    confirm(&b, other).await;
     let s = wait_teams(&b, "Sean refused", |s| {
         contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
     })

@@ -928,5 +928,21 @@
   "bundle_bot_renamed": "Este bot recibe un nombre nuevo. Los flujos de trabajo de este paquete que usan @{{handle}} ({{workflows}}) usarán el bot que ya tiene ese nombre, no este.",
   "bundle_unreadable_repositories": "No se pudieron leer los bots o flujos de trabajo de estos repositorios, así que los elementos con el mismo nombre podrían no estar marcados: {{repositories}}.",
   "bundle_preview_updating": "Comprobando el paquete…",
-  "bundle_command_no_approval": "Se ejecuta sin aprobación"
+  "bundle_command_no_approval": "Se ejecuta sin aprobación",
+  "relay_unconfirmed_group": "Equipos por confirmar",
+  "relay_unconfirmed_title": "No se unieron en este dispositivo",
+  "relay_unconfirmed_desc": "El relay indica estos equipos para tu cuenta, pero este dispositivo no los reconoce. Quizá te uniste a ellos en otro dispositivo. Hasta que confirmes un equipo, sus miembros, sus dispositivos y lo que comparten permanecen ocultos aquí, y no se comparte nada con él. Si no conoces un equipo, abandónalo: tu cuenta saldrá de él en todos tus dispositivos.",
+  "relay_unconfirmed_owner": "Propietario, según el relay: {{owner}}",
+  "relay_unconfirmed_no_owner": "El relay no indica ningún propietario",
+  "relay_unconfirmed_own": "Según el relay, este equipo es tuyo. Si lo abandonas, pasa al miembro más antiguo.",
+  "relay_unconfirmed_own_alone": "Según el relay, este equipo es tuyo y eres su único miembro. Si lo abandonas, el equipo se elimina.",
+  "relay_unconfirmed_confirm": "Confirmar",
+  "relay_unconfirmed_confirm_aria": "Confirmar {{name}}",
+  "relay_unconfirmed_leave": "Abandonar",
+  "relay_unconfirmed_leave_aria": "Abandonar {{name}}",
+  "relay_unconfirmed_all_title": "Tus primeros equipos en este dispositivo",
+  "relay_unconfirmed_all_desc": "Confirmar todos a la vez: {{names}}",
+  "relay_unconfirmed_confirm_all": "Confirmar todos",
+  "relay_error_team_unconfirmed": "Confirma antes este equipo en Ajustes › Relay en este dispositivo.",
+  "relay_error_team_not_waiting": "Este equipo ya no está pendiente de confirmación."
 }

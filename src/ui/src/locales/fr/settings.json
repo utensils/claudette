@@ -1535,5 +1535,21 @@
   "bundle_bot_renamed": "Ce bot reçoit un nouveau nom. Les workflows de ce lot qui utilisent @{{handle}} ({{workflows}}) utiliseront le bot qui porte déjà ce nom, pas celui-ci.",
   "bundle_unreadable_repositories": "Les bots ou workflows de ces dépôts n'ont pas pu être lus. Les éléments portant le même nom peuvent donc ne pas être signalés : {{repositories}}.",
   "bundle_preview_updating": "Vérification du lot…",
-  "bundle_command_no_approval": "S'exécute sans approbation"
+  "bundle_command_no_approval": "S'exécute sans approbation",
+  "relay_unconfirmed_group": "Équipes à confirmer",
+  "relay_unconfirmed_title": "Non rejointes sur cet appareil",
+  "relay_unconfirmed_desc": "Le relais indique ces équipes pour votre compte, mais cet appareil ne les reconnaît pas. Vous les avez peut-être rejointes sur un autre appareil. Tant que vous n'avez pas confirmé une équipe, ses membres, leurs appareils et ce qu'ils partagent restent masqués ici, et rien n'est partagé avec elle. Si vous ne connaissez pas une équipe, quittez-la : votre compte en est alors retiré sur tous vos appareils.",
+  "relay_unconfirmed_owner": "Propriétaire, selon le relais : {{owner}}",
+  "relay_unconfirmed_no_owner": "Le relais n'indique aucun propriétaire",
+  "relay_unconfirmed_own": "Selon le relais, cette équipe est à vous. Si vous la quittez, elle revient au membre le plus ancien.",
+  "relay_unconfirmed_own_alone": "Selon le relais, cette équipe est à vous et vous en êtes le seul membre. Si vous la quittez, elle est supprimée.",
+  "relay_unconfirmed_confirm": "Confirmer",
+  "relay_unconfirmed_confirm_aria": "Confirmer {{name}}",
+  "relay_unconfirmed_leave": "Quitter",
+  "relay_unconfirmed_leave_aria": "Quitter {{name}}",
+  "relay_unconfirmed_all_title": "Vos premières équipes sur cet appareil",
+  "relay_unconfirmed_all_desc": "Confirmer toutes ces équipes en une fois : {{names}}",
+  "relay_unconfirmed_confirm_all": "Tout confirmer",
+  "relay_error_team_unconfirmed": "Confirmez d'abord cette équipe dans Paramètres › Relais sur cet appareil.",
+  "relay_error_team_not_waiting": "Cette équipe n'attend plus de confirmation."
 }

@@ -17,8 +17,8 @@ use super::client::Device;
 use super::client::wait_until;
 use super::fake::FakePhoenix;
 use super::teams::{
-    add_member, contact, enable_teams, joined_elsewhere, kim, know, platform, restart_kim, sean,
-    wait_teams,
+    add_member, confirm, contact, enable_teams, joined_elsewhere, kim, know, platform, restart_kim,
+    sean, wait_teams,
 };
 use super::teams_invites::{arrived, hold_reply};
 use super::teams_leave::{garble_redeems, hide, known, link, lists, quarantined, sync};
@@ -95,7 +95,8 @@ async fn a_refused_accept_does_not_quarantine_the_invite_s_team() {
     assert!(!quarantined(&b, team));
     b.client.inner.teams.synced().await;
     add_member(&phoenix, team, kim_id);
-    sync(&b).await;
+    confirm(&b, team).await;
+    b.client.inner.teams.synced().await;
     assert!(lists(&b.client.teams_snapshot(), team));
     a.client.shutdown().await;
     b.client.shutdown().await;

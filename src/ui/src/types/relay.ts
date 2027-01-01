@@ -271,9 +271,25 @@ export interface RelayPendingInvite {
   inviter: { account_id: string; display_name: string };
 }
 
+/** A team the relay lists that this device does not recognise (D105). The
+ *  names are the relay's. */
+export interface RelayUnconfirmedTeam {
+  team_id: string;
+  name: string;
+  owner_name: string | null;
+  /** This account owns it: leaving hands it to the longest-standing member,
+   *  or deletes it if `only_member`. */
+  owned: boolean;
+  only_member: boolean;
+}
+
 export interface RelayTeamsSnapshot {
   available: boolean;
   teams: RelayTeam[];
+  /** Waiting for the user to confirm or leave them; not in `teams`. */
+  unconfirmed: RelayUnconfirmedTeam[];
+  /** This device knows no team yet: they may be confirmed together. */
+  first_teams: boolean;
   invites: RelayPendingInvite[];
   contacts: RelayContact[];
   error: string | null;

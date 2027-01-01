@@ -106,12 +106,29 @@ impl RelayClient {
             self.inner.teams.request_sync();
             return Err(RelayError::TeamCheckPending);
         }
-        let r = self.team_push("team_create", json!({"name": name})).await?;
+        let teams = &self.inner.teams;
+        let mut taken = teams.cached_team_ids();
+        taken.extend(self.inner.pins.quarantined()?);
+        let _creating = teams.begin_create();
+        let r = match self.team_push("team_create", json!({"name": name})).await {
+            Err(e) if e.is_transport() => {
+                teams.create_lost(name, taken);
+                return Err(e);
+            }
+            r => r?,
+        };
         let id = r
             .get("team_id")
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default();
-        Ok(crate::relay::encoding::parse_uuid("team_id", id)?)
+        let id = crate::relay::encoding::parse_uuid("team_id", id)?;
+        // A new team is known without asking. An old one the relay names
+        // here is not new, and would be confirmed by the back door.
+        if taken.contains(&id) {
+            return Err(RelayError::Mismatch("a new team has the id of another one"));
+        }
+        self.remember_team(id);
+        Ok(id)
     }
 
     /// `team_rename` (owner only, #1166).
@@ -178,6 +195,9 @@ impl RelayClient {
         shared: bool,
     ) -> Result<(), RelayError> {
         self.teams_account().await?;
+        if shared {
+            self.require_known_team(team_id)?;
+        }
         self.team_push(
             "team_share_device",
             json!({"team_id": team_id.to_string(), "shared": shared}),
@@ -219,6 +239,7 @@ impl RelayClient {
         if target == Some(own) {
             return Err(RelayError::Mismatch("an invite to the own account"));
         }
+        self.require_known_team(team_id)?;
         let pin = self.own_pin()?.ok_or(RelayError::NotEnrolled)?;
         let new = new_invite(
             &self.inner.identity,
@@ -401,6 +422,13 @@ impl RelayClient {
             Err(e) if check_not_run(&e) => {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not finish accepting a team invite; keeping the membership");
                 self.inner.teams.void_all_leaves(&self.inner.pins);
+                // The user accepted this team here. If the relay joined
+                // another one instead, that one is not known. Neither is this
+                // one if the relay said that it did not run the redeem.
+                let refused = !answered && e.remote_code().is_some();
+                if !refused && !self.inner.pins.quarantined()?.contains(&team) {
+                    self.remember_team(team);
+                }
                 Err(e)
             }
             Err(e) => {
@@ -424,11 +452,16 @@ impl RelayClient {
             .teams
             .joined_by_redeem(&self.inner.pins, j.team_id);
         // After the earlier leaves were voided, so none of them deletes it.
-        // Only the table: every sync reads its copy of it anew.
-        if let Err(e) = self.inner.pins.remember_teams(&HashSet::from([j.team_id])) {
+        self.remember_team(j.team_id);
+        Ok(j)
+    }
+
+    /// This device created or joined `team`: it needs no confirmation. Only
+    /// the table: every sync reads its copy of it anew.
+    fn remember_team(&self, team: Uuid) {
+        if let Err(e) = self.inner.pins.remember_teams(&HashSet::from([team])) {
             tracing::warn!(target: "claudette::relay", error = %e, "could not remember a joined team");
         }
-        Ok(j)
     }
 
     /// The teams this account is in before a redeem: the relay's list now,
@@ -491,7 +524,7 @@ impl RelayClient {
         tracing::warn!(target: "claudette::relay", error = %error, "refused a redeemed team invite; leaving the team");
         // Known by id now, so persisted now: the relay cannot save one of
         // these by leaving it out of the next list (#1374).
-        let mut quarantine = self.inner.teams.cached_team_ids();
+        let mut quarantine = self.inner.teams.seen_team_ids();
         quarantine.extend(invite_team);
         quarantine.retain(|t| !before.contains(t));
         match self.listed_team_ids().await {

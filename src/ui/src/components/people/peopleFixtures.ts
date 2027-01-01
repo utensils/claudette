@@ -62,6 +62,8 @@ export function makeTeamsStatus(
     teams: {
       available: true,
       teams: [makeTeam()],
+      unconfirmed: [],
+      first_teams: false,
       invites: [],
       contacts: [contact],
       error: null,

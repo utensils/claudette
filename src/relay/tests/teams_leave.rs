@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use super::client::Device;
 use super::fake::FakePhoenix;
-use super::teams::{add_member, enable_teams, kim, platform, restart_kim, sean, wait_teams};
+use super::teams::{
+    add_member, confirm, enable_teams, kim, know, platform, restart_kim, sean, wait_teams,
+};
 use super::teams_invites::{arrived, hold_reply};
 use super::{device_a, device_b};
 use crate::relay::error::{ErrorCode, RelayError};
@@ -77,7 +79,7 @@ fn no_pushes_to_kim(p: &FakePhoenix) {
 }
 
 /// The relay lists every pending invite as one into `team`.
-fn show_invites_as_for(p: &FakePhoenix, team: Uuid) {
+pub(super) fn show_invites_as_for(p: &FakePhoenix, team: Uuid) {
     p.relay.lock().teams_fake.tamper_list = Some(Box::new(move |r| {
         for i in r["invites"].as_array_mut().unwrap() {
             i["team_id"] = json!(team.to_string());
@@ -409,7 +411,12 @@ async fn a_team_quarantined_during_a_sync_is_not_shown_by_it() {
     let redeem_reply = hold_reply(&phoenix, "team_invite_redeem");
     let script = async {
         arrived(&redeem_reply).await;
-        // Being joined: shown, with Sean waiting for the invite's checks.
+        // Being joined: not shown, and not offered for confirmation.
+        sync(&b).await;
+        assert!(!lists(&b.client.teams_snapshot(), team));
+        assert!(b.client.teams_snapshot().unconfirmed.is_empty());
+        // Known through another process: shown, with Sean waiting.
+        know(&b, team);
         sync(&b).await;
         assert!(lists(&b.client.teams_snapshot(), team));
         // The next sync has read the list and found nothing quarantined.
@@ -480,11 +487,14 @@ async fn a_sync_that_started_during_a_redeem_shows_nothing_after_it() {
     // Sean's own syncs must not take a reply held for Kim's.
     a.client.close().await;
     no_pushes_to_kim(&phoenix);
+    // One that was already on its way asks for a sync: over before the redeem.
+    sync(&b).await;
     garble_redeems(&phoenix);
 
     let redeem_reply = hold_reply(&phoenix, "team_invite_redeem");
     let script = async {
         arrived(&redeem_reply).await;
+        know(&b, team);
         let log = hold_reply(&phoenix, "device_log_get");
         b.client.refresh_teams();
         arrived(&log).await;
@@ -516,10 +526,10 @@ async fn a_sync_that_started_during_a_redeem_shows_nothing_after_it() {
 
 /// #1374 item 4: another process on the same database and identity left
 /// Kim's team, which deleted its known-teams row behind this one's copy.
-/// When she is back in the team, this process remembers it again, so a
-/// relay that hides it cannot make it look new to a failing redeem.
+/// When she is back in the team, this process asks about it like about any
+/// other it does not know, and remembers it once she confirmed it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_team_another_process_left_is_remembered_when_it_returns() {
+async fn a_team_another_process_left_is_confirmed_when_it_returns() {
     let phoenix = FakePhoenix::start().await;
     let (a, _sean_id, b, kim_id, team) = platform(&phoenix).await;
     b.client.inner.teams.synced().await;
@@ -535,8 +545,12 @@ async fn a_team_another_process_left_is_remembered_when_it_returns() {
 
     add_member(&phoenix, team, kim_id);
     sync(&b).await;
+    assert!(!lists(&b.client.teams_snapshot(), team), "unconfirmed");
+    assert!(!known(&b, team), "remembered for being listed");
+    confirm(&b, team).await;
+    b.client.inner.teams.synced().await;
     assert!(lists(&b.client.teams_snapshot(), team));
-    assert!(known(&b, team), "listed again but not remembered");
+    assert!(known(&b, team), "confirmed but not remembered");
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -588,6 +602,7 @@ async fn a_team_awaiting_quarantine_is_hidden_whatever_the_syncs_do() {
     };
     let (accepted, ()) = tokio::join!(b.client.accept_team_invite(invite.invite_id), async {
         arrived(&reply).await;
+        know(&b, team);
         sync(&b).await;
         let s = b.client.teams_snapshot();
         let shown = s.teams.iter().find(|t| t.team_id == team).unwrap();
@@ -605,6 +620,7 @@ async fn a_team_awaiting_quarantine_is_hidden_whatever_the_syncs_do() {
     // One that reads the list during another redeem may not quarantine
     // yet: it does not show the late team either.
     let second_redeem = b.client.inner.teams.begin_redeem();
+    know(&b, late);
     add_member(&phoenix, late, kim_id);
     phoenix.relay.lock().teams_fake.tamper_list = None;
     sync(&b).await;

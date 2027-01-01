@@ -47,6 +47,10 @@ pub struct TeamsFake {
     pub tamper_redeem: Option<Tamper>,
     /// Apply `team_invite_redeem` but never answer it (a dropped reply).
     pub drop_redeem_reply: bool,
+    /// Answer `team_create` with this id, creating nothing.
+    pub create_answers: Option<Uuid>,
+    /// Apply `team_create` but never answer it.
+    pub drop_create_reply: bool,
     /// Refuse every `team_list` with this code.
     pub list_error: Option<&'static str>,
     /// Refuse every `team_invite_redeem` with this code, joining nothing.
@@ -253,6 +257,9 @@ pub fn handle(
             let name = s("name");
             if name.is_empty() || name.len() > 64 {
                 return Err("invalid_request");
+            }
+            if let Some(id) = st.teams_fake.create_answers {
+                return Ok(json!({"team_id": id.to_string()}));
             }
             let id = Uuid::new_v4();
             st.teams_fake.teams.insert(

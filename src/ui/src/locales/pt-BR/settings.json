@@ -928,5 +928,21 @@
   "bundle_bot_renamed": "Este bot recebe um novo nome. Os fluxos de trabalho deste pacote que usam @{{handle}} ({{workflows}}) usarão o bot que já tem esse nome, não este.",
   "bundle_unreadable_repositories": "Não foi possível ler os bots ou fluxos de trabalho destes repositórios, então itens com o mesmo nome podem não estar marcados: {{repositories}}.",
   "bundle_preview_updating": "Verificando o pacote…",
-  "bundle_command_no_approval": "É executado sem aprovação"
+  "bundle_command_no_approval": "É executado sem aprovação",
+  "relay_unconfirmed_group": "Equipes a confirmar",
+  "relay_unconfirmed_title": "Sem entrada por este dispositivo",
+  "relay_unconfirmed_desc": "O relay lista estas equipes para a sua conta, mas este dispositivo não as reconhece. Talvez você tenha entrado nelas em outro dispositivo. Até você confirmar uma equipe, os membros, os dispositivos deles e o que eles compartilham ficam ocultos aqui, e nada é compartilhado com ela. Se você não conhece uma equipe, saia dela: sua conta deixa a equipe em todos os seus dispositivos.",
+  "relay_unconfirmed_owner": "Proprietário, segundo o relay: {{owner}}",
+  "relay_unconfirmed_no_owner": "O relay não informa um proprietário",
+  "relay_unconfirmed_own": "Segundo o relay, esta equipe é sua. Se você sair, ela passa para o membro mais antigo.",
+  "relay_unconfirmed_own_alone": "Segundo o relay, esta equipe é sua e você é o único membro. Se você sair, a equipe é excluída.",
+  "relay_unconfirmed_confirm": "Confirmar",
+  "relay_unconfirmed_confirm_aria": "Confirmar {{name}}",
+  "relay_unconfirmed_leave": "Sair",
+  "relay_unconfirmed_leave_aria": "Sair de {{name}}",
+  "relay_unconfirmed_all_title": "Suas primeiras equipes neste dispositivo",
+  "relay_unconfirmed_all_desc": "Confirmar todas de uma vez: {{names}}",
+  "relay_unconfirmed_confirm_all": "Confirmar todas",
+  "relay_error_team_unconfirmed": "Confirme esta equipe primeiro em Configurações › Relay neste dispositivo.",
+  "relay_error_team_not_waiting": "Esta equipe não está mais aguardando confirmação."
 }
