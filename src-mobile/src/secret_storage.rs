@@ -93,6 +93,9 @@ impl Health {
     }
 }
 
+/// The webview knows these words too (see [`NOT_ON_DISK`]).
+const UNREAD: &str = "the store's file could not be read";
+
 /// Refuse to open a store whose file is there but reads as empty.
 ///
 /// `SharedPreferences` turns a failed read into an empty file, and the store
@@ -110,9 +113,7 @@ pub fn refuse_unread(
 ) -> Result<(), keyring_core::Error> {
     let failed = |e: String| keyring_core::Error::PlatformFailure(e.into());
     if file_exists().map_err(failed)? && reads_empty().map_err(failed)? {
-        return Err(keyring_core::Error::BadStoreFormat(
-            "the store's file could not be read".into(),
-        ));
+        return Err(keyring_core::Error::BadStoreFormat(UNREAD.into()));
     }
     Ok(())
 }

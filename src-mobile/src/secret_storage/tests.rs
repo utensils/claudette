@@ -413,6 +413,8 @@ struct OpenStore {
     key: AtomicBool,
     file: Arc<AtomicBool>,
     wipes: AtomicUsize,
+    /// Which wipe fails, counted from 1. 0: none.
+    failing_wipe: usize,
 }
 
 impl Platform for OpenStore {
@@ -425,21 +427,25 @@ impl Platform for OpenStore {
         Health::of(Err(outcome), || Ok(found))
     }
     fn wipe(&self) -> Result<(), String> {
-        self.wipes.fetch_add(1, Ordering::SeqCst);
+        if self.wipes.fetch_add(1, Ordering::SeqCst) + 1 == self.failing_wipe {
+            return Err("not deleted".into());
+        }
         self.key.store(false, Ordering::SeqCst);
         self.file.store(false, Ordering::SeqCst);
         Ok(())
     }
 }
 
-#[tokio::test]
-async fn a_file_the_open_store_writes_again_is_not_lost_secrets() {
+/// A fixture whose relay uses that store, the store, and how often the relay
+/// wrote to it.
+fn open_store_fixture(failing_wipe: usize) -> (Fixture, Arc<OpenStore>, Arc<AtomicUsize>) {
     let mut f = fixture(Phone::new(Health::Lost));
     let file = Arc::new(AtomicBool::new(true));
     let phone = Arc::new(OpenStore {
         key: AtomicBool::new(false),
         file: Arc::clone(&file),
         wipes: AtomicUsize::new(0),
+        failing_wipe,
     });
     let writes = Arc::new(AtomicUsize::new(0));
     let wrote = Arc::clone(&writes);
@@ -451,7 +457,12 @@ async fn a_file_the_open_store_writes_again_is_not_lost_secrets() {
             Ok(true)
         },
     )));
+    (f, phone, writes)
+}
 
+#[tokio::test]
+async fn a_file_the_open_store_writes_again_is_not_lost_secrets() {
+    let (f, phone, writes) = open_store_fixture(0);
     let platform: Arc<dyn Platform> = phone.clone();
     let done = reset(
         platform.clone(),
@@ -476,6 +487,32 @@ async fn a_file_the_open_store_writes_again_is_not_lost_secrets() {
             reason: Reason::Reopen
         }
     );
+}
+
+#[tokio::test]
+async fn a_second_wipe_that_fails_is_finished_by_the_next_reset() {
+    let (f, phone, _) = open_store_fixture(2);
+    let platform: Arc<dyn Platform> = phone.clone();
+    let again = || {
+        reset(
+            platform.clone(),
+            f.records.clone(),
+            &f.relay,
+            &f.relay_db,
+            &f.manager,
+            false,
+        )
+    };
+    let marker = f.records.sibling(UNFINISHED);
+
+    assert_eq!(again().await, Err(ResetError::Unfinished));
+    assert!(marker.exists());
+    assert_eq!(phone.health(), Health::Lost);
+
+    assert_eq!(again().await, Err(ResetError::Reopen));
+    assert!(!marker.exists());
+    assert!(!phone.file.load(Ordering::SeqCst), "left the file behind");
+    assert_eq!(phone.wipes.load(Ordering::SeqCst), 3);
 }
 
 #[test]
