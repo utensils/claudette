@@ -61,6 +61,16 @@ impl RelayControl {
         Ok(client)
     }
 
+    /// Re-read the teams in the background: the relay does not tell this
+    /// device when another one of the account creates a team. Only with a
+    /// client that runs; this never starts one.
+    pub fn refresh_teams(&self) {
+        let client = self.client().ok();
+        if let Some(client) = client.filter(|c| c.own_account().is_some()) {
+            client.refresh_teams();
+        }
+    }
+
     pub async fn team_create(&self, name: &str) -> Result<String, RelayUiError> {
         let client = self.team_client()?;
         self.wait_joined(&client).await?;

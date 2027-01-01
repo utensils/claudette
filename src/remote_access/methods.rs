@@ -212,6 +212,7 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_confirm_invite_grant",
     "relay_dismiss_invite_proposal",
     // Relay teams, invites and teammates (#1125).
+    "relay_teams_refresh",
     "relay_team_create",
     "relay_team_rename",
     "relay_team_leave",

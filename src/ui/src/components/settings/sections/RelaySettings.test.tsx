@@ -9,6 +9,7 @@ import type { RelayStatus } from "../../../types/relay";
 const services = vi.hoisted(() => ({
   getRelayStatus: vi.fn(),
   startRelay: vi.fn(() => Promise.resolve()),
+  relayRefreshTeams: vi.fn(() => Promise.resolve()),
   setRelayEnabled: vi.fn(() => Promise.resolve()),
   relayConfirmTeams: vi.fn((): Promise<void> => Promise.resolve()),
   relayLeaveTeam: vi.fn(() => Promise.resolve()),
@@ -128,6 +129,25 @@ describe("RelaySettings", () => {
     expect(c.textContent).toContain("Platform");
     await actUi(() => button(c, "relay_unconfirmed_confirm").click());
     expect(c.querySelector("[role='alert']")?.textContent).toContain("relay_error_team_not_waiting");
+  });
+
+  it("re-reads the teams once per visit", async () => {
+    await render(makeStatus({ phase: "enrolled" }));
+    expect(services.relayRefreshTeams).toHaveBeenCalledTimes(1);
+    for (const phase of ["starting", "enrolled"] as const) {
+      await actUi(() => useAppStore.setState({ relayStatus: makeStatus({ phase }) }));
+    }
+    expect(services.relayRefreshTeams).toHaveBeenCalledTimes(1);
+    await cleanupUi();
+    await render(makeStatus({ phase: "enrolled" }));
+    expect(services.relayRefreshTeams).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask for the teams with the relay off or its client not running", async () => {
+    await render(makeStatus({ enabled: false, phase: "off" }));
+    await cleanupUi();
+    await render(makeStatus({ phase: "not_started" }));
+    expect(services.relayRefreshTeams).not.toHaveBeenCalled();
   });
 
   it("offers invite and single sign-on when the relay has them", async () => {

@@ -1498,6 +1498,7 @@ fn main() {
             commands::relay_people::relay_dismiss_invite_proposal,
             commands::presence::presence_report_local,
             commands::presence::presence_leave_local,
+            commands::relay_teams::relay_teams_refresh,
             commands::relay_teams::relay_team_create,
             commands::relay_teams::relay_team_rename,
             commands::relay_teams::relay_team_leave,

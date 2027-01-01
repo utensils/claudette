@@ -1,4 +1,6 @@
 //! When a refused control socket is only worth a slow retry (§7.2, #1169).
+//! Tokens refused for the same reasons (§5.4) count too: without them no
+//! socket opens either.
 //!
 //! Most failures pass: the network, a relay restart, an expired token.
 //! A refusal such as `signature_invalid` or `nonce_invalid` can also be
@@ -24,7 +26,8 @@ use super::error::ErrorCode;
 /// a relay restart and gives ten fresh nonces a chance.
 pub const MAX_SAME_REFUSALS: u32 = 10;
 
-/// Counts consecutive refusals of the socket with the same code.
+/// Counts consecutive refusals of the socket, or of the tokens for it, with
+/// the same code.
 #[derive(Debug, Default)]
 pub(super) struct Refusals {
     last: Option<ErrorCode>,
@@ -63,7 +66,7 @@ impl Refusals {
 /// Whether `code` says the relay did not accept this device's proof. Only
 /// these two: a token failure leads to a refresh, a rate limit passes by
 /// itself, and nothing is known about a code from a later relay.
-fn counts(code: &ErrorCode) -> bool {
+pub(super) fn counts(code: &ErrorCode) -> bool {
     matches!(code, ErrorCode::SignatureInvalid | ErrorCode::NonceInvalid)
 }
 

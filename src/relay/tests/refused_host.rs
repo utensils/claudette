@@ -14,6 +14,7 @@ use crate::relay::device_log::{
     DeviceKind, DeviceRecord, LogEntry, RecordBody, RevokeReason, VerifiedLog,
 };
 use crate::relay::enrol::revoke_entry;
+use crate::relay::refusals::MAX_SAME_REFUSALS;
 use crate::relay::session::registry::{Attachment, GuestIdentity, LogicalSession};
 use crate::relay::session::{
     AcceptorConfig, Inbound, SecureChannel, SessionServer, SessionTimings, end_reason, run_acceptor,
@@ -148,4 +149,56 @@ async fn a_refused_host_ends_a_revoked_guests_session_once_it_is_back() {
     assert_eq!(session.end_reason(), Some(end_reason::DEVICE_REVOKED));
     acceptor.stop().await;
     client.close().await;
+}
+
+/// New tokens for the device's proof (§5.4) are bounded like the socket: ten
+/// refusals, then only the slow retry, which says why and recovers by itself.
+/// It counts from the first, whether the relay stopped taking the old token
+/// at the nonce or at the socket.
+#[tokio::test]
+async fn refused_tokens_are_retried_slowly_too() {
+    for (code, at_the_socket) in [("signature_invalid", false), ("nonce_invalid", true)] {
+        let phoenix = FakePhoenix::start().await;
+        phoenix.relay.lock().invites.insert("ABCD2345".into());
+        let store = store_with_a(&phoenix, "a1a1a1a100001465");
+        let config = ChannelsConfig {
+            refused_retry: Duration::from_secs(2),
+            ..client_config()
+        };
+        let a = start_device_channels(&phoenix, "a1a1a1a100001465", store, config).await;
+        a.client
+            .sign_in_with_invite("ABCD2345", "Sean")
+            .await
+            .unwrap();
+        a.client
+            .enrol_as_root(DeviceKind::Desktop, "Studio Mac")
+            .await
+            .unwrap();
+        a.client.connect().await.unwrap();
+        a.client.wait_ready(Duration::from_secs(10)).await.unwrap();
+        let before = {
+            let mut st = phoenix.relay.lock();
+            st.refuse_device_tokens = Some(code);
+            st.refresh_error = Some((401, "token_revoked".into()));
+            match at_the_socket {
+                true => st.refuse_sockets = Some(("token_expired", 1)),
+                false => st.expire_access_tokens(),
+            }
+            st.token_device_calls
+        };
+        phoenix.drop_all();
+        let calls = || phoenix.relay.lock().token_device_calls - before;
+        let state = a.client.connection_state().await.unwrap();
+        let refused = |s: &ConnectionState| matches!(s, ConnectionState::Refused { code: c, .. } if c == code);
+        wait_until(|| refused(&state.borrow())).await;
+        assert_eq!(calls(), MAX_SAME_REFUSALS as usize, "{code}");
+        // Many times the longest backoff of `client_config`.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(calls(), MAX_SAME_REFUSALS as usize, "{code}");
+        assert!(refused(&state.borrow()));
+
+        phoenix.relay.lock().refuse_device_tokens = None;
+        a.client.wait_ready(Duration::from_secs(10)).await.unwrap();
+        a.client.shutdown().await;
+    }
 }

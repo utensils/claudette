@@ -13,6 +13,14 @@ use crate::relay_ui::control;
 
 type R<T> = Result<T, RelayUiError>;
 
+/// Settings > Relay was opened: re-read the teams in the background. Nothing
+/// happens unless the relay client runs.
+#[tauri::command]
+pub async fn relay_teams_refresh(app: AppHandle) -> R<()> {
+    control(&app)?.refresh_teams();
+    Ok(())
+}
+
 /// Create a team owned by this account. Returns its id.
 #[tauri::command]
 pub async fn relay_team_create(app: AppHandle, name: String) -> R<String> {
@@ -130,6 +138,7 @@ mod tests {
         use claudette::remote_access::methods::{LOCAL_ONLY_METHODS, required_role};
         // Naming each function keeps this list in step with the commands.
         let _ = (
+            relay_teams_refresh,
             relay_team_create,
             relay_team_rename,
             relay_team_leave,
@@ -145,6 +154,7 @@ mod tests {
             relay_contact_compare_fingerprint,
         );
         let names = [
+            "relay_teams_refresh",
             "relay_team_create",
             "relay_team_rename",
             "relay_team_leave",
@@ -159,7 +169,7 @@ mod tests {
             "relay_contact_reverify",
             "relay_contact_compare_fingerprint",
         ];
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 14);
         for name in names {
             assert!(
                 LOCAL_ONLY_METHODS.contains(&name),

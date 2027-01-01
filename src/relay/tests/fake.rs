@@ -116,6 +116,8 @@ pub struct FakeState {
     pub next_token: u64,
     pub refresh_calls: usize,
     pub token_device_calls: usize,
+    /// Refuse every `POST /tokens/device` with `403` and this code.
+    pub refuse_device_tokens: Option<&'static str>,
     pub socket_nonce_calls: usize,
     pub invites: HashSet<String>,
     pub token_nonces: HashMap<[u8; 32], (Uuid, [u8; 32])>,
@@ -476,6 +478,9 @@ impl FakeRelay {
             }
             (Method::Post, "/api/v1/tokens/device") => {
                 st.token_device_calls += 1;
+                if let Some(code) = st.refuse_device_tokens {
+                    return err(403, code);
+                }
                 let account = Uuid::parse_str(&s("account_id")).unwrap();
                 let device = b64_decode_fixed::<32>("d", &s("device_id")).unwrap();
                 let nonce = b64_decode_fixed::<32>("n", &s("nonce")).unwrap();

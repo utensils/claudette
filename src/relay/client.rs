@@ -40,6 +40,7 @@ use super::http::{HttpBackend, ReqwestBackend, Secret};
 use super::layouts::{ConnectDecision, socket_auth};
 use super::own_log::OwnLog;
 use super::pins::{FirstContact, IdentityChange, PinCheck, PinStore};
+use super::refusals;
 use super::root_check::explain_refusal;
 use super::signaling::{
     ConnectAnswer, ConnectOffer, ConnectOutcome, OnlineDevice, PendingConnect, PresenceTracker,
@@ -1625,6 +1626,18 @@ impl ClientSocketAuth {
             other => AuthFailure::Retry(other.to_string()),
         }
     }
+
+    /// The same when getting a token failed, which can need this device's
+    /// proof (§5.4).
+    fn no_token(e: RelayError) -> AuthFailure {
+        match e {
+            RelayError::Remote(r) if refusals::counts(&r.code) => AuthFailure::Refused {
+                status: r.status.unwrap_or(0),
+                code: r.code,
+            },
+            other => Self::fatal_or_retry(other),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -1643,18 +1656,14 @@ impl SocketAuth for ClientSocketAuth {
             .ok_or(AuthFailure::Fatal(RelayError::NotEnrolled))?;
         // The socket authenticates with the very token the nonce was
         // fetched with: the relay binds the nonce to that token's device.
-        let mut token = inner
-            .tokens
-            .access_token()
-            .await
-            .map_err(Self::fatal_or_retry)?;
+        let mut token = inner.tokens.access_token().await.map_err(Self::no_token)?;
         let nonce = match inner.api.socket_nonce(&token).await {
             Err(e) if e.remote_code().is_some_and(ErrorCode::is_token_failure) => {
                 token = inner
                     .tokens
                     .after_unauthorized(&token)
                     .await
-                    .map_err(Self::fatal_or_retry)?;
+                    .map_err(Self::no_token)?;
                 inner.api.socket_nonce(&token).await
             }
             other => other,
@@ -1691,7 +1700,7 @@ impl SocketAuth for ClientSocketAuth {
             Some(c) if c.is_token_failure() => {
                 match self.inner.tokens.after_unauthorized(token).await {
                     Ok(_) => AuthFailure::Retry(format!("token refreshed after {c:?}")),
-                    Err(e) => Self::fatal_or_retry(e),
+                    Err(e) => Self::no_token(e),
                 }
             }
             other => AuthFailure::Retry(format!("HTTP {status} {other:?}")),

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../ui";
-import { clearRelayError, startRelay } from "../../../services/tauri";
+import { clearRelayError, relayRefreshTeams, startRelay } from "../../../services/tauri";
 import { useRelayStatus } from "../../../hooks/useRelayStatus";
 import { relayErrorText, relayLogProblemText } from "../../relay/relayModel";
 import type { RelayUiError } from "../../../types/relay";
@@ -34,6 +34,16 @@ export function RelaySettings() {
       void run("start", startRelay);
     }
   }, [status, run]);
+
+  // A team made on another computer is only learned of by asking. Once per
+  // visit, and only of a client that already runs: one that starts asks itself.
+  const phase = status?.enabled ? status.phase : null;
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || phase === null || phase === "off") return;
+    asked.current = true;
+    if (phase === "enrolled") void relayRefreshTeams().catch(() => undefined);
+  }, [phase]);
 
   if (!status) return <h2 className={settingsStyles.sectionTitle}>{t("relay_title")}</h2>;
 
