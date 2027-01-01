@@ -315,7 +315,10 @@ export type WorkflowStartProblemCode =
   | "workspace_not_found"
   | "repository_not_found"
   | "workspace_unavailable"
+  /** The owner can allow its code in the app. */
   | "workspace_not_trusted"
+  /** Its trust cannot be read or is contradictory: nothing to allow. */
+  | "workspace_trust_unknown"
   | "review_workspace"
   | "uncommitted_changes"
   | "changes_unknown"

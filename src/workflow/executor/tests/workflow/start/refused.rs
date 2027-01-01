@@ -62,8 +62,19 @@ fn refusals() -> Vec<(&'static str, Setup)> {
             db.set_workspace_code_trust("w1", CodeTrust::Untrusted)
                 .unwrap();
         }),
-        (code::WORKSPACE_NOT_TRUSTED, |f, _| {
+        // The database says trusted, so the app has nothing to allow.
+        (code::WORKSPACE_TRUST_UNKNOWN, |f, _| {
             crate::code_trust::write_marker(&f.worktree()).unwrap();
+        }),
+        (code::WORKSPACE_TRUST_UNKNOWN, |f, _| {
+            f.without_git_directory()
+        }),
+        // The app would offer it here and fail: there is no commit to show.
+        (code::WORKSPACE_TRUST_UNKNOWN, |f, _| {
+            let db = f.db();
+            db.set_workspace_code_trust("w1", CodeTrust::Untrusted)
+                .unwrap();
+            f.without_git_directory();
         }),
         (code::REVIEW_WORKSPACE, |f, _| {
             link_to_pull_request(&f.db(), &f.chat)
@@ -376,6 +387,7 @@ async fn a_preflight_for_a_new_workspace_leaves_out_only_what_needs_one() {
         code::WORKSPACE_NOT_FOUND,
         code::WORKSPACE_UNAVAILABLE,
         code::WORKSPACE_NOT_TRUSTED,
+        code::WORKSPACE_TRUST_UNKNOWN,
         code::REVIEW_WORKSPACE,
         code::UNCOMMITTED_CHANGES,
         code::CHANGES_UNKNOWN,

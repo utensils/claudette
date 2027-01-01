@@ -118,6 +118,11 @@ impl Fixture {
         }
     }
 
+    /// Nothing holds the marker of an untrusted workspace then.
+    fn without_git_directory(&self) {
+        std::fs::remove_dir_all(self.worktree().join(".git")).unwrap();
+    }
+
     fn without_commits(&self) {
         std::fs::remove_dir_all(self.worktree().join(".git")).unwrap();
         self.git(&["init", "-b", "main"]);

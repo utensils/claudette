@@ -94,7 +94,11 @@ pub mod code {
     pub const REPOSITORY_NOT_FOUND: &str = "repository_not_found";
     /// It is archived or has no files.
     pub const WORKSPACE_UNAVAILABLE: &str = "workspace_unavailable";
+    /// The owner can allow its code in the app.
     pub const WORKSPACE_NOT_TRUSTED: &str = "workspace_not_trusted";
+    /// Its trust cannot be read, or the database and the marker at the worktree
+    /// disagree. The app has nothing to allow.
+    pub const WORKSPACE_TRUST_UNKNOWN: &str = "workspace_trust_unknown";
     /// It was made to review a pull request, and the step writes.
     pub const REVIEW_WORKSPACE: &str = "review_workspace";
     /// A step writes, so these would end up in its commit.
@@ -137,11 +141,12 @@ pub mod code {
     /// None of the bots here could work at a step whose plugin chooses them.
     pub const NO_BOT_TO_CHOOSE: &str = "no_bot_to_choose";
 
-    pub const ALL: [&str; 31] = [
+    pub const ALL: [&str; 32] = [
         WORKSPACE_NOT_FOUND,
         REPOSITORY_NOT_FOUND,
         WORKSPACE_UNAVAILABLE,
         WORKSPACE_NOT_TRUSTED,
+        WORKSPACE_TRUST_UNKNOWN,
         REVIEW_WORKSPACE,
         UNCOMMITTED_CHANGES,
         CHANGES_UNKNOWN,
@@ -356,10 +361,17 @@ impl Executor {
                 "the workspace is archived or has no files",
             );
         } else if trust != WorkspaceTrust::Trusted {
-            found.add(
-                code::WORKSPACE_NOT_TRUSTED,
-                "the workspace is not trusted to run its code",
-            );
+            if bots::trust::owner_can_allow(&db, workspace_id) {
+                found.add(
+                    code::WORKSPACE_NOT_TRUSTED,
+                    "the workspace is not trusted to run its code",
+                );
+            } else {
+                found.add(
+                    code::WORKSPACE_TRUST_UNKNOWN,
+                    "Claudette cannot tell whether the workspace is trusted to run its code",
+                );
+            }
         }
         if let Some(run) = db.active_workflow_in(workspace_id)? {
             found.add_active(run);
