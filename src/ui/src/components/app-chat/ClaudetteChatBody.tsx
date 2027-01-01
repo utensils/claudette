@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   appChatReset,
-  appChatSendMessage,
   appChatStop,
   type AppChatContext,
 } from "../../services/tauri/appChat";
@@ -10,6 +9,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
 import { PanelHeader } from "../shared/PanelHeader";
 import { AgentStatus, Button, Icon, Mascot, type AgentStatusState, type IconName } from "../ui";
+import { AppChatComposer } from "./AppChatComposer";
 import { AppChatProposalCard } from "./AppChatProposalCard";
 import { AppChatQuestionCard } from "./AppChatQuestionCard";
 import { AppChatToolCallChip } from "./AppChatToolCallChip";
@@ -110,9 +110,8 @@ export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
   const openClaudetteChatDrawer = useAppStore((s) => s.openClaudetteChatDrawer);
   const closeClaudetteChatDrawer = useAppStore((s) => s.closeClaudetteChatDrawer);
 
-  const [draft, setDraft] = useState("");
+  const sendAppChatPrompt = useAppStore((s) => s.sendAppChatPrompt);
   const [localError, setLocalError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const activeContext = useMemo<AppChatContext>(() => {
@@ -161,26 +160,14 @@ export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
     appChat.pending_question,
   ]);
 
-  const sendPrompt = useCallback(
-    async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed || sending || isRunning) return;
-      setSending(true);
-      setLocalError(null);
-      try {
-        await appChatSendMessage({
-          content: trimmed,
-          context: activeContext,
-        });
-        setDraft("");
-      } catch (err) {
-        setLocalError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSending(false);
-      }
-    },
-    [activeContext, isRunning, sending],
-  );
+  const sendPrompt = async (starter?: string) => {
+    setLocalError(null);
+    try {
+      await sendAppChatPrompt(activeContext, starter);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleStop = useCallback(async () => {
     setLocalError(null);
@@ -200,13 +187,6 @@ export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
       setLocalError(err instanceof Error ? err.message : String(err));
     }
   }, [resetAppChatLocal]);
-
-  const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void sendPrompt(draft);
-    }
-  };
 
   const headerLeft = (
     <div className={styles.headerTitleGroup}>
@@ -375,40 +355,12 @@ export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
         </div>
       )}
 
-      <div className={styles.composerWrap}>
-        <div className={styles.composerBox}>
-          <textarea
-            className={styles.composerInput}
-            rows={1}
-            value={draft}
-            placeholder={t("composer_placeholder")}
-            aria-label={t("composer_placeholder")}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
-          />
-          {isRunning ? (
-            <Button
-              variant="destructive"
-              size="sm"
-              icon={<Icon name="stop" size={14} />}
-              onClick={() => void handleStop()}
-            >
-              {t("stop")}
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Icon name="send" size={14} />}
-              disabled={!draft.trim() || sending}
-              onClick={() => void sendPrompt(draft)}
-            >
-              {t("send")}
-            </Button>
-          )}
-        </div>
-        <div className={styles.composerHint}>{t("composer_hint")}</div>
-      </div>
+      <AppChatComposer
+        running={isRunning}
+        autoFocus={!appChat.pending_question}
+        onSend={() => void sendPrompt()}
+        onStop={() => void handleStop()}
+      />
     </div>
   );
 }

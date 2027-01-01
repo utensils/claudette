@@ -42,8 +42,9 @@
   "question_custom_placeholder": "または自由記述で回答…",
   "question_submit": "回答を送信",
   "question_submitting": "回答を送信中",
-  "composer_placeholder": "設定変更、ワークスペース作成、スケジュール設定、Lua ワークフロー設計を Claudette に依頼…",
-  "composer_hint": "Enter で送信、Shift+Enter で改行",
+  "composer_placeholder": "Claudette に質問…",
+  "composer_hint": "Enter で送信 · Shift+Enter で改行",
+  "composer_running_hint": "Claudette の処理中も次のメッセージを下書きできます。",
   "send": "送信",
   "stop": "停止"
 }

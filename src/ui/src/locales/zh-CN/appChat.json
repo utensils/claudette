@@ -42,8 +42,9 @@
   "question_custom_placeholder": "或输入自定义回答…",
   "question_submit": "提交回答",
   "question_submitting": "正在提交回答",
-  "composer_placeholder": "让 Claudette 修改设置、创建工作区、配置定时任务或设计 Lua 工作流…",
-  "composer_hint": "按 Enter 发送，Shift+Enter 换行",
+  "composer_placeholder": "问问 Claudette…",
+  "composer_hint": "Enter 发送 · Shift+Enter 换行",
+  "composer_running_hint": "Claudette 工作时，你可以先起草下一条消息。",
   "send": "发送",
   "stop": "停止"
 }
