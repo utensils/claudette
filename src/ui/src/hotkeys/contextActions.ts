@@ -40,6 +40,7 @@ import type { ChatSession } from "../types/chat";
 // the import lands in a chunk that has its dependencies resolved by the
 // time module init runs.
 import { createWorkspaceOrchestrated } from "../hooks/useCreateWorkspace";
+import { confirmEndsWorkflowRuns } from "../components/workflows/run/confirmEndsRuns";
 
 export interface ContextActionDeps {
   /** Override the new-session backend call; tests pass a stub.
@@ -54,6 +55,8 @@ export interface ContextActionDeps {
    *  prompt. Tests pass a stub that resolves to the predetermined
    *  answer (and can synchronize on the resolution). */
   confirm: (message: string) => Promise<boolean>;
+  /** Asks before closing a chat stops the workflow that runs in it. */
+  confirmEndsRuns: typeof confirmEndsWorkflowRuns;
 }
 
 const DEFAULT_DEPS: ContextActionDeps = {
@@ -66,6 +69,7 @@ const DEFAULT_DEPS: ContextActionDeps = {
       okLabel: i18n.t("hotkey_close_session_confirm"),
       cancelLabel: i18n.t("cancel"),
     }),
+  confirmEndsRuns: confirmEndsWorkflowRuns,
 };
 
 function resolveDeps(overrides?: Partial<ContextActionDeps>): ContextActionDeps {
@@ -305,6 +309,8 @@ export function executeCloseTab(overrides?: Partial<ContextActionDeps>): void {
       }
       if (!ok) return;
     }
+    const ending = { kind: "close_chat", chat_session_id: sessionId } as const;
+    if (!(await deps.confirmEndsRuns(ending))) return;
 
     // Re-read the store because the user may have switched sessions
     // while the modal was up. If the active session changed mid-flight

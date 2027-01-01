@@ -98,6 +98,7 @@ function startedRun(
     answers: [],
     workflow: null,
     current_step: null,
+    asks_before_push: null,
     steps: [],
     history: [],
   };

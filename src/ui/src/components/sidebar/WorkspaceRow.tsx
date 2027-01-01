@@ -17,6 +17,7 @@ import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { PrTag } from "./PrTag";
 import { workspaceRowBadge } from "./workspaceRowState";
+import { runAsks } from "../workflows/run/askingRuns";
 import styles from "./Sidebar.module.css";
 import rowStyles from "./WorkspaceRow.module.css";
 
@@ -106,6 +107,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       s.unreadCompletions.has(workspaceId),
       agentStatus,
       backgroundAgents,
+      runAsks(s.activeWorkflowRuns, workspaceId),
     ),
   );
   const envPreparing = useAppStore((s) => {

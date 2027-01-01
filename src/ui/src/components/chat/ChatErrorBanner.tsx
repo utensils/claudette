@@ -5,6 +5,7 @@ import { useWorkspaceLifecycle } from "../../hooks/useWorkspaceLifecycle";
 import { isContextWindowError } from "./contextOverflowDetection";
 import styles from "./ChatErrorBanner.module.css";
 import chatStyles from "./ChatPanel.module.css";
+import { RunningNote } from "../workflows/run/RunningNote";
 
 interface Props {
   /** The full error message returned from the chat send (already
@@ -146,6 +147,7 @@ export function ChatErrorBanner({
       )}
       {isMissingWorktree && workspaceId && (
         <div className={styles.actions}>
+          <RunningNote workspaceId={workspaceId} />
           <button
             type="button"
             className={styles.actionButton}

@@ -1,11 +1,11 @@
 ---
 title: Workflows
-description: Browse, read, edit and share Claudette's multi-step workflows from the Workflows page.
+description: Browse, run, edit and share Claudette's multi-step workflows from the Workflows page.
 ---
 
 A workflow is a repeatable job for your [bots](/claudette/features/bots/): named steps, what each one can lead to, and where it stops to ask you. **Workflows** at the top of the sidebar, between **Documents** and **Scheduled**, opens the page. **Open Workflows** in the Command Palette goes there too.
 
-The page is for reading, editing and sharing workflows. It cannot run one yet.
+The page is for reading, running, editing and sharing workflows.
 
 These are Claudette's own workflows. Claude Code has a separate [Workflow tool](/claudette/features/workflows/), which an agent uses inside a chat.
 
@@ -31,9 +31,41 @@ A row also says when:
 
 If the repository has a [Lua workflow policy](/claudette/features/lua-workflows/), it appears under **From this repository** with its source and any error. It steers factories and is not one of the workflows.
 
+While a workflow is at work, **Running now** at the top of the page lists it with its workspace and current step. Select it to open its run. The number beside **Workflows** in the sidebar is still how many workflows you have.
+
+## Running a workflow
+
+Press **Run** on a workflow's row or page, or type `/workflow` in a chat, followed by what it should do if you like. A form asks for:
+
+- **Workflow** and **What should it do?**
+- **Where**: a new workspace, or one you already have in the repository. Started with `/workflow`, it is the workspace and chat you are in. Started from the page in an existing workspace, it gets a new chat there.
+- The command of a check step, when the workflow has one you may replace: the workflow's own, the one you used last time, or another.
+
+The form also says when the workflow will ask you, and how often it fixes problems by itself.
+
+Anything that stops the start is listed in the form, with a button that fixes it where there is one: create or approve a bot, trust the workspace, approve commands, open the run that is in the way. What you typed is kept while you do that, and counts as unsaved changes when you quit.
+
+**Review commands** shows the exact commands before you approve them. If they changed in the meantime, you are shown the new ones and asked again. Approving a check means trusting what the branch makes it do, because it runs the code of the branch.
+
+For a new workspace, Claudette checks the repository first and creates the workspace only when that check passes. The workflow is checked again in the new workspace. If it cannot start there, the workspace is kept and the form says so.
+
+Workflows run in workspaces on this computer. This version cannot run command or source control steps yet, and says so in the form.
+
+## The card in the chat
+
+A workflow shows one card in its chat, which stays current: its name and state, an icon for each step of the usual path, and one sentence on where it is. **Open run** shows the whole run.
+
+When it needs you, the card has the answers. **Read the plan** shows what you are approving. An answer that sends the bots back to work asks what should change first. A question can also be answered on the run's page; the first answer counts, and the other place shows it. **Stop** asks once more before it stops.
+
+A workflow that waits for you marks its workspace in the sidebar, on the dashboard and in the tray, and sends one [notification](/claudette/features/notifications/) per question.
+
+Closing the chat of a running workflow, or archiving or putting its workspace to sleep, stops the workflow. Claudette asks first.
+
+Bots you call by name in a chat keep [their own card](/claudette/features/bots/).
+
 ## One workflow
 
-Open a row to see its map. A step with a bot problem is marked on it. Select a step to read about it beside the map, or below the map when the window is too narrow for both. Where it is too narrow for the map itself, the steps are shown as a list with each result and where it leads.
+Open a row to see its map. When the workflow runs commands, the page says whether you have approved them. **Withdraw approval** takes that back after asking; runs already going continue. A step with a bot problem is marked on it. Select a step to read about it beside the map, or below the map when the window is too narrow for both. Where it is too narrow for the map itself, the steps are shown as a list with each result and where it leads.
 
 - **Who does it**: the bots and what each may do, or you, or the command. A warning shows where a bot's access and the step disagree, because the bot's access is what applies.
 - **What it can touch**: what the step is meant to do with files, the command it runs (each argument in quotes, as in the import preview), and whether it waits for your approval. A command can change anything your account can.

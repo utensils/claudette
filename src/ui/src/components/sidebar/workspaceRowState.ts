@@ -1,4 +1,6 @@
 import type { ChatSession } from "../../types";
+import type { ActiveWorkflowRun } from "../../types/workflowRuns";
+import { runAsks } from "../workflows/run/askingRuns";
 import type { SubagentRun } from "../../types/subagent";
 import type { AgentStatus, Workspace } from "../../types/workspace";
 import { isAgentBusy } from "../../utils/agentStatus";
@@ -12,7 +14,8 @@ export type WorkspaceRowBadge = "ask" | "plan" | "done" | null;
  *
  * A pending question outranks a plan, which outranks an unread completion;
  * an unread completion only counts once the agent, and any background
- * agents it launched, have stopped working.
+ * agents it launched, have stopped working. A workflow that asks the owner
+ * (`runAsks`) counts as a question.
  * Returns a primitive so a store selector built on it only re-renders the
  * row when the badge itself changes.
  */
@@ -21,7 +24,9 @@ export function workspaceRowBadge(
   unreadCompletion: boolean,
   agentStatus: AgentStatus | undefined,
   backgroundAgents = false,
+  runAsks = false,
 ): WorkspaceRowBadge {
+  if (runAsks) return "ask";
   let hasPlan = false;
   for (const s of sessions ?? []) {
     if (!s.needs_attention) continue;
@@ -56,6 +61,7 @@ export function repoAttention(
   unreadCompletions: ReadonlySet<string>,
   liveAgentTasks?: Readonly<Record<string, readonly string[]>>,
   subagentRuns?: Readonly<Record<string, readonly SubagentRun[]>>,
+  workflowRuns?: readonly ActiveWorkflowRun[],
 ): RepoAttention {
   let count = 0;
   let ask = false;
@@ -67,6 +73,7 @@ export function repoAttention(
       unreadCompletions.has(ws.id),
       ws.agent_status,
       sessionsHaveLiveAgents(liveAgentTasks, sessions, subagentRuns),
+      runAsks(workflowRuns, ws.id),
     );
     if (!badge) continue;
     count++;

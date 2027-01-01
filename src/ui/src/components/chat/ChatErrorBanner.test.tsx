@@ -27,6 +27,9 @@ const lifecycle = vi.hoisted(() => ({
   restore: vi.fn<(id: string) => Promise<LifecycleResult>>(async () => ({ ok: true })),
 }));
 
+// Reads the store itself, which is a stand-in here.
+vi.mock("../workflows/run/RunningNote", () => ({ RunningNote: () => null }));
+
 vi.mock("../../hooks/useWorkspaceLifecycle", () => ({
   useWorkspaceLifecycle: () => lifecycle,
 }));

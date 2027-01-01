@@ -115,18 +115,25 @@ import factoryStartFr from "./locales/fr/factoryStart.json";
 import factoryLoopFr from "./locales/fr/factoryLoop.json";
 import factorySettingsFr from "./locales/fr/factorySettings.json";
 import workflowMapEn from "./locales/en/workflowMap.json";
+import workflowRunEn from "./locales/en/workflowRun.json";
 import workflowsEn from "./locales/en/workflows.json";
 import workflowMapEs from "./locales/es/workflowMap.json";
+import workflowRunEs from "./locales/es/workflowRun.json";
 import workflowsEs from "./locales/es/workflows.json";
 import workflowMapPtBr from "./locales/pt-BR/workflowMap.json";
+import workflowRunPtBr from "./locales/pt-BR/workflowRun.json";
 import workflowsPtBr from "./locales/pt-BR/workflows.json";
 import workflowMapJa from "./locales/ja/workflowMap.json";
+import workflowRunJa from "./locales/ja/workflowRun.json";
 import workflowsJa from "./locales/ja/workflows.json";
 import workflowMapZhCn from "./locales/zh-CN/workflowMap.json";
+import workflowRunZhCn from "./locales/zh-CN/workflowRun.json";
 import workflowsZhCn from "./locales/zh-CN/workflows.json";
 import workflowMapDe from "./locales/de/workflowMap.json";
+import workflowRunDe from "./locales/de/workflowRun.json";
 import workflowsDe from "./locales/de/workflows.json";
 import workflowMapFr from "./locales/fr/workflowMap.json";
+import workflowRunFr from "./locales/fr/workflowRun.json";
 import workflowsFr from "./locales/fr/workflows.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "es", "pt-BR", "ja", "zh-CN", "de", "fr"] as const;
@@ -159,6 +166,7 @@ void i18n.use(initReactI18next).init({
     "factoryLoop",
     "factorySettings",
     "workflowMap",
+    "workflowRun",
     "workflows",
   ],
   defaultNS: "common",
@@ -182,6 +190,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopEn,
       factorySettings: factorySettingsEn,
       workflowMap: workflowMapEn,
+      workflowRun: workflowRunEn,
       workflows: workflowsEn,
     },
     es: {
@@ -202,6 +211,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopEs,
       factorySettings: factorySettingsEs,
       workflowMap: workflowMapEs,
+      workflowRun: workflowRunEs,
       workflows: workflowsEs,
     },
     "pt-BR": {
@@ -222,6 +232,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopPtBr,
       factorySettings: factorySettingsPtBr,
       workflowMap: workflowMapPtBr,
+      workflowRun: workflowRunPtBr,
       workflows: workflowsPtBr,
     },
     ja: {
@@ -242,6 +253,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopJa,
       factorySettings: factorySettingsJa,
       workflowMap: workflowMapJa,
+      workflowRun: workflowRunJa,
       workflows: workflowsJa,
     },
     "zh-CN": {
@@ -262,6 +274,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopZhCn,
       factorySettings: factorySettingsZhCn,
       workflowMap: workflowMapZhCn,
+      workflowRun: workflowRunZhCn,
       workflows: workflowsZhCn,
     },
     de: {
@@ -282,6 +295,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopDe,
       factorySettings: factorySettingsDe,
       workflowMap: workflowMapDe,
+      workflowRun: workflowRunDe,
       workflows: workflowsDe,
     },
     fr: {
@@ -303,6 +317,7 @@ void i18n.use(initReactI18next).init({
       factoryLoop: factoryLoopFr,
       factorySettings: factorySettingsFr,
       workflowMap: workflowMapFr,
+      workflowRun: workflowRunFr,
       workflows: workflowsFr,
     },
   },

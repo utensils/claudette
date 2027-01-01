@@ -318,3 +318,27 @@ describe("WorkspaceRow", () => {
     expect(renders).toEqual(before);
   });
 });
+
+describe("a workflow that asks the owner", () => {
+  afterEach(cleanupUi);
+
+  it("marks the row, and only while it asks", async () => {
+    useAppStore.setState({
+      workspaces: [makeWorkspace("wf")],
+      sessionsByWorkspace: {},
+      activeWorkflowRuns: [],
+    });
+    const { container } = await renderUi(row("wf", {}));
+    const before = container.innerHTML;
+    await actUi(() => {
+      useAppStore.setState({
+        activeWorkflowRuns: [{ id: "r", workspace_id: "wf", status: "needs_owner" }] as never,
+      });
+    });
+    expect(container.innerHTML).not.toBe(before);
+    await actUi(() => {
+      useAppStore.setState({ activeWorkflowRuns: [] });
+    });
+    expect(container.innerHTML).toBe(before);
+  });
+});

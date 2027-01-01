@@ -108,6 +108,7 @@ export function Dashboard() {
   // The queue lists every pending item from the store's maps; the card
   // glyphs (and so the header count) read the sessions' attention fields
   // through the sidebar row's rule, so a card never disagrees with its row.
+  const workflowRuns = useAppStore((s) => s.activeWorkflowRuns);
   const needsYouInput = useMemo(
     () => ({
       workspaces: activeWorkspaces,
@@ -116,8 +117,9 @@ export function Dashboard() {
       agentApprovals,
       planApprovals,
       subagentControls,
+      workflowRuns,
     }),
-    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals, subagentControls],
+    [activeWorkspaces, sessionsByWorkspace, agentQuestions, agentApprovals, planApprovals, subagentControls, workflowRuns],
   );
   const needsYouItems = useMemo(() => deriveNeedsYou(needsYouInput), [needsYouInput]);
   const attention = useMemo(() => attentionFlagsByWorkspace(needsYouInput), [needsYouInput]);

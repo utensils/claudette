@@ -43,6 +43,7 @@ import { useQueuedMessageAutoDispatch } from "../../hooks/useQueuedMessageAutoDi
 import { useWorkspaceTurns } from "../chat/bots/workspaceTurn";
 import { useDocumentsSync } from "../../hooks/useDocumentsSync";
 import { useWindowWork } from "../../hooks/useWindowWork";
+import { useActiveWorkflowRuns } from "../workflows/run/useActiveWorkflowRuns";
 import { useAppChatStream } from "../../hooks/useAppChatStream";
 import styles from "./AppLayout.module.css";
 
@@ -85,6 +86,7 @@ export function AppLayout() {
   useDocumentsSync();
   useAppChatStream();
   useWindowWork();
+  useActiveWorkflowRuns();
 
 
   // Main-pane priority: an explicitly opened file from the Files tree

@@ -14,6 +14,8 @@ import {
   type DashboardStatusBucket,
 } from "../components/dashboard/dashboardModel";
 import { workspaceRowBadge } from "../components/sidebar/workspaceRowState";
+import { runAsks } from "../components/workflows/run/askingRuns";
+import type { ActiveWorkflowRun } from "../types/workflowRuns";
 import { agentStatusState, type AgentStatusState } from "./agentStatusState";
 import { sessionsHaveLiveAgents } from "./liveAgentTasks";
 import {
@@ -161,8 +163,9 @@ export function workspaceAgentState(
   sessions: readonly Pick<ChatSession, "needs_attention" | "attention_kind">[] | undefined,
   unreadCompletion: boolean,
   backgroundAgents = false,
+  runAsks = false,
 ): AgentStatusState {
-  const badge = workspaceRowBadge(sessions, false, undefined);
+  const badge = workspaceRowBadge(sessions, false, undefined, false, runAsks);
   return cardStatus(
     ws.agent_status,
     { question: badge === "ask", plan: badge === "plan" },
@@ -193,6 +196,8 @@ export interface SidebarActivitySource {
   liveAgentTasks?: Readonly<Record<string, readonly string[]>>;
   /** Host-tracked subagent runs (includes live Codex/ACP workers). */
   subagentRuns?: Readonly<Record<string, readonly SubagentRun[]>>;
+  /** Workflows at work: one that asks the owner marks its workspace. */
+  activeWorkflowRuns?: readonly ActiveWorkflowRun[];
 }
 
 /** Whether the current view needs agent state or last activity at all. */
@@ -218,6 +223,7 @@ export function sidebarActivityKey(s: SidebarActivitySource): string {
           s.sessionsByWorkspace[ws.id],
           s.subagentRuns,
         ),
+        runAsks(s.activeWorkflowRuns, ws.id),
       );
       const lastUsed = s.lastMessages[ws.id]?.created_at ?? ws.created_at;
       return `${ws.id}\t${state}\t${lastUsed}`;

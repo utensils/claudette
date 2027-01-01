@@ -18,6 +18,7 @@ import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { EnvTrustModal } from "./EnvTrustModal";
 import { RequiredInputsModal } from "./RequiredInputsModal";
 import { CreateScheduledTaskModal } from "./CreateScheduledTaskModal";
+import { StartWorkflowModal } from "../workflows/start/StartWorkflowModal";
 import { UsageModal } from "../usage/UsageModal";
 import { MetricDetailModal } from "../metrics/detail/MetricDetailModal";
 import { METRIC_DETAIL_MODAL } from "../metrics/detail/types";
@@ -79,6 +80,8 @@ export function ModalRouter() {
       return <EnvTrustModal />;
     case "requiredInputs":
       return <RequiredInputsModal />;
+    case "startWorkflow":
+      return <StartWorkflowModal />;
     case "createScheduledTask":
       return <CreateScheduledTaskModal />;
     case METRIC_DETAIL_MODAL:

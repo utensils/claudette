@@ -83,7 +83,13 @@ export interface WorkflowRunDetail {
   /** The step at work, the gate, or the step the run asks about. Null once it
    *  is over. */
   current_step: string | null;
-  /** Every step of the definition, also those not reached. */
+  /** Whether the owner is certain to be asked before the run gets to a source
+   *  control step, from where it is now. False when it may get there without
+   *  asking, such as while an approval stands for the commit. Null when it
+   *  cannot get to one, or is over. */
+  asks_before_push: boolean | null;
+  /** Every step of the definition, also those not reached. Empty, as is
+   *  `history`, if the run's events do not add up. */
   steps: WorkflowStepState[];
   /** Every time the run was at a step, oldest first. */
   history: WorkflowStepVisit[];
@@ -128,6 +134,10 @@ export interface WorkflowStepState {
   status: WorkflowStepStatus;
   /** How often it began. 0 when it was not reached. */
   round: number;
+  /** For a step with `max_rounds`, as the run counts them: `limit` includes
+   *  what the owner allowed beyond it. `round` can be higher than `used`, as a
+   *  step that begins again because the commit moved spends none. */
+  rounds: { used: number; limit: number } | null;
   /** Its last result, or the owner's last answer at a gate. */
   outcome: string | null;
   commit: string | null;
@@ -145,9 +155,16 @@ export interface WorkflowStepVisit {
   /** 1 the first time the step began. */
   round: number;
   status: WorkflowStepStatus;
-  /** The result or the owner's answer. With the step, it names the line of the
-   *  definition the run took from here. */
+  /** The result or the owner's answer. */
   outcome: string | null;
+  /** Where the run went from here: a step, or `ask_owner`. Null while it is
+   *  here, and when it stopped here. Can differ from where the definition
+   *  sends the outcome. */
+  next: string | null;
+  /** False for an approval that did not count, because a result was missing or
+   *  nobody knew the commit. The run took the outcome's line only if `counted`
+   *  and `next` is where that line goes. */
+  counted: boolean;
   commit: string | null;
   started_at: string;
   finished_at: string | null;
@@ -155,6 +172,9 @@ export interface WorkflowStepVisit {
   problem: WorkflowRunProblem | null;
   /** For a gate: what the owner was shown. */
   shown: WorkflowGateShown | null;
+  /** What its reviewers found, as `WorkflowRunDetail.combined` but for this
+   *  visit. */
+  combined: CombinedReview | null;
   /** For a command step that ended. */
   command: WorkflowCommandResult | null;
 }
@@ -264,8 +284,8 @@ export interface StartBotRunInput {
  *  `src/workflow/executor/preflight.rs`. */
 export interface StartWorkflowInput {
   workspace_id: string;
-  /** The chat the run belongs to. Only a preflight may leave it out. */
-  chat_session_id: string | null;
+  /** The chat the run belongs to. */
+  chat_session_id: string;
   chat_message_id: string | null;
   source: WorkflowSource;
   workflow_id: string;
@@ -279,19 +299,33 @@ export interface StartWorkflowInput {
   commands?: Record<string, string[]>;
 }
 
+/** What a preflight looks at: a start, or one in a workspace that is yet to be
+ *  made in `repository_id`. That leaves out the checks of the workspace. */
+export type PreflightWorkflowInput = Pick<
+  StartWorkflowInput,
+  "source" | "workflow_id" | "shown_revision" | "commands"
+> &
+  (
+    | { workspace_id: string; chat_session_id?: string | null }
+    | { workspace_id?: null; repository_id: string }
+  );
+
 /** Mirrors `code` in `src/workflow/executor/preflight.rs`. */
 export type WorkflowStartProblemCode =
   | "workspace_not_found"
+  | "repository_not_found"
   | "workspace_unavailable"
   | "workspace_not_trusted"
   | "review_workspace"
   | "uncommitted_changes"
   | "changes_unknown"
+  | "no_commit"
   | "workflow_run_active"
   | "chat_not_found"
   | "chat_closed"
   | "chat_of_bot"
   | "workflow_not_found"
+  | "workflow_id_twice"
   | "workflow_changed"
   | "workflow_invalid"
   | "commands_need_approval"
@@ -317,6 +351,8 @@ export interface WorkflowStartProblem {
   step: string | null;
   /** The bot's handle, as the step spells it. */
   bot: string | null;
+  /** For `workflow_run_active`: the run that is in the way. */
+  run: string | null;
 }
 
 /** What a start would meet. */

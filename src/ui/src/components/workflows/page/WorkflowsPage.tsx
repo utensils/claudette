@@ -8,6 +8,10 @@ import { currentRepositoryId } from "../../documents/library/decisionsModel";
 import { BundleExportModal } from "../../settings/bundle/BundleExportModal";
 import { BundleImportModal } from "../../settings/bundle/BundleImportModal";
 import { starterWorkflow } from "../edit/create";
+import { CommandApprovalState } from "./CommandApprovalState";
+import { RunningNow } from "../run/RunningNow";
+import { openStartForm } from "../start/openStartForm";
+import { startable } from "../start/startModel";
 import { WorkflowEditor, editingOf, type WorkflowEditing } from "../edit/WorkflowEditor";
 import { PanelHeader } from "../../shared/PanelHeader";
 import { Button, Icon, LoadingLabel } from "../../ui";
@@ -140,6 +144,10 @@ export function WorkflowsPage() {
     setStatus(t("deleted", { name }));
   };
 
+  /** The start form for a workflow of this page, which makes its own chat. */
+  const run = (listed: ListedWorkflow) =>
+    openStartForm({ workflow: { source: listed.source, id: listed.id }, repositoryId });
+
   const mine = rows.filter((r) => r.listed.source === "app" && r.listed.definition).map((r) => r.listed);
   const actions = {
     onEdit: (listed: ListedWorkflow) => {
@@ -186,6 +194,15 @@ export function WorkflowsPage() {
               : rawDefinition(open.listed)
           }
           bots={botView}
+          onRun={repository && startable(open.listed) ? () => run(open.listed) : undefined}
+          approval={
+            <CommandApprovalState
+              key={open.listed.id}
+              listed={open.listed}
+              repositoryId={repositoryId}
+              onWithdrawn={() => void reload()}
+            />
+          }
           onBack={() => select(null)}
           onSwapBot={(definition) =>
             startEditing(
@@ -240,6 +257,7 @@ export function WorkflowsPage() {
             </div>
           </header>
           {!list && !error && <LoadingLabel />}
+          <RunningNow />
           {list && (
             <WorkflowList
               rows={rows}
@@ -248,6 +266,7 @@ export function WorkflowsPage() {
               repositories={repositories}
               repository={repository}
               onOpen={openRow}
+              onRun={run}
               onCopied={() => setStatus(t("copied"))}
             />
           )}

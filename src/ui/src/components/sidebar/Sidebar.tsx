@@ -76,6 +76,7 @@ import type { ChatSession } from "../../types";
 import styles from "./Sidebar.module.css";
 import rowStyles from "./WorkspaceRow.module.css";
 import { isCodeUntrusted } from "../../utils/codeTrust";
+import { confirmEndsWorkflowRuns } from "../workflows/run/confirmEndsRuns";
 
 
 function pickClaudeSessionId(
@@ -392,6 +393,7 @@ export const Sidebar = memo(function Sidebar() {
     archivingRef.current.add(wsId);
 
     try {
+      if (!(await confirmEndsWorkflowRuns({ kind: "archive", workspace_id: wsId }))) return;
       const preState = useAppStore.getState();
       const ws = preState.workspaces.find((w) => w.id === wsId);
       const repo = ws ? preState.repositories.find((r) => r.id === ws.repository_id) : null;
