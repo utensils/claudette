@@ -128,15 +128,44 @@ pub(super) fn drop_process(session: &mut AgentSessionState) {
     session.mcp_bridge = None;
 }
 
+/// Whether the process is an agent of this app still. One that ended may have
+/// left its pid to a stranger, which must get no signal.
+fn is_ours(pid: u32) -> Result<bool, String> {
+    let child = claudette::process_tree::own_child(pid);
+    child
+        .map(|found| found.is_some())
+        .map_err(|e| e.to_string())
+}
+
 /// Kill the processes with everything they started. A plain kill of an agent
-/// leaves the commands it runs behind on Unix.
+/// leaves the commands it runs behind on Unix. One that this app did not start,
+/// or that ended, is left alone.
 pub(super) async fn kill_trees(roots: Vec<u32>) -> Result<(), String> {
-    let roots: Vec<i32> = roots.into_iter().map(|pid| pid as i32).collect();
     tokio::task::spawn_blocking(move || {
-        crate::subprocess_cleanup::kill_processes_with_descendants(&roots, GRACE_MS);
+        let mut ours = Vec::new();
+        for pid in roots {
+            if is_ours(pid)? {
+                ours.push(pid as i32);
+            }
+        }
+        crate::subprocess_cleanup::kill_processes_with_descendants(&ours, GRACE_MS);
+        Ok(())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
+}
+
+/// End an agent without what it started, if it is still ours.
+async fn end_agent(pid: u32) {
+    match is_ours(pid) {
+        Ok(true) => {
+            let _ = claudette::agent::stop_agent_graceful(pid).await;
+        }
+        Ok(false) => {}
+        Err(error) => {
+            tracing::warn!(target: "claudette::chat", pid, %error, "could not see whether an agent still runs");
+        }
+    }
 }
 
 /// Every OS process an agent session can own, deduplicated.
@@ -163,7 +192,8 @@ async fn survivors(mut pids: Vec<u32>) -> Vec<u32> {
     loop {
         let all = pids.clone();
         let look = tokio::task::spawn_blocking(move || {
-            pids.retain(|pid| crate::subprocess_cleanup::is_running(*pid));
+            // Not to be told: it may run.
+            pids.retain(|pid| is_ours(*pid).unwrap_or(true));
             pids
         });
         // Not looked at: they may all run.
@@ -435,9 +465,7 @@ pub(super) async fn end_replaced(
         // A Stop is ending it with all it started. Without the agent, that
         // could not find its commands any more.
         None if is_ending(&state, chat_session_id).await => {}
-        None => {
-            let _ = claudette::agent::stop_agent_graceful(pid).await;
-        }
+        None => end_agent(pid).await,
     }
 }
 
@@ -1124,6 +1152,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// The agent ended and its pid is another process's now. Here that is the
+    /// command of an agent, which this process did not start itself.
+    #[tokio::test]
+    async fn a_process_that_is_not_ours_gets_no_signal() {
+        let (mut agent, stranger) = agent_with_command().await;
+        // It would end at the polite signal as well.
+        let (mut other, pid) = agent_with_command().await;
+        let quiet = other.id().unwrap();
+        for pid in [stranger, pid] {
+            assert!(!is_ours(pid as u32).unwrap());
+            kill_trees(vec![pid as u32]).await.unwrap();
+            end_agent(pid as u32).await;
+            // Not `alive`: that also finds one that was killed and not reaped.
+            let all = claudette::process_tree::running().unwrap();
+            assert!(all.iter().any(|p| p.pid == pid as u32));
+            assert!(survivors(vec![pid as u32]).await.is_empty());
+        }
+        // The roots of a session are looked at one by one.
+        let roots = vec![stranger as u32, quiet];
+        kill_trees(roots).await.unwrap();
+        assert!(gone(&mut other, pid).await);
+        assert!(alive(stranger));
+        kill_trees(vec![agent.id().unwrap()]).await.unwrap();
+        assert!(gone(&mut agent, stranger).await);
+
+        let (mut agent, command) = agent_with_command().await;
+        end_agent(agent.id().unwrap()).await;
+        assert!(agent.try_wait().unwrap().is_some() && alive(command));
+        assert!(!gone(&mut agent, command).await);
+    }
+
     /// A new process takes over in the same session, for example with another
     /// environment.
     #[tokio::test]
@@ -1149,7 +1208,7 @@ pub(crate) mod tests {
         let source = include_str!("background_stop.rs");
         let replaced = &source[source.find("async fn end_replaced(").unwrap()..];
         let waits = replaced.find("None if is_ending(").unwrap();
-        assert!(waits < replaced.find("stop_agent_graceful(").unwrap());
+        assert!(waits < replaced.find("end_agent(pid)").unwrap());
 
         // Every place where a turn replaces the process does this.
         let send = include_str!("send.rs");

@@ -30,6 +30,8 @@ pub(super) struct Tree {
     members: HashMap<u32, String>,
     /// This process runs in it, or it is another Claudette's: see [`Spared`].
     untouchable: bool,
+    /// An earlier start of the app began it. Another Claudette in it goes on.
+    was_left: bool,
 }
 
 impl Tree {
@@ -40,6 +42,15 @@ impl Tree {
             root_started_ms: process_tree::start_time_ms(root),
             members: HashMap::new(),
             untouchable: false,
+            was_left: false,
+        }
+    }
+
+    /// What an earlier start of the app left.
+    pub(super) fn left(root: u32, root_start_id: Option<String>) -> Self {
+        Self {
+            was_left: true,
+            ..Self::new(root, root_start_id)
         }
     }
 
@@ -66,7 +77,11 @@ impl Tree {
         // for its start.
         let found = process_tree::with_descendants(&all, &roots);
         // Every signal is for a member, so this is the one place that decides.
-        let spared = Spared::now(&all).ok_or(io::ErrorKind::NotFound)?;
+        let spared = match self.was_left {
+            true => Spared::of_left(&all),
+            false => Spared::now(&all),
+        };
+        let spared = spared.ok_or(io::ErrorKind::NotFound)?;
         let allowed = spared.allow((!is_strangers).then_some(self.root), found);
         self.untouchable = allowed.is_none();
         let found = allowed.unwrap_or_default();

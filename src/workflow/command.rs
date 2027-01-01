@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use tempfile::TempPath;
 use tokio::process::Child;
 
-pub(super) use self::leftover::may_run;
 pub use self::leftover::{Leftover, stop_leftover};
+pub(super) use self::leftover::{may_run, stop_own};
 use self::output::OutputReader;
 pub use self::output::{CommandOutput, MAX_OUTPUT_BYTES};
 use self::prepare::{Prepared, check_trust, prepare};

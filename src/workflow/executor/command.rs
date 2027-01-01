@@ -32,7 +32,7 @@ use futures::future::join_all;
 
 use super::super::command::{
     self, CommandResult, CommandSpec, Leftover, Limits, NoResult, NotStarted, Outcome,
-    RunningCommand, STOP_GRACE, StartedCommand, stop_leftover,
+    RunningCommand, STOP_GRACE, StartedCommand, stop_leftover, stop_own,
 };
 use super::super::event::{Action, Event};
 use super::super::format::{CommandStep, Step};
@@ -505,7 +505,7 @@ impl Executor {
         }
         let left = self.runtime.commands_in(None).into_iter().flatten();
         let killed = join_all(left.map(|started| async move {
-            stop_leftover(&started, Duration::ZERO).await;
+            stop_own(&started, Duration::ZERO).await;
         }));
         let _ = tokio::time::timeout(QUIT_STEP, killed).await;
     }

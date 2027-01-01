@@ -46,7 +46,22 @@ pub(in crate::workflow) fn may_run(started: &StartedCommand) -> bool {
 
 /// Stop a command that an earlier run of the app left behind, with everything
 /// it started. A process that only has its pid is left alone.
+/// Another Claudette that runs in it goes on.
 pub async fn stop_leftover(started: &StartedCommand, grace: Duration) -> Leftover {
+    stop(started, grace, Tree::left).await
+}
+
+/// The same for what this start of the app began: another Claudette in it ends
+/// as well.
+pub(in crate::workflow) async fn stop_own(started: &StartedCommand, grace: Duration) -> Leftover {
+    stop(started, grace, Tree::new).await
+}
+
+async fn stop(
+    started: &StartedCommand,
+    grace: Duration,
+    tree: fn(u32, Option<String>) -> Tree,
+) -> Leftover {
     if cannot_run(started) {
         return Leftover::NotRunning;
     }
@@ -56,7 +71,7 @@ pub async fn stop_leftover(started: &StartedCommand, grace: Duration) -> Leftove
     for _ in 0..5 {
         match look(started) {
             Seen::Runs => {
-                let tree = Tree::new(started.pid, started.start_id.clone());
+                let tree = tree(started.pid, started.start_id.clone());
                 return match tree.stop_in_background(grace).await {
                     Ok(true) => Leftover::Stopped,
                     _ => Leftover::StillRunning,

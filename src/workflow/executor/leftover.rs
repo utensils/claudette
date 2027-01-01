@@ -48,7 +48,7 @@ fn below(roots: &[StartedCommand]) -> Vec<StartedCommand> {
     let Ok(all) = process_tree::running() else {
         return Vec::new();
     };
-    let Some(spared) = Spared::now(&all) else {
+    let Some(spared) = Spared::of_left(&all) else {
         return Vec::new();
     };
     let mut below = HashSet::new();

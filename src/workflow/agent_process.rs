@@ -22,7 +22,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::command::{Leftover, STOP_GRACE, StartedCommand, may_run, stop_leftover};
+use super::command::{Leftover, STOP_GRACE, StartedCommand, may_run, stop_own};
 use super::executor::{WorkflowRuntime, stored_access};
 use super::store::ClaimOwner;
 use super::workspace_turn::{Editor, EditorKind};
@@ -154,7 +154,7 @@ impl WorkflowRuntime {
                 // The caller ends it, as the chat knows it.
                 SendTo::Kept(_) => false,
                 SendTo::New(_) => {
-                    let left = stop_leftover(&process, STOP_GRACE).await;
+                    let left = stop_own(&process, STOP_GRACE).await;
                     !matches!(left, Leftover::Stopped | Leftover::NotRunning)
                 }
             };

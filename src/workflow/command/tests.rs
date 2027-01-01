@@ -548,6 +548,74 @@ async fn a_pid_that_became_somebody_elses_during_a_stop_is_left_alone() {
     assert_eq!(stopped, Leftover::Stopped);
 }
 
+/// A command with a program that counts as another Claudette once
+/// [`other_app`] has seen it. Ends by itself when there is a file `go`.
+const OTHER_APP: &str =
+    "sleep 60 & echo $! > child; until [ -e go ]; do kill -0 $! || exit 9; sleep 0.05; done";
+
+async fn other_app(f: &Fixture) -> u32 {
+    let pid = f.named().await;
+    super::spared::ACTS_AS_APP.lock().unwrap().push(pid);
+    pid
+}
+
+#[tokio::test]
+async fn another_claudette_that_a_command_started_ends_with_it() {
+    // By itself, by a stop, at the time limit, and when it is dropped.
+    let f = Fixture::new();
+    let running = f.sh(OTHER_APP, LIMITS).await;
+    let ends = async {
+        let app = other_app(&f).await;
+        std::fs::write(f.path().join("go"), "").unwrap();
+        app
+    };
+    let (app, result) = tokio::join!(ends, finish(running));
+    assert!(!result.still_running && result.outcome == Outcome::Passed);
+    assert!(!runs(app));
+
+    let f = Fixture::new();
+    let running = f.sh(OTHER_APP, LIMITS).await;
+    let stop = async {
+        other_app(&f).await;
+    };
+    assert!(!finish_or_stop(running, stop).await.still_running);
+    assert!(!runs(f.named().await));
+
+    let f = Fixture::new();
+    let timeout = Duration::from_secs(3);
+    let running = f.sh(OTHER_APP, Limits { timeout, ..LIMITS }).await;
+    let (app, result) = tokio::join!(other_app(&f), finish(running));
+    assert!(!result.still_running && !runs(app));
+
+    let f = Fixture::new();
+    let running = f.sh(OTHER_APP, LIMITS).await;
+    let app = other_app(&f).await;
+    drop(running);
+    until_gone(app).await;
+
+    // And when the app quits, which only has what was saved.
+    let f = Fixture::new();
+    let running = f.sh(OTHER_APP, LIMITS).await;
+    let app = other_app(&f).await;
+    let ended = stop_own(running.started(), Duration::ZERO).await;
+    assert_eq!(ended, Leftover::Stopped);
+    assert!(!runs(app));
+}
+
+#[tokio::test]
+async fn another_claudette_in_what_was_left_goes_on() {
+    let f = Fixture::new();
+    let running = f.sh(OTHER_APP, LIMITS).await;
+    let app = other_app(&f).await;
+    let saved = running.started().clone();
+    std::mem::forget(running);
+    let ended = stop_leftover(&saved, Duration::ZERO).await;
+    assert_eq!(ended, Leftover::Stopped);
+    assert!(!runs(saved.pid) && runs(app));
+    let app = Tree::new(app, process_tree::start_id(app));
+    assert_eq!(app.stop_in_background(Duration::ZERO).await, Ok(true));
+}
+
 /// Every signal goes through a tree, and this one holds the test itself.
 #[tokio::test]
 async fn a_tree_that_holds_this_process_gets_no_signal() {

@@ -18,17 +18,31 @@ const HELPERS: [&str; 4] = [
     "--agent-id",
 ];
 
+/// Processes that count as another Claudette in a test, whatever they run.
+#[cfg(test)]
+pub(super) static ACTS_AS_APP: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
 pub(in crate::workflow) struct Spared {
     /// This process and what it runs in, and the first of the machine.
     own: HashSet<u32>,
-    /// Every other Claudette, with everything below it.
+    /// Every other Claudette, with everything below it. Empty for what this
+    /// start of the app began: that ends with all it started.
     others: HashSet<u32>,
 }
 
 impl Spared {
     /// `None` when this process is not in the list: nothing is known then, so
-    /// nothing may be ended.
+    /// nothing may be ended. For what this start of the app began.
     pub fn now(all: &[ProcessInfo]) -> Option<Self> {
+        let of = Self::of(all, std::process::id(), |_| Vec::new())?;
+        Some(Self {
+            others: HashSet::new(),
+            ..of
+        })
+    }
+
+    /// The same for what an earlier start of the app left.
+    pub fn of_left(all: &[ProcessInfo]) -> Option<Self> {
         Self::of(all, std::process::id(), process_tree::argv)
     }
 
@@ -50,6 +64,10 @@ impl Spared {
         let mut own = HashSet::from([0, 1, me]);
         own.extend(above(me));
         let is_app = |p: &ProcessInfo| {
+            #[cfg(test)]
+            if ACTS_AS_APP.lock().unwrap().contains(&p.pid) {
+                return true;
+            }
             APPS.iter().any(|app| p.name.starts_with(app))
                 && !argv(p.pid).iter().any(|a| HELPERS.contains(&a.as_str()))
         };

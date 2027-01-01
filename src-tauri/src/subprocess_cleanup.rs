@@ -100,30 +100,6 @@ pub fn kill_processes_with_descendants(roots: &[i32], grace_ms: u64) {
     }
 }
 
-/// Whether the process runs. One that ended and that nobody waited for yet
-/// does not. When that cannot be told, it does.
-#[cfg(unix)]
-pub fn is_running(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    if unsafe { libc::kill(pid as i32, 0) } != 0 {
-        return std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
-    }
-    let listed = claudette::process::std_command("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output();
-    listed.map_or(true, |o| {
-        let state = String::from_utf8_lossy(&o.stdout);
-        !state.trim_start().starts_with('Z')
-    })
-}
-
-#[cfg(windows)]
-pub fn is_running(pid: u32) -> bool {
-    pid_is_alive(pid)
-}
-
 /// Windows analog. `taskkill /T <pid>` sends `WM_CLOSE` (and a
 /// CTRL_CLOSE_EVENT to console subsystem children) to the per-PID
 /// descendant tree, giving cooperative children a chance to flush; after
