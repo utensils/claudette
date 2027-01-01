@@ -4,6 +4,7 @@ import type {
   AppChatPendingQuestion,
   AppChatToolCall,
 } from "../../services/tauri/appChat";
+import { APP_CHAT_SESSION_ID } from "../../stores/slices/appChatSlice";
 import type {
   AgentQuestion,
   CompletedTurn,
@@ -11,12 +12,7 @@ import type {
 } from "../../stores/useAppStore";
 import type { ChatMessage, ChatRole } from "../../types/chat";
 
-/**
- * Dedicated synthetic session key used to plug Claudette Chat into the
- * workspace chat components' per-session Zustand slices (tool-group collapse
- * overrides, elapsed timer, model/reasoning selectors).
- */
-export const APP_CHAT_SESSION_ID = "__claudette_app_chat__";
+export { APP_CHAT_SESSION_ID };
 
 function serializeToolInput(input: unknown): string {
   if (typeof input === "string") return input;

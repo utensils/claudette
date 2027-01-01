@@ -1,5 +1,4 @@
 import type { StateCreator } from "zustand";
-import { APP_CHAT_SESSION_ID } from "../../components/app-chat/appChatAdapter";
 import { resolveUltrathinkEffort } from "../../components/chat/ultrathink";
 import {
   appChatSendMessage,
@@ -7,6 +6,13 @@ import {
   type AppChatStateSnapshot,
 } from "../../services/tauri/appChat";
 import type { AppState } from "../useAppStore";
+
+/**
+ * Dedicated synthetic session key used to plug Claudette Chat into the
+ * workspace chat components' per-session Zustand slices (tool-group collapse
+ * overrides, elapsed timer, model/reasoning selectors).
+ */
+export const APP_CHAT_SESSION_ID = "__claudette_app_chat__";
 
 export const INITIAL_APP_CHAT_STATE: AppChatStateSnapshot = {
   messages: [],
