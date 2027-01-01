@@ -530,10 +530,11 @@ pub(crate) async fn send_message(
                                 return;
                             }
                             app_chat.status = "needs_attention".to_string();
-                            app_chat.pending_question = Some(AppChatPendingQuestion {
-                                tool_use_id: tool_use_id.clone(),
+                            app_chat.pending_question = Some(AppChatPendingQuestion::of_control(
+                                tool_use_id,
                                 questions,
-                            });
+                                input,
+                            ));
                             app_chat.pending_permission = Some(AppChatPendingPermission::Cli {
                                 request_id: request_id.clone(),
                                 tool_use_id: tool_use_id.clone(),

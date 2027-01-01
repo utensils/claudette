@@ -93,7 +93,8 @@ pub enum Action {
         session: String,
         /// Pending tool_use_id.
         tool_use_id: String,
-        /// JSON object keyed by question text.
+        /// JSON object keyed by question text. For a permission asked as a
+        /// question, an option id works as the answer too.
         #[arg(long)]
         answers_json: String,
     },
