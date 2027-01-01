@@ -3,8 +3,9 @@
 //! any more (`over`). It stands beside the action's status, because a command
 //! can outlive its action: a run that is stopped closes the action at once.
 //!
-//! What was checked out before it is in `extra_json.command_snapshot`, which
-//! stays when the claim is given back.
+//! What was checked out before it is in `extra_json.command_start`, and the
+//! earliest such state the owner was told nothing about in `command_snapshot`.
+//! Both stay when the claim is given back.
 
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -74,35 +75,41 @@ impl Database {
         Ok(changed == 1)
     }
 
-    /// Save what is checked out before the command begins.
+    /// Save what is checked out before the command begins (`start`), and the
+    /// earliest such state that is untold, which can be the same.
     pub(crate) fn note_workflow_command_snapshot(
         &self,
         run_id: &str,
         action_id: &str,
-        snapshot: &str,
+        untold: &str,
+        start: &str,
     ) -> rusqlite::Result<bool> {
         let changed = self.conn.execute(
             "UPDATE workflow_actions
-             SET extra_json = json_set(extra_json, '$.command_snapshot', json(?3))
+             SET extra_json = json_set(extra_json, '$.command_snapshot', json(?3),
+                                       '$.command_start', json(?4))
              WHERE run_id = ?1 AND action_id = ?2
                AND json_extract(extra_json, '$.command') IS NOT NULL",
-            params![run_id, action_id, snapshot],
+            params![run_id, action_id, untold, start],
         )?;
         Ok(changed == 1)
     }
 
-    pub(crate) fn workflow_command_snapshot(
+    /// Both, as [`Self::note_workflow_command_snapshot`] saved them.
+    pub(crate) fn workflow_command_snapshots(
         &self,
         run_id: &str,
         action_id: &str,
-    ) -> rusqlite::Result<Option<String>> {
-        let snapshot = self.conn.query_row(
-            "SELECT json_extract(extra_json, '$.command_snapshot') FROM workflow_actions
-             WHERE run_id = ?1 AND action_id = ?2",
+    ) -> rusqlite::Result<Option<[String; 2]>> {
+        let snapshots = self.conn.query_row(
+            "SELECT json_extract(extra_json, '$.command_snapshot'),
+                    json_extract(extra_json, '$.command_start') FROM workflow_actions
+             WHERE run_id = ?1 AND action_id = ?2
+               AND json_extract(extra_json, '$.command_snapshot') IS NOT NULL",
             params![run_id, action_id],
-            |row| row.get(0),
+            |row| Ok([row.get(0)?, row.get(1)?]),
         );
-        Ok(snapshot.optional()?.flatten())
+        snapshots.optional()
     }
 
     /// The first snapshot of a run's commands that was compared with nothing the

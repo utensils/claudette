@@ -99,7 +99,7 @@ pub mod code {
     /// Its trust cannot be read, or the database and the marker at the worktree
     /// disagree. The app has nothing to allow.
     pub const WORKSPACE_TRUST_UNKNOWN: &str = "workspace_trust_unknown";
-    /// It was made to review a pull request, and the step writes.
+    /// It was made to review a pull request, and a step writes or runs a command.
     pub const REVIEW_WORKSPACE: &str = "review_workspace";
     /// A step writes, so these would end up in its commit.
     pub const UNCOMMITTED_CHANGES: &str = "uncommitted_changes";

@@ -88,6 +88,8 @@ Output is kept as plain text, standard output and errors together, up to the las
 
 If you stop the run, take back your trust in the workspace, put it to sleep or archive it, the command is stopped. Quitting Claudette stops it too. The next time you open Claudette, the run asks you whether to run it again, because the command may already have done something. It is never repeated without your answer.
 
+Before a command, Claudette may enter your Nix dev shell or run another environment provider. If you stop the run during that, the workspace stays taken until the provider is done or reaches its time limit. If Claudette quits or crashes right then, or the provider runs out of time, a background process that your shell hook started can keep running.
+
 ## Commands need your approval
 
 A command can change anything your account can, so a workflow with `command` steps runs only after you approved exactly these commands.

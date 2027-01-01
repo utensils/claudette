@@ -6,8 +6,11 @@
 //! passed or failed command with a difference has no result.
 //!
 //! An action can close before anybody compared: a commit withdrew it, or git
-//! could not say. So the next command of the run is compared with the earliest
-//! [`Snapshot`] of which the owner was not told, not with what it finds.
+//! could not say. So the next command of the run is also compared with the
+//! earliest [`Snapshot`] of which the owner was not told. What it finds itself
+//! still counts: it can pass because of a change that it then takes back.
+
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -42,11 +45,15 @@ pub(super) struct Judged {
 }
 
 impl Snapshot {
-    fn changed_files(&self, since: &Self) -> Option<ChangedFiles> {
+    /// The files that differ from any of `all`.
+    fn changed_files(&self, all: &[Self]) -> Option<ChangedFiles> {
         // Without a commit nothing was there to compare with.
-        since.commit.as_ref()?;
-        let moved = self.commit != since.commit;
-        let mut files = self.files.changed_since(&since.files, moved);
+        let all = all.iter().filter(|since| since.commit.is_some());
+        let files = all.flat_map(|since| {
+            let moved = self.commit != since.commit;
+            self.files.changed_since(&since.files, moved)
+        });
+        let mut files: Vec<_> = files.collect::<BTreeSet<_>>().into_iter().collect();
         let count = files.len();
         files.truncate(MAX_FILES);
         (count > 0).then_some(ChangedFiles { files, count })
@@ -98,8 +105,9 @@ impl Executor {
         let (run_id, action) = (&job.run_id, &job.action.id);
         let saved = self.open().and_then(|db| {
             let untold = db.untold_workflow_command_snapshot(run_id)?;
-            let snapshot = untold.unwrap_or_else(|| serde_json::json!(now).to_string());
-            db.note_workflow_command_snapshot(run_id, action, &snapshot)
+            let now = serde_json::json!(now).to_string();
+            let untold = untold.as_ref().unwrap_or(&now);
+            db.note_workflow_command_snapshot(run_id, action, untold, &now)
         });
         match saved {
             Ok(true) => Ok(()),
@@ -119,14 +127,15 @@ impl Executor {
     ) -> Judged {
         let snapshots = async {
             let saved = (self.open())
-                .and_then(|db| db.workflow_command_snapshot(run_id, &action.id))
+                .and_then(|db| db.workflow_command_snapshots(run_id, &action.id))
                 .map_err(unknown)?;
             let Some(saved) = saved else {
                 return Ok(None);
             };
-            let before = serde_json::from_str::<Snapshot>(&saved).map_err(unknown)?;
+            let read = |saved: &String| serde_json::from_str::<Snapshot>(saved).map_err(unknown);
+            let before = [read(&saved[0])?, read(&saved[1])?];
             let now = self.snapshot(place).await?;
-            if now.commit.is_none() && before.commit.is_some() {
+            if now.commit.is_none() && before.iter().any(|b| b.commit.is_some()) {
                 return Err(unknown("the branch's commit could not be read"));
             }
             Ok(Some((before, now)))
@@ -137,7 +146,11 @@ impl Executor {
             // Nothing was started.
             Ok(None) => {}
             Ok(Some((before, now))) => {
-                result.changed_branch = now.changed_branch(&before, &place.worktree).await;
+                for before in &before {
+                    if result.changed_branch.is_none() {
+                        result.changed_branch = now.changed_branch(before, &place.worktree).await;
+                    }
+                }
                 result.changed_files = now.changed_files(&before);
                 // Another branch has other files, so it comes first.
                 why = match (&result.changed_branch, &result.changed_files) {

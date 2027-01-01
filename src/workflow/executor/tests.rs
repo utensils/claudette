@@ -42,7 +42,7 @@ struct TestEnv {
     /// Runs once, while the environment of a command is made.
     on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     on_wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Making that environment does not end.
+    /// Making that environment does not end while this is set.
     slow_command_env: AtomicBool,
     /// Each runs once, the last one when somebody next asks whether the app
     /// quits.
@@ -112,8 +112,8 @@ impl WorkflowEnv for TestEnv {
         if let Some(once) = once {
             once();
         }
-        if self.slow_command_env.load(Ordering::SeqCst) {
-            std::future::pending::<()>().await;
+        while self.slow_command_env.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         self.command_env.lock().unwrap().clone()
     }

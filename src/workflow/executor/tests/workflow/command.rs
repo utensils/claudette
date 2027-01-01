@@ -955,6 +955,88 @@ async fn what_a_withdrawn_command_changed_is_named_by_the_next() {
     f.names(&run, &["app.txt"]);
 }
 
+/// The first command saw a clean file, and the next one passed because of a
+/// change that it took back. Then its end looks like what the first saw.
+#[tokio::test]
+async fn a_change_that_a_command_found_and_took_back_is_named() {
+    let f = Fixture::with_script(&format!("{WAITS}git checkout -q -- app.txt\n"));
+    let (run, _) = f.at_command().await;
+    f.write_file("other.txt", "two\n");
+    f.git(&["add", "other.txt"]);
+    f.git(&["commit", "-m", "somebody else's"]);
+    f.write_file("app.txt", "makes it pass\n");
+    let commit = Some(f.head_sha());
+    f.executor
+        .apply(&run, &Event::CommitChanged { commit }, None)
+        .unwrap();
+    f.executor.drive(Some(&run)).await;
+    until("the repeat", || {
+        f.note("began").ends_with('\n') && f.began().len() == 2
+    })
+    .await;
+    f.go();
+    assert_eq!(f.asks(&run).await, failed("no_result: changed_files"));
+    f.names(&run, &["app.txt"]);
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+}
+
+/// Making the environment can enter a devshell, whose hook is code too.
+#[tokio::test]
+async fn what_changes_while_the_environment_is_made_counts() {
+    let f = Fixture::with_script("echo $$ >> \"$T/began\"\n");
+    let app = f.worktree().join("app.txt");
+    *f.env.on_command_env.lock().unwrap() =
+        Some(Box::new(move || std::fs::write(app, "hook\n").unwrap()));
+    let run = f.start(&only(check("done")), &cast()).await;
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.asks(&run).await, failed("no_result: changed_files"));
+    f.names(&run, &["app.txt"]);
+
+    let f = Fixture::with_script("echo $$ >> \"$T/began\"\n");
+    let repo = f.worktree();
+    *f.env.on_command_env.lock().unwrap() = Some(Box::new(move || {
+        std::fs::write(repo.join("app.txt"), "two\n").unwrap();
+        git(&repo, &["commit", "-am", "somebody else's"]);
+    }));
+    let run = f.start(&only(check("done")), &cast()).await;
+    f.executor.drive(Some(&run)).await;
+    f.is_over(&run).await;
+    assert_eq!(f.began().len(), 1);
+    let evidence = store::load(&f.db(), &run).unwrap().state.evidence;
+    assert_eq!(evidence["act"].commit, Some(f.head_sha()));
+}
+
+/// What the providers started is not known here, so the workspace is not free
+/// before they are done.
+#[tokio::test]
+async fn a_stop_or_lost_trust_waits_for_the_environment() {
+    for stop in [true, false] {
+        let f = Fixture::with_script("echo $$ >> \"$T/began\"\n");
+        f.env.slow_command_env.store(true, Ordering::SeqCst);
+        let run = f.start(&only(check("done")), &cast()).await;
+        f.executor.drive(Some(&run)).await;
+        match stop {
+            true => drop(f.executor.apply(&run, &Event::Stop, None).unwrap()),
+            false => f.set_trust(CodeTrust::Untrusted),
+        }
+        let free = async || {
+            while recorded_editor(&f.db(), "w1").unwrap().is_some() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        // A slow machine can only make this miss a mistake.
+        let early = tokio::time::timeout(Duration::from_secs(3), free()).await;
+        assert!(early.is_err(), "free while the providers work, {stop}");
+        f.env.slow_command_env.store(false, Ordering::SeqCst);
+        let freed = tokio::time::timeout(Duration::from_secs(60), free()).await;
+        freed.expect("the workspace gets free");
+        if !stop {
+            assert_eq!(f.asks(&run).await, failed("workspace_not_trusted"));
+        }
+        assert_eq!(f.began(), [0; 0]);
+    }
+}
+
 /// A bot or a write step after the repeat would work with the change, or
 /// commit it.
 #[tokio::test]

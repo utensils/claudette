@@ -216,13 +216,29 @@ impl Executor {
         let (run_id, action) = (job.run_id.as_str(), job.action.id.as_str());
         let mut unwanted = pin!(self.until_unwanted(job));
         let mut why = None;
-        let ready = tokio::select! {
-            biased;
-            unwanted = &mut unwanted => {
-                why = Some(unwanted);
-                Err(NoResult::Stopped.into())
+        let ready = {
+            let mut ready = pin!(self.ready(job));
+            let first = tokio::select! {
+                biased;
+                unwanted = &mut unwanted => Err(unwanted),
+                ready = &mut ready => Ok(ready),
+            };
+            match first {
+                Ok(ready) => ready,
+                Err(unwanted) => {
+                    // What the environment providers started can be a devshell's
+                    // hook, which edits files. Nobody here knows its process,
+                    // so it has the workspace until they are done.
+                    if !matches!(unwanted, Unwanted::Quit) {
+                        tokio::select! {
+                            _ = &mut ready => {}
+                            () = self.runtime.turns.closed() => {}
+                        }
+                    }
+                    why = Some(unwanted);
+                    Err(NoResult::Stopped.into())
+                }
             }
-            ready = self.ready(job) => ready,
         };
         let started = match ready {
             Ok(ready) => {
@@ -305,15 +321,14 @@ impl Executor {
         }
     }
 
-    /// Everything that takes long, and then a look at what is there.
+    /// Look at what is there, and then make the environment.
+    ///
+    /// That can enter the devshell, which runs code of the repository. What it
+    /// starts is not saved, because only the plugin runtime knows it: after a
+    /// crash or a quit right then, or the provider's own time limit, something
+    /// of it can go on while the workspace is free.
     pub(super) async fn ready(&self, job: &Job) -> Result<Ready, NotReady> {
         let place = &job.place;
-        let env = self
-            .env
-            .command_env(&place.workspace, &place.repo_path)
-            .await;
-        let base = place.base_branch().await;
-        let named = WorkspaceEnv::from_workspace(&place.workspace, &place.repo_path, base);
         let now = self.snapshot(place).await?;
         if now.commit.is_none() && job.action.commit.is_some() {
             return Err(unknown("the branch's commit could not be read").into());
@@ -322,6 +337,20 @@ impl Executor {
             return Err(NotReady::Moved(now.commit));
         }
         self.save_snapshot(job, &now)?;
+        let env = self
+            .env
+            .command_env(&place.workspace, &place.repo_path)
+            .await;
+        let base = place.base_branch().await;
+        let named = WorkspaceEnv::from_workspace(&place.workspace, &place.repo_path, base);
+        // Making it can take long.
+        let head = self.head(place).await;
+        if head != now.commit {
+            return match head {
+                None => Err(unknown("the branch's commit could not be read").into()),
+                head => Err(NotReady::Moved(head)),
+            };
+        }
         Ok(Ready { env, named })
     }
 
