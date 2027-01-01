@@ -289,8 +289,8 @@ impl RelayClient {
             .expect_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
         // Before the teams are noted, so that they include what a redeem or
         // a create still under way joins (#1473).
-        let _joining = self.inner.teams.joining.lock().await;
-        let _hold = self.inner.teams.begin_redeem();
+        let joining = self.inner.teams.joining.lock().await;
+        let hold = self.inner.teams.begin_redeem();
         let (before, _) = self.teams_before_redeem().await?;
         let r = self
             .team_push(
@@ -331,8 +331,11 @@ impl RelayClient {
                 let contradicted =
                     matches!(e, RelayError::Trust(TrustError::FingerprintMismatch { .. }));
                 let refuse = contradicted.then_some(link.inviter_account_id);
-                self.after_failed_redeem(before, Some(link.team_id), refuse, &e)
+                let to_leave = self
+                    .after_failed_redeem(before, Some(link.team_id), refuse, &e)
                     .await;
+                drop((hold, joining));
+                self.leave_quarantined(to_leave).await;
                 Err(e)
             }
         }
@@ -366,8 +369,8 @@ impl RelayClient {
         let shown_for = self.inner.teams.invited_to(invite_id);
         // Before the teams are noted, so that they include what a redeem or
         // a create still under way joins (#1473).
-        let _joining = self.inner.teams.joining.lock().await;
-        let _hold = self.inner.teams.begin_redeem();
+        let joining = self.inner.teams.joining.lock().await;
+        let hold = self.inner.teams.begin_redeem();
         let (before, listed) = self.teams_before_redeem().await?;
         let listed_for = || {
             let invite = listed.invites.iter().find(|i| i.invite_id == invite_id)?;
@@ -401,8 +404,11 @@ impl RelayClient {
                 Err(e)
             }
             Err(e) => {
-                self.after_failed_redeem(before, answered.then_some(team), None, &e)
+                let to_leave = self
+                    .after_failed_redeem(before, answered.then_some(team), None, &e)
                     .await;
+                drop((hold, joining));
+                self.leave_quarantined(to_leave).await;
                 Err(e)
             }
         }
@@ -464,7 +470,7 @@ impl RelayClient {
     }
 
     /// After a redeem failed or could not be resolved (§12.3, D71, D72):
-    /// quarantine and leave every team not in `before` that is listed now or
+    /// quarantine every team not in `before` that is listed now or
     /// that a sync showed while the redeem ran, and `invite_team` (the team
     /// of the link, or the one the targeted invite was shown for) unless it
     /// was in `before`; refuse `refuse` (the link's account, whose log
@@ -473,14 +479,15 @@ impl RelayClient {
     /// neither take this account out of one of its teams nor lock out a
     /// third account. If the list cannot be read now, the worker compares it
     /// with `before` at its next sync. Best effort: each step is logged,
-    /// none hides the redeem's own error.
+    /// none hides the redeem's own error. Returns the teams to leave
+    /// ([`Self::leave_quarantined`]).
     async fn after_failed_redeem(
         &self,
         before: HashSet<Uuid>,
         invite_team: Option<Uuid>,
         refuse: Option<Uuid>,
         error: &RelayError,
-    ) {
+    ) -> HashSet<Uuid> {
         tracing::warn!(target: "claudette::relay", error = %error, "refused a redeemed team invite; leaving the team");
         // Known by id now, so persisted now: the relay cannot save one of
         // these by leaving it out of the next list (#1374).
@@ -506,7 +513,19 @@ impl RelayClient {
             }
             self.inner.teams.quarantined_by_redeem(*t);
         }
-        for t in quarantine {
+        quarantine
+    }
+
+    /// Leave teams that were just quarantined. A relay may answer none of
+    /// these, and there may be many, so other redeems wait for one leave at
+    /// most. One of them may have joined such a team properly by now. Leaves
+    /// that fail are tried again by every sync that lists the team.
+    pub(in crate::relay) async fn leave_quarantined(&self, teams: HashSet<Uuid>) {
+        for t in teams {
+            let _joining = self.inner.teams.joining.lock().await;
+            if !matches!(self.inner.pins.quarantined(), Ok(q) if q.contains(&t)) {
+                continue;
+            }
             if let Err(e) = self
                 .team_push("team_leave", json!({"team_id": t.to_string()}))
                 .await

@@ -37,15 +37,6 @@ pub(in crate::relay) fn teams_of(list: &TeamList, account: Uuid) -> HashSet<Uuid
 }
 
 impl WithheldTeams {
-    pub fn is_empty(&self) -> bool {
-        self.quarantined.is_empty() && self.baseline.is_none()
-    }
-
-    /// Whether a failed redeem still waits for a sync to settle it.
-    pub fn is_pending(&self) -> bool {
-        self.baseline.is_some()
-    }
-
     pub fn contains(&self, team: &Uuid) -> bool {
         self.quarantined.contains(team) || self.baseline.as_ref().is_some_and(|b| !b.contains(team))
     }

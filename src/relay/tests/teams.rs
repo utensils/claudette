@@ -551,6 +551,27 @@ pub(super) fn unbind(d: &Device, account: Uuid) {
         .unwrap();
 }
 
+/// A team the relay lists that none of `members`' devices here created or
+/// joined. The first one owns it.
+pub(super) fn joined_elsewhere(phoenix: &FakePhoenix, name: &str, members: &[Uuid]) -> Uuid {
+    let id = Uuid::new_v4();
+    let team = super::fake_teams::FakeTeam {
+        name: name.into(),
+        owner: members[0],
+        members: members.to_vec(),
+        shared: Vec::new(),
+    };
+    phoenix.relay.lock().teams_fake.teams.insert(id, team);
+    id
+}
+
+/// `team` is known on `d`, as if another process on its database had
+/// remembered it.
+pub(super) fn know(d: &Device, team: Uuid) {
+    let team = std::collections::HashSet::from([team]);
+    d.client.inner.pins.remember_teams(&team).unwrap();
+}
+
 pub(super) fn add_member(phoenix: &FakePhoenix, team: Uuid, account: Uuid) {
     phoenix
         .relay

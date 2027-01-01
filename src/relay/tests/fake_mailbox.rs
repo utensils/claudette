@@ -35,6 +35,8 @@ pub struct MailboxFake {
     pub posted: Vec<ItemUpload>,
     pub post_calls: usize,
     pub pending_calls: usize,
+    /// Refuse the pending list for its rate, with a `retry_after` of 1 s.
+    pub refuse_pending: bool,
     pub fetches: HashMap<(Uuid, [u8; 32]), u32>,
     pub acks: Vec<(Uuid, [u8; 32])>,
     pub withdrawn: Vec<Uuid>,
@@ -153,6 +155,14 @@ pub fn route(
         (Method::Post, "/items") => post(origin, st, req, account, device),
         (Method::Get, "/items") => {
             st.mailbox_fake.pending_calls += 1;
+            if st.mailbox_fake.refuse_pending {
+                let mut refused = err(429, "rate_limited");
+                refused.body = json!({"error": {"code": "rate_limited", "message": "",
+                                                "retry_after": 1}})
+                .to_string()
+                .into_bytes();
+                return Some(refused);
+            }
             let items: Vec<Value> = st
                 .mailbox_fake
                 .pending_for(&device)

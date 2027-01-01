@@ -44,7 +44,7 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -274,15 +274,14 @@ struct St {
     /// The teams listed before a link redeem whose outcome could not be
     /// read. The next sync quarantines every team not in it (D71).
     quarantine_baseline: Option<HashSet<Uuid>>,
-    /// A sync settled that comparison, and none has committed since: the
-    /// next commit asks for the mailbox items held meanwhile (#1473).
-    release_held_items: bool,
     /// A copy of the known teams, so that a sync writes them only when it
     /// listed a new one.
     known: KnownTeams,
     /// Set by a sync that could not check a teammate because the relay
     /// limits the rate of log reads: when to sync again.
     retry_in: Option<Duration>,
+    /// When the mailbox last asked for a sync over a changed identity.
+    identity_sync_at: Option<Instant>,
 }
 
 impl St {
@@ -753,6 +752,20 @@ impl TeamsState {
         self.lock().no_redeem_since(token)
     }
 
+    /// A sync could not read what it needs, so it committed nothing: say why,
+    /// and try again by itself. What asked for it (a confirmation, say) asks
+    /// only once.
+    fn sync_failed(&self, e: &RelayError) {
+        let mut st = self.lock();
+        st.error = Some(e.to_string());
+        let after = match e {
+            RelayError::Remote(r) => r.retry_after,
+            _ => None,
+        };
+        st.retry_in = Some(retry_after(after));
+        self.publish(&st);
+    }
+
     fn set_contact(&self, account_id: Uuid, contact: Contact) {
         let mut st = self.lock();
         st.epoch += 1;
@@ -765,20 +778,42 @@ impl TeamsState {
     /// Show `account_id` as having changed identity (§6.7), as a sync
     /// would: the mailbox found it while checking a sender's log (D93).
     /// Nothing is persisted; the next sync concludes the same from the
-    /// log the relay serves then.
+    /// log the relay serves then. It is asked for only if this is news about
+    /// someone in a listed team: a sync may ask for the listing that calls
+    /// this, so asking each time would never end, and a sync does not look at
+    /// anyone else. And at most once a minute: a relay can tell the two
+    /// different things each time.
     pub(in crate::relay) fn show_identity_changed(
         &self,
         account_id: Uuid,
         pinned_fingerprint: String,
         new_fingerprint: String,
     ) {
-        self.set_contact(
-            account_id,
-            Contact::IdentityChanged {
-                pinned_fingerprint,
-                new_fingerprint,
-            },
-        );
+        let mut st = self.lock();
+        if let Some(Contact::IdentityChanged {
+            pinned_fingerprint: pinned,
+            new_fingerprint: new,
+        }) = st.contacts.get(&account_id)
+            && *pinned == pinned_fingerprint
+            && *new == new_fingerprint
+        {
+            return;
+        }
+        let change = Contact::IdentityChanged {
+            pinned_fingerprint,
+            new_fingerprint,
+        };
+        let recent = |at: Instant| at.elapsed() < IDENTITY_SYNC_INTERVAL;
+        if withheld::teams_of(&st.list, account_id).is_empty()
+            || st.identity_sync_at.is_some_and(recent)
+        {
+            st.contacts.insert(account_id, change);
+            self.publish(&st);
+            return;
+        }
+        st.identity_sync_at = Some(Instant::now());
+        drop(st);
+        self.set_contact(account_id, change);
     }
 
     fn set_verified_by(&self, account_id: Uuid, how: VerifiedBy) {
@@ -1020,11 +1055,19 @@ async fn run_worker(
 /// How often the worker redoes a sync a push overtook.
 const MAX_STALE_SYNCS: usize = 5;
 
-/// When to sync again after the relay limited the rate of log reads, if it
-/// gave no `retry_after`: the rate's window (§15). A longer `retry_after`
+/// When to sync again after the relay limited the rate of log reads, or a
+/// sync failed, if there is no `retry_after`: the rate's window (§15). A longer `retry_after`
 /// is cut to [`MAX_RATE_RETRY`], a zero raised to a second.
 const RATE_RETRY: Duration = Duration::from_secs(60);
 const MAX_RATE_RETRY: Duration = Duration::from_secs(600);
+
+fn retry_after(seconds: Option<u64>) -> Duration {
+    let wait = seconds.map_or(RATE_RETRY, Duration::from_secs);
+    wait.clamp(Duration::from_secs(1), MAX_RATE_RETRY)
+}
+
+/// How often what the mailbox finds about identities may ask for a sync.
+const IDENTITY_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Synced {
@@ -1084,15 +1127,15 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     let mut list = match reply {
         Ok(l) => l,
         Err(e) => {
-            let mut st = teams.lock();
             if e.remote_code() == Some(&ErrorCode::FeatureDisabled) {
+                let mut st = teams.lock();
                 st.available = false;
                 st.error = None;
+                teams.publish(&st);
             } else {
                 tracing::warn!(target: "claudette::relay", error = %e, "team_list failed");
-                st.error = Some(e.to_string());
+                teams.sync_failed(&e);
             }
-            teams.publish(&st);
             return Synced::Done;
         }
     };
@@ -1108,9 +1151,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     if let Some(before) = &baseline {
         for t in list.teams.iter().filter(|t| !before.contains(&t.team_id)) {
             if let Err(e) = inner.pins.quarantine(t.team_id) {
-                let mut st = teams.lock();
-                st.error = Some(e.to_string());
-                teams.publish(&st);
+                teams.sync_failed(&e);
                 return Synced::Done;
             }
             teams.quarantined(t.team_id);
@@ -1118,15 +1159,12 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         let mut st = teams.lock();
         if st.quarantine_baseline.as_ref() == Some(before) {
             st.quarantine_baseline = None;
-            st.release_held_items = true;
         }
     }
     let quarantined = match inner.pins.quarantined() {
         Ok(q) => q,
         Err(e) => {
-            let mut st = teams.lock();
-            st.error = Some(e.to_string());
-            teams.publish(&st);
+            teams.sync_failed(&e);
             return Synced::Done;
         }
     };
@@ -1139,6 +1177,10 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         keep
     });
     for t in to_quit {
+        // A redeem that began since may be joining it properly.
+        if !teams.may_pin_since(first_use) {
+            break;
+        }
         if let Err(e) = ch
             .push(
                 &inner.device_topic(),
@@ -1183,7 +1225,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         contacts.insert(account, c);
     }
 
-    let (to_join, to_leave, left, stayed, release_held) = {
+    let (to_join, to_leave, left, stayed) = {
         let mut st = teams.lock();
         if st.epoch != epoch {
             return Synced::Stale;
@@ -1266,14 +1308,11 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         }
         st.presence.retain(|t, _| listed.contains(t));
         teams.publish(&st);
-        let release_held = std::mem::take(&mut st.release_held_items);
-        (to_join, to_leave, left, stayed, release_held)
+        (to_join, to_leave, left, stayed)
     };
-    // After the commit, not when the comparison ended: by now this sync has
-    // pinned the members of a team that turned out fine.
-    if release_held {
-        inner.mailbox.request_fetch();
-    }
+    // After the commit: by now this sync has pinned who it could, and a
+    // listing it asks for sees what it settled.
+    inner.mailbox.teams_synced();
     for t in stayed {
         leaves::clear_row(&inner.pins, t);
     }
@@ -1434,8 +1473,7 @@ async fn check_contact(
         // The relay did not serve the log this time, which says nothing
         // about the account: not a refusal, and read again later (#1374).
         Err(RelayError::Remote(r)) if r.code == ErrorCode::RateLimited => {
-            let wait = r.retry_after.map_or(RATE_RETRY, Duration::from_secs);
-            inner.teams.lock().retry_in = Some(wait.clamp(Duration::from_secs(1), MAX_RATE_RETRY));
+            inner.teams.lock().retry_in = Some(retry_after(r.retry_after));
             Contact::Unavailable(r.to_string())
         }
         Err(e) if e.is_transport() || matches!(e, RelayError::Db(_)) => {

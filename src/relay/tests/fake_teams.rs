@@ -47,6 +47,8 @@ pub struct TeamsFake {
     pub tamper_redeem: Option<Tamper>,
     /// Apply `team_invite_redeem` but never answer it (a dropped reply).
     pub drop_redeem_reply: bool,
+    /// Refuse every `team_list` with this code.
+    pub list_error: Option<&'static str>,
     /// Refuse every `team_invite_redeem` with this code, joining nothing.
     pub refuse_redeem: Option<&'static str>,
     /// Tell a member who leaves nothing: no `team_member_left` push and no
@@ -338,6 +340,9 @@ pub fn handle(
             Ok(json!({}))
         }
         "team_list" => {
+            if let Some(code) = st.teams_fake.list_error {
+                return Err(code);
+            }
             let mut teams: Vec<(&Uuid, &FakeTeam)> = st
                 .teams_fake
                 .teams
