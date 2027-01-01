@@ -1424,16 +1424,9 @@ async fn release_settled_review_session(host: &Host, chat_session_id: &str) -> O
 /// Archive a review-round session that was deferred because its turn was still
 /// finishing when the round resolved.
 async fn finish_deferred_round_archive(host: &Host, chat_session_id: &str) {
-    let deferred = host
-        .runtime()
-        .deferred_round_archives
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(chat_session_id);
-    if !deferred {
-        return;
+    if super::review::take_deferred_archive(host, chat_session_id) {
+        super::review::archive_round_session(host, chat_session_id).await;
     }
-    super::review::archive_round_session(host, chat_session_id).await;
 }
 
 /// A turn is in flight in the session right now.

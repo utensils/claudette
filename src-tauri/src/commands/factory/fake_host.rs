@@ -227,6 +227,13 @@ impl FakeHost {
             .insert(session.to_string(), SessionLiveness::default());
     }
 
+    /// Whether a send into the session has gone through. [`Call::Send`] is
+    /// logged before that: a [`Self::set_idle`] in between would be undone,
+    /// and the turn never end.
+    pub fn turn_started(&self, session: &str) -> bool {
+        self.live.lock().unwrap().contains_key(session)
+    }
+
     pub fn set_live(&self, session: &str, live: SessionLiveness) {
         self.live.lock().unwrap().insert(session.to_string(), live);
     }

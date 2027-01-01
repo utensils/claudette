@@ -243,7 +243,9 @@ fn review_blocking(summary: &str) -> serde_json::Value {
 }
 
 async fn wait_for(label: &str, pred: impl Fn() -> bool) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    // Only a hang gets there: one step has taken over two seconds on a busy
+    // machine.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while !pred() {
         assert!(
             tokio::time::Instant::now() < deadline,
