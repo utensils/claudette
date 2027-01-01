@@ -1,10 +1,18 @@
 import type { StateCreator } from "zustand";
+import { resolveUltrathinkEffort } from "../../components/chat/ultrathink";
 import {
   appChatSendMessage,
   type AppChatContext,
   type AppChatStateSnapshot,
 } from "../../services/tauri/appChat";
 import type { AppState } from "../useAppStore";
+
+/**
+ * Dedicated synthetic session key used to plug Claudette Chat into the
+ * workspace chat components' per-session Zustand slices (tool-group collapse
+ * overrides, elapsed timer, model/reasoning selectors).
+ */
+export const APP_CHAT_SESSION_ID = "__claudette_app_chat__";
 
 export const INITIAL_APP_CHAT_STATE: AppChatStateSnapshot = {
   messages: [],
@@ -40,13 +48,30 @@ export const createAppChatSlice: StateCreator<
   appChatSending: false,
   setAppChatDraft: (appChatDraft) => set({ appChatDraft }),
   sendAppChatPrompt: async (context, starter) => {
-    const { appChat, appChatDraft, appChatSending } = get();
+    const state = get();
+    const { appChat, appChatDraft, appChatSending } = state;
     const content = (starter ?? appChatDraft).trim();
     if (!content || appChatSending || appChat.status === "running") return;
 
+    const model = state.selectedModel[APP_CHAT_SESSION_ID] ?? null;
+    const backendId = state.selectedModelProvider[APP_CHAT_SESSION_ID] ?? null;
+    const thinkingEnabled = state.thinkingEnabled[APP_CHAT_SESSION_ID] ?? false;
+    const rawEffort = resolveUltrathinkEffort(
+      content,
+      state.effortLevel[APP_CHAT_SESSION_ID],
+    );
+    const effort = rawEffort && rawEffort !== "auto" ? rawEffort : null;
+
     set({ appChatSending: true });
     try {
-      await appChatSendMessage({ content, context });
+      await appChatSendMessage({
+        content,
+        context,
+        backendId,
+        model,
+        thinkingEnabled,
+        effort,
+      });
       // A starter or a slow send must never consume a different draft.
       if (starter === undefined && get().appChatDraft === appChatDraft) {
         set({ appChatDraft: "" });
