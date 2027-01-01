@@ -121,6 +121,34 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
     }
 }
 
+/// The arguments of a running process, as in [`ProcessInfo::argv`].
+pub fn argv(pid: u32) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::read_argv(pid)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::read_argv(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        Vec::new()
+    }
+}
+
+/// The process `pid`, if it runs and this process started it: its name, and
+/// what [`start_id`] says. So never another one that has the pid now.
+pub fn own_child(pid: u32) -> std::io::Result<Option<(String, String)>> {
+    let before = start_id(pid);
+    let child = running()?
+        .into_iter()
+        .find(|p| p.pid == pid && p.ppid == std::process::id());
+    let after = start_id(pid).filter(|id| Some(id) == before.as_ref());
+    Ok(child.map(|p| p.name).zip(after))
+}
+
 /// The executable name of a running process, as in [`ProcessInfo::name`].
 /// `Ok(None)` when no such process is running, or it is one that
 /// [`descendants`] would not see either, such as another user's on macOS.

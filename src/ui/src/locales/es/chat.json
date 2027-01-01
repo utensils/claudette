@@ -349,6 +349,7 @@
   "bot_waits_command": "Empieza cuando termine el comando del flujo de trabajo que se está ejecutando aquí.",
   "bot_waits_pull_request": "Empieza cuando termine el flujo de trabajo que está abriendo aquí una pull request.",
   "bot_editing_notice": "{{name}} está editando archivos. Los mensajes para el agente esperan en la cola hasta que termine.",
+  "bot_left_notice": "{{process}}, que {{name}} inició antes de que Claudette se reiniciara, sigue trabajando aquí. Los mensajes para el agente esperan en la cola hasta que termine ese proceso.",
   "command_notice": "Se está ejecutando un comando de un flujo de trabajo. Los mensajes al agente esperan en la cola hasta que termine.",
   "command_notice_step": "Se está ejecutando el comando «{{step}}» del flujo de trabajo. Los mensajes al agente esperan en la cola hasta que termine.",
   "pull_request_notice": "Un flujo de trabajo está abriendo una pull request. Los mensajes al agente esperan en la cola hasta que termine.",

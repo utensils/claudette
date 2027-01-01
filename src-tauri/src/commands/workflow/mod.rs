@@ -5,6 +5,7 @@
 //! paired client reaches [`start_bot_run`] or
 //! [`workflows::start_workflow_run`]; a test in the core crate checks that.
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
@@ -20,6 +21,7 @@ use claudette::model::workflow::WorkflowRun;
 use claudette::model::{RecipeAgent, Workspace};
 use claudette::ops::changes::PullRequestGates;
 use claudette::plugin_runtime::PluginRegistry;
+use claudette::workflow::SendTo;
 use claudette::workflow::bot_tools::{self, REPORT_TOOL};
 use claudette::workflow::command::CommandOutput;
 use claudette::workflow::event::Ignored;
@@ -441,15 +443,18 @@ pub(crate) fn session_bot(
         .map_err(|e| e.to_string())
 }
 
-/// A message is about to go to the process `pid` of the session. Call it before
-/// every one: a bot's process is saved, so that the next start of the app can end
-/// it if this one crashes. After an error nothing may be sent.
-pub(crate) fn note_agent_process(
+/// Send a message to an agent's process, kept or new. Every one goes through
+/// here: a bot's process is saved first, so that the next start of the app can
+/// end it if this one crashes.
+pub(crate) async fn send_to_agent<T>(
     db_path: &Path,
     chat_session_id: &str,
-    pid: u32,
-) -> Result<(), String> {
-    RUNTIME.note_agent_process(db_path, chat_session_id, pid)
+    to: SendTo,
+    send: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    RUNTIME
+        .send_to_agent(db_path, chat_session_id, to, send)
+        .await
 }
 
 /// A check found a bot's session in the database: the hooks apply to it from

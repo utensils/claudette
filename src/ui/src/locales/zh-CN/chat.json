@@ -343,6 +343,7 @@
   "bot_waits_command": "此处正在运行的工作流命令完成后开始。",
   "bot_waits_pull_request": "此处正在创建拉取请求的工作流完成后开始。",
   "bot_editing_notice": "{{name}} 正在编辑文件。发给智能体的消息会在队列中等待其完成。",
+  "bot_left_notice": "{{name}} 在 Claudette 重新启动之前启动的 {{process}} 仍在此处工作。发给智能体的消息会在队列中等待该进程结束。",
   "command_notice": "工作流的命令正在运行。发给代理的消息会在队列中等待，直到命令完成。",
   "command_notice_step": "工作流命令“{{step}}”正在运行。发给代理的消息会在队列中等待，直到命令完成。",
   "pull_request_notice": "某个工作流正在创建拉取请求。发给代理的消息会在队列中等待，直到完成。",

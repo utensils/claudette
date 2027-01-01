@@ -112,6 +112,11 @@ impl WorkflowRuntime {
         !sessions.loaded || sessions.bots.contains(chat_session_id)
     }
 
+    /// Whether it is certain that it is one.
+    pub fn is_known_bot(&self, chat_session_id: &str) -> bool {
+        lock(&self.sessions).bots.contains(chat_session_id)
+    }
+
     /// The access of the bot `chat_session_id` belongs to, always from the
     /// database, for whatever limits a session. A bot found here is remembered,
     /// so the hooks apply to it from now on.

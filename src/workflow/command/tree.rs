@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
+use super::spared::Spared;
 use crate::process_tree;
 
 /// How often to look whether everything is gone.
@@ -27,6 +28,8 @@ pub(super) struct Tree {
     /// [`start_id`](process_tree::start_id). Kept between looks: a process
     /// whose parent was killed cannot be found by its parent any more.
     members: HashMap<u32, String>,
+    /// This process runs in it, or it is another Claudette's: see [`Spared`].
+    untouchable: bool,
 }
 
 impl Tree {
@@ -36,6 +39,7 @@ impl Tree {
             root_start_id,
             root_started_ms: process_tree::start_time_ms(root),
             members: HashMap::new(),
+            untouchable: false,
         }
     }
 
@@ -61,6 +65,11 @@ impl Tree {
         // Again from the list: on Windows an ended process can still be asked
         // for its start.
         let found = process_tree::with_descendants(&all, &roots);
+        // Every signal is for a member, so this is the one place that decides.
+        let spared = Spared::now(&all).ok_or(io::ErrorKind::NotFound)?;
+        let allowed = spared.allow((!is_strangers).then_some(self.root), found);
+        self.untouchable = allowed.is_none();
+        let found = allowed.unwrap_or_default();
         self.members.retain(|pid, _| found.contains(pid));
         for pid in found {
             if let Some(id) = process_tree::start_id(pid) {
@@ -85,7 +94,7 @@ impl Tree {
     /// Whether nothing of it runs any more. False when that cannot be told. One
     /// list can miss a process that began while it was made, so it takes two.
     fn is_gone(&mut self) -> bool {
-        (0..2).all(|_| self.look().is_ok() && self.members.is_empty())
+        (0..2).all(|_| self.look().is_ok() && self.members.is_empty() && !self.untouchable)
     }
 
     fn signal(&self, force: bool) {
@@ -97,6 +106,8 @@ impl Tree {
             .map(|(pid, _)| *pid)
             .collect();
         if !pids.is_empty() {
+            #[cfg(test)]
+            only_younger_than_this_test(&pids);
             send(&pids, force);
         }
     }
@@ -112,6 +123,9 @@ impl Tree {
     fn stop(mut self, grace: Duration) -> bool {
         if self.is_gone() {
             return true;
+        }
+        if self.untouchable {
+            return false;
         }
         self.signal(false);
         let force_at = Instant::now() + grace;
@@ -144,6 +158,22 @@ impl Tree {
             tracing::error!(target: "claudette::workflow", %error, "could not stop a command");
         }
         stopped
+    }
+}
+
+/// A test that breaks what is above must not reach anything that matters.
+#[cfg(test)]
+fn only_younger_than_this_test(pids: &[u32]) {
+    let me = process_tree::start_time_ms(std::process::id()).unwrap();
+    for pid in pids {
+        let began = process_tree::start_id(*pid).map(|_| process_tree::start_time_ms(*pid));
+        // `None` inside is a setuid program, which a test starts itself.
+        assert!(
+            *pid > 1
+                && *pid != std::process::id()
+                && !matches!(began, Some(Some(began)) if began < me),
+            "a test would end the process {pid}"
+        );
     }
 }
 

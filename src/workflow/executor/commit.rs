@@ -212,6 +212,7 @@ impl Executor {
             session_id: row.chat_session_id.clone().unwrap_or_default(),
             bot: turn.bot.clone(),
             kind: EditorKind::Bot,
+            left: None,
         };
         let mine = |db: &Database| self.still_wanted(db, &row);
         match taking.record(&self.open()?, editor, mine)? {

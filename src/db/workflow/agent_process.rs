@@ -22,31 +22,37 @@ pub(crate) struct NotedProcesses {
     pub processes: Vec<Value>,
 }
 
-/// What is not a list counts as an empty one.
+/// What is not a list counts as one entry, which nobody can read.
 fn list(text: Option<String>) -> Vec<Value> {
-    text.and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    match text.map(|text| serde_json::from_str(&text).unwrap_or(Value::String(text))) {
+        None => Vec::new(),
+        Some(Value::Array(processes)) => processes,
+        Some(other) => vec![other],
+    }
 }
 
 impl Database {
-    /// Every agent with noted processes, of one run or of all. Notes that
+    /// Every agent with noted processes, of one run or
+    /// workspace, or of all. Notes that
     /// cannot be read are left out: see [`Self::damaged_workflow_notes`].
     pub(crate) fn noted_workflow_processes(
         &self,
         run_id: Option<&str>,
+        workspace_id: Option<&str>,
     ) -> rusqlite::Result<Vec<NotedProcesses>> {
         let mut stmt = self.conn.prepare(
             "SELECT a.run_id, a.action_id, r.workspace_id, a.bot, a.bot_json,
                     CASE WHEN json_valid(a.bot_json)
                          THEN json_extract(a.bot_json, '$.bot.name') END,
-                    r.ended_at IS NOT NULL, json_extract(a.extra_json, '$.processes')
+                    r.ended_at IS NOT NULL, a.extra_json -> '$.processes'
              FROM workflow_run_agents a JOIN workflow_runs r ON r.id = a.run_id
              WHERE (?1 IS NULL OR a.run_id = ?1)
+               AND (?2 IS NULL OR r.workspace_id = ?2)
                AND CASE WHEN json_valid(a.extra_json)
-                        THEN json_type(a.extra_json, '$.processes') = 'array' END
+                        THEN json_type(a.extra_json, '$.processes') IS NOT NULL END
              ORDER BY r.created_at, r.id, a.created_at",
         )?;
-        stmt.query_map([run_id], |row| {
+        stmt.query_map([run_id, workspace_id], |row| {
             let handle: String = row.get(3)?;
             let name: Option<String> = row.get::<_, Option<String>>(5).unwrap_or_default();
             Ok(NotedProcesses {
@@ -77,7 +83,7 @@ impl Database {
         let tx = self.workflow_tx()?;
         let noted = tx
             .query_row(
-                "SELECT json_extract(COALESCE(extra_json, '{}'), '$.processes')
+                "SELECT COALESCE(extra_json, '{}') -> '$.processes'
                  FROM workflow_run_agents WHERE run_id = ?1 AND action_id = ?2",
                 params![run_id, action_id],
                 |row| row.get(0),

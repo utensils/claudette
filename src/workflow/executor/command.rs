@@ -167,6 +167,7 @@ impl Executor {
                     session_id: String::new(),
                     bot: turn.bot.clone(),
                     kind: EditorKind::Command,
+                    left: None,
                 };
                 let boot = process_tree::boot_id();
                 let note = |db: &Database| {

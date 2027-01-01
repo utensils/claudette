@@ -42,6 +42,7 @@ fn turn_of(state: &ServerState, chat_session_id: &str) -> Turn {
         Ok(()) => Turn::Free,
         Err(
             TurnRefused::Busy { .. }
+            | TurnRefused::Left { .. }
             | TurnRefused::Command { .. }
             | TurnRefused::PullRequest { .. },
         ) => Turn::Busy,

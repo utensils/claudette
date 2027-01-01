@@ -818,6 +818,7 @@
   "bot_waits_command": "Starts when the workflow’s command that is running here is done.",
   "bot_waits_pull_request": "Starts when the workflow opening a pull request here is done.",
   "bot_editing_notice": "{{name}} is editing files. Messages to the agent wait in the queue until it is done.",
+  "bot_left_notice": "{{process}}, which {{name}} started before Claudette restarted, is still working here. Messages to the agent wait in the queue until that process has ended.",
   "command_notice": "A workflow’s command is running. Messages to the agent wait in the queue until it is done.",
   "command_notice_step": "The workflow’s command “{{step}}” is running. Messages to the agent wait in the queue until it is done.",
   "pull_request_notice": "A workflow is opening a pull request. Messages to the agent wait in the queue until it is done.",

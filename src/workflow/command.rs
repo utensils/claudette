@@ -34,6 +34,7 @@ pub use self::leftover::{Leftover, stop_leftover};
 use self::output::OutputReader;
 pub use self::output::{CommandOutput, MAX_OUTPUT_BYTES};
 use self::prepare::{Prepared, check_trust, prepare};
+pub(super) use self::spared::Spared;
 use self::tree::Tree;
 use crate::env::WorkspaceEnv;
 use crate::env_provider::ResolvedEnv;
@@ -42,6 +43,7 @@ use crate::process_tree;
 mod leftover;
 mod output;
 mod prepare;
+mod spared;
 #[cfg(all(test, unix))]
 mod tests;
 mod tree;

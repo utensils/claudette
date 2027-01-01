@@ -798,6 +798,7 @@
   "bot_waits_command": "Démarre quand la commande de workflow en cours ici est terminée.",
   "bot_waits_pull_request": "Démarre quand le workflow qui ouvre ici une pull request aura terminé.",
   "bot_editing_notice": "{{name}} modifie des fichiers. Les messages pour l'agent attendent dans la file jusqu'à la fin.",
+  "bot_left_notice": "{{process}}, lancé par {{name}} avant le redémarrage de Claudette, travaille encore ici. Les messages pour l'agent attendent dans la file jusqu'à la fin de ce processus.",
   "command_notice": "La commande d’un workflow est en cours. Les messages à l’agent attendent dans la file jusqu’à ce qu’elle soit terminée.",
   "command_notice_step": "La commande « {{step}} » du workflow est en cours. Les messages à l’agent attendent dans la file jusqu’à ce qu’elle soit terminée.",
   "pull_request_notice": "Un workflow est en train d’ouvrir une pull request. Les messages à l’agent attendent dans la file jusqu’à ce qu’il ait terminé.",

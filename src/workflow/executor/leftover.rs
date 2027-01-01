@@ -11,15 +11,19 @@
 //! - What is surely the agent, and everything below it, is ended.
 //! - What cannot be ended keeps the workspace, and the run asks its owner.
 //! - What may be the agent and cannot be told is left alone. The workspace is
-//!   free, and the run asks its owner once.
+//!   free, and the run asks its owner once. So is a note nobody can read.
+//! - What Claudette itself runs in, and another Claudette, is never ended
+//!   ([`Spared`]). An agent that this one runs in counts as one that cannot be.
 //!
 //! An agent that only reads keeps nobody waiting but the same bot.
+
+use std::collections::HashSet;
 
 use futures::future::join_all;
 use serde_json::Value;
 
 use super::super::agent_process::{self, AgentProcess};
-use super::super::command::{Leftover, STOP_GRACE, StartedCommand, stop_leftover};
+use super::super::command::{Leftover, STOP_GRACE, Spared, StartedCommand, stop_leftover};
 use super::super::event::{Action, ActionKind, Event};
 use super::super::state::Position;
 use super::super::store;
@@ -32,21 +36,39 @@ use crate::process_tree;
 struct LeftAgent {
     handle: String,
     edits: bool,
-    process: StartedCommand,
+    /// For people.
+    named: String,
 }
 
 /// The processes below `roots`, which are left out, with what tells each from a
-/// later one.
+/// later one. Nothing when they are to be left alone.
 fn below(roots: &[StartedCommand]) -> Vec<StartedCommand> {
     let same =
         |p: &&StartedCommand| p.start_id.is_some() && process_tree::start_id(p.pid) == p.start_id;
-    let roots: Vec<u32> = roots.iter().filter(same).map(|p| p.pid).collect();
     let Ok(all) = process_tree::running() else {
         return Vec::new();
     };
-    let mut below = process_tree::with_descendants(&all, &roots);
-    below.retain(|pid| !roots.contains(pid));
+    let Some(spared) = Spared::now(&all) else {
+        return Vec::new();
+    };
+    let mut below = HashSet::new();
+    for root in roots.iter().filter(same) {
+        let found = process_tree::with_descendants(&all, &[root.pid]);
+        below.extend(spared.allow(Some(root.pid), found).unwrap_or_default());
+    }
+    below.retain(|pid| !roots.iter().any(|root| root.pid == *pid));
     below.into_iter().map(agent_process::running).collect()
+}
+
+/// Whether it still runs, as far as can be told. Without a start that is so
+/// while anything has its pid.
+pub(super) fn still_runs(process: &StartedCommand) -> bool {
+    match &process.start_id {
+        Some(_) => process_tree::start_id(process.pid) == process.start_id,
+        None => {
+            process_tree::running().map_or(true, |all| all.iter().any(|p| p.pid == process.pid))
+        }
+    }
 }
 
 impl Executor {
@@ -69,18 +91,14 @@ impl Executor {
             return (found, Vec::new());
         }
         let mut still = below(&before);
-        still.extend(
-            before
-                .into_iter()
-                .filter(|p| p.start_id.is_some() && process_tree::start_id(p.pid) == p.start_id),
-        );
+        still.extend(before.into_iter().filter(still_runs));
         (found, still)
     }
 
     /// End what earlier starts of the app left of the agents of one run, or of
     /// all. Returns what may still run.
     async fn end_left_agents_of(&self, run_id: Option<&str>) -> Done<Vec<LeftAgent>> {
-        let agents = self.open()?.noted_workflow_processes(run_id)?;
+        let agents = self.open()?.noted_workflow_processes(run_id, None)?;
         let ended = join_all(agents.iter().map(|agent| self.end_processes(agent))).await;
         let mut left = Vec::new();
         for (agent, ended) in agents.iter().zip(ended) {
@@ -101,12 +119,20 @@ impl Executor {
     }
 
     async fn end_processes(&self, agent: &NotedProcesses) -> Done<Vec<LeftAgent>> {
+        let edits = agent_process::edits(agent);
+        let left = |named: String| LeftAgent {
+            handle: agent.handle.clone(),
+            edits,
+            named,
+        };
+        // Kept as it is until the owner was asked.
+        let unread = agent.processes.iter().any(agent_process::unreadable);
+        let unread = unread.then(|| left(format!("an unknown process of {}", agent.bot)));
         let mut noted = agent_process::read(&agent.processes);
         noted.retain(AgentProcess::is_left);
         if noted.is_empty() {
-            return Ok(Vec::new());
+            return Ok(unread.into_iter().collect());
         }
-        let edits = agent_process::edits(agent);
         let ended = join_all(noted.iter().map(|p| self.end_agent(&p.process))).await;
         // What is noted from now on, in place of each.
         let mut now = Vec::new();
@@ -121,7 +147,10 @@ impl Executor {
                 Leftover::ChildrenMayRun => now.push(p.not_clear()),
                 Leftover::StillRunning => {
                     let left = p.and_left(p.process.clone());
-                    let children = still.into_iter().map(|child| left.and_left(child));
+                    // One without a start id ended before it was looked at. Its
+                    // pid would stand for whoever gets it next.
+                    let still = still.into_iter().filter(|child| child.start_id.is_some());
+                    let children = still.map(|child| left.and_left(child));
                     let children: Vec<_> = children.collect();
                     // The agent first: it is the one that is named.
                     now.push(left);
@@ -133,12 +162,8 @@ impl Executor {
         if !now.iter().any(|p| !p.unclear) {
             self.turn_let_go(&agent.workspace_id);
         }
-        let left = now.into_iter().map(|p| LeftAgent {
-            handle: agent.handle.clone(),
-            edits,
-            process: p.process,
-        });
-        Ok(left.collect())
+        let named = now.iter().map(|p| left(agent_process::named(&p.process)));
+        Ok(named.chain(unread).collect())
     }
 
     fn note_instead(
@@ -188,8 +213,7 @@ impl Executor {
         let Some(agent) = left.first() else {
             return Ok(true);
         };
-        let process = &agent.process;
-        let named = format!("{} (process {})", process.program.display(), process.pid);
+        let named = &agent.named;
         match &action.kind {
             // Nothing begins for it.
             ActionKind::Cancel { .. } => return Ok(true),
@@ -242,12 +266,11 @@ impl Executor {
         if !asks {
             return Ok(());
         }
-        for agent in db.noted_workflow_processes(Some(run_id))? {
+        for agent in db.noted_workflow_processes(Some(run_id), None)? {
             db.edit_workflow_processes(run_id, &agent.action_id, |noted| {
                 noted.retain(|value| {
-                    !agent_process::read(std::slice::from_ref(value))
-                        .iter()
-                        .any(|p| p.unclear)
+                    let known = agent_process::read(std::slice::from_ref(value));
+                    !known.is_empty() && !known.iter().any(|p| p.unclear)
                 });
             })?;
         }

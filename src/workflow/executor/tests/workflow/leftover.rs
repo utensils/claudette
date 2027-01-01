@@ -6,7 +6,8 @@ use std::sync::atomic::AtomicUsize;
 use super::action::failed;
 use super::*;
 use crate::process_tree;
-use crate::workflow::agent_process;
+use crate::workflow::agent_process::{self, SendTo};
+use crate::workflow::executor::leftover::still_runs;
 use crate::workflow::workspace_turn::{
     EditorKind, InUse, TurnRefused, check_recorded, recorded_editor,
 };
@@ -95,12 +96,17 @@ const GONE: [bool; 2] = [false, false];
 const RUNS: [bool; 2] = [true, true];
 
 impl Fixture {
-    /// The process the app notes before it sends to `agent`.
+    /// As if the app had started the process and sent to `agent` in it.
     fn works_in(&self, agent: &WorkflowRunAgent, pid: u32) {
+        let process = agent_process::running(pid);
         let runtime = &self.executor.runtime;
-        runtime
-            .note_agent_process(&self.path, session(agent), pid)
-            .unwrap();
+        runtime.note_process(&self.path, agent, process).unwrap();
+    }
+
+    async fn send(&self, chat: &str, to: SendTo, says: Result<(), &str>) -> Result<(), String> {
+        let send = async { says.map_err(String::from) };
+        let runtime = &self.executor.runtime;
+        runtime.send_to_agent(&self.path, chat, to, send).await
     }
 
     /// The latest agent of the run at work in a process that outlives the app.
@@ -141,7 +147,7 @@ impl Fixture {
     }
 
     fn noted(&self, run: &str) -> Vec<agent_process::AgentProcess> {
-        let noted = self.db().noted_workflow_processes(Some(run)).unwrap();
+        let noted = self.db().noted_workflow_processes(Some(run), None).unwrap();
         noted
             .iter()
             .flat_map(|a| agent_process::read(&a.processes))
@@ -260,16 +266,25 @@ async fn no_command_runs_beside_an_agent_of_an_earlier_step() {
 async fn nobody_begins_in_the_workspace_before_the_agent_ended() {
     let (f, run, survivor) = Fixture::builder_crashed().await;
     let own = session(&f.agent(&run)).to_string();
-    for chat in [&f.chat, &own] {
-        let refused = f.turn_in(chat).await.unwrap_err();
-        assert_eq!(
-            refused,
-            TurnRefused::Busy {
-                bot: "builder".into()
-            }
-        );
-        assert!(check_recorded(&f.db(), chat).is_err());
+    let name = process_tree::process_name(survivor.pid).unwrap().unwrap();
+    let process = format!("{name} (process {})", survivor.pid);
+    for claims_moved in [false, true] {
+        if claims_moved {
+            // The row of the bot is this app's now, as if it were at work.
+            let me = f.executor.runtime.owner();
+            store::recover_claims(&f.db(), me, ClaimOwner::is_running).unwrap();
+        }
+        for chat in [&f.chat, &own] {
+            let left = TurnRefused::Left {
+                bot: "builder".into(),
+                process: process.clone(),
+            };
+            assert_eq!(f.turn_in(chat).await.unwrap_err(), left);
+            assert_eq!(check_recorded(&f.db(), chat), Err(left));
+        }
     }
+    let elsewhere = f.db().noted_workflow_processes(None, Some("w2")).unwrap();
+    assert!(elsewhere.is_empty());
     let editor = recorded_editor(&f.db(), "w1").unwrap().unwrap();
     assert_eq!((editor.kind, editor.run_id), (EditorKind::Bot, run.clone()));
 
@@ -504,38 +519,146 @@ async fn a_command_that_has_to_wait_for_the_owner_names_the_process() {
 
 // ----- the note -----
 
+/// A process this test started, as the app starts agents.
+struct Child(std::process::Child);
+
+impl Child {
+    fn new() -> Self {
+        let mut sleep = crate::process::std_command("sleep");
+        Self(sleep.arg("60").spawn().unwrap())
+    }
+
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[tokio::test]
 async fn the_process_is_noted_once_and_only_for_a_bot_at_work() {
     let f = Fixture::with_git();
     let run = f.start(&only_build(), &cast()).await;
     let agent = f.agent(&run);
-    // Never a process that matters: whoever breaks this code gets it killed.
-    let survivor = Survivor::of(&f);
-    let own = survivor.pid;
-    f.works_in(&agent, own);
-    f.works_in(&agent, own);
+    let bot = session(&agent);
+    let (one, two) = (Child::new(), Child::new());
+    let pid = one.0.id();
+    f.send(bot, SendTo::New(pid), Ok(())).await.unwrap();
+    f.send(bot, SendTo::Kept(pid), Ok(())).await.unwrap();
     let noted = f.noted(&run);
     assert_eq!(noted.len(), 1);
     let process = &noted[0].process;
     assert_eq!(
         (process.pid, &process.start_id),
-        (own, &process_tree::start_id(own))
+        (pid, &process_tree::start_id(pid))
     );
     assert_eq!(process.boot_id, process_tree::boot_id());
-    // The process of its next message can be another one.
-    f.works_in(&agent, survivor.child);
+    f.send(bot, SendTo::New(two.0.id()), Ok(())).await.unwrap();
     assert_eq!(f.noted(&run).len(), 2);
 
-    let note = |chat: &str| (f.executor.runtime).note_agent_process(&f.path, chat, own);
-    note(&f.chat).unwrap();
+    f.send(&f.chat, SendTo::Kept(pid), Ok(())).await.unwrap();
     f.executor.stop_run(&run).await.unwrap();
     let before = f.noted(&run);
-    note(session(&agent)).unwrap();
+    f.send(bot, SendTo::Kept(pid), Ok(())).await.unwrap();
     assert_eq!(f.noted(&run), before);
+}
 
-    // What cannot be saved is an error, so that nothing is sent.
-    let other = f.start(&only_build(), &cast()).await;
-    let sql = "UPDATE workflow_run_agents SET extra_json = '{broken' WHERE finished_at IS NULL";
+/// The agent died between two messages and its pid was given out again.
+#[tokio::test]
+async fn a_process_the_app_did_not_start_is_not_noted() {
+    let f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let stranger = Survivor::of(&f);
+    for to in [SendTo::Kept(stranger.pid), SendTo::New(stranger.pid)] {
+        let bot = session(&f.agent(&run)).to_string();
+        let sent = f.send(&bot, to, Ok(())).await.unwrap_err();
+        assert!(sent.contains("has ended"), "{sent}");
+    }
+    assert_eq!(f.noted(&run), []);
+    assert_eq!(stranger.runs(), RUNS);
+}
+
+#[tokio::test]
+async fn without_the_message_there_is_no_note_and_no_new_process() {
+    let f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let bot = session(&f.agent(&run)).to_string();
+    let (mut kept, mut new) = (Child::new(), Child::new());
+    let to = [SendTo::Kept(kept.0.id()), SendTo::New(new.0.id())];
+    for to in to {
+        let sent = f.send(&bot, to, Err("broken pipe")).await;
+        assert_eq!(sent, Err("broken pipe".into()));
+        assert_eq!(f.noted(&run), []);
+    }
+    assert!(kept.runs() && !new.runs());
+
+    // The same when the note cannot be saved: then nothing is sent.
+    let mut new = Child::new();
+    let sql = "UPDATE workflow_run_agents SET extra_json = '{broken'";
     f.db().execute_batch(sql).unwrap();
-    assert!(note(session(&f.agent(&other))).is_err());
+    let sent = f.send(&bot, SendTo::New(new.0.id()), Ok(())).await;
+    assert!(sent.unwrap_err().contains("could not note"));
+    assert!(!new.runs());
+}
+
+/// Only a bot's message may wait for what concerns bots.
+#[tokio::test]
+async fn an_ordinary_chat_sends_whatever_happens_to_the_note() {
+    let f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let bot = session(&f.agent(&run)).to_string();
+    let child = Child::new();
+    // Nobody has loaded which chats are bots, and the database cannot be read.
+    let runtime = WorkflowRuntime::default();
+    let folder = f.dir.path();
+    let to = SendTo::Kept(child.0.id());
+    let sent = runtime.send_to_agent(folder, &f.chat, to, async { Ok(()) });
+    assert_eq!(sent.await, Ok(()));
+    runtime.add_bot(&bot);
+    let sent = runtime.send_to_agent(folder, &bot, to, async { Ok(()) });
+    assert!(sent.await.is_err());
+}
+
+#[tokio::test]
+async fn an_entry_nobody_can_read_asks_the_owner_once() {
+    for broken in [json!([{"later": 1}]), json!("text"), json!(null)] {
+        let mut f = Fixture::with_git();
+        let run = f.start(&only_build(), &cast()).await;
+        let sql = "UPDATE workflow_run_agents SET extra_json = json_object('processes', json(?1))";
+        f.db().conn().execute(sql, [broken.to_string()]).unwrap();
+        f.restart();
+        f.open_app().await;
+        let why = f.why(&run);
+        assert!(no_answer(&why, reason::STILL_RUNNING), "{broken}: {why:?}");
+        assert_eq!(f.sends(), []);
+        f.owner_says(&run, "retry", None).await;
+        f.executor.drive(Some(&run)).await;
+        assert_eq!(f.sends().len(), 1);
+    }
+}
+
+/// Something that could not be stopped holds the workspace, also when nobody
+/// could read its start.
+#[tokio::test]
+async fn what_was_left_without_its_start_is_kept() {
+    let (f, run, survivor) = Fixture::builder_crashed().await;
+    let mut process = agent_process::running(survivor.child);
+    process.start_id = None;
+    assert!(still_runs(&process));
+    f.change_note(&run, "start_id", Value::Null);
+    f.change_note(&run, "left", json!(true));
+    f.executor.tick(Utc::now()).await.unwrap();
+    assert!(f.turn_in(&f.chat).await.is_err());
+    assert_eq!(survivor.runs(), RUNS);
+    survivor.kill(0);
+    survivor.kill(1);
+    until("its end", || survivor.runs() == GONE).await;
+    assert!(!still_runs(&process));
+    f.executor.tick(Utc::now()).await.unwrap();
+    assert_eq!(f.noted(&run), []);
 }

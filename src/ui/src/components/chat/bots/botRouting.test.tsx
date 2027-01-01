@@ -261,6 +261,18 @@ describe("where a chat message goes", () => {
     expect(queue()).toEqual([]);
   });
 
+  it("names the process of an agent from before a restart", async () => {
+    await open();
+    await setEditor({ ...FIXER, session_id: "", left: "claude (process 7)" });
+    const text = i18n.t("chat:bot_left_notice", { name: "Fixer", process: "claude (process 7)" });
+    expect(text).toContain("claude (process 7)");
+    expect(document.body.textContent).toContain(text);
+    await type("carry on");
+    await press("Enter");
+    await settle();
+    expect(queue().map((m) => m.content)).toEqual(["carry on"]);
+  });
+
   it("queues a message while a bot edits files, says why, and sends it afterwards", async () => {
     await open();
     await setEditor(FIXER);

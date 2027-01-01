@@ -2,7 +2,7 @@
 //!
 //! An agent goes on when the app that started it is killed: it finishes its
 //! turn and edits files, for as long as that takes. So the app notes the
-//! process with the agent's row ([`WorkflowRuntime::note_agent_process`]), and
+//! process with the agent's row ([`WorkflowRuntime::send_to_agent`]), and
 //! the next start ends what is left of it before the run goes on
 //! (`executor::leftover`). Until then a bot that edits files has the
 //! workspace's turn ([`left_editor`]). That is read from the processes that
@@ -16,16 +16,18 @@
 //! ended before the next start of the app: agents lead no session, so nothing
 //! ties the two together any more.
 
+use std::future::Future;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::command::{StartedCommand, may_run};
+use super::command::{Leftover, STOP_GRACE, StartedCommand, may_run, stop_leftover};
 use super::executor::{WorkflowRuntime, stored_access};
 use super::store::ClaimOwner;
 use super::workspace_turn::{Editor, EditorKind};
 use crate::db::{Database, NotedProcesses};
+use crate::model::workflow::WorkflowRunAgent;
 use crate::process_tree;
 
 /// One process of an agent. Read by later versions: a new field needs
@@ -85,11 +87,20 @@ pub(super) fn running(pid: u32) -> StartedCommand {
     }
 }
 
-/// What can be read of the noted processes. An entry of a later version is
-/// left alone.
+/// What can be read of the noted processes. The rest is [`unreadable`].
 pub(super) fn read(noted: &[Value]) -> Vec<AgentProcess> {
     let read = |value: &Value| serde_json::from_value(value.clone()).ok();
     noted.iter().filter_map(read).collect()
+}
+
+/// Nobody can tell what this entry stands for, so the run asks its owner.
+pub(super) fn unreadable(noted: &Value) -> bool {
+    read(std::slice::from_ref(noted)).is_empty()
+}
+
+/// For people who have to end it.
+pub(super) fn named(process: &StartedCommand) -> String {
+    format!("{} (process {})", process.program.display(), process.pid)
 }
 
 /// Whether the agent edits files, by the run's copy of its bot.
@@ -97,53 +108,138 @@ pub(super) fn edits(agent: &NotedProcesses) -> bool {
     stored_access(agent.bot_config.clone()).edits_files()
 }
 
+/// A process a message goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendTo {
+    /// The one the chat had.
+    Kept(u32),
+    /// Started for this message. Nobody has it yet, so it is ended when it
+    /// does not get the message.
+    New(u32),
+}
+
 impl WorkflowRuntime {
-    /// A message is about to go to the process `pid` of `session`. If an agent
-    /// of a run is at work there, note the process first. After an error the
-    /// message must not go out: nobody could find the process after a crash.
-    pub fn note_agent_process(
+    /// Send a message to a process of `session`. If an agent of a run is at work
+    /// there, its process is noted first: nobody could find it after a crash
+    /// otherwise, so nothing is sent when that fails. Without the message the
+    /// note goes again. For any other chat this only sends.
+    pub async fn send_to_agent<T>(
         &self,
         db_path: &Path,
         session: &str,
-        pid: u32,
-    ) -> Result<(), String> {
-        if !self.may_be_bot(session) {
-            return Ok(());
-        }
-        let noted = Database::open(db_path).and_then(|db| {
-            let Some(row) = db.working_workflow_agent(session)? else {
-                return Ok(());
-            };
-            let new = AgentProcess {
-                process: running(pid),
-                owner: self.owner().to_string(),
-                left: false,
-                unclear: false,
-            };
-            db.edit_workflow_processes(&row.run_id, &row.action_id, |noted| {
-                if !read(noted).iter().any(|known| known.is(&new)) {
-                    noted.push(serde_json::json!(new));
+        to: SendTo,
+        send: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let (SendTo::Kept(pid) | SendTo::New(pid)) = to;
+        let Some(row) = self.agent_at_work(db_path, session)? else {
+            return send.await;
+        };
+        // One that died may have left its pid to a stranger.
+        let process = match process_tree::own_child(pid) {
+            Ok(Some((name, start_id))) => StartedCommand {
+                pid,
+                start_id: Some(start_id),
+                boot_id: process_tree::boot_id(),
+                program: name.into(),
+            },
+            Ok(None) => return Err(format!("the bot's process {pid} has ended")),
+            Err(e) => return Err(format!("could not look at the bot's process {pid}: {e}")),
+        };
+        let sent = match self.note_process(db_path, &row, process.clone()) {
+            Ok(()) => send.await,
+            Err(e) => Err(format!("could not note the bot's process: {e}")),
+        };
+        if sent.is_err() {
+            let goes_on = match to {
+                // The caller ends it, as the chat knows it.
+                SendTo::Kept(_) => false,
+                SendTo::New(_) => {
+                    let left = stop_leftover(&process, STOP_GRACE).await;
+                    !matches!(left, Leftover::Stopped | Leftover::NotRunning)
                 }
-            })
-        });
-        noted.map_err(|e| format!("could not note the bot's process: {e}"))
+            };
+            if !goes_on && let Err(error) = self.forget_process(db_path, &row, &process) {
+                tracing::warn!(target: "claudette::workflow", %error, "could not forget a bot's process");
+            }
+        }
+        sent
+    }
+
+    /// The agent of a run that works in `session`. Only for a session that is
+    /// known to be a bot's it is an error when that cannot be found out.
+    fn agent_at_work(
+        &self,
+        db_path: &Path,
+        session: &str,
+    ) -> Result<Option<WorkflowRunAgent>, String> {
+        if !self.may_be_bot(session) {
+            return Ok(None);
+        }
+        let found = Database::open(db_path).and_then(|db| db.working_workflow_agent(session));
+        match found {
+            Ok(found) => Ok(found),
+            Err(e) if self.is_known_bot(session) => {
+                Err(format!("could not look for the bot of this chat: {e}"))
+            }
+            Err(error) => {
+                tracing::warn!(target: "claudette::workflow", %error, "could not see whether a chat is a bot's");
+                Ok(None)
+            }
+        }
+    }
+
+    pub(super) fn note_process(
+        &self,
+        db_path: &Path,
+        row: &WorkflowRunAgent,
+        process: StartedCommand,
+    ) -> rusqlite::Result<()> {
+        let new = AgentProcess {
+            process,
+            owner: self.owner().to_string(),
+            left: false,
+            unclear: false,
+        };
+        Database::open(db_path)?.edit_workflow_processes(&row.run_id, &row.action_id, |noted| {
+            if !read(noted).iter().any(|known| known.is(&new)) {
+                noted.push(serde_json::json!(new));
+            }
+        })
+    }
+
+    fn forget_process(
+        &self,
+        db_path: &Path,
+        row: &WorkflowRunAgent,
+        process: &StartedCommand,
+    ) -> rusqlite::Result<()> {
+        Database::open(db_path)?.edit_workflow_processes(&row.run_id, &row.action_id, |noted| {
+            noted.retain(|value| {
+                let known = read(std::slice::from_ref(value));
+                !known.iter().any(|known| known.process == *process)
+            });
+        })
     }
 }
 
 /// The bot that edits files and that an earlier start of the app left at work
 /// in the workspace. It names no session: its own chat has to wait as well.
 pub(super) fn left_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Option<Editor>> {
-    let mut agents = db.noted_workflow_processes(None)?;
-    agents.retain(|agent| agent.workspace_id == workspace_id && edits(agent));
-    let works = |agent: &NotedProcesses| {
-        let mut noted = read(&agent.processes).into_iter();
-        noted.any(|p| !p.unclear && p.is_left() && may_run(&p.process))
-    };
-    Ok(agents.into_iter().find(works).map(|agent| Editor {
-        run_id: agent.run_id,
-        action_id: agent.action_id,
-        session_id: String::new(),
-        bot: agent.bot,
-        kind: EditorKind::Bot,
-    }))
+    for agent in db.noted_workflow_processes(None, Some(workspace_id))? {
+        if !edits(&agent) {
+            continue;
+        }
+        let works = |p: &AgentProcess| !p.unclear && p.is_left() && may_run(&p.process);
+        if let Some(found) = read(&agent.processes).into_iter().find(works) {
+            return Ok(Some(Editor {
+                run_id: agent.run_id,
+                action_id: agent.action_id,
+                session_id: String::new(),
+                bot: agent.bot,
+                kind: EditorKind::Bot,
+                left: Some(named(&found.process)),
+            }));
+        }
+    }
+    Ok(None)
 }

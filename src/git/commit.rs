@@ -364,7 +364,9 @@ async fn end(child: &mut tokio::process::Child) {
 /// End `pid` and what it started. Both run in the group git leads.
 #[cfg(unix)]
 async fn signal(pid: u32, force: bool) {
-    let Ok(group) = libc::pid_t::try_from(pid) else {
+    let group = libc::pid_t::try_from(pid).ok();
+    // 0 is this process's own group, and -1 everybody.
+    let Some(group) = group.filter(|group| *group > 1) else {
         return;
     };
     let signal = if force { libc::SIGKILL } else { libc::SIGTERM };

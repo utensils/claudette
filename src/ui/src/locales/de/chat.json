@@ -421,6 +421,7 @@
   "bot_waits_command": "Startet, wenn der hier laufende Workflow-Befehl fertig ist.",
   "bot_waits_pull_request": "Startet, wenn der Workflow fertig ist, der hier einen Pull Request öffnet.",
   "bot_editing_notice": "{{name}} bearbeitet Dateien. Nachrichten an den Agenten warten so lange in der Warteschlange.",
+  "bot_left_notice": "{{process}}, von {{name}} vor dem Neustart von Claudette gestartet, arbeitet hier noch. Nachrichten an den Agenten warten in der Warteschlange, bis dieser Prozess beendet ist.",
   "command_notice": "Ein Befehl eines Workflows läuft. Nachrichten an den Agenten warten in der Warteschlange, bis er fertig ist.",
   "command_notice_step": "Der Workflow-Befehl „{{step}}“ läuft. Nachrichten an den Agenten warten in der Warteschlange, bis er fertig ist.",
   "pull_request_notice": "Ein Workflow öffnet gerade einen Pull Request. Nachrichten an den Agenten warten in der Warteschlange, bis er fertig ist.",

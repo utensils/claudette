@@ -251,10 +251,18 @@ mod tests {
         // And saves the process before it gets the message, kept or new.
         let sends: Vec<_> = chat.split(".send_turn_with_uuid(").collect();
         assert_eq!(sends.len(), 4);
-        for before in &sends[..3] {
-            let noted = before.rfind("workflow::note_agent_process(").unwrap();
-            assert!(!before[noted..].contains("start_persistent("));
+        for (i, to) in ["Kept(reuse_pid)", "New(ps.pid())", "New(ps.pid())"]
+            .iter()
+            .enumerate()
+        {
+            let named = sends[i].rfind(&format!("let to = SendTo::{to};")).unwrap();
+            let between: String = sends[i][named..].split_whitespace().collect();
+            let compact = "letsend=async{ifis_native_compact{ps.start_compact().await}else{ps";
+            assert!(between.ends_with(compact), "{between}");
+            let end = sends[i + 1].find("send_to_agent(").unwrap();
+            assert_eq!(count(&sends[i + 1][..end], ".await"), 1);
         }
+        assert_eq!(count(chat, "to, send).await"), 3);
 
         let ask = background.find("turn::wait_for_turn(").unwrap();
         assert!(ask < background.find(".send_turn_with_uuid(").unwrap());

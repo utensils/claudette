@@ -349,6 +349,7 @@
   "bot_waits_command": "Começa quando o comando de fluxo de trabalho em execução aqui terminar.",
   "bot_waits_pull_request": "Começa quando o fluxo de trabalho que está abrindo um pull request aqui terminar.",
   "bot_editing_notice": "{{name}} está editando arquivos. As mensagens para o agente esperam na fila até ele terminar.",
+  "bot_left_notice": "{{process}}, iniciado por {{name}} antes de o Claudette reiniciar, ainda está trabalhando aqui. As mensagens para o agente esperam na fila até esse processo terminar.",
   "command_notice": "Um comando de fluxo de trabalho está em execução. As mensagens para o agente esperam na fila até ele terminar.",
   "command_notice_step": "O comando “{{step}}” do fluxo de trabalho está em execução. As mensagens para o agente esperam na fila até ele terminar.",
   "pull_request_notice": "Um fluxo de trabalho está abrindo um pull request. As mensagens para o agente esperam na fila até ele terminar.",

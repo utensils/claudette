@@ -548,6 +548,19 @@ async fn a_pid_that_became_somebody_elses_during_a_stop_is_left_alone() {
     assert_eq!(stopped, Leftover::Stopped);
 }
 
+/// Every signal goes through a tree, and this one holds the test itself.
+#[tokio::test]
+async fn a_tree_that_holds_this_process_gets_no_signal() {
+    let me = std::process::id();
+    let tree = Tree::new(me, process_tree::start_id(me));
+    assert_eq!(tree.stop_in_background(Duration::ZERO).await, Ok(false));
+    let all = process_tree::running().unwrap();
+    let parent = all.iter().find(|p| p.pid == me).unwrap().ppid;
+    let mut tree = Tree::new(parent, process_tree::start_id(parent));
+    tree.ask_to_quit();
+    assert_eq!(tree.stop_in_background(Duration::ZERO).await, Ok(false));
+}
+
 /// Another way to not be reaped: the tree does not know the process.
 #[tokio::test]
 async fn a_command_that_does_not_end_is_never_called_gone() {

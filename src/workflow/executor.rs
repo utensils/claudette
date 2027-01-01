@@ -854,6 +854,7 @@ impl Executor {
                     session_id: session.into(),
                     bot: turn.bot.clone(),
                     kind: EditorKind::Bot,
+                    left: None,
                 };
                 match taking.record(&self.open()?, editor, may_send)? {
                     Ok(taken) => taken,

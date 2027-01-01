@@ -112,6 +112,7 @@ impl Executor {
                     session_id: String::new(),
                     bot: turn.bot.clone(),
                     kind: EditorKind::PullRequest,
+                    left: None,
                 };
                 let me = self.runtime.owner().to_string();
                 let note =

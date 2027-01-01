@@ -546,6 +546,8 @@ export interface WorkspaceEditor {
   /** A bot that edits files, the command of a workflow's step, or a step that
    *  pushes and opens a pull request. */
   kind: "bot" | "command" | "pull_request";
+  /** The process of a bot's agent from before Claudette restarted. */
+  left?: string;
 }
 
 /** The `workspace-turn-changed` event. */

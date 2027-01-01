@@ -66,3 +66,5 @@ pub use validate::Workflow;
 
 #[cfg(test)]
 mod tests;
+
+pub use agent_process::SendTo;

@@ -83,6 +83,8 @@ pub fn is_workspace_busy(error: &str) -> bool {
 pub enum TurnRefused {
     /// A bot is editing files.
     Busy { bot: String },
+    /// An agent of a bot goes on although the Claudette that started it ended.
+    Left { bot: String, process: String },
     /// A workflow's command runs, or something it left behind.
     Command { step: String },
     /// The step of a workflow pushes and opens a pull request.
@@ -100,6 +102,12 @@ impl fmt::Display for TurnRefused {
                 f,
                 "{WORKSPACE_BUSY} the bot {bot:?} is editing files in this workspace, so nothing \
                  was sent. Send it again when the bot is done, or stop the bot."
+            ),
+            Self::Left { bot, process } => write!(
+                f,
+                "{WORKSPACE_BUSY} {process}, which the bot {bot:?} started before Claudette \
+                 restarted, still works in this workspace, so nothing was sent. Send it again \
+                 when that process has ended."
             ),
             Self::Command { step } => write!(
                 f,
@@ -163,6 +171,9 @@ pub struct Editor {
     /// The bot's name, for people. Otherwise the step.
     pub bot: String,
     pub kind: EditorKind,
+    /// The process of an agent that outlived the app, for people.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -179,6 +190,12 @@ pub enum EditorKind {
 
 impl Editor {
     fn refusal(self) -> TurnRefused {
+        if let Some(process) = self.left {
+            return TurnRefused::Left {
+                bot: self.bot,
+                process,
+            };
+        }
         match self.kind {
             EditorKind::Bot => TurnRefused::Busy { bot: self.bot },
             EditorKind::Command => TurnRefused::Command { step: self.bot },
@@ -658,6 +675,12 @@ async fn editor_of(
 /// The bot that has the turn by what is saved, also one of another process.
 /// This is all a process without bots, such as the standalone server, needs.
 pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Option<Editor>> {
+    // First: the row of its bot may be at work again already, and would let
+    // messages into the bot's own chat.
+    let left = left_editor(db, workspace_id)?;
+    if left.is_some() {
+        return Ok(left);
+    }
     for row in db.workflow_agents_at_work(workspace_id)? {
         if !stored_access(row.bot_config).edits_files()
             || !row
@@ -674,6 +697,7 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             session_id: row.session_id,
             bot: row.bot,
             kind: EditorKind::Bot,
+            left: None,
         }));
     }
     // One whose action is closed counts whoever began it: nobody has seen the
@@ -692,6 +716,7 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             session_id: String::new(),
             bot: c.step,
             kind: EditorKind::Command,
+            left: None,
         }));
     }
     let mut opening = db.workflow_pull_requests_at_work()?.into_iter();
@@ -704,9 +729,10 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             session_id: String::new(),
             bot: p.step,
             kind: EditorKind::PullRequest,
+            left: None,
         }));
     }
-    left_editor(db, workspace_id)
+    Ok(None)
 }
 
 /// [`TurnRefused::Busy`] when a bot other than `session`'s own has the turn,

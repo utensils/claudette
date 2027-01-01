@@ -24,7 +24,9 @@ use claudette::model::{ChatMessage, ChatRole};
 use claudette::ops::attachments;
 use claudette::permissions::tools_for_level;
 use claudette::tool_requests::{self, ToolRequestContext, ToolRequestDecision};
+use claudette::workflow::SendTo;
 
+use crate::commands::workflow::send_to_agent;
 use crate::state::{
     AgentSessionState, AppState, ClaudeRemoteControlLifecycle, ClaudeRemoteControlStatus,
     PendingPermission,
@@ -2377,17 +2379,20 @@ pub async fn send_chat_message(
         // mistake the CLI's `--replay-user-messages` echo of this local prompt
         // for a remote-origin turn.
         let reuse_pid = ps.pid();
-        crate::commands::workflow::note_agent_process(&state.db_path, &chat_session_id, reuse_pid)?;
         let local_user_message_uuid = uuid::Uuid::new_v4().to_string();
         session.active_pid = Some(reuse_pid);
         session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
-        let turn_result = if is_native_compact {
-            ps.start_compact().await
-        } else {
-            ps.send_turn_with_uuid(&prompt, &image_attachments, &local_user_message_uuid)
-                .await
+        let to = SendTo::Kept(reuse_pid);
+        let send = async {
+            if is_native_compact {
+                ps.start_compact().await
+            } else {
+                ps.send_turn_with_uuid(&prompt, &image_attachments, &local_user_message_uuid)
+                    .await
+            }
         };
+        let turn_result = send_to_agent(&state.db_path, &chat_session_id, to, send).await;
         match turn_result {
             Ok(handle) => handle,
             Err(e) => {
@@ -2550,21 +2555,24 @@ pub async fn send_chat_message(
                     let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
                     session.remember_local_user_message_uuid(local_user_message_uuid.clone());
                 }
-                crate::commands::workflow::note_agent_process(
-                    &state.db_path,
-                    &chat_session_id,
-                    ps.pid(),
-                )?;
                 child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
                 ps.set_cyber_access_program(
                     agent_settings.backend_runtime.cyber_access_program.clone(),
                 );
-                let handle = if is_native_compact {
-                    ps.start_compact().await?
-                } else {
-                    ps.send_turn_with_uuid(&prompt, &image_attachments, &local_user_message_uuid)
-                        .await?
+                let to = SendTo::New(ps.pid());
+                let send = async {
+                    if is_native_compact {
+                        ps.start_compact().await
+                    } else {
+                        ps.send_turn_with_uuid(
+                            &prompt,
+                            &image_attachments,
+                            &local_user_message_uuid,
+                        )
+                        .await
+                    }
                 };
+                let handle = send_to_agent(&state.db_path, &chat_session_id, to, send).await?;
 
                 agents = state.agents.write().await;
                 let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
@@ -2719,15 +2727,18 @@ pub async fn send_chat_message(
             let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
             session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         }
-        crate::commands::workflow::note_agent_process(&state.db_path, &chat_session_id, ps.pid())?;
         child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
         ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
-        let handle = if is_native_compact {
-            ps.start_compact().await?
-        } else {
-            ps.send_turn_with_uuid(&prompt, &image_attachments, &local_user_message_uuid)
-                .await?
+        let to = SendTo::New(ps.pid());
+        let send = async {
+            if is_native_compact {
+                ps.start_compact().await
+            } else {
+                ps.send_turn_with_uuid(&prompt, &image_attachments, &local_user_message_uuid)
+                    .await
+            }
         };
+        let handle = send_to_agent(&state.db_path, &chat_session_id, to, send).await?;
 
         agents = state.agents.write().await;
         let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;

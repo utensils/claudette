@@ -55,6 +55,10 @@ export function useTurnNotice(sessionId: string | null): TurnNotice | null {
   });
   if (!editor) return null;
   const { kind } = editor;
+  if (editor.left) {
+    const text = t("bot_left_notice", { name: editor.bot, process: revealHidden(editor.left) });
+    return { kind, text };
+  }
   if (kind === "pull_request") return { kind, text: t("pull_request_notice") };
   if (kind !== "command") return { kind, text: t("bot_editing_notice", { name: editor.bot }) };
   const definition = workflow ? localized(tw, workflow.source, workflow.definition) : undefined;
