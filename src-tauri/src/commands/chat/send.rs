@@ -7,7 +7,7 @@ use claudette::agent::background::{
     parse_workflow_task_binding,
 };
 use claudette::agent::{
-    self, AcpDialect, AcpPermissionLevel, AcpSession, AcpSessionOptions, AgentEvent, AgentSession,
+    self, AcpPermissionLevel, AcpSession, AcpSessionOptions, AgentEvent, AgentSession,
     AgentSettings, AntigravityAcpOptions, AntigravityAcpSession, AntigravityPermissionLevel,
     ClaudeCodeHarness, CodexAppServerOptions, CodexAppServerSession, CodexPermissionLevel,
     ControlRequestInner, FileAttachment, InnerStreamEvent, PersistentSessionStart,
@@ -1102,8 +1102,16 @@ pub async fn steer_queued_chat_message(
         );
         return Err(e);
     }
+    // Before it is written: if the turn ends first, the CLI runs the message
+    // as a turn of its own, and Remote Control must not take its echo for a
+    // prompt typed on claude.ai and save it again, as the owner's.
+    let steer_uuid = uuid::Uuid::new_v4().to_string();
+    if let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
+        let message_id = prepared_user_send.user_msg.id.clone();
+        session.remember_steer_uuid(steer_uuid.clone(), message_id);
+    }
     if let Err(e) = ps
-        .steer_user_message(&prompt, &prepared_user_send.cli_atts)
+        .steer_user_message(&prompt, &prepared_user_send.cli_atts, &steer_uuid)
         .await
     {
         cleanup_failed_steer_persistence(
@@ -2329,7 +2337,7 @@ pub async fn send_chat_message(
                         AcpSessionOptions {
                             program,
                             args: settings.backend_runtime.acp_args.clone(),
-                            dialect: AcpDialect::Generic,
+                            dialect: settings.backend_runtime.acp_dialect,
                             agent_label: settings.backend_runtime.acp_label.clone(),
                             harness_name: Some("acp".to_string()),
                             model: settings.model.clone(),
@@ -2358,14 +2366,6 @@ pub async fn send_chat_message(
 
     let mut child_events = None;
     let turn_handle = if let Some(ref ps) = existing_persistent {
-        // Reuse existing persistent process — send turn via stdin. Mark the
-        // process busy before writing so the Remote Control monitor does not
-        // mistake the CLI's `--replay-user-messages` echo of this local prompt
-        // for a remote-origin turn.
-        let reuse_pid = ps.pid();
-        let local_user_message_uuid = uuid::Uuid::new_v4().to_string();
-        session.active_pid = Some(reuse_pid);
-        session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         if matches!(
             ps.kind(),
             claudette::agent::AgentHarnessKind::AntigravityAcp
@@ -2379,15 +2379,22 @@ pub async fn send_chat_message(
                 CodexPermissionLevel::Standard => AcpPermissionLevel::Standard,
                 CodexPermissionLevel::Full => AcpPermissionLevel::Full,
             };
-            let _ = ps
-                .update_acp_session_config(
-                    agent_settings.model.as_deref(),
-                    agent_settings.effort.as_deref(),
-                    acp_perm,
-                    agent_settings.plan_mode,
-                )
-                .await;
+            ps.update_acp_session_config(
+                agent_settings.model.as_deref(),
+                agent_settings.effort.as_deref(),
+                acp_perm,
+                agent_settings.plan_mode,
+            )
+            .await?;
         }
+        // Reuse existing persistent process — send turn via stdin. Mark the
+        // process busy before writing so the Remote Control monitor does not
+        // mistake the CLI's `--replay-user-messages` echo of this local prompt
+        // for a remote-origin turn.
+        let reuse_pid = ps.pid();
+        let local_user_message_uuid = uuid::Uuid::new_v4().to_string();
+        session.active_pid = Some(reuse_pid);
+        session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
         let turn_result = if is_native_compact {
             ps.start_compact().await

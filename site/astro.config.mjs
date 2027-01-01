@@ -103,6 +103,7 @@ export default defineConfig({
             { slug: 'features/providers/ollama' },
             { slug: 'features/providers/openai-codex' },
             { slug: 'features/providers/antigravity' },
+            { slug: 'features/providers/grok' },
           ],
         },
         {

@@ -66,7 +66,9 @@
     "round_no_report": "レビューラウンド {{round}}: 報告したレビュアーはいません",
     "owner_action_open": "確認を求められました: {{summary}}",
     "owner_action_done": "回答しました: {{summary}}",
-    "change_request": "変更を要求しました"
+    "owner_action_done_theirs": "別の人が回答しました: {{summary}}",
+    "change_request": "変更を要求しました",
+    "change_request_theirs": "別の人が変更を要求しました"
   },
   "next": {
     "unblock": "次: ブロックが解除されるとキューに戻ります。",

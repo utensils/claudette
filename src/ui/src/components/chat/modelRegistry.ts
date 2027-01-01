@@ -166,6 +166,7 @@ export const DEFAULT_HARNESS_BY_KIND: Readonly<Record<string, string>> = {
   custom_openai: "claude_code",
   codex_native: "codex_app_server",
   antigravity: "antigravity_acp",
+  grok: "acp",
   custom_acp: "acp",
 };
 
@@ -182,6 +183,7 @@ export const AVAILABLE_HARNESSES_BY_KIND: Readonly<Record<string, readonly strin
   custom_openai: ["claude_code"],
   codex_native: ["codex_app_server"],
   antigravity: ["antigravity_acp"],
+  grok: ["acp"],
   custom_acp: ["acp"],
 };
 
@@ -303,7 +305,7 @@ export function shouldExposeBackendModels(
   if (backend.kind === "codex_subscription") return false;
   if (backend.kind === "codex_native") return codexEnabled;
   // Antigravity has its own switch, like Codex; Agent providers covers
-  // only Ollama, OpenAI API and custom providers.
+  // Grok Build, Ollama, OpenAI API and custom providers.
   if (backend.kind === "antigravity") return antigravityEnabled;
   return alternativeBackendsEnabled;
 }

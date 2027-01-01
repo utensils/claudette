@@ -9,8 +9,8 @@ description: >
 # testflight.yml are the same up to the Tauri CLI; that workflow keeps its own
 # copy for now because its file on main builds refs that predate this action.
 #
-# Action versions are pinned by commit SHA because android.yml's release job,
-# which signs, uses this action.
+# Action versions are pinned by commit SHA because android.yml's release build,
+# whose output is signed, uses this action. The job that signs does not.
 
 inputs:
   rust-targets:

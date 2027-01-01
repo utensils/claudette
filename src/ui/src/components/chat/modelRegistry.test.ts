@@ -196,6 +196,26 @@ describe("modelRegistry", () => {
   });
 
   describe("buildModelRegistry", () => {
+    it("offers Grok Auto only when enabled and routes discovered models through ACP", () => {
+      const grok: BackendRegistrySource = {
+        id: "grok", label: "Grok Build", kind: "grok", enabled: true,
+        capabilities: { thinking: true, effort: false, fast_mode: false },
+        manual_models: [{ id: "default", label: "Auto", context_window_tokens: 200_000 }],
+        discovered_models: [],
+      };
+      expect(buildModelRegistry(false, [grok])).toBe(MODELS);
+      expect(buildModelRegistry(true, [{ ...grok, enabled: false }])).toBe(MODELS);
+      expect(getHarnessForModel(buildModelRegistry(true, [grok]), "default", "grok")).toBe("acp");
+      const registry = buildModelRegistry(true, [{
+        ...grok,
+        discovered_models: [{ id: "grok-4.7", label: "Grok 4.7", context_window_tokens: 200_000 }],
+      }]);
+      expect(registry.find((model) => model.providerQualifiedId === "grok/default")).toBeUndefined();
+      expect(registry.find((model) => model.providerQualifiedId === "grok/grok-4.7")).toMatchObject({
+        runtimeHarness: "acp", providerLabel: "Grok Build", supportsEffort: false, supportsFastMode: false,
+      });
+    });
+
     const antigravityBackend: BackendRegistrySource = {
       id: "antigravity",
       label: "Antigravity",

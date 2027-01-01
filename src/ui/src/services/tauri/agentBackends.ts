@@ -7,6 +7,7 @@ export type AgentBackendKind =
   | "codex_subscription"
   | "codex_native"
   | "antigravity"
+  | "grok"
   | "custom_anthropic"
   | "custom_openai"
   | "custom_acp";
@@ -46,7 +47,7 @@ export interface ModelCyberAccess {
  *    gateway env when the backend isn't Anthropic itself).
  *  - `codex_app_server` — the Codex CLI's debug app-server.
  *  - `antigravity_acp` — the Antigravity CLI's ACP server (`agy acp`).
- *  - `acp` — a user-configured Agent Client Protocol (`agentclientprotocol.com`) stdio server.
+ *  - `acp` — Grok Build or a user-configured Agent Client Protocol (`agentclientprotocol.com`) stdio server.
  */
 export type AgentBackendRuntimeHarness =
   | "claude_code"
@@ -196,6 +197,7 @@ export function defaultHarnessForKind(
       return "codex_app_server";
     case "antigravity":
       return "antigravity_acp";
+    case "grok":
     case "custom_acp":
       return "acp";
   }
@@ -221,6 +223,7 @@ export function availableHarnessesForKind(
       return ["codex_app_server"];
     case "antigravity":
       return ["antigravity_acp"];
+    case "grok":
     case "custom_acp":
       return ["acp"];
   }

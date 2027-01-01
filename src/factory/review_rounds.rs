@@ -64,8 +64,10 @@ pub const REVIEW_LOOP_ANSWER: &str = "review_loop_answer";
 pub const REVIEW_LOOP_OVERRIDE: &str = "review_loop_override";
 /// `data.event` of the decision `then: continue` records.
 pub const REVIEW_LOOP_AUTO_ACCEPT: &str = "review_loop_auto_accept";
-/// The reason a task blocked by "Stop and take it over" carries.
-pub const OWNER_TOOK_OVER: &str = "owner took over";
+/// The reason a task blocked by "Stop and take it over" carries. It names no
+/// one: whoever holds the Owner role may answer. Tasks blocked by an older
+/// release keep `owner took over`; nothing matches on either.
+pub const TAKEN_OVER: &str = "taken over by a person";
 /// The most ledger findings a PRIOR section lists.
 pub const PRIOR_MAX_FINDINGS: usize = 30;
 /// The longest PRIOR section, in characters.
@@ -256,7 +258,7 @@ impl LoopAnswer {
         match self {
             Self::RunRound => "Run one more review round",
             Self::Accept => "Accept with the findings open",
-            Self::TakeOver => "Stop; the owner takes the task over",
+            Self::TakeOver => "Stop; a person takes the task over",
         }
     }
 }
@@ -267,7 +269,7 @@ impl LoopAnswer {
 pub enum LoopClosed {
     /// The owner accepted, or `then: continue` did.
     Accepted,
-    /// The owner took the task over.
+    /// A person took the task over.
     TakenOver,
 }
 
@@ -723,7 +725,7 @@ impl TaskLoop {
             ));
         }
         if self.closed == Some(LoopClosed::TakenOver) {
-            return Err("the owner took the task over; no further rounds run".into());
+            return Err("a person took the task over; no further rounds run".into());
         }
         let counted = self.counted();
         let allowed = self.allowed();
@@ -754,7 +756,7 @@ impl TaskLoop {
         }
         match self.closed {
             Some(LoopClosed::TakenOver) => {
-                return Err("the owner took the task over; no further runs".into());
+                return Err("a person took the task over; no further runs".into());
             }
             Some(LoopClosed::Accepted) => return Ok(FixGate::Inert),
             None => {}
@@ -1412,6 +1414,18 @@ pub fn answer_ask(
     answer: LoopAnswer,
     ask_action_id: Option<i64>,
 ) -> Result<AnswerOutcome> {
+    answer_ask_by(db, factory_id, task_id, answer, ask_action_id, None)
+}
+
+/// [`answer_ask`] for the remote caller `by`, recorded with the answer.
+pub fn answer_ask_by(
+    db: &Database,
+    factory_id: &str,
+    task_id: &str,
+    answer: LoopAnswer,
+    ask_action_id: Option<i64>,
+    by: Option<&super::decided_by::DecidedBy>,
+) -> Result<AnswerOutcome> {
     let task = match db.get_factory_task(task_id)? {
         Some(t) if t.factory_id == factory_id => t,
         _ => return Err(FactoryError::not_found("task", task_id)),
@@ -1459,7 +1473,8 @@ pub fn answer_ask(
             &data,
             &body,
             // Taking it over blocks the task in the answer's transaction.
-            (answer == LoopAnswer::TakeOver).then_some(OWNER_TOOK_OVER),
+            (answer == LoopAnswer::TakeOver).then_some(TAKEN_OVER),
+            by,
         )?
         .ok_or_else(|| not_waiting("that round was answered already"))?;
     Ok(AnswerOutcome {

@@ -15,9 +15,11 @@
 #   scripts/android.sh smoke-lost-key [debug|release|APK]  # on a throwaway emulator (it clears the
 #                                     # app's data): the app offers a way back from a lost Keystore key
 #   scripts/android.sh release        # signed release APK (to install directly) and AAB (for Google Play)
+#   scripts/android.sh release-unsigned  # only the build: an unsigned APK and AAB; needs no keystore
+#   scripts/android.sh sign           # only the rest: sign what release-unsigned left, and verify it
 #   scripts/android.sh verify [FILE...]  # check .apk / .aab files against tracked config.
 #                                        # Default: what `release` left.
-#   scripts/android.sh check-log FILE    # fail if a signing password is in a build log (CI, before attaching it)
+#   scripts/android.sh check-log FILE    # fail if a signing password is in a build log (before you share it)
 #
 # Environment:
 #   ANDROID_HOME            the Android SDK. Default: ANDROID_SDK_ROOT, then the usual
@@ -29,18 +31,21 @@
 #                           Default for `release`: aarch64 armv7 x86_64.
 #   ANDROID_BUILD_NUMBER    versionCode, an integer from 1 to 2100000000 that grows
 #                           with every release (CI passes its run number). Required
-#                           by `release`; optional for `build`, which otherwise
+#                           by the release commands; optional for `build`, which otherwise
 #                           derives it from the version.
 #   ANDROID_SERIAL          the adb device for `run` and `smoke`, when more than one
 #                           is connected (adb devices).
 #   ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #                           the release keystore, its password, and the key to sign
-#                           with and its password. Required by `release`, never
+#                           with and its password. Required by `release` and `sign`, never
 #                           stored in the repo. `verify` and `check-log` use them
 #                           when set.
 #
 # Nothing here prints a password, and the build itself never sees one: the
-# app is built unsigned, then signed with the SDK's own tools.
+# app is built unsigned, then signed with the SDK's own tools by
+# scripts/android-sign.sh. To keep the keystore away from the build entirely,
+# run `release-unsigned` and `sign` in separate shells, or on separate
+# machines as android.yml does.
 #
 # The version (versionName) is src-mobile/Cargo.toml's `version`, the same
 # source the iOS build uses (scripts/_mobile-common.sh).
@@ -56,10 +61,12 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 mobile="$repo_root/src-mobile"
 android="$mobile/gen/android"
 release_dir="$android/release"
+unsigned_dir="$android/unsigned"
+sign_script="$repo_root/scripts/android-sign.sh"
 
 die() { echo "android: $*" >&2; exit 1; }
 note() { echo "android: $*"; }
-usage() { sed -n '2,52p' "$0" >&2; }
+usage() { sed -n '2,57p' "$0" >&2; }
 
 # run_tauri, use_selected_rust, mobile_version, and the branding values
 # app_bg and icon_source: shared with ios-sim.sh.
@@ -781,32 +788,7 @@ XML
 
 # --- Signed release -------------------------------------------------------------
 
-# The four signing variables, checked without printing their values, and the
-# keystore opened once so a wrong password or alias fails now and not after
-# the build.
-require_keystore() {
-  local v missing=()
-  for v in ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-    [ -n "${!v:-}" ] || missing+=("$v")
-  done
-  [ "${#missing[@]}" -eq 0 ] || die "set ${missing[*]} (the release keystore; see src-mobile/README.md)"
-  [ -f "$ANDROID_KEYSTORE_PATH" ] || die "ANDROID_KEYSTORE_PATH does not name a file"
-  keystore_sha256 >/dev/null
-}
-
 keytool_bin() { if [ -n "${JAVA_HOME:-}" ]; then echo "$JAVA_HOME/bin/$1"; else echo "$1"; fi; }
-
-# The SHA-256 of the signing certificate in the keystore: lower-case hex, no
-# colons, as apksigner prints it. A certificate fingerprint is public.
-keystore_sha256() {
-  local out
-  out="$("$(keytool_bin keytool)" -list -v -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" \
-    -storepass:env ANDROID_KEYSTORE_PASSWORD 2>/dev/null)" \
-    || die "could not read the key from the keystore: check ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS (values not shown)"
-  out="$(sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' <<<"$out" | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
-  [[ "$out" =~ ^[0-9a-f]{64}$ ]] || die "could not read the signing certificate's fingerprint from the keystore"
-  echo "$out"
-}
 
 # Exactly one file matching NAME in DIR, or nothing.
 one_file() {
@@ -818,55 +800,90 @@ one_file() {
   if [ "${#files[@]}" -eq 1 ]; then echo "${files[0]}"; fi
 }
 
-# A signed release build: an APK that installs directly on a phone, and an
-# AAB for Google Play. The keystore comes only from the environment. The
-# passwords are taken out of the environment before the build starts, so
-# nothing the build runs (Gradle, cargo build scripts, the front end's
-# tooling) can read them; only apksigner and jarsigner get them back.
-cmd_release() {
-  [ -n "${ANDROID_BUILD_NUMBER:-}" ] \
-    || die "set ANDROID_BUILD_NUMBER to a versionCode higher than any already released"
-  check_android_tools
-  require_keystore
-  local config targets=() t version name unsigned_apk unsigned_aab out
+# The release build, unsigned: Claudette-<version>-<n>-unsigned.apk (aligned,
+# ready to sign) and .aab in gen/android/unsigned. The names are what
+# android-sign.sh expects, which in android.yml comes from another commit
+# than this file.
+build_unsigned() { # targets
+  local config version name apk aab
   config="$(tauri_config)" || exit 1
   version="$(mobile_version)" || exit 1
-  build_targets "aarch64 armv7 x86_64" >/dev/null
-  while IFS= read -r t; do targets+=("$t"); done < <(build_targets "aarch64 armv7 x86_64")
-
-  local ks_path="$ANDROID_KEYSTORE_PATH" ks_pass="$ANDROID_KEYSTORE_PASSWORD" key_alias="$ANDROID_KEY_ALIAS" key_pass="$ANDROID_KEY_PASSWORD"
-  export -n ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
-
   # Regenerate so the release reflects tracked config only.
   cmd_init
   use_selected_rust
   isolate_rustflags
-  (cd "$mobile" && run_tauri android build --ci --apk --aab --target "${targets[@]}" --config "$config")
-  unsigned_apk="$(one_file "$android/app/build/outputs/apk/universal/release" '*.apk')"
-  unsigned_aab="$(one_file "$android/app/build/outputs/bundle/universalRelease" '*.aab')"
-  [ -n "$unsigned_apk" ] && [ -n "$unsigned_aab" ] || die "the build left no release APK or AAB under ${android#"$repo_root"/}/app/build/outputs"
+  (cd "$mobile" && run_tauri android build --ci --apk --aab --target "$@" --config "$config")
+  apk="$(one_file "$android/app/build/outputs/apk/universal/release" '*.apk')"
+  aab="$(one_file "$android/app/build/outputs/bundle/universalRelease" '*.aab')"
+  [ -n "$apk" ] && [ -n "$aab" ] || die "the build left no release APK or AAB under ${android#"$repo_root"/}/app/build/outputs"
 
-  name="Claudette-$version-$ANDROID_BUILD_NUMBER"
-  rm -rf "$release_dir"
-  mkdir -p "$release_dir"
-  # APK: align (16 KB for the uncompressed native libraries), then sign;
-  # apksigner must come last, zipalign after it would break the signature.
-  "$(build_tool zipalign)" -f -P 16 4 "$unsigned_apk" "$release_dir/aligned.apk"
-  ANDROID_KEYSTORE_PASSWORD="$ks_pass" ANDROID_KEY_PASSWORD="$key_pass" "$(build_tool apksigner)" sign \
-    --ks "$ks_path" --ks-key-alias "$key_alias" \
-    --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-    --out "$release_dir/$name.apk" "$release_dir/aligned.apk" \
-    || die "apksigner could not sign the APK (its errors are above)"
-  rm -f "$release_dir/aligned.apk" "$release_dir/$name.apk.idsig"
-  # AAB: Google Play takes a bundle signed with jarsigner (apksigner signs
-  # APKs only).
-  out="$(ANDROID_KEYSTORE_PASSWORD="$ks_pass" ANDROID_KEY_PASSWORD="$key_pass" "$(keytool_bin jarsigner)" \
-    -keystore "$ks_path" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
-    -signedjar "$release_dir/$name.aab" "$unsigned_aab" "$key_alias" 2>&1)" \
-    || { echo "$out" >&2; die "jarsigner could not sign the AAB (its errors are above)"; }
+  name="Claudette-$version-$ANDROID_BUILD_NUMBER-unsigned"
+  rm -rf "$unsigned_dir"
+  mkdir -p "$unsigned_dir"
+  # 16 KB for the uncompressed native libraries. Before signing: zipalign
+  # after it would break the signature.
+  "$(build_tool zipalign)" -f -P 16 4 "$apk" "$unsigned_dir/$name.apk"
+  cp "$aab" "$unsigned_dir/$name.aab"
+  note "unsigned files are in ${unsigned_dir#"$repo_root"/}"
+}
 
+sign_and_verify() { # targets; the signing variables are in the environment
+  local files=() f
+  ANDROID_BUILD_TOOLS="$(dirname "$(build_tool apksigner)")" "$sign_script" sign "$unsigned_dir" "$release_dir"
+  while IFS= read -r f; do files+=("$f"); done < <(find "$release_dir" -maxdepth 1 -type f | sort)
+  ANDROID_TARGETS="$*" cmd_verify "${files[@]}"
+}
+
+require_build_number() {
+  [ -n "${ANDROID_BUILD_NUMBER:-}" ] \
+    || die "set ANDROID_BUILD_NUMBER to a versionCode higher than any already released"
+}
+
+# The ABIs of a release, into `targets`. Checked in a plain call first: a
+# failure inside the process substitution would go unnoticed.
+release_targets() {
+  local t
+  targets=()
+  build_targets "aarch64 armv7 x86_64" >/dev/null
+  while IFS= read -r t; do targets+=("$t"); done < <(build_targets "aarch64 armv7 x86_64")
+}
+
+cmd_release_unsigned() {
+  local targets
+  require_build_number
+  check_android_tools
+  release_targets
+  # Not needed here, so nothing the build runs should inherit them.
+  unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+  build_unsigned "${targets[@]}"
+}
+
+cmd_sign() {
+  local targets
+  require_build_number
+  check_android_tools
+  release_targets
+  sign_and_verify "${targets[@]}"
+}
+
+# A signed release build: an APK that installs directly on a phone, and an
+# AAB for Google Play. The keystore comes only from the environment, and is
+# opened once at the start so a wrong password or alias fails now and not
+# after the build. The passwords are taken out of the environment before the
+# build starts, so nothing the build runs (Gradle, cargo build scripts, the
+# front end's tooling) inherits them. This shell and its parent still hold
+# them, where a process of the same user can look: a release from code or
+# dependencies you do not trust needs the two commands above, apart.
+cmd_release() {
+  local targets
+  require_build_number
+  check_android_tools
+  "$sign_script" check
+  release_targets
+  export -n ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+  build_unsigned "${targets[@]}"
   export ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
-  ANDROID_TARGETS="${targets[*]}" cmd_verify "$release_dir/$name.apk" "$release_dir/$name.aab"
+  sign_and_verify "${targets[@]}"
 }
 
 # --- Verify ---------------------------------------------------------------------
@@ -916,7 +933,7 @@ check_abis() { # actual ABIs, space separated
 check_signer() { # sha256 of the file's signing certificate
   if [ -n "${ANDROID_KEYSTORE_PATH:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
     local want
-    want="$(keystore_sha256)" || exit 1
+    want="$("$sign_script" fingerprint)" || exit 1
     check "signing certificate SHA-256" "$want" "$1"
   else
     note "signing certificate SHA-256 = $1 (no keystore given, not compared)"
@@ -1043,8 +1060,9 @@ cmd_verify() {
 
 # The build never gets the passwords (see cmd_release), so a log should not
 # hold one. GitHub masks secrets in its own log view but not in an uploaded
-# file, so CI runs this before attaching the log and does not attach it if
-# this fails. Never prints a value. Variables that are unset are skipped.
+# file, so run this before sharing the log of a build on a machine that has
+# the keystore. android.yml has no log to check (its build job holds
+# no password), but it still greps for this case label. Never prints a value. Variables that are unset are skipped.
 cmd_check_log() {
   local log="${1:-}" v found=0
   [ -n "$log" ] && [ -f "$log" ] || die "check-log needs the path of a log file"
@@ -1065,6 +1083,8 @@ case "${1:-}" in
   smoke) cmd_smoke "${2:-}" ;;
   smoke-lost-key) cmd_smoke_lost_key "${2:-}" ;;
   release) cmd_release ;;
+  release-unsigned) cmd_release_unsigned ;;
+  sign) cmd_sign ;;
   verify) shift; cmd_verify "$@" ;;
   check-log) cmd_check_log "${2:-}" ;;
   *) usage; exit 2 ;;

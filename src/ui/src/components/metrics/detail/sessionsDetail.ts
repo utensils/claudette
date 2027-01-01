@@ -16,6 +16,7 @@ const BACKEND_NAMES: Readonly<Record<string, string>> = {
   codex_subscription: "Codex subscription",
   codex_native: "Codex",
   antigravity: "Antigravity",
+  grok: "Grok Build",
   custom_anthropic: "Custom (Anthropic API)",
   custom_openai: "Custom (OpenAI API)",
   custom_acp: "Custom (ACP)",

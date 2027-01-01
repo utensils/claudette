@@ -178,6 +178,31 @@ describe("Approve and Request changes", () => {
     expect(card("a").textContent).not.toContain("approval.awaiting");
   });
 
+  it("does not tell you that you asked for someone else's changes", async () => {
+    mocks.getFactoryStatus.mockResolvedValue(
+      makeSnapshot({
+        awaiting_approval: [
+          makeSummary("a", {
+            title: "Ship it",
+            pending_approval_action_id: null,
+            changes_requested: "add tests",
+            changes_requested_by_someone_else: true,
+          }),
+        ],
+      }),
+    );
+    await render();
+    expect(card("a").textContent).toContain("approval.changes_requested_theirs:add tests");
+    expect(card("a").textContent).toContain("approval.other_asked_for_changes");
+    expect(card("a").textContent).not.toContain("you_asked_for_changes");
+    await act(async () => card("a").querySelector<HTMLButtonElement>("button")!.click());
+    await flush();
+    const drawer = container.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(drawer.textContent).toContain("approval.changes_requested_theirs:add tests");
+    expect(drawer.textContent).toContain("approval.other_asked_for_changes");
+    expect(drawer.textContent).not.toContain("you_asked_for_changes");
+  });
+
   it("points the board at the Overview for open owner actions", async () => {
     mocks.getFactoryStatus.mockResolvedValue(
       makeSnapshot(

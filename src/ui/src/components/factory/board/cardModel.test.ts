@@ -212,6 +212,9 @@ describe("cardLine", () => {
     const fix = makeRunSummary("f", "a", { role_kind: "fix" });
     expect(cardLine(task, "awaiting_approval", [fix], data())).toEqual({ kind: "fixing", run: fix });
     expect(cardLine(task, "awaiting_approval", [], data())).toEqual({ kind: "changes_asked" });
+    const other = { ...task, changes_requested_by_someone_else: true };
+    expect(cardLine(other, "awaiting_approval", [fix], data())).toEqual({ kind: "fixing", run: fix, theirs: true });
+    expect(cardLine(other, "awaiting_approval", [], data())).toEqual({ kind: "changes_asked", theirs: true });
     // Even with the approval ask open again, a request of yours is not "approved".
     const both = { ...task, pending_approval_action_id: 9 };
     expect(cardLine(both, "awaiting_approval", [], data())?.kind).toBe("changes_asked");

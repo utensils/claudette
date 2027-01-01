@@ -412,14 +412,13 @@ pub fn build_stdin_message_with_uuid(
     build_stdin_message_inner(prompt, attachments, None, uuid)
 }
 
-/// Build a stdin SDK user message that should be delivered to the active turn.
-pub fn build_steering_stdin_message(prompt: &str, attachments: &[FileAttachment]) -> String {
-    build_stdin_message_inner(
-        prompt,
-        attachments,
-        Some("next"),
-        &uuid::Uuid::new_v4().to_string(),
-    )
+/// [`build_stdin_message_with_uuid`] for the active turn.
+pub fn build_steering_stdin_message(
+    prompt: &str,
+    attachments: &[FileAttachment],
+    uuid: &str,
+) -> String {
+    build_stdin_message_inner(prompt, attachments, Some("next"), uuid)
 }
 
 fn build_stdin_message_inner(
@@ -1428,10 +1427,11 @@ mod tests {
 
     #[test]
     fn test_build_steering_stdin_message_sets_next_priority() {
-        let msg = build_steering_stdin_message("steer this turn", &[]);
+        let msg = build_steering_stdin_message("steer this turn", &[], "steer-1");
         let parsed: serde_json::Value = serde_json::from_str(&msg).unwrap();
         assert_eq!(parsed["type"], "user");
         assert_eq!(parsed["priority"], "next");
+        assert_eq!(parsed["uuid"], "steer-1");
         assert_eq!(parsed["message"]["role"], "user");
         let content = parsed["message"]["content"].as_array().unwrap();
         assert_eq!(content[0]["text"], "steer this turn");

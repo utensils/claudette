@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{EVENT_COLUMNS, collect_known, insert_event_in, read_event};
 use crate::db::{Database, retry_on_busy};
+use crate::factory::decided_by::{same_person, with_author_of};
 use crate::factory::outcome::ChangeRequestOutcome;
 use crate::factory::owner_review::{APPROVAL_ACTIONS_CLOSED, LEFT_AWAITING_APPROVAL_REASON};
 use crate::model::{FactoryEvent, FactoryEventKind};
@@ -65,9 +66,11 @@ impl Database {
                     )
                     .optional()?;
                 // The same request again (a double click) changes nothing;
-                // a different note is a new request.
+                // a different note, or another person's, is a new request.
                 if let Some(note) = existing
-                    && note.data.as_ref().and_then(|d| d.get("note")) == data.get("note")
+                    && let Some(asked) = note.data.as_ref()
+                    && asked.get("note") == data.get("note")
+                    && same_person(asked, data)
                 {
                     return Ok(ChangeRequestOutcome::Existing(note));
                 }
@@ -84,7 +87,10 @@ impl Database {
                     REVIEW_LOOP_ASK,
                     REVIEW_LOOP_ANSWER,
                     reason,
-                    &serde_json::json!({ "answer": "run_round", "by": "change_request" }),
+                    &with_author_of(
+                        serde_json::json!({ "answer": "run_round", "by": "change_request" }),
+                        data,
+                    ),
                 )?;
             }
             close_actions_in(
@@ -93,6 +99,7 @@ impl Database {
                 task_id,
                 &open_round_actions(&tx, factory_id, task_id, moved_at)?,
                 reason,
+                data,
             )?;
             let note = insert_event_in(
                 &tx,
@@ -171,13 +178,15 @@ pub(super) fn open_round_actions(
 }
 
 /// Complete `actions` without approving them: each `owner_action_done`
-/// carries `data.reason = reason`, which the approval read never counts.
+/// carries `data.reason = reason`, which the approval read never counts, and
+/// the author of `answer`.
 fn close_actions_in(
     conn: &Connection,
     factory_id: &str,
     task_id: &str,
     actions: &[i64],
     reason: &str,
+    answer: &serde_json::Value,
 ) -> rusqlite::Result<()> {
     for action_id in actions {
         insert_event_in(
@@ -187,7 +196,10 @@ fn close_actions_in(
             None,
             FactoryEventKind::OwnerActionDone,
             reason,
-            Some(&serde_json::json!({ "action_id": action_id, "reason": reason })),
+            Some(&with_author_of(
+                serde_json::json!({ "action_id": action_id, "reason": reason }),
+                answer,
+            )),
         )?;
     }
     Ok(())
@@ -213,6 +225,7 @@ pub(super) fn close_round_on_leave_in(
         task_id,
         &open,
         LEFT_AWAITING_APPROVAL_REASON,
+        &serde_json::Value::Null,
     )?;
     let n = open.len();
     insert_event_in(

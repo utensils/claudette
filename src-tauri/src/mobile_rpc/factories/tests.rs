@@ -435,6 +435,16 @@ async fn remote_with(
     params: Value,
 ) -> Result<Value, RpcError> {
     let caller = CallerContext::paired_session("s", "phone", role);
+    remote_as(rec, oh, caller, method, params).await
+}
+
+async fn remote_as(
+    rec: &Rec,
+    oh: &TestRunHost,
+    caller: CallerContext,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
     let call = authorize(&caller, method, params).map_err(|e| RpcError {
         code: -1,
         message: e.to_string(),
@@ -600,6 +610,55 @@ async fn approving_completes_the_approval_as_the_desktop_does() {
             .all(|n| n["event_id"] != json!(f.approval_id)),
         "{o}"
     );
+}
+
+/// Every answer stores the caller who gave them (`factory::decided_by`), and
+/// one given at this machine stores nobody.
+#[tokio::test]
+async fn an_answer_stores_the_caller_who_gave_it() {
+    let f = fx();
+    let ask = f.waiting_round();
+    let (factory, task) = (&f.factory.id, &f.loop_task.id);
+    let scope = Arc::new(claudette::remote_access::scope::Scope::Machine);
+    let kim = CallerContext::relay_session("k", "laptop", Role::Owner, scope, "dev", "acct")
+        .with_account_identity("FP-KIM", None, false);
+    let approve = json!({"factory_id": factory, "action_id": f.approval_id});
+    let accept = json!({"factory_id": factory, "task_id": task,
+                        "answer": "accept", "ask_action_id": ask});
+    for (method, params) in [
+        ("factory_owner_action_complete", approve),
+        ("factory_review_loop_answer", accept),
+    ] {
+        remote_as(&f.rec, &f.oh, kim.clone(), method, params)
+            .await
+            .unwrap();
+    }
+    let change = json!({"factory_id": factory, "task_id": f.approve_task.id, "note": "tests"});
+    let add = json!({"factory_id": factory, "title": "More"});
+    for (method, params) in [
+        ("factory_task_request_changes", change),
+        ("factory_task_create", add),
+    ] {
+        remote_as(&f.rec, &f.oh, kim.clone(), method, params)
+            .await
+            .unwrap();
+        let last = f.db().list_factory_events(factory).unwrap().pop().unwrap();
+        let by = &last.data.as_ref().unwrap()["decided_by"]["author"];
+        assert_eq!(by["account_fingerprint"], "FP-KIM", "{method}: {last:?}");
+    }
+    let here = json!({"factory_id": factory, "action_id": f.ask_id});
+    ipc::handle(&f.rec, &f.oh, "factory_owner_action_complete", &here)
+        .await
+        .unwrap()
+        .unwrap();
+    let events = f.db().list_factory_events(factory).unwrap();
+    let done = events
+        .iter()
+        .filter(|e| e.kind == FactoryEventKind::OwnerActionDone);
+    let by: Vec<Value> = done
+        .map(|e| e.data.as_ref().unwrap()["decided_by"]["author"]["account_fingerprint"].clone())
+        .collect();
+    assert_eq!(by, [json!("FP-KIM"), json!("FP-KIM"), Value::Null]);
 }
 
 /// "Escalate" or "No" on a lead's ask: completing the action with the

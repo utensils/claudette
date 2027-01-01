@@ -825,7 +825,7 @@ pub fn acp_server_request_to_control_event_with_label(
                             "label": name.filter(|n| !n.trim().is_empty()).unwrap_or(option_id),
                             "description": option_id,
                             "optionId": option_id,
-                            "kind": acp_option_kind(opt),
+                            "kind": acp_kind_of_id(&options, option_id),
                         }))
                     })
                     .collect();
@@ -994,6 +994,22 @@ const ACP_ALLOW_ONCE_KIND: &str = "allow_once";
 fn acp_option_kind(option: &Value) -> String {
     let kind = option.get("kind").and_then(Value::as_str);
     kind.unwrap_or_default().trim().to_ascii_lowercase()
+}
+
+/// The kind the host gives an option id: its option's, or the widest when
+/// several share the id, since the agent is sent only the id. An option that
+/// declines is the narrowest, and one that may last the widest (D103).
+fn acp_kind_of_id(options: &[Value], id: &str) -> String {
+    options
+        .iter()
+        .filter(|o| acp_option_id(o) == Some(id))
+        .map(acp_option_kind)
+        .max_by_key(|kind| match kind.as_str() {
+            k if ACP_REJECT_OPTION_KINDS.contains(&k) => 0,
+            ACP_ALLOW_ONCE_KIND => 1,
+            _ => 2,
+        })
+        .unwrap_or_default()
 }
 
 /// A permission option's id, unless it is blank.
@@ -1237,18 +1253,10 @@ pub fn acp_answer<'a>(
             }
         }
     };
-    let kinds: Vec<String> = options
-        .iter()
-        .filter(|o| acp_option_id(o) == Some(selected))
-        .map(acp_option_kind)
-        .collect();
-    let rejects = |kind: &String| ACP_REJECT_OPTION_KINDS.contains(&kind.as_str());
-    Ok(if kinds.iter().all(rejects) {
-        AcpAnswer::Declines(selected)
-    } else if kinds.iter().all(|k| rejects(k) || k == ACP_ALLOW_ONCE_KIND) {
-        AcpAnswer::AllowsOnce(selected)
-    } else {
-        AcpAnswer::MayLast(selected)
+    Ok(match acp_kind_of_id(options, selected).as_str() {
+        k if ACP_REJECT_OPTION_KINDS.contains(&k) => AcpAnswer::Declines(selected),
+        ACP_ALLOW_ONCE_KIND => AcpAnswer::AllowsOnce(selected),
+        _ => AcpAnswer::MayLast(selected),
     })
 }
 
@@ -1520,6 +1528,45 @@ mod tests {
         assert_eq!(sent(json!([opt("a")]), " a "), "a");
         assert_eq!(sent(json!([opt("a"), opt(" a ")]), " a "), " a ");
         assert_eq!(sent(json!([opt(" a "), opt("a")]), "a"), "a");
+    }
+
+    /// Only the id reaches the agent, so a button whose id a lasting option
+    /// shares says that it lasts, as the host judges its answer.
+    #[test]
+    fn a_question_option_shows_the_widest_kind_its_id_has() {
+        let opt = |id: &str, kind: &str| json!({ "optionId": id, "name": kind, "kind": kind });
+        let request = AcpRpcRequest {
+            id: serde_json::from_value(json!(1)).unwrap(),
+            method: "session/request_permission".into(),
+            params: Some(json!({
+                "toolCall": { "toolCallId": "interaction_1", "title": "Go on?" },
+                "options": [
+                    opt("a", "allow_once"), opt("a", "allow_always"),
+                    opt("b", "allow_once"), opt("b", "reject_once"),
+                    opt("c", "allow_once"), opt("c", "brand_new"),
+                ],
+            })),
+        };
+        let event = acp_server_request_to_control_event_with_label(&request, "Agent").unwrap();
+        let Some(AgentEvent::Stream(StreamEvent::ControlRequest {
+            request: ControlRequestInner::CanUseTool { input, .. },
+            ..
+        })) = event
+        else {
+            panic!("not a question: {event:?}");
+        };
+        let shown = input["questions"][0]["options"].as_array().unwrap().iter();
+        let shown: Vec<_> = shown.map(|o| o["kind"].as_str().unwrap()).collect();
+        let once = "allow_once";
+        let always = "allow_always";
+        assert_eq!(
+            shown,
+            [always, always, once, once, "brand_new", "brand_new"]
+        );
+        let judged = |id| acp_answer(&input, &HashMap::new(), Some(id)).unwrap();
+        assert_eq!(judged("a"), AcpAnswer::MayLast("a"));
+        assert_eq!(judged("b"), AcpAnswer::AllowsOnce("b"));
+        assert_eq!(judged("c"), AcpAnswer::MayLast("c"));
     }
 
     /// A reject kind declines in any case, so it is neither an approval nor

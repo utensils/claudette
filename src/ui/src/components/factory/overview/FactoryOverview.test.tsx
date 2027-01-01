@@ -374,6 +374,12 @@ describe("FactoryOverview", () => {
             // Approved: no open ask, no change request, stage not yet moved.
             makeFinished("ok", { title: "Approved", stage: "awaiting_approval" }),
             makeFinished("ch", { title: "Changes", stage: "awaiting_approval", changes_requested: true }),
+            makeFinished("ot", {
+              title: "Other",
+              stage: "awaiting_approval",
+              changes_requested: true,
+              changes_requested_by_someone_else: true,
+            }),
             makeFinished("d1", { title: "Done 1" }),
           ],
         }),
@@ -385,6 +391,7 @@ describe("FactoryOverview", () => {
       expect(ok.getAttribute("data-awaiting")).toBeNull();
       expect(ok.querySelector("[data-state=needs-you]")).toBeNull();
       expect(fin.querySelector("[data-task-id=ch]")?.textContent).toContain("Your changes in progress");
+      expect(fin.querySelector("[data-task-id=ot]")?.textContent).toContain("Someone else's changes in progress");
       expect(fin.textContent).toContain("1 landed");
       expect(fin.textContent).not.toContain("waiting");
     });

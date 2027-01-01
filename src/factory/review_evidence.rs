@@ -54,7 +54,7 @@ impl ReviewGap {
             Self::NotReviewed => "no review of its work has run".into(),
             Self::NotPassed => "its latest review did not pass".into(),
             Self::ChangesRequested => {
-                "the owner asked for changes that no reviewed fix has followed".into()
+                "changes were asked for that no reviewed fix has followed".into()
             }
             Self::WorkSinceReview { .. } => "it was worked on after its latest review".into(),
             Self::CommitMoved { reviewed, current } => format!(

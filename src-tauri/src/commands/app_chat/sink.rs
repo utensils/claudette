@@ -89,6 +89,7 @@ async fn handle_ask_user(app: &AppHandle, questions: Value) -> BridgeResponse {
         app_chat.pending_question = Some(AppChatPendingQuestion {
             tool_use_id: tool_use_id.clone(),
             questions,
+            acp_method: None,
         });
         app_chat.pending_permission = Some(AppChatPendingPermission::Mcp {
             tool_use_id: tool_use_id.clone(),

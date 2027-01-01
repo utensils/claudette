@@ -57,6 +57,26 @@ pub struct AppChatDeltaPayload {
 pub struct AppChatPendingQuestion {
     pub tool_use_id: String,
     pub questions: serde_json::Value,
+    /// Set when an ACP agent asks a permission as a question: only then did
+    /// the host write the options' ids and kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_method: Option<String>,
+}
+
+impl AppChatPendingQuestion {
+    /// The question a control request with this `input` asks.
+    fn of_control(
+        tool_use_id: &str,
+        questions: serde_json::Value,
+        input: &serde_json::Value,
+    ) -> Self {
+        let acp_method = input.get("acpMethod").and_then(serde_json::Value::as_str);
+        Self {
+            tool_use_id: tool_use_id.to_string(),
+            questions,
+            acp_method: acp_method.map(str::to_string),
+        }
+    }
 }
 
 /// Backing channel for an in-flight interactive question in Claudette Chat.
@@ -612,6 +632,19 @@ pub async fn app_chat_dismiss_factory_proposal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card believes an option's id and kind only with `acp_method`.
+    #[test]
+    fn a_pending_question_says_whether_an_acp_agent_asks_a_permission() {
+        let questions = serde_json::json!([{"question": "Go on?"}]);
+        let ask = |input| AppChatPendingQuestion::of_control("t", questions.clone(), &input);
+        let acp = ask(serde_json::json!({"acpMethod": "session/request_permission"}));
+        let acp = serde_json::to_value(acp).unwrap();
+        assert_eq!(acp["acp_method"], "session/request_permission");
+        let other = serde_json::to_value(ask(serde_json::json!({}))).unwrap();
+        assert!(other.get("acp_method").is_none(), "{other}");
+    }
+
     use claudette::model::Repository;
     use claudette::model::factory_proposal::ProposedTask;
     use tempfile::tempdir;

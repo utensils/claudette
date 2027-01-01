@@ -456,6 +456,77 @@ fn the_cap_holds_until_the_owner_grants_exactly_one_round() {
     assert_eq!(s.grants, 1);
 }
 
+/// Another account's Owner answers: both events say who, and the lead isn't
+/// told that the owner did (D101).
+#[test]
+fn an_answer_from_another_account_keeps_its_author() {
+    use crate::factory::orchestration::{advance_wake, format_wake_message, pending_wake};
+    use crate::remote_access::{CallerContext, Role, scope::Scope};
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    with_loop(&db, &f, Some(three_rounds()));
+    fake_round(&db, &t, cap_ask(3), true);
+    let ask = waiting_ask(&db, &t);
+    advance_wake(&db, &pending_wake(&db, &f.id).unwrap().unwrap()).unwrap();
+    let scope = std::sync::Arc::new(Scope::Machine);
+    let kim = CallerContext::relay_session("s", "laptop", Role::Owner, scope, "dev", "acct")
+        .with_account_identity("FP-1", None, false);
+    let by = crate::factory::decided_by::DecidedBy::from_caller(&kim);
+    let out = answer_ask_by(&db, &f.id, &t.id, LoopAnswer::Accept, Some(ask), Some(&by)).unwrap();
+
+    let events = db.list_factory_events(&f.id).unwrap();
+    let answer = events.iter().find(|e| e.id == out.event_id).unwrap();
+    let done = events
+        .iter()
+        .find(|e| e.kind == FactoryEventKind::OwnerActionDone)
+        .unwrap();
+    for event in [answer, done] {
+        let stored = &event.data.as_ref().unwrap()["decided_by"];
+        assert_eq!(*stored, serde_json::json!(by), "{event:?}");
+    }
+    let message = format_wake_message(&pending_wake(&db, &f.id).unwrap().unwrap());
+    let line = format!("- Someone with the Owner role, not the owner, completed action {ask} on t");
+    assert!(message.contains(&line), "{message}");
+    assert!(!message.contains("- Owner "), "{message}");
+}
+
+/// An approval or a change request that also settles a waiting loop: every
+/// event it writes keeps the author, the closed asks and the loop's answer
+/// included.
+#[test]
+fn an_answer_that_settles_the_loop_keeps_its_author_on_every_event() {
+    use crate::factory::journal::{add_owner_action, complete_owner_action_by};
+    use crate::remote_access::{CallerContext, Role, scope::Scope};
+    let scope = std::sync::Arc::new(Scope::Machine);
+    let kim = CallerContext::relay_session("s", "laptop", Role::Owner, scope, "dev", "acct")
+        .with_account_identity("FP-1", None, false);
+    let by = crate::factory::decided_by::DecidedBy::from_caller(&kim);
+    for approve in [true, false] {
+        let (db, f) = db_with_factory();
+        let t = add_task(&db, &f, "t");
+        with_loop(&db, &f, Some(three_rounds()));
+        fake_round(&db, &t, cap_ask(3), true);
+        let t = force_stage(&db, &t, TaskStage::AwaitingApproval);
+        let ask = add_owner_action(&db, &f.id, Some(&t.id), "approve t").unwrap();
+        let before = db.list_factory_events(&f.id).unwrap().len();
+        if approve {
+            complete_owner_action_by(&db, &f.id, ask.id, "ok", Some(&by)).unwrap();
+        } else {
+            let request = crate::factory::owner_review::request_task_changes_by;
+            request(&db, &f.id, &t.id, "again", Some(&by)).unwrap();
+        }
+        let events = db.list_factory_events(&f.id).unwrap();
+        let written = &events[before..];
+        // The loop's ask, its answer, and the approval; or those, the closed
+        // approval ask and the request.
+        assert_eq!(written.len(), if approve { 3 } else { 4 }, "{written:?}");
+        for event in written {
+            let stored = &event.data.as_ref().unwrap()["decided_by"];
+            assert_eq!(*stored, serde_json::json!(by), "{event:?}");
+        }
+    }
+}
+
 /// The waiting round's ask id, as the drawer and a phone read it.
 fn waiting_ask(db: &Database, t: &FactoryTask) -> i64 {
     state(db, t).waiting_round().unwrap().ask_action_id.unwrap()
@@ -632,7 +703,7 @@ fn accept_defers_the_open_findings_and_take_over_blocks_the_task() {
     assert_eq!(s.state(), Some(ReviewLoopState::Stopped));
     assert!(s.check_review().is_err() && s.check_fix().is_err());
     let task = db.get_factory_task(&t2.id).unwrap().unwrap();
-    assert_eq!(task.blocked_reason.as_deref(), Some(OWNER_TOOK_OVER));
+    assert_eq!(task.blocked_reason.as_deref(), Some(TAKEN_OVER));
 }
 
 /// `then: stop` offers "run one more round" once. The steps come from
@@ -1911,7 +1982,7 @@ fn take_over_answers_and_blocks_in_one_transaction() {
     db.conn().execute_batch("DROP TRIGGER no_block;").unwrap();
     answer(&db, &f.id, &t.id, LoopAnswer::TakeOver).unwrap();
     let task = db.get_factory_task(&t.id).unwrap().unwrap();
-    assert_eq!(task.blocked_reason.as_deref(), Some(OWNER_TOOK_OVER));
+    assert_eq!(task.blocked_reason.as_deref(), Some(TAKEN_OVER));
 }
 
 /// Item 12: approving the task while its loop waits closes the ask as a
@@ -2670,6 +2741,7 @@ async fn measure_excludes_lines_merged_in_from_integration_branch_from_fix_range
     run(&["init", "-b", "main"]);
     run(&["config", "user.email", "t@t"]);
     run(&["config", "user.name", "T"]);
+    run(&["config", "commit.gpgsign", "false"]);
     std::fs::write(repo.join("shared.rs"), "fn base() {}\n").unwrap();
     run(&["add", "-A"]);
     run(&["commit", "-m", "initial"]);

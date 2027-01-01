@@ -262,6 +262,7 @@ pub async fn delete_agent_backend(
             | "codex"
             | "experimental-codex"
             | "antigravity"
+            | "grok"
     ) {
         return Err("Built-in backends can be disabled but not deleted".to_string());
     }
@@ -315,11 +316,14 @@ pub async fn test_agent_backend(
     ensure_backend_id_allowed_by_gate(&db, &backend_id)?;
     let backend = find_backend(&db, Some(&backend_id))?;
     ensure_backend_allowed_by_gate(&db, &backend)?;
-    let mut status = test_backend_connectivity(&backend).await?;
+    let (mut status, tested_models) = test_backend_connectivity(&backend).await?;
     if status.ok && backend.model_discovery {
         let mut backends = load_backend_configs(&db)?;
         if let Some(idx) = backends.iter().position(|item| item.id == backend_id) {
-            let discovered = discover_models(&backends[idx]).await?;
+            let discovered = match tested_models {
+                Some(models) => models,
+                None => discover_models(&backends[idx]).await?,
+            };
             apply_discovered_models(&mut backends[idx], discovered);
             if api_protocol::refresh_detected_api_protocol(&mut backends[idx]).await {
                 // Listing models is often public, so it proves nothing

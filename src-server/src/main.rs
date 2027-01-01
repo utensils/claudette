@@ -44,7 +44,8 @@ enum Commands {
     /// Print the connection string for this server. It pairs one device.
     ShowConnectionString,
     /// Print a fresh connection string; the previous one stops working.
-    /// Paired devices are kept.
+    /// Paired devices are kept. Before the first start this creates the config;
+    /// it is refused if the config is missing while a server runs with it.
     NewPairing {
         /// Role the next device to pair gets (viewer, collaborator,
         /// approver, operator, owner). Defaults to the current setting.
@@ -152,16 +153,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Some(Commands::NewPairing { role }) => {
-            let config = ServerConfig::edit_file(&config_path, |config| {
-                match role {
-                    // Rotates the token when the role changes.
-                    Some(role) if config.auth.pairing_role.as_str() != role.as_str() => {
-                        config.set_pairing_role(*role)
-                    }
-                    _ => config.rotate_pairing_token(),
-                }
-                config.clone()
-            })?;
+            let config = ServerConfig::new_pairing(&config_path, *role)?;
             println!(
                 "Connection string (pairs one device as {}):",
                 config.auth.pairing_role.as_str()

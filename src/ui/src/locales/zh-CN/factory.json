@@ -130,6 +130,7 @@
       "approved": "评审者已通过 · 等待你的批准",
       "approved_merge": "评审者已通过 · 你批准后合并",
       "fixing": "正在修复你要求的更改 · {{agent}}",
+      "fixing_theirs": "正在修复其他人要求的更改 · {{agent}}",
       "run_queued": "{{role}} · {{agent}} · 排队中"
     },
     "stall": {
@@ -426,7 +427,9 @@
     "note_aria": "对 {{title}} 的修改要求",
     "send": "发送",
     "changes_requested": "你已要求修改：{{note}}",
+    "changes_requested_theirs": "其他人已要求修改：{{note}}",
     "you_asked_for_changes": "你要求的修改",
+    "other_asked_for_changes": "其他人要求的修改",
     "approve_merge": "批准并合并"
   },
   "report": {

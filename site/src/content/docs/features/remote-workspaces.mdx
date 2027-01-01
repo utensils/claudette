@@ -124,9 +124,11 @@ claudette-server --bind 192.168.1.50 --port 9000
 claudette-server --no-mdns
 ```
 
+`new-pairing` also works before the first start: it creates `server.toml`, so you can hand out a string and start the server afterwards. While a server is running and its `server.toml` is missing, it is refused and changes nothing, because a new file would unpair every device. The server usually writes the file back within a second, so try again; if it stays missing, stop the server first. A running server from an older release isn't noticed. `regenerate-token` unpairs every device in any case, so it is never refused for this.
+
 These subcommands edit the server's `server.toml` and work whether or not the server is running. A running server picks a change up within about a second: a device whose role changed or that was revoked is disconnected; one whose role changed gets the new role when it reconnects. If something else keeps `server.toml` locked for more than five seconds, a subcommand gives up with an error and changes nothing. Pairing a new device fails then too, but devices that are already paired still connect.
 
-A paired device is always checked against `server.toml`. If the file is deleted or is not valid while the server is running, the server writes back the last version it read, usually within a second, and paired devices connect again without pairing again. If the server can't write the file back, for example because the disk is full, it refuses paired devices until it can, and they keep trying.
+A paired device is always checked against `server.toml`. If the file is deleted or is not valid while the server is running, the server writes back the last version it read, usually within a second, and paired devices connect again without pairing again. If it had already read a newer valid version, even one it could not save or was only checking a device against, it gives no more access than that version did: a removed device stays out, a lowered role stays lowered, and a replaced pairing token pairs nobody. If the server can't write the file back, for example because the disk is full, it refuses paired devices until it can, and they keep trying.
 
 Editing `server.toml` by hand has two traps:
 

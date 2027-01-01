@@ -8,6 +8,7 @@ mod queued;
 pub mod relay;
 pub mod relay_direct;
 pub mod remote_work;
+mod seen;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
@@ -122,6 +123,9 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
 
     let config_path = options.config_path.unwrap_or_else(default_config_path);
 
+    // Before the config is created, so `new-pairing` never replaces it.
+    let in_use = auth::mark_in_use(&config_path);
+
     // Load or create config, applying overrides.
     let (config, stamp) = ServerConfig::edit_file_stamped(&config_path, |config| {
         config.server.port = options.port;
@@ -181,7 +185,9 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     };
     let accept_shutdown = shutdown_rx;
     let sync_pairing = Arc::clone(&pairing);
+    let stopped_pairing = Arc::clone(&pairing);
     let task = tokio::spawn(async move {
+        let _in_use = in_use;
         // Picks up edits the `claudette-server` subcommands make to
         // `server.toml` while this server runs. Its own task, so a slow
         // file lock never holds up accepting connections.
@@ -190,14 +196,18 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
             let mut tick = tokio::time::interval(pairing::SYNC_INTERVAL);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
+                // Stop first: with a stuck lock the next tick is always due.
                 tokio::select! {
-                    _ = tick.tick() => sync_pairing.sync().await,
+                    biased;
                     _ = async { sync_shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
+                    _ = tick.tick() => sync_pairing.sync().await,
                 }
             }
         });
         accept_loop(listener, acceptor, ctx, accept_shutdown).await;
         let _ = sync.await;
+        // A connection that was stopped may have left one that can save.
+        stopped_pairing.finish().await;
         if let Some(daemon) = mdns {
             let _ = daemon.shutdown();
         }

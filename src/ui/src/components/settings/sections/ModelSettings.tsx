@@ -930,7 +930,8 @@ function BackendCard({
   const usesCodexCliAuth = draft.kind === "codex_subscription" || draft.kind === "codex_native";
   const usesAntigravityCliAuth = draft.kind === "antigravity";
   const usesCustomAcp = draft.kind === "custom_acp";
-  const usesCliAuth = usesCodexCliAuth || usesAntigravityCliAuth || usesCustomAcp;
+  const usesGrokCliAuth = draft.kind === "grok";
+  const usesCliAuth = usesCodexCliAuth || usesAntigravityCliAuth || usesGrokCliAuth || usesCustomAcp;
   const showBaseUrl = !usesCliAuth;
   const showSecret = !usesCliAuth;
   const showManualModels =
@@ -1187,6 +1188,9 @@ function BackendCard({
           {saving ? ` · ${t("models_backend_status_saving")}` : ""}
           {status ? ` · ${status}` : ""}
         </div>
+        {usesGrokCliAuth && (
+          <div className={styles.settingDescription}>{t("models_backend_grok_setup")}</div>
+        )}
         {cardError && (
           <div className={styles.backendError} role="alert">
             {cardError}
@@ -1407,6 +1411,7 @@ function isDiscoveryBackend(backend: AgentBackendConfig) {
     backend.kind === "openai_api" ||
     backend.kind === "codex_native" ||
     backend.kind === "antigravity" ||
+    backend.kind === "grok" ||
     backend.kind === "custom_acp"
   );
 }

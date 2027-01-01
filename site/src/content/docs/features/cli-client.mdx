@@ -189,6 +189,8 @@ claudette chat deny-plan <session-id> <tool-use-id> \
   "Use middleware composition instead of inheritance"
 ```
 
+Some agents ask for a permission as a question, with options such as **Allow** and **Always allow**. The answer text can then be an option's id instead of its name: `--answers-json '{"Allow this command?":"allow-once"}'`. Use the id when two options have the same name, since an answer that fits more than one is refused with `answer_ambiguous`. The ids are in the control's `input` (`acpOptions`, or `optionId` on each of the question's options), in the `pending_controls` of `chat show`.
+
 `approve-plan` and `deny-plan` also settle a control whose `kind` is `approval`, such as a Bash command in a `standard` chat. A script that starts `standard` chats has to answer these, or the agent waits.
 
 `tool_use_id` is in the `pending_controls` field of `chat show` output. See [Plan Mode](/claudette/features/plan-mode/) for the workflow context.

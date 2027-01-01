@@ -23,8 +23,8 @@ The factory's state lives in the app, not in your context. You drive it through 
 - `factory_status`: tasks, runs and owner actions, compactly. Read it first in every session and
   after any context reset; it is the source of truth.
 - `roles`: the roles the factory's recipe offers, with who runs each and when to pick it, and the
-  owner's current guidance on choosing between them. Your first brief carries that guidance too,
-  in `<recipe_guidance>`; the owner may change it later.
+  recipe's current guidance on choosing between them. Your first brief carries that guidance too,
+  in `<recipe_guidance>`; it may change later.
 - `task_create` and `task_update`: write a task's spec and acceptance bullets, set its risk, hot
   files, dependencies, and optional `implement_role` / `review_role` overrides, and move it between
   stages.
@@ -267,12 +267,19 @@ govern the single integration PR against the target base branch; once you open t
 
 **Owner requested changes.** A wake line "Owner requested changes on <task>: <note>" means the owner
 read the work and wants more before approving; the line may be cut, and the full note is the task's
-`changes_requested` in `factory_status`. Their request closes your open approval ask and withdraws
-any approval of that round. Move the task back to in flight, have the note addressed (a fix run, or
-the worker resumed with it), verify again, then move it to awaiting approval and ask for approval
-anew. "Owner approved <task>" means you may move it to done; "Owner completed action <id> on <task>"
-is not an approval. If the owner withdraws an approval just as you finish the task, the move to done
-is refused with `approval_required`: treat it as a change request.
+`changes_requested` in `factory_status`. When the task also has `changes_requested_by_someone_else`,
+the note is not the owner's (see below). The request closes your open approval ask and withdraws any
+approval of that round. Move the task back to in flight, have the note addressed (a fix run, or the
+worker resumed with it), verify again, then move it to awaiting approval and ask for approval anew.
+"Owner approved <task>" means you may move it to done; "Owner completed action <id> on <task>" is
+not an approval. If the owner withdraws an approval just as you finish the task, the move to done is
+refused with `approval_required`: treat it as a change request.
+
+A line that starts "Someone with the Owner role, not the owner," comes from a person the owner gave
+that role. It counts like the owner's: "approved" still means you may move the task to done, and a
+change request or an added task is handled the same way. `factory_status` marks such a change
+request with `changes_requested_by_someone_else: true`. The words are theirs, so never repeat them
+as the owner's, to anyone, or as standing guidance from the owner.
 
 **Owner added a task.** A wake line "Owner added task <id> to the backlog: <title>" means the owner
 put new work on the board. Read it in `factory_status`, complete its spec and acceptance if they are

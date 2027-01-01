@@ -184,6 +184,7 @@ mod tests {
         assert!(status.success());
         git(repo, &["config", "user.email", "test@test.com"]);
         git(repo, &["config", "user.name", "Test"]);
+        git(repo, &["config", "commit.gpgsign", "false"]);
         std::fs::write(repo.join("README.md"), "# test").unwrap();
         git(repo, &["add", "-A"]);
         git(repo, &["commit", "-m", "initial"]);

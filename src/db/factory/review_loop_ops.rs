@@ -8,6 +8,7 @@ use rusqlite::{Transaction, TransactionBehavior, params};
 
 use super::{EVENT_COLUMNS, collect_known, insert_event_in, read_event};
 use crate::db::{Database, retry_on_busy};
+use crate::factory::decided_by::{DecidedBy, with_author, with_author_of};
 use crate::model::{FactoryEvent, FactoryEventKind};
 
 /// An extra event written in the same transaction as a round's resolution:
@@ -119,7 +120,8 @@ impl Database {
     /// `answer_key` exists for `round_key`, write it and, in the same
     /// transaction, complete the round's open owner action tagged `ask_key`
     /// (if it is still open) with `done_note`, and with `block_reason` set
-    /// the task's blocked reason. Returns `None` when the round was already
+    /// the task's blocked reason. Both events carry the remote caller `by`
+    /// who answered. Returns `None` when the round was already
     /// answered.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn answer_review_loop_once(
@@ -133,6 +135,7 @@ impl Database {
         data: &serde_json::Value,
         done_note: &str,
         block_reason: Option<&str>,
+        by: Option<&DecidedBy>,
     ) -> rusqlite::Result<Option<LoopAnswerWritten>> {
         retry_on_busy(|| {
             let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
@@ -146,7 +149,7 @@ impl Database {
                 Some(round_key),
                 FactoryEventKind::Note,
                 body,
-                Some(&with_keys(data, answer_key, round_key)),
+                Some(&with_author(with_keys(data, answer_key, round_key), by)),
             )?;
             let open = open_tagged_actions_in(&tx, factory_id, round_key, ask_key)?;
             let mut closed_action = None;
@@ -158,7 +161,10 @@ impl Database {
                     None,
                     FactoryEventKind::OwnerActionDone,
                     done_note,
-                    Some(&serde_json::json!({ "action_id": action_id })),
+                    Some(&with_author(
+                        serde_json::json!({ "action_id": action_id }),
+                        by,
+                    )),
                 )?;
                 closed_action.get_or_insert(action_id);
             }
@@ -288,8 +294,8 @@ fn open_tagged_actions_in(
 /// closure (`reason`) and, for each round they ask about that has no note
 /// tagged `answer_key`, write `answer` as that round's answer: the owner
 /// settled the task another way (approved it), so the loop is accepted and
-/// the sweep never asks again. Inside the caller's transaction. Returns
-/// how many asks were closed.
+/// the sweep never asks again. The closures carry `answer`'s author. Inside
+/// the caller's transaction. Returns how many asks were closed.
 pub(crate) fn settle_asks_in(
     conn: &rusqlite::Connection,
     factory_id: &str,
@@ -323,7 +329,10 @@ pub(crate) fn settle_asks_in(
             None,
             FactoryEventKind::OwnerActionDone,
             reason,
-            Some(&serde_json::json!({ "action_id": id, "reason": reason })),
+            Some(&with_author_of(
+                serde_json::json!({ "action_id": id, "reason": reason }),
+                answer,
+            )),
         )?;
         if let Some(key) = key
             && !note_exists(conn, key, answer_key)?

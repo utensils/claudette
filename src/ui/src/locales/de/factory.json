@@ -130,6 +130,7 @@
       "approved": "Reviewer haben zugestimmt · wartet auf deine Freigabe",
       "approved_merge": "Reviewer haben zugestimmt · Merge nach deiner Freigabe",
       "fixing": "Behebt deine gewünschten Änderungen · {{agent}}",
+      "fixing_theirs": "Behebt von jemand anderem gewünschte Änderungen · {{agent}}",
       "run_queued": "{{role}} · {{agent}} · in Warteschlange"
     },
     "stall": {
@@ -426,7 +427,9 @@
     "note_aria": "Angeforderte Änderungen für {{title}}",
     "send": "Senden",
     "changes_requested": "Du hast Änderungen angefordert: {{note}}",
+    "changes_requested_theirs": "Jemand anderes hat Änderungen angefordert: {{note}}",
     "you_asked_for_changes": "Von dir angeforderte Änderungen",
+    "other_asked_for_changes": "Von jemand anderem angeforderte Änderungen",
     "approve_merge": "Freigeben und mergen"
   },
   "report": {

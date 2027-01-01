@@ -653,6 +653,16 @@ describe("login native handler", () => {
     expect(ctx.startClaudeAuthLogin).not.toHaveBeenCalled();
   });
 
+  it("directs Grok users to the host CLI without opening another provider's sign-in", async () => {
+    const ctx = makeCtx({ selectedModelProvider: "grok" });
+    const result = await resolveNativeHandler("login")!.execute(ctx, "");
+    expect(result).toEqual({ kind: "handled", canonicalName: "login" });
+    expect(ctx.addLocalMessage).toHaveBeenCalledWith(expect.stringContaining("grok login"));
+    expect(ctx.startClaudeAuthLogin).not.toHaveBeenCalled();
+    expect(ctx.startCodexLogin).not.toHaveBeenCalled();
+    expect(ctx.startAntigravityLogin).not.toHaveBeenCalled();
+  });
+
   it("starts the Antigravity sign-in flow for Antigravity models", async () => {
     const ctx = makeCtx({ selectedModelProvider: "antigravity" });
     const handler = resolveNativeHandler("login")!;

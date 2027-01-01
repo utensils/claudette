@@ -207,9 +207,14 @@ impl AgentSession {
         &self,
         prompt: &str,
         attachments: &[FileAttachment],
+        user_message_uuid: &str,
     ) -> Result<(), String> {
         match self {
-            Self::ClaudeCode(session) => session.steer_user_message(prompt, attachments).await,
+            Self::ClaudeCode(session) => {
+                session
+                    .steer_user_message(prompt, attachments, user_message_uuid)
+                    .await
+            }
             Self::CodexAppServer(session) => session.steer_turn(prompt, attachments).await,
             Self::AntigravityAcp(_) => {
                 Err("Antigravity ACP does not support mid-turn steering yet".to_string())
