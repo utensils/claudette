@@ -58,7 +58,7 @@ Every step has a `type`, a `stage` and, if you like, a `title` of up to 80 chara
 | `agents` | `use` ([bot](/claudette/features/bots/) handles) or `choose` (`lua:<plugin>`, a [decision plugin](/claudette/features/decision-plugins/)), `access` (`read` or `write`), `report`, `wait`, `combine`, `session`, `max_rounds`, `exhausted` |
 | `gate` | `requires`: the steps whose results an approval rests on |
 | `command` | `run` (the program and its arguments), `needs_approval`, `timeout_minutes` (1 to 240) |
-| `scm` | `action`, `needs_approval` |
+| `scm` | `action` (`create_pull_request`), `needs_approval` (`true` if you leave it out) |
 | `end` | None |
 
 - **`access`** is a limit. In a step with `read`, the default, every bot only reads, whatever its own [permission](/claudette/features/bots/) is. A step with `write` needs a bot that may edit files, and never gives a bot more than it has.
@@ -92,6 +92,30 @@ If Claudette crashes or is force-quit while a bot works, the bot's agent can go 
 
 Before a command, Claudette may enter your Nix dev shell or run another environment provider. If you stop the run during that, the workspace stays taken until the provider is done or reaches its time limit. If Claudette quits or crashes right then, or the provider runs out of time, a background process that your shell hook started can keep running.
 
+## How a pull request is opened
+
+A step with `"type": "scm"` and the action `create_pull_request` pushes the workspace's branch and opens a pull request (on GitLab, a merge request) against the repository's base branch. Its outcome is `created`.
+
+- **What you approved, exactly.** It pushes the commit you approved, by its ID. If the branch has a newer commit by then, nothing is pushed and the run asks for your approval of that one. Your approval and your trust in the workspace are read again right before the push. With `"needs_approval": false` it does not wait for you.
+- **At most one.** If a pull request is already open from the branch, the run uses it. If the provider cannot say whether there is one, nothing is opened.
+- **Its text** is made of what you asked for, the plan, and how the checks and reviews ended. It never has the output of a command.
+- **As you.** Git pushes with your settings, sign-in and hooks, and with the variables an agent in this workspace gets. It has no terminal: a push that asks for a password or a passphrase fails. Afterwards the branch follows the one on the remote.
+- **Alone.** Messages and bots that edit files wait until it is done.
+
+It never does any of these:
+
+- force a push, or overwrite commits on the remote that the branch does not have
+- push the base branch, the remote's default branch, or `main` or `master`
+- push tags, submodules, changes that are not committed, or any other branch
+- push from a [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces)
+- merge, ask for reviewers, set labels, or open a draft
+
+If it cannot finish, the run asks you and says why, with the words of git or the provider. Addresses are shown without the sign-in details they may hold. `retry` tries again, and `stop` ends the run. If the provider's answer got lost, a pull request may be open that Claudette could not see. Look at the provider before you answer. A retry looks for it first, too.
+
+If Claudette quits or crashes in the middle, the step goes on by itself at the next launch. It looks at what is already on the remote and at the provider, so there is still only one pull request. If you stop the run, the push is stopped. A pull request that is just being opened cannot be taken back: the run ends once its number is known, and its page shows it.
+
+Claudette uses the [source control provider](/claudette/features/scm-providers/) of the repository, which needs its command line tool, signed in.
+
 ## Commands need your approval
 
 A command can change anything your account can, so a workflow with `command` steps runs only after you approved exactly these commands.
@@ -122,13 +146,15 @@ Claudette checks everything before it starts a workflow, and names every problem
 - the workspace is [not trusted](/claudette/features/untrusted-code/), or Claudette cannot tell
 - another workflow is running in the workspace, also one that waits for you
 - a step writes and the workspace has changes that are not committed
-- a step writes or runs a command, and the workspace is for [reviewing a pull request](/claudette/features/project-view-issues-prs/#review-workspaces): the command would run what somebody else's branch makes of it
+- a step writes, runs a command or opens a pull request, and the workspace is for [reviewing a pull request](/claudette/features/project-view-issues-prs/#review-workspaces): the command would run what somebody else's branch makes of it
 - the workflow is not valid, changed since you opened it, or has the same `id` as another file of the repository
 - a step asks about a commit, or a plugin chooses its bots, and the branch has no commit yet
 - its commands need your approval
 - a bot does not exist, needs your approval, cannot run its agent, or may only read in a step that writes
 - the plugin a step chooses its bots with is missing or turned off
-- it has a source control (`scm`) step, which this version cannot run yet
+- a step opens a pull request, and the repository has no remote, its base branch is on another remote, or the workspace is on a branch that is never pushed
+- a step opens a pull request, and the repository has no source control provider, its command line tool is missing, or that tool says nobody is signed in. If it gives no answer within a few seconds, the workflow starts all the same
+- it has a source control (`scm`) step with another action, which this version cannot run yet
 
 For a workspace that does not exist yet, Claudette can check everything that does not depend on it. It checks the rest when it starts the workflow there.
 
@@ -136,7 +162,7 @@ When you start one, you can give your own command for each step with `needs_appr
 
 A run works with its own copies of the workflow, its commands and its bots. What you edit or delete later changes nothing in it.
 
-If you put the workspace to sleep while the run waits for you, the run stays, and your answer wakes the workspace. If something is at work, sleep stops the run. Archiving the workspace or closing the run's chat always stops it. Quitting Claudette does not, but it ends [a command that runs](#how-a-command-runs).
+If you put the workspace to sleep while the run waits for you, the run stays, and your answer wakes the workspace. If something is at work, sleep stops the run. Archiving the workspace or closing the run's chat always stops it. Quitting Claudette does not, but it ends [a command that runs](#how-a-command-runs). [A pull request](#how-a-pull-request-is-opened) on its way goes on at the next launch.
 
 ## Titles and descriptions
 

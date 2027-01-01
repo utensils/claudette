@@ -7,6 +7,7 @@ use super::super::combine::{CombineOptions, CombinedReview, ReviewerResult, comb
 use super::super::command::CommandOutput;
 use super::super::engine;
 use super::super::format::{Definition, RETRY, STOP, Step};
+use super::super::pull_request::OpenedPullRequest;
 use super::super::routing::Choice;
 use super::super::state::{Position, Problem};
 use super::super::store;
@@ -21,6 +22,7 @@ use crate::model::workflow::{
 
 pub mod active;
 pub mod progress;
+pub mod pull_request;
 
 use progress::{StepState, StepVisit};
 
@@ -56,6 +58,9 @@ pub struct RunDetail {
     pub steps: Vec<StepState>,
     /// Every time the run was at a step, oldest first.
     pub history: Vec<StepVisit>,
+    /// The last pull request the run opened, or found open at its commit. How
+    /// far one is on its way is in the step's visit.
+    pub pull_request: Option<OpenedPullRequest>,
 }
 
 /// The workflow as it was when the run began, whatever became of it since.
@@ -95,6 +100,7 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
         asks_before_push: None,
         steps: Vec::new(),
         history: Vec::new(),
+        pull_request: None,
     };
     add_workflow(db, &mut detail)?;
     Ok(detail)
@@ -136,6 +142,8 @@ fn add_workflow(db: &Database, detail: &mut RunDetail) -> Done {
     let definition = loaded.workflow.definition();
     if let Some(history) = history {
         detail.steps = progress::steps(definition, &loaded.state, &history);
+        let mut opened = history.iter().rev().filter_map(|v| v.pull_request.as_ref());
+        detail.pull_request = opened.find_map(|p| p.pull_request.clone());
         detail.history = history;
     } else {
         let message = "its events do not lead to its state".into();

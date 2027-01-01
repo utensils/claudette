@@ -8,6 +8,15 @@ local function glab(args)
     return host.json_decode(result.stdout)
 end
 
+-- glab would read anything starting with "-" as a flag, such as --yes.
+local function checked_number(value)
+    local number = tostring(value)
+    if not string.match(number, "^[1-9]%d*$") then
+        error("The merge request number must be a positive whole number.")
+    end
+    return number
+end
+
 -- Copy glab's merged_at onto a canonical PullRequest table, if present.
 -- The host uses it to tell a merge that belongs to the polling workspace
 -- from one it inherited via a branch-name collision (see
@@ -199,7 +208,7 @@ end
 
 function M.get_pull_request(args)
     local data = glab({
-        "mr", "view", tostring(args.number),
+        "mr", "view", checked_number(args.number),
         "--output", "json",
     })
     local mr = with_merged_at({
@@ -239,24 +248,61 @@ local function normalize_mr(data)
     }, data)
 end
 
+-- The URL and number of a newly created MR, which glab prints on stdout on a
+-- line of its own.
+local function created_mr(stdout)
+    local url, number
+    for line in string.gmatch(stdout or "", "[^\r\n]+") do
+        local found, digits = string.match(line, "^%s*(https?://%S+/merge_requests/(%d+))%s*$")
+        if found then
+            url, number = found, tonumber(digits)
+        end
+    end
+    return url, number
+end
+
+-- `glab mr create` has no option for JSON output: it prints the new MR's URL,
+-- and the rest is known. `--yes` because it would ask before it submits.
 function M.create_pull_request(args)
+    if type(args.branch) ~= "string" or args.branch == "" then
+        error("create_pull_request needs the workspace branch")
+    end
     local glab_args = {
         "mr", "create",
         "--title", args.title,
         "--description", args.body,
         "--source-branch", args.branch,
         "--target-branch", args.base,
-        "--output-format", "json",
+        "--yes",
     }
     if args.draft then
         table.insert(glab_args, "--draft")
     end
-    return normalize_mr(glab(glab_args))
+    local result = host.exec("glab", glab_args)
+    local url, number = created_mr(result.stdout)
+    -- The URL counts for more than the exit code, as for the GitHub plugin.
+    if not url then
+        if result.code ~= 0 then
+            error("glab failed: " .. result.stderr)
+        end
+        error("The merge request was created, but glab did not print its URL. "
+            .. "Check GitLab before trying again.")
+    end
+    return {
+        number = number,
+        title = args.title,
+        state = args.draft and "draft" or "open",
+        url = url,
+        author = "",
+        branch = args.branch,
+        base = args.base,
+        draft = args.draft or false,
+    }
 end
 
 function M.merge_pull_request(args)
     local data = glab({
-        "mr", "merge", tostring(args.number),
+        "mr", "merge", checked_number(args.number),
         "--output-format", "json",
     })
     return normalize_mr(data)

@@ -40,7 +40,11 @@ fn turn_of(state: &ServerState, chat_session_id: &str) -> Turn {
         .and_then(|db| check_recorded(&db, chat_session_id));
     match checked {
         Ok(()) => Turn::Free,
-        Err(TurnRefused::Busy { .. } | TurnRefused::Command { .. }) => Turn::Busy,
+        Err(
+            TurnRefused::Busy { .. }
+            | TurnRefused::Command { .. }
+            | TurnRefused::PullRequest { .. },
+        ) => Turn::Busy,
         Err(e) => Turn::Unknown(String::from(e)),
     }
 }

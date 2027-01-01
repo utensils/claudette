@@ -18,6 +18,7 @@ use claudette::db::Database;
 use claudette::env_provider::ResolvedEnv;
 use claudette::model::workflow::WorkflowRun;
 use claudette::model::{RecipeAgent, Workspace};
+use claudette::ops::changes::PullRequestGates;
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::workflow::bot_tools::{self, REPORT_TOOL};
 use claudette::workflow::command::CommandOutput;
@@ -30,11 +31,13 @@ use claudette::workflow::store::Applied;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Semaphore;
 
 use crate::commands::agent_backends;
 use crate::commands::factory::host::TauriHost;
 use crate::commands::factory::manage::{CmdResult, CommandError};
 use crate::commands::factory::orchestrator::TurnObserver;
+use crate::commands::scm::scm_refresh;
 use crate::commands::workspace::resolve_env_for_workspace;
 use crate::state::{APP_SHUTTING_DOWN, AppState, AttentionKind};
 
@@ -147,6 +150,26 @@ impl WorkflowEnv for AppEnv {
         env.vars.insert("PATH".into(), Some(path));
         env
     }
+
+    fn scm_calls(&self) -> Arc<Semaphore> {
+        self.app.state::<AppState>().scm_semaphore.clone()
+    }
+
+    fn pull_request_changed(&self, workspace_id: &str) {
+        let (app, workspace_id) = (self.app.clone(), workspace_id.to_string());
+        tauri::async_runtime::spawn(async move {
+            // As the poller does, which would only look later.
+            if let Ok(detail) = scm_refresh(workspace_id, app.state::<AppState>()).await {
+                let _ = app.emit("scm-data-updated", &detail);
+            }
+        });
+    }
+}
+
+/// For everything in the app that opens pull requests without its window: the
+/// steps of a workflow, and a paired phone.
+pub(crate) fn pull_request_gates() -> &'static PullRequestGates {
+    RUNTIME.pull_request_gates()
 }
 
 /// Set before the exit handler kills the agents, so every turn end the kill
@@ -165,8 +188,8 @@ pub(crate) fn shut_down() {
     RUNTIME.turns.close();
 }
 
-/// Wait until the commands that [`shut_down`] stops are gone. Takes a few
-/// seconds at most.
+/// Wait until the commands and pushes that [`shut_down`] stops are gone. Takes
+/// a few seconds at most.
 pub(crate) fn end_commands(app: &AppHandle) {
     let executor = executor(app);
     tauri::async_runtime::block_on(executor.end_commands_to_quit());

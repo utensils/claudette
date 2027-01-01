@@ -51,11 +51,11 @@ impl Fixture {
         std::fs::write(self.dir.path().join("repo").join(name), text).unwrap();
     }
 
-    fn plugin_dir(&self) -> PathBuf {
+    pub(super) fn plugin_dir(&self) -> PathBuf {
         self.dir.path().join("plugins")
     }
 
-    fn load_plugins(&self) {
+    pub(super) fn load_plugins(&self) {
         let registry = PluginRegistry::discover(&self.plugin_dir());
         *self.env.plugins.lock().unwrap() = Arc::new(registry);
     }

@@ -20,6 +20,8 @@ mod commit;
 mod leftover;
 mod progress;
 mod prompt;
+#[cfg(unix)]
+mod pull_request;
 mod session;
 mod sleep;
 mod start;
@@ -179,6 +181,46 @@ impl Fixture {
             .unwrap();
         assert!(done.status.success(), "{args:?}: {done:?}");
         String::from_utf8_lossy(&done.stdout).trim().to_string()
+    }
+
+    /// Give the repository a remote, and a provider for it that the owner
+    /// picked. Nobody works on `main` but those who made the repository.
+    pub(super) fn add_provider(&self) -> Arc<Fake> {
+        let remote = self.dir.path().join("remote.git");
+        self.git(&["init", "--bare", "-b", "main", remote.to_str().unwrap()]);
+        self.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        self.git(&["push", "origin", "main"]);
+        self.scm_plugin("fake", &[]);
+        self.pick_provider("fake");
+        let fake = Arc::new(Fake::new(&remote, "claudette/ws"));
+        *self.env.scm.lock().unwrap() = Some(fake.clone());
+        fake
+    }
+
+    pub(super) fn pick_provider(&self, name: &str) {
+        let key = "repo:r1:scm_provider";
+        self.db().set_app_setting(key, name).unwrap();
+    }
+
+    /// Only its manifest counts here. [`Fake`] answers.
+    pub(super) fn scm_plugin(&self, name: &str, tools: &[&str]) {
+        let dir = self.plugin_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({
+            "name": name, "display_name": name, "version": "1.0.0", "description": "d",
+            "kind": "scm", "operations": [], "required_clis": tools,
+            "remote_patterns": ["example.test"],
+        });
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("init.lua"), "return {}").unwrap();
+        self.load_plugins();
+    }
+
+    /// The workspace is on `branch`, and always was.
+    pub(super) fn on_branch(&self, branch: &str) {
+        self.git(&["checkout", "-B", branch]);
+        let sql = format!("UPDATE workspaces SET branch_name = '{branch}'");
+        self.db().execute_batch(&sql).unwrap();
     }
 
     pub(super) fn head_sha(&self) -> String {

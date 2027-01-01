@@ -19,6 +19,8 @@ use crate::factory::orchestration::{
 };
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
+use crate::scm::workspace_pr::ScmOperations;
+use crate::workflow::pull_request::fake::Fake;
 
 mod ending;
 mod prompt;
@@ -46,6 +48,11 @@ struct TestEnv {
     on_wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Making that environment does not end while this is set.
     slow_command_env: AtomicBool,
+    /// The provider. Like a real one it survives a restart.
+    scm: Mutex<Option<Arc<Fake>>>,
+    scm_calls: Arc<Semaphore>,
+    /// Each time the app was told to look at a workspace's pull request.
+    pull_requests: Mutex<Vec<String>>,
     /// Each runs once, the last one when somebody next asks whether the app
     /// quits.
     on_closing: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
@@ -67,6 +74,9 @@ impl Default for TestEnv {
             on_send: Mutex::default(),
             on_wake: Mutex::default(),
             slow_command_env: AtomicBool::default(),
+            scm: Mutex::default(),
+            scm_calls: Arc::new(Semaphore::new(4)),
+            pull_requests: Mutex::default(),
             on_closing: Mutex::default(),
         }
     }
@@ -124,6 +134,25 @@ impl WorkflowEnv for TestEnv {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         self.command_env.lock().unwrap().clone()
+    }
+    async fn call_scm(
+        &self,
+        provider: &str,
+        operation: &str,
+        args: Value,
+        workspace: WorkspaceInfo,
+    ) -> Result<Value, PluginError> {
+        let scm = self.scm.lock().unwrap().clone();
+        match scm {
+            Some(scm) => scm.call(provider, operation, args, workspace).await,
+            None => Err(PluginError::NoProvider),
+        }
+    }
+    fn scm_calls(&self) -> Arc<Semaphore> {
+        self.scm_calls.clone()
+    }
+    fn pull_request_changed(&self, workspace_id: &str) {
+        self.pull_requests.lock().unwrap().push(workspace_id.into());
     }
 }
 

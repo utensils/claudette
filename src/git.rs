@@ -210,6 +210,8 @@ pub mod commit;
 mod created_branch;
 pub use created_branch::delete_created_branch;
 
+pub mod message;
+pub mod push;
 mod tracked;
 mod uncommitted;
 pub use tracked::{TrackedChanges, checked_out_branch, tracked_changes};

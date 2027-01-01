@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::model::CodeTrust;
+use crate::workflow::pull_request::fake::SignIn;
 
 type Setup = fn(&Fixture, &mut StartWorkflow);
 
@@ -182,13 +183,80 @@ fn refusals() -> Vec<(&'static str, Setup)> {
         }),
         (code::STEP_NOT_SUPPORTED, |f, s| {
             let mut steps = with_check();
-            steps["checks"] = pull_request();
+            steps["checks"] = merge();
             set(s, f, "checked", "plan", steps);
         }),
         // Its command would run what somebody else's branch makes of it.
         (code::REVIEW_WORKSPACE, |f, s| {
             link_to_pull_request(&f.db(), &f.chat);
             only_check(s, f);
+        }),
+        // It would push to somebody else's pull request.
+        (code::REVIEW_WORKSPACE, |f, s| {
+            f.add_provider();
+            link_to_pull_request(&f.db(), &f.chat);
+            only_pull_request(s, f);
+        }),
+        (code::NO_REMOTE, |f, s| only_pull_request(s, f)),
+        (code::BASE_ON_OTHER_REMOTE, |f, s| {
+            f.add_provider();
+            let other = f.dir.path().join("remote.git");
+            f.git(&["remote", "add", "upstream", other.to_str().unwrap()]);
+            f.git(&["fetch", "upstream"]);
+            f.db()
+                .execute_batch("UPDATE repositories SET base_branch = 'upstream/main'")
+                .unwrap();
+            only_pull_request(s, f);
+        }),
+        (code::PROTECTED_BRANCH, |f, s| {
+            f.add_provider();
+            f.on_branch("main");
+            only_pull_request(s, f);
+        }),
+        // The base is another, and this is the default of the remote.
+        (code::PROTECTED_BRANCH, |f, s| {
+            f.add_provider();
+            f.git(&["push", "origin", "main:stable"]);
+            f.git(&["fetch", "origin"]);
+            f.git(&["remote", "set-head", "origin", "stable"]);
+            f.db()
+                .execute_batch("UPDATE repositories SET base_branch = 'origin/main'")
+                .unwrap();
+            f.on_branch("stable");
+            only_pull_request(s, f);
+        }),
+        // Nobody picked one, and none is for a folder.
+        (code::NO_PROVIDER, |f, s| {
+            f.add_provider();
+            f.pick_provider("");
+            only_pull_request(s, f);
+        }),
+        (code::NO_PROVIDER, |f, s| {
+            f.add_provider();
+            f.env.plugins.lock().unwrap().set_disabled("fake", true);
+            only_pull_request(s, f);
+        }),
+        (code::PROVIDER_TOOL_MISSING, |f, s| {
+            f.add_provider();
+            f.scm_plugin("fake", &["claudette-no-such-tool"]);
+            only_pull_request(s, f);
+        }),
+        // Also when nobody picked it: the host is known to be its.
+        (code::PROVIDER_TOOL_MISSING, |f, s| {
+            f.add_provider();
+            f.pick_provider("");
+            f.scm_plugin("fake", &["claudette-no-such-tool"]);
+            f.git(&[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.test/o/r.git",
+            ]);
+            only_pull_request(s, f);
+        }),
+        (code::PROVIDER_NOT_SIGNED_IN, |f, s| {
+            *f.add_provider().sign_in.lock().unwrap() = SignIn::Missing;
+            only_pull_request(s, f);
         }),
         (code::BOT_UNKNOWN, |f, s| one_bot(f, s, "nobody")),
         (code::BOT_INVALID, |f, s| {
@@ -345,6 +413,33 @@ fn only_check(start: &mut StartWorkflow, f: &Fixture) {
     set(start, f, "check", "checks", steps);
 }
 
+fn only_pull_request(start: &mut StartWorkflow, f: &Fixture) {
+    let steps = json!({
+        "ask": {"type": "gate", "stage": "awaiting_approval",
+                "on": {"approve": "propose", "stop": "done"}},
+        "propose": {"type": "scm", "stage": "awaiting_approval",
+                    "action": "create_pull_request", "on": {"created": "done"}},
+        "done": {"type": "end", "stage": "done"},
+    });
+    set(start, f, "propose", "ask", steps);
+}
+
+/// The provider not answering, or failing, says nothing about the owner. The
+/// step itself will ask it again.
+#[tokio::test]
+async fn a_provider_that_cannot_tell_is_in_nobodys_way() {
+    for answer in [SignIn::Done, SignIn::Fails, SignIn::NeverAnswers] {
+        let f = Fixture::ready();
+        let mut start = f.typed("plan", agents_only());
+        *f.add_provider().sign_in.lock().unwrap() = answer;
+        only_pull_request(&mut start, &f);
+        let began = std::time::Instant::now();
+        assert_eq!(f.checked(&start).await, []);
+        assert!(began.elapsed() < Duration::from_secs(10));
+        f.started(start).await;
+    }
+}
+
 /// A command is no reason to refuse changes that are not committed: only a
 /// step that writes would commit them.
 #[tokio::test]
@@ -368,7 +463,7 @@ async fn all_problems_come_in_one_list() {
         steps["plan"]["use"] = json!(["nobody"]);
         steps["checks"]["run"] = json!(["curl", "evil"]);
         steps["checks"]["on"]["passed"] = json!("propose");
-        steps["propose"] = pull_request();
+        steps["propose"] = merge();
         steps
     });
     catalog::save(&f.db(), "ship", Expected::Anything, &changed).unwrap();
@@ -434,6 +529,7 @@ async fn a_preflight_for_a_new_workspace_leaves_out_only_what_needs_one() {
         code::NO_COMMIT,
         code::CHAT_NOT_FOUND,
         code::CHAT_CLOSED,
+        code::PROTECTED_BRANCH,
     ]);
     for (code, setup) in refusals() {
         let f = Fixture::ready();

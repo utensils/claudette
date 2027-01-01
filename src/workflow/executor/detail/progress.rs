@@ -18,6 +18,7 @@ use super::super::super::store::LoadedRun;
 use super::super::super::validate::check_roster;
 use super::super::{Done, context, output};
 use super::combined_review;
+use super::pull_request::{self, PullRequestShown};
 use crate::db::Database;
 use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
 
@@ -105,6 +106,8 @@ pub struct StepVisit {
     pub combined: Option<CombinedReview>,
     /// For a command step that ended.
     pub command: Option<CommandShown>,
+    /// For a step that opens a pull request, from its beginning.
+    pub pull_request: Option<PullRequestShown>,
 }
 
 /// How much of a command's output is in a [`StepVisit`].
@@ -189,10 +192,20 @@ pub(super) fn history(
     let steps = &loaded.workflow.definition().steps;
     for visit in &mut visits {
         visit.combined = combined_review(agents, visit.visit);
-        if matches!(steps.get(&visit.step), Some(Step::Command(_))) {
-            let action = format!("{}/{}/run/1", visit.visit, visit.step);
-            let result = output::of_action(db, &run.id, &action)?;
-            visit.command = result.map(|result| CommandShown::new(result, action));
+        if visit.kind != VisitKind::Step {
+            continue;
+        }
+        let action = || format!("{}/{}/run/1", visit.visit, visit.step);
+        match steps.get(&visit.step) {
+            Some(Step::Command(_)) => {
+                let action = action();
+                let result = output::of_action(db, &run.id, &action)?;
+                visit.command = result.map(|result| CommandShown::new(result, action));
+            }
+            Some(Step::Scm(_)) => {
+                visit.pull_request = pull_request::of_action(db, &run.id, &action())?;
+            }
+            _ => {}
         }
     }
     Ok(Some(visits))
@@ -294,6 +307,7 @@ impl Walk<'_> {
             shown,
             combined: None,
             command: None,
+            pull_request: None,
         });
     }
 

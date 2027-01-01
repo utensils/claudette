@@ -49,14 +49,14 @@ impl Fixture {
         f
     }
 
-    fn script(&self, name: &str, body: &str) {
+    pub(super) fn script(&self, name: &str, body: &str) {
         let t = self.dir.path().display();
         self.write_file(name, &format!("#!/bin/sh\nT='{t}'\n{body}"));
         let may_run = std::fs::Permissions::from_mode(0o755);
         std::fs::set_permissions(self.worktree().join(name), may_run).unwrap();
     }
 
-    fn note(&self, name: &str) -> String {
+    pub(super) fn note(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir.path().join(name)).unwrap_or_default()
     }
 
@@ -66,7 +66,7 @@ impl Fixture {
         began.lines().map(|pid| pid.parse().unwrap()).collect()
     }
 
-    fn go(&self) {
+    pub(super) fn go(&self) {
         std::fs::write(self.dir.path().join("go"), "").unwrap();
     }
 
@@ -79,7 +79,7 @@ impl Fixture {
     }
 
     /// The turn that a task of the executor begins for `bot` runs.
-    async fn is_sent(&self, run: &str, bot: &str) {
+    pub(super) async fn is_sent(&self, run: &str, bot: &str) {
         let session = || self.latest(run, bot).chat_session_id;
         until("its chat", || session().is_some()).await;
         let session = session().unwrap();
@@ -97,12 +97,12 @@ impl Fixture {
         panic!("{bot} never began");
     }
 
-    async fn is_over(&self, run: &str) {
+    pub(super) async fn is_over(&self, run: &str) {
         let state = || store::load(&self.db(), run).unwrap().state;
         until("the end of the run", || state().is_over()).await;
     }
 
-    async fn asks(&self, run: &str) -> Why {
+    pub(super) async fn asks(&self, run: &str) -> Why {
         let asks = || matches!(self.position(run), Position::AskOwner { .. });
         until("a question", asks).await;
         self.why(run)
@@ -148,19 +148,19 @@ impl Fixture {
         (Job::new(run, &action, step, place), here)
     }
 
-    fn set_trust(&self, trust: CodeTrust) {
+    pub(super) fn set_trust(&self, trust: CodeTrust) {
         if trust.is_trusted() {
             crate::code_trust::clear_marker(&self.worktree()).unwrap();
         }
         self.db().set_workspace_code_trust("w1", trust).unwrap();
     }
 
-    fn claimed_by(&self, owner: &str) {
+    pub(super) fn claimed_by(&self, owner: &str) {
         let sql = format!("UPDATE workflow_actions SET claimed_by = '{owner}'");
         self.db().execute_batch(&sql).unwrap();
     }
 
-    async fn chat_turn(&self) -> Result<(), TurnRefused> {
+    pub(super) async fn chat_turn(&self) -> Result<(), TurnRefused> {
         let live = self.host.live_sessions();
         let turns = self.executor.turns();
         turns.begin(&self.path, &self.chat, live).await.map(drop)

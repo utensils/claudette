@@ -555,6 +555,31 @@ fn github_current_user_asks_the_repos_own_host() {
     );
 }
 
+/// A workflow does not start when the tool says so, and does when it only
+/// failed to answer.
+#[test]
+fn current_user_fails_when_nobody_is_signed_in() {
+    let says = |src, tool: &str, code, stderr: &str| {
+        let host = (0, r#"{"url":"https://github.com/o/r"}"#, "");
+        let user = (code, "", stderr);
+        let replies = match tool {
+            "gh" => vec![host, user],
+            _ => vec![user],
+        };
+        let (result, _) = call_scripted(src, &replies, "current_user({})");
+        crate::plugin_runtime::says_not_signed_in(&result.unwrap_err())
+    };
+    // As gh 2 prints it. What glab prints holds the status of the answer.
+    let gh = "To get started with GitHub CLI, please run:  gh auth login";
+    assert!(says(GITHUB_SRC, "gh", 4, gh));
+    assert!(says(GITHUB_SRC, "gh", 1, "gh: Bad credentials (HTTP 401)"));
+    assert!(says(GITLAB_SRC, "glab", 1, "glab: 401 Unauthorized"));
+    let offline = "error connecting to api.github.com\ncheck your internet connection";
+    assert!(!says(GITHUB_SRC, "gh", 1, offline));
+    let offline = "Get \"https://gitlab.com/api/v4/user\": dial tcp: no such host";
+    assert!(!says(GITLAB_SRC, "glab", 1, offline));
+}
+
 #[test]
 fn github_current_user_is_absent_when_the_host_is_unclear() {
     for url in [
@@ -636,14 +661,22 @@ fn gitlab_list_and_ci_arguments() {
     }
 }
 
-/// Run `M.<call>` on the GitHub plugin, answering each `gh` call with the next
-/// `(exit code, stdout, stderr)` reply. Returns the result (or the error text)
-/// and the recorded argument lists.
 fn call_github_scripted(
     replies: &[(i32, &str, &str)],
     call: &str,
 ) -> (Result<serde_json::Value, String>, Vec<Vec<String>>) {
-    let lua = vm_with_stubbed_exec("scm-github", "gh", "");
+    call_scripted(GITHUB_SRC, replies, call)
+}
+
+/// Run `M.<call>` on the plugin source, answering each CLI call with the next
+/// `(exit code, stdout, stderr)` reply. Returns the result (or the error text)
+/// and the recorded argument lists.
+fn call_scripted(
+    src: &str,
+    replies: &[(i32, &str, &str)],
+    call: &str,
+) -> (Result<serde_json::Value, String>, Vec<Vec<String>>) {
+    let lua = vm_with_stubbed_exec("scm", "cli", "");
     let replies = lua.to_value(replies).expect("replies -> lua");
     lua.globals().set("replies", replies).expect("set replies");
     let script = format!(
@@ -654,7 +687,7 @@ fn call_github_scripted(
             local reply = replies[#calls]
             return {{ code = reply[1], stdout = reply[2], stderr = reply[3] }}
         end
-        local M = (function() {GITHUB_SRC} end)()
+        local M = (function() {src} end)()
         local ok, result = pcall(function() return M.{call} end)
         if not ok then result = tostring(result) end
         return ok, result, calls
@@ -765,12 +798,90 @@ fn github_merge_pull_request_reads_the_state_back() {
 
 /// gh would read `--admin` as a flag and merge past the branch's rules.
 #[test]
-fn github_merge_pull_request_accepts_only_a_positive_whole_number() {
-    for number in [r#""--admin""#, "-7", "0", "1.5", r#""7 --admin""#, "nil"] {
-        let call = format!("merge_pull_request({{ number = {number} }})");
-        let (result, calls) = call_github_scripted(&[], &call);
-        assert!(result.unwrap_err().contains("positive whole number"));
-        assert!(calls.is_empty(), "{number}");
+fn a_pull_request_number_is_only_a_positive_whole_number() {
+    for (src, operation) in [
+        (GITHUB_SRC, "merge_pull_request"),
+        (GITHUB_SRC, "get_pull_request"),
+        (GITHUB_SRC, "ci_status"),
+        (GITLAB_SRC, "merge_pull_request"),
+        (GITLAB_SRC, "get_pull_request"),
+    ] {
+        for number in [r#""--admin""#, "-7", "0", "1.5", r#""7 --admin""#, "nil"] {
+            if (operation, number) == ("ci_status", "nil") {
+                // It then goes by the branch.
+                continue;
+            }
+            let call = format!("{operation}({{ number = {number}, branch = 'b' }})");
+            let (result, calls) = call_scripted(src, &[], &call);
+            assert!(result.unwrap_err().contains("positive whole number"));
+            assert!(calls.is_empty(), "{call}");
+        }
+    }
+}
+
+/// A closed draft is still a draft to gh.
+#[test]
+fn github_get_pull_request_says_whether_it_is_open() {
+    for (state, open) in [("OPEN", true), ("CLOSED", false), ("MERGED", false)] {
+        let view = format!(
+            r#"{{"number":7,"title":"T","state":"{state}","url":"u","author":{{"login":"a"}},
+                "headRefName":"b","baseRefName":"main","isDraft":true,
+                "statusCheckRollup":[],"mergedAt":null}}"#
+        );
+        let pr = call_get_pr("scm-github", GITHUB_SRC, "gh", &view);
+        assert_eq!(
+            (&pr["state"], &pr["is_open"]),
+            (&"draft".into(), &open.into())
+        );
+    }
+}
+
+/// `glab mr create` prints the new MR's URL and has no option for JSON.
+#[test]
+fn gitlab_create_pull_request_reads_the_url() {
+    let url = "https://gitlab.example.com/acme/web/app/-/merge_requests/12";
+    let call = GH_CREATE_CALL;
+    for said in [
+        format!("{url}\n"),
+        format!("!12 Fix login (fix-login)\n {url}\n\n"),
+    ] {
+        let (result, calls) = call_scripted(GITLAB_SRC, &[(0, &said, "")], call);
+        let expected = [
+            "mr",
+            "create",
+            "--title",
+            "Fix login",
+            "--description",
+            "Body",
+            "--source-branch",
+            "fix-login",
+            "--target-branch",
+            "main",
+            "--yes",
+        ];
+        assert_eq!(calls, [expected]);
+        let made: PullRequest = serde_json::from_value(result.unwrap()).unwrap();
+        assert_eq!((made.number, made.url.as_str()), (12, url));
+    }
+    let exists = format!("Another open merge request already exists: {url}");
+    let (result, _) = call_scripted(GITLAB_SRC, &[(1, "", &exists)], call);
+    assert!(result.unwrap_err().contains("already exists"));
+    let (result, _) = call_scripted(GITLAB_SRC, &[(0, "", "")], call);
+    assert!(result.unwrap_err().contains("merge request was created"));
+}
+
+/// What a branch without a pull request gives, as the host reads it.
+#[test]
+fn an_empty_list_of_pull_requests_is_none() {
+    for src in [GITHUB_SRC, GITLAB_SRC] {
+        let (listed, _) = call_scripted(
+            src,
+            &[(0, "[]", "")],
+            "list_pull_requests({ branch = 'b' })",
+        );
+        let listed = listed.unwrap();
+        let none = crate::scm::workspace_pr::pull_request_for_branch(&listed, "b");
+        assert!(matches!(none, Ok(None)), "{listed}: {none:?}");
     }
 }
 

@@ -14,13 +14,17 @@ use super::super::routing::{self, Chooser};
 use super::super::store::{Bots, copy_of};
 use super::super::validate::Workflow;
 use super::access::read_only_writers;
+use super::provider::NoProvider;
 use super::start::StartError;
-use super::{Done, Executor, Place};
+use super::{Done, Executor, Place, pull_request};
 use crate::bots::model::handle_key;
 use crate::bots::{self, BotRefusal, RunnableBot, WorkspaceTrust, effective};
 use crate::db::Database;
-use crate::git::{has_uncommitted_changes, head_commit};
-use crate::model::SessionStatus;
+use crate::env_provider::ResolvedEnv;
+use crate::git::commit::{LIMIT, Worktree};
+use crate::git::push::{PushError, check_not_protected};
+use crate::git::{default_branch, has_uncommitted_changes, head_commit};
+use crate::model::{Repository, SessionStatus};
 use crate::plugin_runtime::PluginRegistry;
 
 /// A workflow the owner wants to run.
@@ -141,7 +145,21 @@ pub mod code {
     /// None of the bots here could work at a step whose plugin chooses them.
     pub const NO_BOT_TO_CHOOSE: &str = "no_bot_to_choose";
 
-    pub const ALL: [&str; 32] = [
+    /// The repository has no remote to push to.
+    pub const NO_REMOTE: &str = "no_remote";
+    /// The base branch is on another remote than the branch would go to.
+    pub const BASE_ON_OTHER_REMOTE: &str = "base_on_other_remote";
+    /// The workspace is on a branch that others build on, such as the base
+    /// branch.
+    pub const PROTECTED_BRANCH: &str = "protected_branch";
+    /// No source control plugin is for the repository's remote, or it is off.
+    pub const NO_PROVIDER: &str = "no_provider";
+    /// The command line tool of that plugin is not installed.
+    pub const PROVIDER_TOOL_MISSING: &str = "provider_tool_missing";
+    /// That tool says that nobody is signed in.
+    pub const PROVIDER_NOT_SIGNED_IN: &str = "provider_not_signed_in";
+
+    pub const ALL: [&str; 38] = [
         WORKSPACE_NOT_FOUND,
         REPOSITORY_NOT_FOUND,
         WORKSPACE_UNAVAILABLE,
@@ -174,6 +192,12 @@ pub mod code {
         BOT_CANNOT_EDIT,
         PLUGIN_MISSING,
         NO_BOT_TO_CHOOSE,
+        NO_REMOTE,
+        BASE_ON_OTHER_REMOTE,
+        PROTECTED_BRANCH,
+        NO_PROVIDER,
+        PROVIDER_TOOL_MISSING,
+        PROVIDER_NOT_SIGNED_IN,
     ];
 }
 
@@ -240,12 +264,49 @@ pub(super) struct Ready {
     pub bots: Bots,
 }
 
+/// Whether the workspace's branch may be pushed to the remote, asked without
+/// the network: the push asks the remote itself again. For a workspace that is
+/// yet to be made only what the repository says counts.
+async fn check_branch(
+    repo: &Repository,
+    place: Option<&Place>,
+) -> Result<(), (&'static str, String)> {
+    let env = ResolvedEnv::default();
+    let worktree = Worktree {
+        path: &repo.path,
+        env: &env,
+        limit: LIMIT,
+    };
+    let known = default_branch(&repo.path, repo.default_remote.as_deref()).await;
+    let base = (repo.base_branch.clone()).or_else(|| known.as_ref().ok().cloned());
+    let base = base.unwrap_or_else(|| "main".into());
+    let target = worktree
+        .push_target(repo.default_remote.as_deref(), &base)
+        .await;
+    let checked = target.and_then(|target| {
+        let Some(place) = place else { return Ok(()) };
+        let prefix = format!("{}/", target.remote);
+        let known = known.as_deref().ok();
+        let default = known.and_then(|branch| branch.strip_prefix(&prefix));
+        let others = [Some(target.base.as_str()), default];
+        check_not_protected(&place.workspace.branch_name, others.into_iter().flatten())
+    });
+    match checked {
+        // Any other is for the step to say: the start must not fail for it.
+        Err(PushError::Refused {
+            code: why @ (code::BASE_ON_OTHER_REMOTE | code::PROTECTED_BRANCH | code::NO_REMOTE),
+            text,
+        }) => Err((why, text)),
+        _ => Ok(()),
+    }
+}
+
 /// Whether this version can carry the step out: the only place that decides
 /// it. When a kind of step can run, answer `true` for it here.
 fn supported(step: &Step) -> bool {
     match step {
         Step::Agents(_) | Step::Gate(_) | Step::Command(_) | Step::End(_) => true,
-        Step::Scm(_) => false,
+        Step::Scm(step) => pull_request::can_do(&step.action),
     }
 }
 
@@ -324,6 +385,8 @@ impl Executor {
                 );
             }
         }
+        self.check_pull_request(&target, &definition, &mut found)
+            .await?;
         let mut bots = self.check_bots(&target, &definition, &mut found).await?;
         self.check_choosers(&target, &definition, &mut bots, &mut found)
             .await?;
@@ -337,8 +400,46 @@ impl Executor {
         Ok((found, ready))
     }
 
+    /// Whether the pull request at the end can be opened at all, as far as that
+    /// is known now: better than after hours of work.
+    async fn check_pull_request(
+        &self,
+        target: &Target,
+        definition: &Definition,
+        found: &mut Preflight,
+    ) -> Done {
+        let mut steps = definition.steps.iter();
+        let step = steps.find(|(_, step)| matches!(step, Step::Scm(_)) && supported(step));
+        let Some((step, _)) = step else {
+            return Ok(());
+        };
+        let Some(repo) = self.open()?.get_repository(&target.repository_id)? else {
+            return Ok(());
+        };
+        let remote = repo.default_remote.as_deref();
+        let about = |found: &mut Preflight, code, why: String| {
+            found.about(code, Some(step), None, why);
+        };
+        let provider = self.find_provider(&repo.id, &repo.path, remote).await;
+        if !matches!(provider, Err(NoProvider::NoRemote(_)))
+            && let Err((code, why)) = check_branch(&repo, target.place.as_ref()).await
+        {
+            about(found, code, why);
+        }
+        match provider {
+            Err(none) => about(found, none.code(), none.to_string()),
+            Ok(name) => {
+                if self.not_signed_in(&name, &repo.id, &repo.path).await {
+                    let why = format!("nobody is signed in to the provider `{name}`");
+                    about(found, code::PROVIDER_NOT_SIGNED_IN, why);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// What a workflow may not do in a workspace for somebody else's pull
-    /// request: edit files, or run a command, which runs what their branch
+    /// request: edit files, push, or run a command, which runs what their branch
     /// makes of it.
     fn check_review(&self, place: &Place, definition: &Definition, found: &mut Preflight) -> Done {
         if self.open()?.review_link_row(&place.workspace.id)?.is_none() {
@@ -348,6 +449,7 @@ impl Executor {
         let about = steps.find_map(|(name, step)| match step {
             step if step.writes() => Some((name, "the step edits files")),
             Step::Command(_) => Some((name, "the step runs a command")),
+            Step::Scm(_) => Some((name, "the step pushes the branch")),
             _ => None,
         });
         if let Some((step, does)) = about {

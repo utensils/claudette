@@ -38,6 +38,16 @@ impl ScmOperations for PluginRegistry {
     }
 }
 
+/// The rows of a `list_pull_requests` result. A Lua plugin's empty list
+/// arrives as an empty object, because Lua has one type for both.
+pub(crate) fn listed(value: &Value) -> Result<&[Value], String> {
+    match value {
+        Value::Array(rows) => Ok(rows),
+        Value::Object(fields) if fields.is_empty() => Ok(&[]),
+        _ => Err("the provider's pull request listing is not a list".into()),
+    }
+}
+
 /// The pull request for `branch` in a `list_pull_requests` result:
 /// `Ok(None)` when the listing has none for it.
 ///
@@ -46,10 +56,7 @@ impl ScmOperations for PluginRegistry {
 /// branch's. A listing that is not a list, or a row for `branch` that does
 /// not decode, is an error: "could not tell", never "none".
 pub fn pull_request_for_branch(value: &Value, branch: &str) -> Result<Option<PullRequest>, String> {
-    let rows = value
-        .as_array()
-        .ok_or_else(|| "the provider's pull request listing is not a list".to_string())?;
-    for row in rows {
+    for row in listed(value)? {
         if row.get("branch").and_then(Value::as_str) != Some(branch) {
             continue;
         }

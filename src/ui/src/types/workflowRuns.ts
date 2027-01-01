@@ -93,6 +93,19 @@ export interface WorkflowRunDetail {
   steps: WorkflowStepState[];
   /** Every time the run was at a step, oldest first. */
   history: WorkflowStepVisit[];
+  /** The last pull request the run opened, or found open at its commit. How far
+   *  one is on its way is in the visit's. */
+  pull_request: WorkflowPullRequest | null;
+}
+
+/** Mirrors `OpenedPullRequest` in `src/workflow/pull_request.rs`. */
+export interface WorkflowPullRequest {
+  number: number;
+  url: string;
+  /** The pushed commit, which it is at. */
+  commit: string;
+  /** False for one that was open already. */
+  created: boolean;
 }
 
 /** Mirrors `OwnerAnswer` in `src/model/workflow.rs`. */
@@ -177,7 +190,67 @@ export interface WorkflowStepVisit {
   combined: CombinedReview | null;
   /** For a command step that ended. */
   command: WorkflowVisitCommand | null;
+  /** For a step that opens a pull request, from its beginning. */
+  pull_request: WorkflowVisitPullRequest | null;
 }
+
+/** Mirrors `PullRequestShown` in
+ *  `src/workflow/executor/detail/pull_request.rs`. */
+export interface WorkflowVisitPullRequest {
+  /** How far it is, or how far it got: nothing has left this machine, the
+   *  commit may be on the remote, it is there, a pull request may be open, or
+   *  one is. */
+  phase: "preparing" | "pushing" | "pushed" | "creating" | "created";
+  /** Where the commit goes. Null before that is known. */
+  branch: string | null;
+  pull_request: WorkflowPullRequest | null;
+  /** Why there is none as the owner approved it. Null while it is at work. */
+  problem: WorkflowPullRequestProblem | null;
+}
+
+export interface WorkflowPullRequestProblem {
+  code: WorkflowPullRequestProblemCode;
+  /** The words of git or the provider, in English and without credentials. Show
+   *  them as the output of a program: anybody may have written them. */
+  text: string;
+  /** One may be open all the same: the owner should look before a `retry`. */
+  may_be_open: boolean;
+}
+
+/** Mirrors `code` in `src/workflow/pull_request.rs`; a later version can have
+ *  more. */
+export type WorkflowPullRequestProblemCode =
+  | "no_remote"
+  /** The base branch is on another remote than the branch goes to. */
+  | "base_on_other_remote"
+  /** A branch or the remote has a name that git could take for an option. */
+  | "invalid_name"
+  /** The base branch, or one that is the remote's default. */
+  | "protected_branch"
+  /** The workspace is on another branch, or on none. */
+  | "wrong_branch"
+  /** Only if the new commit could not be read: otherwise the run goes back to
+   *  the approval. */
+  | "branch_moved"
+  | "uncommitted_changes"
+  | "remote_unreachable"
+  /** The remote or a hook refused it, or it took too long. */
+  | "push_failed"
+  | "git_failed"
+  | "workspace_not_trusted"
+  /** The owner's approval does not stand for this commit any more. */
+  | "approval_outdated"
+  /** The branch on the remote is not where it was pushed to. */
+  | "remote_moved"
+  | "no_provider"
+  | "provider_tool_missing"
+  /** The provider could not be asked, so nothing was opened. */
+  | "provider_failed"
+  | "database_failed"
+  /** The answer was lost, and no pull request was found. */
+  | "may_be_open"
+  /** One is open from this branch, at another commit than the pushed one. */
+  | "at_other_commit";
 
 /** What a gate lays before the owner. */
 export interface WorkflowGateShown {
@@ -278,7 +351,9 @@ export interface WorkflowRunProblem {
    *  `action_failed` of a command: `no_result: <code>` (the visit's `command`
    *  says more), `workspace_not_trusted`, `command_changed`, `interrupted` (the
    *  app quit while it ran; it may have taken effect), or
-   *  `interrupted: may_still_run`. */
+   *  `interrupted: may_still_run`. Of a pull request:
+   *  `no_pull_request: <WorkflowPullRequestProblemCode>` (the visit's
+   *  `pull_request` says more). */
   reason?: string;
 }
 
@@ -387,7 +462,15 @@ export type WorkflowStartProblemCode =
   | "bot_agent_unavailable"
   | "bot_cannot_edit"
   | "plugin_missing"
-  | "no_bot_to_choose";
+  | "no_bot_to_choose"
+  /** These are about the step that opens a pull request. */
+  | "no_remote"
+  | "base_on_other_remote"
+  | "protected_branch"
+  /** No source control plugin is for the remote, or it is turned off. */
+  | "no_provider"
+  | "provider_tool_missing"
+  | "provider_not_signed_in";
 
 /** One reason not to start. */
 export interface WorkflowStartProblem {
@@ -456,12 +539,13 @@ export type WorkflowRunEnding =
 /** Who has a workspace now. Nothing else starts there. */
 export interface WorkspaceEditor {
   run_id: string;
-  /** Empty for a command. */
+  /** Only a bot has one. Empty otherwise. */
   session_id: string;
-  /** The bot's name, or the step of a command. */
+  /** The bot's name, otherwise the step. */
   bot: string;
-  /** A bot that edits files, or the command of a workflow's step. */
-  kind: "bot" | "command";
+  /** A bot that edits files, the command of a workflow's step, or a step that
+   *  pushes and opens a pull request. */
+  kind: "bot" | "command" | "pull_request";
 }
 
 /** The `workspace-turn-changed` event. */

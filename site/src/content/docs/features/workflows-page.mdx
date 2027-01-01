@@ -49,7 +49,7 @@ Anything that stops the start is listed in the form, with a button that fixes it
 
 For a new workspace, Claudette checks the repository first and creates the workspace only when that check passes. The workflow is checked again in the new workspace. If it cannot start there, the workspace is kept and the form says so.
 
-Workflows run in workspaces on this computer. This version cannot run source control steps, such as opening a pull request, and says so in the form.
+Workflows run in workspaces on this computer. If the workflow ends with a pull request, the form also says what would stand in its way, such as a missing remote or a provider nobody is signed in to. See [How a pull request is opened](/claudette/features/workflow-files/#how-a-pull-request-is-opened).
 
 ## The card in the chat
 

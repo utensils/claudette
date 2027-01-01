@@ -115,6 +115,18 @@ pub(super) fn told(
     })
 }
 
+fn newest_plan_before<'a>(
+    definition: &Definition,
+    rows: &'a [WorkflowRunAgent],
+    visit: u32,
+) -> Option<&'a WorkflowRunAgent> {
+    rows.iter().rev().filter(|r| r.visit < visit).find(|r| {
+        let step = definition.steps.get(&r.step);
+        matches!(step, Some(Step::Agents(step)) if step.report() == Report::Plan)
+            && r.status == WorkflowAgentStatus::Finished
+    })
+}
+
 /// The plan a gate at `visit` asks about: the newest one, unless somebody
 /// worked by it already and the gate asks about that work.
 pub(super) fn plan_asked_about<'a>(
@@ -122,16 +134,21 @@ pub(super) fn plan_asked_about<'a>(
     rows: &'a [WorkflowRunAgent],
     visit: u32,
 ) -> Option<&'a str> {
-    let newest = rows.iter().rev().filter(|r| r.visit < visit).find(|r| {
-        let step = definition.steps.get(&r.step);
-        matches!(step, Some(Step::Agents(step)) if step.report() == Report::Plan)
-            && r.status == WorkflowAgentStatus::Finished
-    })?;
+    let newest = newest_plan_before(definition, rows, visit)?;
     let mut since = (rows.iter()).filter(|r| newest.visit < r.visit && r.visit < visit);
     match since.any(|r| definition.steps.get(&r.step).is_some_and(Step::writes)) {
         true => None,
         false => plan_text(newest),
     }
+}
+
+/// The last plan somebody made, whether it was worked by or not.
+pub(super) fn newest_plan<'a>(
+    definition: &Definition,
+    rows: &'a [WorkflowRunAgent],
+) -> Option<&'a str> {
+    // One the owner sent back is followed by another before the run goes on.
+    newest_plan_before(definition, rows, u32::MAX).and_then(plan_text)
 }
 
 fn plan_text(row: &WorkflowRunAgent) -> Option<&str> {

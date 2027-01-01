@@ -52,6 +52,12 @@ export const FIXES = {
   bot_cannot_edit: ["bot_settings", "open_workflow"],
   plugin_missing: ["plugin_settings"],
   no_bot_to_choose: ["bot_settings"],
+  no_remote: [],
+  base_on_other_remote: [],
+  protected_branch: ["new_workspace"],
+  no_provider: ["plugin_settings"],
+  provider_tool_missing: [],
+  provider_not_signed_in: [],
 } as const satisfies Record<WorkflowStartProblemCode, readonly ProblemFix[]>;
 
 const known = (code: string): code is WorkflowStartProblemCode => Object.hasOwn(FIXES, code);

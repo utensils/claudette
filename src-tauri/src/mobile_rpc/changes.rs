@@ -12,20 +12,17 @@
 #![cfg_attr(not(feature = "server"), allow(dead_code))]
 
 use std::future::Future;
-use std::sync::LazyLock;
 
 use claudette::db::Database;
-use claudette::ops::changes::{self, PullRequestGates, PullRequestHost};
+use claudette::ops::changes::{self, PullRequestHost};
 use claudette::scm::types::PullRequest;
 use claudette::scm::workspace_pr::NewPullRequest;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::commands::scm;
+use crate::commands::workflow::pull_request_gates;
 use crate::state::AppState;
-
-/// Creates for one workspace run one at a time (exactly-once for retries).
-static PR_GATES: LazyLock<PullRequestGates> = LazyLock::new(PullRequestGates::default);
 
 /// Serve `method` if this area owns it on this host; `None` otherwise.
 /// Add arms as `match method { "name" => Some(..), _ => None }`.
@@ -83,7 +80,10 @@ async fn create_pull_request(app: &AppHandle, params: &Value) -> Result<Value, S
         changes::active_workspace(&db, &workspace_id).map_err(|e| e.to_string())?
     };
     let host = DesktopScm { app };
-    let out = changes::create_pull_request_once(&host, &PR_GATES, &workspace, &request)
+    // Creates for one workspace run one at a time (exactly-once for retries),
+    // also with a workflow's.
+    let gates = pull_request_gates();
+    let out = changes::create_pull_request_once(&host, gates, &workspace, &request)
         .await
         .map_err(|e| e.to_string())?;
     serde_json::to_value(out).map_err(|e| e.to_string())

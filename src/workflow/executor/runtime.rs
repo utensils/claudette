@@ -12,6 +12,7 @@ use super::super::store::ClaimOwner;
 use super::super::workspace_turn::WorkspaceTurns;
 use crate::bots::BotPermission;
 use crate::db::Database;
+use crate::ops::changes::PullRequestGates;
 
 /// One per app process.
 #[derive(Default)]
@@ -25,14 +26,16 @@ pub struct WorkflowRuntime {
     /// The agents whose changes are being committed right now.
     commits: Mutex<HashSet<Key>>,
     commands: Mutex<HashMap<Key, RunningHere>>,
+    /// Shared with everything else in the app that opens pull requests.
+    gates: PullRequestGates,
     pub turns: WorkspaceTurns,
     /// As if no agent an earlier start left could be stopped.
     #[cfg(test)]
     pub(super) agents_do_not_end: std::sync::atomic::AtomicBool,
 }
 
-/// A command this process runs, from before it starts until nothing of it is
-/// left, or cannot be stopped.
+/// A command this process runs, or a pull request it opens, from before it
+/// starts until nothing of it is left, or cannot be stopped.
 struct RunningHere {
     workspace_id: String,
     started: Option<StartedCommand>,
@@ -79,6 +82,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl WorkflowRuntime {
     pub(in crate::workflow) fn owner(&self) -> &ClaimOwner {
         &self.owner
+    }
+
+    /// One pull request at a time is opened for a workspace, whoever asks for
+    /// it. Give these to every other caller of
+    /// [`create_pull_request_once`](crate::ops::changes::create_pull_request_once).
+    pub fn pull_request_gates(&self) -> &PullRequestGates {
+        &self.gates
     }
 
     /// Learn the sessions of the runs in the database. Until this worked once,

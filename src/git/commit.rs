@@ -38,7 +38,7 @@ pub struct Worktree<'a> {
     pub limit: Duration,
 }
 
-/// Why nothing was committed. The changes are still there.
+/// Why git did not do it. What was not committed or pushed is still there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitError {
     /// The caller no longer wants it.
@@ -212,7 +212,7 @@ impl Worktree<'_> {
         }
     }
 
-    async fn git(&self, args: &[&str]) -> Result<String, CommitError> {
+    pub(super) async fn git(&self, args: &[&str]) -> Result<String, CommitError> {
         self.run(args, |_| {}, std::future::pending()).await
     }
 
@@ -223,8 +223,19 @@ impl Worktree<'_> {
         running: impl FnOnce(GitProcess),
         withdrawn: impl Future<Output = ()>,
     ) -> Result<String, CommitError> {
-        let name = args[0];
-        let failed = |e: std::io::Error| CommitError::Failed(format!("git {name}: {e}"));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut cmd = self.command(args).await?;
+        #[cfg(unix)]
+        cmd.process_group(0);
+        self.finish(cmd, args[0], running, withdrawn).await
+    }
+
+    /// Git in this worktree and its environment. On Unix the caller has it lead
+    /// a group of its own, which is how [`end`] finds what it started.
+    pub(super) async fn command(
+        &self,
+        args: &[&str],
+    ) -> Result<tokio::process::Command, CommitError> {
         let mut cmd = super::git_in(self.path)
             .await
             .map_err(|e| CommitError::Failed(e.to_string()))?;
@@ -234,8 +245,18 @@ impl Worktree<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(unix)]
-        cmd.process_group(0);
+        Ok(cmd)
+    }
+
+    /// Run `cmd`, which is `git <name>`, to its end, or end it.
+    pub(super) async fn finish(
+        &self,
+        mut cmd: tokio::process::Command,
+        name: &str,
+        running: impl FnOnce(GitProcess),
+        withdrawn: impl Future<Output = ()>,
+    ) -> Result<String, CommitError> {
+        let failed = |e: std::io::Error| CommitError::Failed(format!("git {name}: {e}"));
         let mut child = cmd.spawn().map_err(failed)?;
         let pid = child.id();
         if let Some(process) = pid.and_then(GitProcess::of) {

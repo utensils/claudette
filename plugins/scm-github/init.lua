@@ -8,6 +8,15 @@ local function gh(args)
     return host.json_decode(result.stdout)
 end
 
+-- gh would read anything starting with "-" as a flag, such as --admin.
+local function checked_number(value)
+    local number = tostring(value)
+    if not string.match(number, "^[1-9]%d*$") then
+        error("The pull request number must be a positive whole number.")
+    end
+    return number
+end
+
 -- A decoded JSON null is not nil, so every optional field is checked by type
 -- before it is read.
 local function non_empty_string(value)
@@ -305,7 +314,7 @@ end
 
 function M.get_pull_request(args)
     local data = gh({
-        "pr", "view", tostring(args.number),
+        "pr", "view", checked_number(args.number),
         "--json", "number,title,state,url,author,headRefName,baseRefName,isDraft,statusCheckRollup,mergedAt,headRefOid,isCrossRepository,headRepositoryOwner",
     })
     local ci = nil
@@ -356,6 +365,8 @@ function M.get_pull_request(args)
     then
         pr.head_owner = data.headRepositoryOwner.login
     end
+    -- `state` says "draft" for a draft that was closed, too.
+    pr.is_open = data.state == "OPEN"
     return pr
 end
 
@@ -417,11 +428,7 @@ end
 
 -- `gh pr merge` has no `--json` either, so the PR is read back afterwards.
 function M.merge_pull_request(args)
-    local number = tostring(args.number)
-    -- gh would read anything starting with "-" as a flag, such as --admin.
-    if not string.match(number, "^[1-9]%d*$") then
-        error("The pull request number must be a positive whole number.")
-    end
+    local number = checked_number(args.number)
     local result = host.exec("gh", { "pr", "merge", number, "--merge" })
     if result.code ~= 0 then
         error("gh failed: " .. result.stderr)
@@ -479,8 +486,9 @@ end
 -- `args.number` names the PR directly (review workspaces, whose own branch
 -- is not the PR's); otherwise the PR is found by `args.branch`.
 function M.ci_status(args)
+    local pr = args.number and checked_number(args.number) or tostring(args.branch)
     local ok, data = pcall(gh, {
-        "pr", "checks", tostring(args.number or args.branch),
+        "pr", "checks", pr,
         "--json", "name,state,link,startedAt",
     })
     if not ok then

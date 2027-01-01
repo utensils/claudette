@@ -15,7 +15,8 @@ fn kinds() -> [Workflow; 2] {
     [
         only(json!({"type": "command", "run": ["make"],
                     "on": {"passed": "done", "failed": "done"}})),
-        only(json!({"type": "scm", "action": "create_pull_request", "on": {"created": "done"}})),
+        // A pull request goes on by itself: see `super::pull_request`.
+        only(json!({"type": "scm", "action": "merge_pull_request", "on": {"merged": "done"}})),
     ]
 }
 

@@ -37,10 +37,10 @@ fn check_step(needs_approval: bool) -> Value {
            "needs_approval": needs_approval, "on": {"passed": "done", "failed": "done"}})
 }
 
-/// A pull request, which this version cannot make.
-fn pull_request() -> Value {
-    json!({"type": "scm", "stage": "in_flight", "action": "create_pull_request",
-           "needs_approval": false, "on": {"created": "done"}})
+/// A source control step this version cannot carry out.
+fn merge() -> Value {
+    json!({"type": "scm", "stage": "in_flight", "action": "merge_pull_request",
+           "needs_approval": false, "on": {"merged": "done"}})
 }
 
 /// [`agents_only`] and then a check.
@@ -80,7 +80,14 @@ impl Fixture {
 
     /// What the owner sends to start the app workflow `id` as it is now.
     pub(super) fn to_start(&self, id: &str) -> StartWorkflow {
-        let source = WorkflowSource::App;
+        self.to_start_from(WorkflowSource::App, id)
+    }
+
+    pub(super) fn to_start_builtin(&self, id: &str) -> StartWorkflow {
+        self.to_start_from(WorkflowSource::Builtin, id)
+    }
+
+    fn to_start_from(&self, source: WorkflowSource, id: &str) -> StartWorkflow {
         let listed = catalog::get_from(&self.db(), None, source, id).unwrap();
         StartWorkflow {
             workspace_id: "w1".into(),

@@ -258,8 +258,7 @@ async fn a_workflow_of_the_repository_runs_from_its_own_copy() {
     assert_eq!(f.shown(&run).workflow.unwrap(), before);
 }
 
-/// With its commands approved for the repository, only the kind of step is in
-/// the way.
+/// Once its commands are approved for the repository, nothing is in the way.
 #[tokio::test]
 async fn an_approval_lets_a_workflow_of_the_repository_run() {
     use crate::workflow::approval::{approve, shown};
@@ -269,11 +268,7 @@ async fn an_approval_lets_a_workflow_of_the_repository_run() {
     let (db, source) = (f.db(), WorkflowSource::Repository);
     let commands = shown(&db, source, Some("r1"), "theirs").unwrap();
     approve(&db, source, Some("r1"), "theirs", &commands.fingerprint).unwrap();
-    let found = codes(&f.checked(&start).await);
-    assert!(
-        found.is_subset(&BTreeSet::from([code::STEP_NOT_SUPPORTED])),
-        "{found:?}"
-    );
+    assert_eq!(f.checked(&start).await, []);
 }
 
 /// What becomes of a bot while the run waits changes as little for a step with

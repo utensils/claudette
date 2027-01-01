@@ -15,6 +15,8 @@
 //! - [`approval`] keeps the owner's approval of a workflow's commands.
 //! - [`check_commands`] are those the owner may replace at a start.
 //! - [`command`] runs one command to its end. It knows nothing of runs.
+//! - [`pull_request`] pushes one commit and opens its pull request. It knows
+//!   nothing of runs either.
 //! - `factory_pipeline` is today's factory pipeline as a definition, and
 //!   [`shadow`] compares it with what factories do, which changes nothing.
 //! - [`store`] keeps runs in the database and applies events to them there.
@@ -45,6 +47,7 @@ pub mod executor;
 mod factory_pipeline;
 pub mod format;
 mod graph;
+pub mod pull_request;
 pub mod routing;
 pub mod shadow;
 pub mod state;

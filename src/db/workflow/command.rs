@@ -252,7 +252,7 @@ impl Database {
     }
 
     /// Whether a run of the workspace that began before `run_id` has a command
-    /// that is not done.
+    /// or a source control action that is not done.
     pub(crate) fn workflow_command_called_before(
         &self,
         workspace_id: &str,
@@ -264,7 +264,8 @@ impl Database {
                  JOIN workflow_runs r ON r.workspace_id = ?1
                   AND (r.created_at, r.rowid) < (me.created_at, me.rowid)
                  JOIN workflow_actions a ON a.run_id = r.id
-                 WHERE me.id = ?2 AND r.ended_at IS NULL AND a.kind = 'run_command'
+                 WHERE me.id = ?2 AND r.ended_at IS NULL
+                   AND a.kind IN ('run_command', 'run_scm')
                    AND a.status IN ('pending', 'claimed'))",
             params![workspace_id, run_id],
             |row| row.get(0),

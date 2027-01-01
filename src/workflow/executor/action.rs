@@ -1,8 +1,9 @@
-//! Carrying out a step that no bot does. For a command see [`super::command`].
+//! Carrying out a step that no bot does. For a command see
+//! [`super::command`], and for a pull request [`super::pull_request`].
 
 use super::super::event::{Action, ActionKind};
 use super::runtime::Busy;
-use super::{Done, Executor, reason};
+use super::{Done, Executor, pull_request, reason};
 
 impl Executor {
     /// Carry out a claimed command or source control action. `anew` is false
@@ -19,8 +20,12 @@ impl Executor {
                 self.begin_command(run_id, action, run, busy).await
             }
             ActionKind::RunCommand { .. } => self.interrupted_command(run_id, action).await,
+            // Begun before or not, it finds out itself how far it is.
+            ActionKind::RunScm { action: what } if pull_request::can_do(what) => {
+                self.begin_pull_request(run_id, action, busy).await
+            }
+            // A later version may have begun it.
             _ if !anew => self.fail(run_id, &action.id, reason::INTERRUPTED),
-            // To come: `Event::Finished` with its result, as for a command.
             ActionKind::RunScm { .. } => self.fail(run_id, &action.id, reason::NOT_SUPPORTED),
             _ => Ok(()),
         }

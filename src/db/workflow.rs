@@ -20,6 +20,7 @@ mod agent_process;
 pub(crate) use agent_process::NotedProcesses;
 mod command;
 pub(crate) use command::CommandAtWork;
+mod pull_request;
 mod record;
 
 const RUN_COLUMNS: &str = "id, workspace_id, origin_kind, origin_session_id, origin_message_id, message, quote, status, waiting_for, end_reason, error, created_at, updated_at, ended_at";

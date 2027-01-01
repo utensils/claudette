@@ -46,6 +46,7 @@ export function visit(n: number, step: string, over: Partial<WorkflowStepVisit> 
     problem: null,
     shown: null,
     command: null,
+    pull_request: null,
     next: null,
     counted: true,
     combined: null,

@@ -37,6 +37,7 @@ use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
 pub(super) use self::bot::BotCopy;
 use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
@@ -52,7 +53,8 @@ use crate::db::{Database, StoredText};
 use crate::env_provider::ResolvedEnv;
 use crate::model::workflow::WorkflowRunAgent;
 use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
-use crate::plugin_runtime::PluginRegistry;
+use crate::plugin_runtime::host_api::WorkspaceInfo;
+use crate::plugin_runtime::{PluginError, PluginRegistry};
 
 pub mod access;
 mod action;
@@ -67,6 +69,8 @@ pub mod detail;
 mod leftover;
 mod output;
 pub mod preflight;
+mod provider;
+mod pull_request;
 mod report;
 mod runtime;
 mod session;
@@ -116,6 +120,10 @@ pub mod reason {
     /// A command ended without a result. Followed by the code of the
     /// `NoResult` in its `CommandResult`, which says more.
     pub const NO_RESULT: &str = "no_result";
+    /// No pull request. Followed by one of
+    /// [`pull_request::code`](crate::workflow::pull_request::code). The action's
+    /// result says more.
+    pub const NO_PULL_REQUEST: &str = "no_pull_request";
     /// This version cannot carry the action out.
     pub const NOT_SUPPORTED: &str = "not_supported";
 }
@@ -150,6 +158,24 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     /// The variables a program of the owner's runs with in the workspace: those
     /// of their shell, and of what sets up the workspace's environment.
     async fn command_env(&self, workspace: &Workspace, repo_path: &str) -> ResolvedEnv;
+    /// Ask a source control plugin. Hold a permit of [`Self::scm_calls`].
+    async fn call_scm(
+        &self,
+        provider: &str,
+        operation: &str,
+        args: Value,
+        workspace: WorkspaceInfo,
+    ) -> Result<Value, PluginError> {
+        let plugins = self.plugins().await;
+        plugins
+            .call_operation(provider, operation, args, workspace)
+            .await
+    }
+    /// How many such calls the whole app may make at once.
+    fn scm_calls(&self) -> Arc<Semaphore>;
+    /// A run may have opened a pull request for the workspace, so what the app
+    /// knows of it is old. Must not take long.
+    fn pull_request_changed(&self, workspace_id: &str);
 }
 
 type Done<T = ()> = Result<T, StoreError>;
@@ -373,8 +399,12 @@ impl Executor {
         if let Err(e) = self.forget_deleted().await {
             warn("all", "could not forget what was deleted", &e);
         }
-        let (agents, commands) = futures::join!(self.end_left_agents(), self.end_left_commands());
-        agents.and(commands)
+        let (agents, commands, pull_requests) = futures::join!(
+            self.end_left_agents(),
+            self.end_left_commands(),
+            self.end_left_pull_requests()
+        );
+        agents.and(commands).and(pull_requests)
     }
 
     /// The agents this process answers for whose time is up.
@@ -529,7 +559,9 @@ impl Executor {
                 }
                 self.runtime.until_committed(&open.run_id, target).await;
                 self.end_leftover_commit(&open.run_id, target).await;
+                // Also waits for a pull request on its way.
                 self.end_command(&open.run_id, target).await?;
+                self.end_left_pull_requests().await?;
                 store::finish_cancel(&self.open()?, &open.run_id, &open.action_id, me)?;
                 Ok(())
             }

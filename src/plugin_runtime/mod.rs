@@ -153,6 +153,11 @@ impl LoadedPlugin {
     }
 }
 
+/// Whether a plugin's error is its tool saying that nobody is signed in.
+pub(crate) fn says_not_signed_in(error: &str) -> bool {
+    error.contains("auth") || error.contains("login") || error.contains("401")
+}
+
 #[derive(Debug, Clone)]
 pub enum PluginError {
     CliNotFound(String),
@@ -831,7 +836,7 @@ impl PluginRegistry {
                     }
                     let msg = e.to_string();
                     // Detect auth errors from CLI tools
-                    if msg.contains("auth") || msg.contains("login") || msg.contains("401") {
+                    if says_not_signed_in(&msg) {
                         let cli = required_clis.first().cloned().unwrap_or_default();
                         return PluginError::CliAuthError(cli);
                     }

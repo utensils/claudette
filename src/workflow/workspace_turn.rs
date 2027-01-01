@@ -33,7 +33,8 @@
 //! **A workflow's command** takes the turn like a bot that edits files. It has
 //! no session, and it has the turn from the note that it begins
 //! (`Database::note_workflow_command`) until the one that nothing of it runs
-//! any more, whatever becomes of its run.
+//! any more, whatever becomes of its run. The pull request of a step does the
+//! same (`Database::note_workflow_pull_request`).
 //!
 //! **An agent that outlived the app**, after a crash, has the turn for as long as
 //! its process runs (`super::agent_process`).
@@ -84,6 +85,8 @@ pub enum TurnRefused {
     Busy { bot: String },
     /// A workflow's command runs, or something it left behind.
     Command { step: String },
+    /// The step of a workflow pushes and opens a pull request.
+    PullRequest { step: String },
     /// The workspace is about to be archived: see [`Closing`].
     Closing,
     /// It could not be found out, which must not count as a yes.
@@ -103,6 +106,11 @@ impl fmt::Display for TurnRefused {
                 "{WORKSPACE_BUSY} the command of the workflow's step {step:?} is running in this \
                  workspace, so nothing was sent. Send it again when the command is done, or stop \
                  the run."
+            ),
+            Self::PullRequest { step } => write!(
+                f,
+                "{WORKSPACE_BUSY} the workflow's step {step:?} is opening a pull request from this \
+                 workspace, so nothing was sent. Send it again when that is done, or stop the run."
             ),
             // Also busy: if the archive does not happen, the same send works.
             Self::Closing => write!(
@@ -149,9 +157,10 @@ pub struct Editor {
     pub run_id: String,
     #[serde(skip)]
     pub action_id: String,
-    /// Empty for a command, and for an agent that outlived the app.
+    /// Only a bot of this app has one. Empty otherwise, also for an agent that
+    /// outlived the app.
     pub session_id: String,
-    /// The bot's name, for people. For a command its step.
+    /// The bot's name, for people. Otherwise the step.
     pub bot: String,
     pub kind: EditorKind,
 }
@@ -164,6 +173,8 @@ pub enum EditorKind {
     /// The command of a workflow's step. It edits nothing, but what it says is
     /// only worth something if nobody else does either.
     Command,
+    /// A step that pushes the approved commit and opens its pull request.
+    PullRequest,
 }
 
 impl Editor {
@@ -171,6 +182,7 @@ impl Editor {
         match self.kind {
             EditorKind::Bot => TurnRefused::Busy { bot: self.bot },
             EditorKind::Command => TurnRefused::Command { step: self.bot },
+            EditorKind::PullRequest => TurnRefused::PullRequest { step: self.bot },
         }
     }
 
@@ -572,7 +584,7 @@ impl WorkspaceTurns {
 }
 
 /// The session of the first editing bot that was called before `run_id` and is
-/// not done. An empty text if it has none yet, or if it is a command.
+/// not done. An empty text if it has none yet, or if it is no bot.
 fn next_in_line(
     db: &Database,
     workspace_id: &str,
@@ -664,14 +676,15 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             kind: EditorKind::Bot,
         }));
     }
-    let mut commands = db.workflow_commands_at_work()?;
-    commands.retain(|c| c.workspace_id == workspace_id);
     // One whose action is closed counts whoever began it: nobody has seen the
     // end of it yet.
-    let running = commands.into_iter().find(|c| {
-        let owner = c.claimed_by.as_deref().and_then(ClaimOwner::parse);
-        c.closed || owner.is_some_and(|owner| owner.is_running())
-    });
+    let has_turn = |closed: bool, claimed_by: &Option<String>| {
+        let owner = claimed_by.as_deref().and_then(ClaimOwner::parse);
+        closed || owner.is_some_and(|owner| owner.is_running())
+    };
+    let mut commands = db.workflow_commands_at_work()?.into_iter();
+    let running =
+        commands.find(|c| c.workspace_id == workspace_id && has_turn(c.closed, &c.claimed_by));
     if let Some(c) = running {
         return Ok(Some(Editor {
             run_id: c.run_id,
@@ -679,6 +692,18 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             session_id: String::new(),
             bot: c.step,
             kind: EditorKind::Command,
+        }));
+    }
+    let mut opening = db.workflow_pull_requests_at_work()?.into_iter();
+    let opening =
+        opening.find(|p| p.workspace_id == workspace_id && has_turn(p.closed, &p.claimed_by));
+    if let Some(p) = opening {
+        return Ok(Some(Editor {
+            run_id: p.run_id,
+            action_id: p.action_id,
+            session_id: String::new(),
+            bot: p.step,
+            kind: EditorKind::PullRequest,
         }));
     }
     left_editor(db, workspace_id)
