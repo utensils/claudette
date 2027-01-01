@@ -1167,6 +1167,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
     let mut presence = client.presence();
     let mut teams = client.teams();
     let mut ready = client.ready();
+    let mut log_error = client.own_log_error();
     let mut events = client.events();
     let mut received = client.received_documents();
     let Some(mut conn) = client.connection_state().await else {
@@ -1176,9 +1177,9 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
         me.upgrade()
             .filter(|this| this.lock().generation == generation)
     };
-    // When to look into an own log that does not check out: a moment after
-    // the socket came up or `ready` was lost, whichever is seen last, since
-    // `ready` is false between the joins too.
+    // When to show why the own log does not check out: a moment after the
+    // reason changed or `ready` was lost, whichever is seen last, since a
+    // check that is repeated may pass by then.
     let mut check_log_at: Option<tokio::time::Instant> = None;
     let soon = || Some(tokio::time::Instant::now() + Duration::from_millis(500));
     // Seed from the current values.
@@ -1189,7 +1190,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             st.connection = connection_view(&state);
             st.stop_reason = stop_view(&state);
             st.ready = *ready.borrow_and_update();
-            if state == ConnectionState::Connected && !st.ready {
+            if log_error.borrow_and_update().is_some() {
                 check_log_at = soon();
             }
             let devices = presence.borrow_and_update().clone();
@@ -1243,7 +1244,10 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     st.stop_reason = stop_view(&state);
                 }
                 this.publish();
-                if state == ConnectionState::Connected {
+            }
+            changed = log_error.changed() => {
+                if changed.is_err() { return; }
+                if log_error.borrow_and_update().is_some() {
                     check_log_at = soon();
                 }
             }
@@ -1252,7 +1256,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             {
                 check_log_at = None;
                 let Some(this) = current(&me) else { return };
-                diagnose_log(&this, &client).await;
+                show_log_problem(&this, &client);
             }
             notice = received.recv() => {
                 let Some(this) = current(&me) else { return };
@@ -1307,19 +1311,19 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
     }
 }
 
-/// The socket is up but the own log is not trusted: find out why.
-async fn diagnose_log(this: &RelayControl, client: &RelayClient) {
+/// The socket is up but the own log is not trusted: show why.
+fn show_log_problem(this: &RelayControl, client: &RelayClient) {
     if *client.ready().borrow() {
         return;
     }
-    let problem = match client.refresh_own_log().await {
-        Ok(_) => None,
-        Err(RelayError::NotConnected | RelayError::Timeout | RelayError::Closed) => None,
-        Err(RelayError::Network(m)) => Some(RelayUiError::new(
+    let error = client.own_log_error().borrow().clone();
+    let problem = match error {
+        None | Some(RelayError::NotConnected | RelayError::Timeout | RelayError::Closed) => None,
+        Some(RelayError::Network(m)) => Some(RelayUiError::new(
             crate::relay::session::end_reason::DEVICE_LOG_UNAVAILABLE,
             m,
         )),
-        Err(e) => Some(e.into()),
+        Some(e) => Some(e.into()),
     };
     if problem.is_some() {
         this.lock().log_problem = problem;

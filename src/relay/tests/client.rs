@@ -82,8 +82,13 @@ async fn start_device(phoenix: &FakePhoenix, instance: &str) -> Device {
 
 /// Start a device whose identity is test device A (§19), so tests can sign
 /// log records as it.
-async fn start_device_a(phoenix: &FakePhoenix, instance: &str) -> Device {
-    let d = start_device_with(phoenix, instance, store_with_a(phoenix, instance)).await;
+async fn start_device_a_with(
+    phoenix: &FakePhoenix,
+    instance: &str,
+    channels: ChannelsConfig,
+) -> Device {
+    let store = store_with_a(phoenix, instance);
+    let d = start_device_channels(phoenix, instance, store, channels).await;
     assert_eq!(
         d.client.device_id(),
         device_a().public_identity().device_id()
@@ -572,8 +577,16 @@ async fn an_expired_access_token_is_refreshed_once_and_the_call_retried() {
 
 /// Host A (test device A): signed in, root, connected and ready.
 pub(super) async fn ready_host_a(phoenix: &FakePhoenix, instance: &str) -> (Device, uuid::Uuid) {
+    ready_host_a_with(phoenix, instance, client_config()).await
+}
+
+pub(super) async fn ready_host_a_with(
+    phoenix: &FakePhoenix,
+    instance: &str,
+    channels: ChannelsConfig,
+) -> (Device, uuid::Uuid) {
     phoenix.relay.lock().invites.insert("ABCD2345".into());
-    let a = start_device_a(phoenix, instance).await;
+    let a = start_device_a_with(phoenix, instance, channels).await;
     let account = a
         .client
         .sign_in_with_invite("ABCD2345", "Sean")

@@ -16,7 +16,7 @@ use crate::relay::device_log::{LogEntry, TrustError, VerifiedLog};
 use crate::relay::error::RelayError;
 use crate::relay::session::{GuestStatus, PeerHead, Signaling};
 
-fn serve(phoenix: &FakePhoenix, account: Uuid, log: &[LogEntry]) {
+pub(super) fn serve(phoenix: &FakePhoenix, account: Uuid, log: &[LogEntry]) {
     phoenix
         .relay
         .lock()
@@ -25,7 +25,7 @@ fn serve(phoenix: &FakePhoenix, account: Uuid, log: &[LogEntry]) {
 }
 
 /// A valid log of `len` entries rooted at Mallory's key.
-fn rewritten(account: Uuid, len: usize) -> Vec<LogEntry> {
+pub(super) fn rewritten(account: Uuid, len: usize) -> Vec<LogEntry> {
     let m = device_mallory();
     let mut log = vec![add_record(account, &m, &m, 0, [0; 32], "Studio Mac")];
     for (i, d) in [device_b(), device_c()].iter().enumerate().take(len - 1) {
