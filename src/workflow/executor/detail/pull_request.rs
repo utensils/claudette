@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::super::super::pull_request::{Ending, OpenedPullRequest, Progress, Reason, Step};
+use super::super::super::pull_request::{Ending, OpenedPullRequest, Progress, Reason, Step, code};
 use super::super::super::store::StoreError;
 use super::super::{Done, warn};
 use crate::db::Database;
@@ -17,7 +17,8 @@ pub enum PullRequestPhase {
     Pushing,
     /// It is, and the provider is asked what is there.
     Pushed,
-    /// A pull request may be open.
+    /// A pull request may be open. With its number it is, and which commit it
+    /// is at is yet to be read.
     Creating,
     Created,
 }
@@ -68,7 +69,7 @@ pub(super) fn of_action(
         None => PullRequestPhase::Preparing,
         Some(Step::Pushing { .. }) => PullRequestPhase::Pushing,
         Some(Step::Pushed) => PullRequestPhase::Pushed,
-        Some(Step::Creating) => PullRequestPhase::Creating,
+        Some(Step::Creating | Step::Opened { .. }) => PullRequestPhase::Creating,
         Some(Step::Created { .. }) => PullRequestPhase::Created,
     };
     let mut shown = PullRequestShown {
@@ -77,7 +78,10 @@ pub(super) fn of_action(
         pull_request: None,
         problem: None,
     };
-    if let Some(Step::Created { pull_request }) = progress.map(|p| p.step) {
+    let unseen = matches!(progress.as_ref().map(|p| &p.step), Some(Step::Creating));
+    if let Some(Step::Opened { pull_request } | Step::Created { pull_request }) =
+        progress.map(|p| p.step)
+    {
         shown.pull_request = Some(pull_request);
     }
     let problem = |reason: Reason, may_be_open| {
@@ -94,7 +98,13 @@ pub(super) fn of_action(
         }
         Some(Ending::Refused { reason }) => shown.problem = problem(reason, false),
         Some(Ending::Unknown { reason }) => shown.problem = problem(reason, true),
-        Some(Ending::Stopped) | None => {}
+        // It was cut off, and nobody is about to find out.
+        Some(Ending::Stopped) | None => {
+            if unseen && db.workflow_pull_request_rests(run_id, action)? {
+                let text = "it was cut off while the provider was asked to open one";
+                shown.problem = problem(Reason::new(code::MAY_BE_OPEN, text), true);
+            }
+        }
     }
     Ok(Some(shown))
 }

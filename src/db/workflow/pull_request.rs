@@ -90,8 +90,9 @@ impl Database {
         Ok((self.workflow_pull_request_noted(run_id, action_id)?).flatten())
     }
 
-    /// The same of the last source control action before `action_id`, whatever
-    /// step it was for.
+    /// The same of the last source control action before `action_id` that saved
+    /// anything, whatever step it was for. One that saved nothing did not get as
+    /// far as to look.
     pub(crate) fn workflow_pull_request_before(
         &self,
         run_id: &str,
@@ -100,12 +101,48 @@ impl Database {
         let progress = self.conn.query_row(
             "SELECT json_extract(extra_json, '$.pull_request.progress') FROM workflow_actions
              WHERE run_id = ?1 AND kind = 'run_scm'
+               AND json_extract(extra_json, '$.pull_request.progress') IS NOT NULL
                AND seq < (SELECT seq FROM workflow_actions WHERE run_id = ?1 AND action_id = ?2)
              ORDER BY seq DESC LIMIT 1",
             params![run_id, action_id],
             |row| row.get(0),
         );
         Ok(progress.optional()?.flatten())
+    }
+
+    /// Save how it ended, for an action that another event closed.
+    pub(crate) fn save_workflow_pull_request_end(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        end: &str,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE workflow_actions SET result_json = ?3
+             WHERE run_id = ?1 AND action_id = ?2 AND kind = 'run_scm'
+               AND status NOT IN ('pending', 'claimed') AND result_json IS NULL",
+            params![run_id, action_id, end],
+        )?;
+        Ok(())
+    }
+
+    /// Whether nobody is at work on it now: its action is closed and nothing of
+    /// it is left, or its run waits for the workspace's turn.
+    pub(crate) fn workflow_pull_request_rests(
+        &self,
+        run_id: &str,
+        action_id: &str,
+    ) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM workflow_actions a JOIN workflow_runs r ON r.id = a.run_id
+                 WHERE a.run_id = ?1 AND a.action_id = ?2
+                   AND (r.waiting_for IS NOT NULL
+                        OR (a.status NOT IN ('pending', 'claimed')
+                            AND json_extract(a.extra_json, '$.pull_request.over') IS NOT NULL)))",
+            params![run_id, action_id],
+            |row| row.get(0),
+        )
     }
 
     /// Nothing of `owner` is at work on it any more. Does nothing once somebody

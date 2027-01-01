@@ -6,10 +6,25 @@ use tokio::sync::Semaphore;
 
 use crate::git::message::readable;
 use crate::missing_cli;
-use crate::plugin_runtime::PluginError;
 use crate::plugin_runtime::host_api::WorkspaceInfo;
+use crate::plugin_runtime::{PluginError, says_nobody_is_signed_in};
 use crate::scm::types::{PrState, PullRequest};
 use crate::scm::workspace_pr::{self, NewPullRequest, ScmOperations};
+use crate::scm::write_error;
+
+/// What a plugin must be able to do to open one.
+pub const OPERATIONS: [&str; 3] = [
+    "list_pull_requests",
+    "get_pull_request",
+    "create_pull_request",
+];
+
+/// Why the provider did not say which pull request it opened.
+pub(super) struct NotCreated {
+    /// It said no, so there is none. Otherwise one may be open.
+    pub refused: bool,
+    pub why: String,
+}
 
 /// A source control plugin, for one workspace.
 pub struct Provider<'a, O> {
@@ -68,16 +83,24 @@ impl<O: ScmOperations> Provider<'_, O> {
         Ok((!closed && is_open(&one)).then_some(one))
     }
 
-    /// Open `request`. Whatever the error says, it may be open afterwards.
-    pub(super) async fn create(&self, request: &NewPullRequest) -> Result<PullRequest, String> {
-        let _permit = self.semaphore.acquire().await.map_err(|e| e.to_string())?;
-        let made =
-            workspace_pr::open_pull_request(self.ops, self.name, self.workspace.clone(), request)
-                .await
-                .map_err(|e| explain(&e))?;
-        let made = decode(made)?;
+    /// Open `request`.
+    pub(super) async fn create(&self, request: &NewPullRequest) -> Result<PullRequest, NotCreated> {
+        let unclear = |why| NotCreated {
+            refused: false,
+            why,
+        };
+        let permit = self.semaphore.acquire().await;
+        let _permit = permit.map_err(|e| unclear(e.to_string()))?;
+        let workspace = self.workspace.clone();
+        let made = workspace_pr::create_pull_request(self.ops, self.name, workspace, request).await;
+        let made = made.map_err(|e| NotCreated {
+            refused: write_error::refused_to_create(&e),
+            why: explain(&e),
+        })?;
+        let made = decode(made).map_err(unclear)?;
         if made.number == 0 || made.url.is_empty() {
-            return Err("the provider did not say which pull request it opened".into());
+            let why = "the provider did not say which pull request it opened";
+            return Err(unclear(why.into()));
         }
         Ok(made)
     }
@@ -87,9 +110,7 @@ impl<O: ScmOperations> Provider<'_, O> {
         let called = self
             .ops
             .call(self.name, operation, args, self.workspace.clone());
-        called
-            .await
-            .map_err(|e: PluginError| explain(&e.to_string()))
+        called.await.map_err(|e| explain(&e))
     }
 }
 
@@ -103,7 +124,13 @@ fn decode(value: Value) -> Result<PullRequest, String> {
 }
 
 /// A plugin's error, for a person.
-fn explain(error: &str) -> String {
+fn explain(error: &PluginError) -> String {
+    let error = match error {
+        // What it says is about something else.
+        PluginError::CliAuthError { said, .. } if !says_nobody_is_signed_in(said) => said.clone(),
+        error => error.to_string(),
+    };
+    let error = error.as_str();
     let inner = error.find(missing_cli::SPAWN_ERR_PREFIX);
     match inner.and_then(|at| missing_cli::parse_err(&error[at..])) {
         Some(tool) => {

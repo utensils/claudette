@@ -158,10 +158,32 @@ pub(crate) fn says_not_signed_in(error: &str) -> bool {
     error.contains("auth") || error.contains("login") || error.contains("401")
 }
 
+/// The same, only for what a tool says when it is so. [`says_not_signed_in`]
+/// also takes a host or a branch with "auth" in its name for it, or a
+/// certificate nobody signed.
+pub(crate) fn says_nobody_is_signed_in(error: &str) -> bool {
+    const SAYS: [&str; 7] = [
+        "gh auth login",
+        "glab auth login",
+        "not logged in",
+        "bad credentials",
+        "http 401",
+        "401 unauthorized",
+        "401 {",
+    ];
+    let error = error.to_lowercase();
+    SAYS.iter().any(|says| error.contains(says))
+}
+
 #[derive(Debug, Clone)]
 pub enum PluginError {
     CliNotFound(String),
-    CliAuthError(String),
+    /// Perhaps nobody is signed in: see [`says_nobody_is_signed_in`].
+    CliAuthError {
+        cli: String,
+        /// The whole error of the plugin.
+        said: String,
+    },
     CliError {
         cmd: String,
         stderr: String,
@@ -191,7 +213,7 @@ impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CliNotFound(cli) => write!(f, "CLI tool '{cli}' is not installed"),
-            Self::CliAuthError(cli) => {
+            Self::CliAuthError { cli, .. } => {
                 write!(f, "CLI tool '{cli}' is not authenticated")
             }
             Self::CliError { cmd, stderr, code } => {
@@ -838,7 +860,7 @@ impl PluginRegistry {
                     // Detect auth errors from CLI tools
                     if says_not_signed_in(&msg) {
                         let cli = required_clis.first().cloned().unwrap_or_default();
-                        return PluginError::CliAuthError(cli);
+                        return PluginError::CliAuthError { cli, said: msg };
                     }
                     PluginError::ScriptError(msg)
                 })?;

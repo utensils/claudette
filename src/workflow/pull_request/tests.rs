@@ -264,6 +264,7 @@ fn name_of(step: &Step) -> &'static str {
         Step::Pushing { .. } => "pushing",
         Step::Pushed => "pushed",
         Step::Creating => "creating",
+        Step::Opened { .. } => "opened",
         Step::Created { .. } => "created",
     }
 }
@@ -296,7 +297,7 @@ async fn it_pushes_the_commit_and_opens_one_pull_request() {
     assert_eq!(scene.open().await, scene.done(1, true));
     assert_eq!(scene.pushed().as_ref(), Some(&scene.commit));
     let log = [
-        "pushing", "pushing", "pushed", "list", "creating", "create", "created",
+        "pushing", "pushing", "pushed", "list", "creating", "create", "opened", "created",
     ];
     assert_eq!(scene.log(), log);
     assert_eq!(git(&scene.fake.remote, &["tag"]), "");
@@ -404,12 +405,73 @@ async fn a_refusal_stands_when_the_commit_was_there_before() {
     assert_eq!(scene.fake.lists.load(Ordering::SeqCst), 0);
 }
 
-/// Nobody can answer it here: there is no input and no terminal.
+/// Nobody can answer it here: there is no input and no terminal. The tests may
+/// have none either, so what counts is that the hook is not in their session.
 #[tokio::test]
 async fn a_hook_that_asks_gets_no_answer() {
     let scene = Scene::new();
-    scene.hook("(: < /dev/tty) 2>/dev/null && exit 0; echo no terminal >&2; exit 1");
-    refused_for(&scene.open().await, "no terminal");
+    scene.hook(
+        "echo $$ > .git/new; mv .git/new .git/pid\n\
+         while [ -d .git ] && [ ! -e .git/go ]; do sleep 0.05; done\n\
+         (: < /dev/tty) 2>/dev/null && exit 0; echo no terminal >&2; exit 1",
+    );
+    let file = scene.repo().join(".git/pid");
+    let looks = async {
+        let began = Instant::now();
+        while !file.exists() {
+            assert!(began.elapsed() < SOON, "the hook never ran");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let hook = std::fs::read_to_string(&file).unwrap();
+        // SAFETY: `getsid` takes no pointers.
+        let sessions = unsafe { [libc::getsid(hook.trim().parse().unwrap()), libc::getsid(0)] };
+        std::fs::write(scene.repo().join(".git/go"), "").unwrap();
+        sessions
+    };
+    let (ending, [hook, ours]) = tokio::join!(scene.open(), looks);
+    refused_for(&ending, "no terminal");
+    assert!(hook > 0 && hook != ours, "{hook} {ours}");
+}
+
+/// What a submodule has that nobody pushed is not this push's to send, or to
+/// fail for.
+#[tokio::test]
+async fn a_submodule_is_not_pushed() {
+    for setting in ["check", "on-demand", "only"] {
+        let mut scene = Scene::new();
+        let (repo, dir) = (scene.repo(), scene.dir.path());
+        git(dir, &["init", "--bare", "-b", "main", "part.git"]);
+        let part = dir.join("part.git");
+        let part = part.to_str().unwrap();
+        let file = ["-c", "protocol.file.allow=always"];
+        git(dir, &["clone", part, "seed"]);
+        let as_owner = ["-c", "user.name=O", "-c", "user.email=o@example.com"];
+        let commit = [
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+        ];
+        let commit = [&as_owner[..], &commit].concat();
+        let seed = dir.join("seed");
+        git(&seed, &["checkout", "-B", "main"]);
+        git(&seed, &[&commit[..], &["one"]].concat());
+        git(&seed, &["push", "origin", "main"]);
+        git(
+            &repo,
+            &[&file[..], &["submodule", "add", part, "part"]].concat(),
+        );
+        git(&repo.join("part"), &[&commit[..], &["not pushed"]].concat());
+        let before = git(Path::new(part), &["for-each-ref"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "with a part"]);
+        git(&repo, &["config", "push.recurseSubmodules", setting]);
+        scene.commit = git(&repo, &["rev-parse", "HEAD"]);
+        assert_eq!(scene.open().await, scene.done(1, true), "{setting}");
+        assert_eq!(scene.pushed().as_ref(), Some(&scene.commit), "{setting}");
+        assert_eq!(git(Path::new(part), &["for-each-ref"]), before, "{setting}");
+    }
 }
 
 /// The time limit, and the owner who stops the run, end the push with all it
@@ -507,6 +569,150 @@ async fn an_open_pull_request_at_another_commit_is_no_result() {
     scene.fake.add(None, "open", None);
     refused_for(&scene.open().await, "from a fork");
     assert_eq!(scene.fake.creates(), 0);
+}
+
+/// Somebody pushes in the very moment it is opened. Then it shows what nobody
+/// approved, and that stays so however often the app is started.
+#[tokio::test]
+async fn a_new_pull_request_counts_once_it_is_at_the_pushed_commit() {
+    let scene = Scene::new();
+    let remote = scene.fake.remote.clone();
+    let branch = format!("refs/heads/{BRANCH}");
+    let moves = {
+        let (remote, branch) = (remote.clone(), branch.clone());
+        move || {
+            let tree = format!("{branch}^{{tree}}");
+            let commit = ["commit-tree", &tree, "-p", &branch, "-m", "theirs"];
+            let as_other = ["-c", "user.name=O", "-c", "user.email=o@example.com"];
+            let theirs = git(&remote, &[&as_other[..], &commit].concat());
+            git(&remote, &["update-ref", &branch, &theirs]);
+        }
+    };
+    *scene.fake.on_create.lock().unwrap() = Some(Box::new(moves));
+    for ending in [scene.open().await, scene.restart().await] {
+        let Ending::Unknown { reason } = ending else {
+            panic!("{ending:?}");
+        };
+        assert_eq!(reason.code, code::AT_OTHER_COMMIT);
+        assert!(reason.text.contains("https://example.test/1"), "{reason:?}");
+        assert!(!scene.log().contains(&"created".to_string()));
+    }
+    git(&remote, &["update-ref", &branch, &scene.commit]);
+    let lists = scene.fake.lists.load(Ordering::SeqCst);
+    assert_eq!(scene.restart().await, scene.done(1, true));
+    assert_eq!(scene.fake.lists.load(Ordering::SeqCst), lists);
+    assert_eq!(scene.fake.creates(), 1);
+}
+
+/// The gate remembers the last one for a while, in case the provider's list is
+/// behind. One that is over is not open again because of that.
+#[tokio::test]
+async fn one_that_was_just_closed_is_not_taken_for_an_open_one() {
+    for over in ["closed", "merged"] {
+        let scene = Scene::new();
+        assert_eq!(scene.open().await, scene.done(1, true));
+        scene.fake.becomes(1, over);
+        assert_eq!(scene.open().await, scene.done(2, true), "{over}");
+        assert_eq!((scene.fake.creates(), scene.fake.open()), (2, 1), "{over}");
+    }
+}
+
+/// Then none is open, and a retry need not look for one.
+#[tokio::test]
+async fn a_clear_no_opens_nothing() {
+    for (create, why) in [
+        (Create::Refuses, "No commits between main and feat/auth"),
+        (Create::Unsupported, "not supported"),
+    ] {
+        let scene = Scene::new();
+        *scene.fake.create.lock().unwrap() = create;
+        let ending = scene.open().await;
+        refused_for(&ending, why);
+        let Ending::Refused { reason } = ending else {
+            unreachable!()
+        };
+        assert_eq!(reason.code, code::PROVIDER_REFUSED);
+        assert_eq!(scene.fake.creates(), 1);
+    }
+}
+
+// ----- a remote that is pushed to elsewhere -----
+
+impl Scene {
+    /// The pushes go to a repository of their own, and the provider looks at
+    /// that one. What is fetched from stays.
+    fn pushes_elsewhere(&mut self, how: &str) -> PathBuf {
+        let fetched = self.fake.remote.clone();
+        let other = self.dir.path().join("pushed.git");
+        git(
+            self.dir.path(),
+            &["init", "--bare", "-b", "main", "pushed.git"],
+        );
+        let (from, to) = (fetched.to_str().unwrap(), other.to_str().unwrap());
+        let repo = self.repo();
+        git(&repo, &["push", to, "main"]);
+        match how {
+            "pushurl" => git(&repo, &["remote", "set-url", "--push", "origin", to]),
+            _ => git(&repo, &["config", &format!("url.{to}.pushInsteadOf"), from]),
+        };
+        self.fake.remote = other;
+        fetched
+    }
+}
+
+/// What the repository that is pushed to says is what counts.
+#[tokio::test]
+async fn the_remote_is_asked_where_the_push_goes() {
+    let full = format!("refs/heads/{BRANCH}");
+    for how in ["pushurl", "pushInsteadOf"] {
+        let mut scene = Scene::new();
+        let fetched = scene.pushes_elsewhere(how);
+        assert_eq!(scene.open().await, scene.done(1, true), "{how}");
+        assert_eq!(scene.pushed().as_ref(), Some(&scene.commit));
+        assert_eq!(git(&fetched, &["for-each-ref", &full]), "");
+
+        // After a crash it is there that the commit has to be.
+        let mut scene = Scene::new();
+        scene.pushes_elsewhere(how);
+        scene.fake.list_hangs.store(true, Ordering::SeqCst);
+        scene.crash_when_it_hangs().await;
+        scene.fake.list_hangs.store(false, Ordering::SeqCst);
+        assert_eq!(scene.restart().await, scene.done(1, true), "{how}");
+
+        // Only there it is the default branch.
+        let mut scene = Scene::new();
+        scene.pushes_elsewhere(how);
+        let to = scene.fake.remote.to_str().unwrap();
+        git(&scene.repo(), &["push", to, &format!("HEAD~1:{full}")]);
+        git(&scene.fake.remote, &["symbolic-ref", "HEAD", &full]);
+        let before = scene.pushed();
+        refused_for(&scene.open().await, "others build on");
+        assert_eq!(scene.pushed(), before, "{how}");
+
+        // The commit gets there, and the push fails all the same.
+        let mut scene = Scene::new();
+        scene.pushes_elsewhere(how);
+        let to = scene.fake.remote.display().to_string();
+        scene.hook(&format!("git push --no-verify '{to}' HEAD:{full}; exit 1"));
+        assert_eq!(scene.open().await, scene.done(1, true), "{how}");
+    }
+}
+
+/// One of them could take it and another not.
+#[tokio::test]
+async fn several_addresses_to_push_to_are_refused() {
+    let mut scene = Scene::new();
+    let fetched = scene.pushes_elsewhere("pushurl");
+    let more = fetched.to_str().unwrap();
+    git(
+        &scene.repo(),
+        &["remote", "set-url", "--push", "--add", "origin", more],
+    );
+    let Ending::Refused { reason } = scene.open().await else {
+        panic!("it pushed")
+    };
+    assert_eq!(reason.code, code::SEVERAL_PUSH_URLS);
+    assert_eq!((scene.pushed(), scene.log()), (None, vec![]));
 }
 
 #[tokio::test]
@@ -849,6 +1055,12 @@ fn what_is_saved_keeps_its_form() {
         (Step::Pushing { process: None }, json!({"step": "pushing"})),
         (Step::Pushed, json!({"step": "pushed"})),
         (Step::Creating, json!({"step": "creating"})),
+        (
+            Step::Opened {
+                pull_request: pull_request.clone(),
+            },
+            json!({"step": "opened", "pull_request": opened}),
+        ),
         (
             Step::Created {
                 pull_request: pull_request.clone(),

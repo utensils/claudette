@@ -9,6 +9,7 @@ use super::super::super::store::{Bots, NewRun, WorkflowOrigin};
 use super::*;
 use crate::bots::BotSource;
 use crate::workflow::command::{CommandOutput, CommandResult, Outcome};
+use crate::workflow::pull_request::OPERATIONS;
 
 mod access;
 mod action;
@@ -204,11 +205,15 @@ impl Fixture {
 
     /// Only its manifest counts here. [`Fake`] answers.
     pub(super) fn scm_plugin(&self, name: &str, tools: &[&str]) {
+        self.scm_plugin_with(name, tools, &OPERATIONS);
+    }
+
+    pub(super) fn scm_plugin_with(&self, name: &str, tools: &[&str], operations: &[&str]) {
         let dir = self.plugin_dir().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let manifest = json!({
             "name": name, "display_name": name, "version": "1.0.0", "description": "d",
-            "kind": "scm", "operations": [], "required_clis": tools,
+            "kind": "scm", "operations": operations, "required_clis": tools,
             "remote_patterns": ["example.test"],
         });
         std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();

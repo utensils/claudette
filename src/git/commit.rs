@@ -302,12 +302,18 @@ impl Worktree<'_> {
     }
 }
 
+/// The last of `text`. A word that the limit cuts is left out whole: what is
+/// left of a credential could not be told from other text.
 fn end_of(text: &str) -> &str {
     let mut from = text.len().saturating_sub(MAX_SAID_BYTES);
+    if from == 0 {
+        return text;
+    }
     while !text.is_char_boundary(from) {
         from += 1;
     }
-    &text[from..]
+    let rest = &text[from..];
+    rest.find(char::is_whitespace).map_or("", |at| &rest[at..])
 }
 
 /// Wait for the index to come free, if that is `why` and `tries` are left.

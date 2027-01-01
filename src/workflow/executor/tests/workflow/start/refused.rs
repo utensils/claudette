@@ -208,6 +208,13 @@ fn refusals() -> Vec<(&'static str, Setup)> {
                 .unwrap();
             only_pull_request(s, f);
         }),
+        (code::SEVERAL_PUSH_URLS, |f, s| {
+            f.add_provider();
+            for url in ["one", "two"] {
+                f.git(&["config", "--add", "remote.origin.pushurl", url]);
+            }
+            only_pull_request(s, f);
+        }),
         (code::PROTECTED_BRANCH, |f, s| {
             f.add_provider();
             f.on_branch("main");
@@ -234,6 +241,24 @@ fn refusals() -> Vec<(&'static str, Setup)> {
         (code::NO_PROVIDER, |f, s| {
             f.add_provider();
             f.env.plugins.lock().unwrap().set_disabled("fake", true);
+            only_pull_request(s, f);
+        }),
+        // Each of the three is needed.
+        (code::PROVIDER_CANNOT, |f, s| {
+            f.add_provider();
+            f.scm_plugin_with("fake", &[], &["list_pull_requests", "get_pull_request"]);
+            only_pull_request(s, f);
+        }),
+        (code::PROVIDER_CANNOT, |f, s| {
+            f.add_provider();
+            let without = ["create_pull_request", "get_pull_request"];
+            f.scm_plugin_with("fake", &[], &without);
+            only_pull_request(s, f);
+        }),
+        (code::PROVIDER_CANNOT, |f, s| {
+            f.add_provider();
+            let without = ["create_pull_request", "list_pull_requests"];
+            f.scm_plugin_with("fake", &[], &without);
             only_pull_request(s, f);
         }),
         (code::PROVIDER_TOOL_MISSING, |f, s| {
@@ -428,7 +453,15 @@ fn only_pull_request(start: &mut StartWorkflow, f: &Fixture) {
 /// step itself will ask it again.
 #[tokio::test]
 async fn a_provider_that_cannot_tell_is_in_nobodys_way() {
-    for answer in [SignIn::Done, SignIn::Fails, SignIn::NeverAnswers] {
+    for answer in [
+        SignIn::Done,
+        SignIn::Fails,
+        SignIn::NeverAnswers,
+        // The runtime takes each for a matter of signing in.
+        SignIn::SaysAuth("x509: certificate signed by unknown authority"),
+        SignIn::SaysAuth("dial tcp: lookup gitlab.auth.corp: no such host"),
+        SignIn::SaysAuth("dial tcp login.corp:40123: i/o timeout"),
+    ] {
         let f = Fixture::ready();
         let mut start = f.typed("plan", agents_only());
         *f.add_provider().sign_in.lock().unwrap() = answer;

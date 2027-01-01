@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::super::pull_request::code;
+use super::super::pull_request::{OPERATIONS, code};
 use super::{Executor, WorkflowEnv};
 use crate::git::get_remote_url;
 use crate::plugin_runtime::host_api::WorkspaceInfo;
 use crate::plugin_runtime::manifest::PluginKind;
-use crate::plugin_runtime::{LoadedPlugin, PluginError};
+use crate::plugin_runtime::{LoadedPlugin, PluginError, says_nobody_is_signed_in};
 use crate::scm::detect::{detect_provider, parse_hostname};
 use crate::scm::workspace_pr::ScmOperations;
 
@@ -44,6 +44,11 @@ pub(super) enum NoProvider {
     Unknown,
     /// The one the owner picked for the repository is not there, or off.
     Off(String),
+    /// It does not have this operation.
+    Cannot {
+        provider: String,
+        operation: &'static str,
+    },
     /// Its command line tool is not installed.
     NoTool { provider: String, tool: String },
 }
@@ -53,6 +58,7 @@ impl NoProvider {
         match self {
             Self::NoRemote(_) => code::NO_REMOTE,
             Self::Unknown | Self::Off(_) => code::NO_PROVIDER,
+            Self::Cannot { .. } => code::PROVIDER_CANNOT,
             Self::NoTool { .. } => code::PROVIDER_TOOL_MISSING,
         }
     }
@@ -69,6 +75,14 @@ impl fmt::Display for NoProvider {
             Self::Off(name) => write!(
                 f,
                 "the repository's source control provider `{name}` is missing or turned off"
+            ),
+            Self::Cannot {
+                provider,
+                operation,
+            } => write!(
+                f,
+                "the plugin `{provider}` cannot open a pull request for a workflow: it has no \
+                 operation `{operation}`"
             ),
             Self::NoTool { provider, tool } => {
                 write!(f, "{provider} needs `{tool}`, which is not installed")
@@ -103,6 +117,13 @@ impl Executor {
         else {
             return Err(NoProvider::Off(name));
         };
+        let has = |operation: &str| plugin.manifest.operations.iter().any(|o| o == operation);
+        if let Some(operation) = OPERATIONS.into_iter().find(|operation| !has(operation)) {
+            return Err(NoProvider::Cannot {
+                provider: plugin.manifest.display_name.clone(),
+                operation,
+            });
+        }
         if !plugin.cli_available_now() {
             return Err(NoProvider::NoTool {
                 provider: plugin.manifest.display_name.clone(),
@@ -136,7 +157,10 @@ impl Executor {
             Some(asked.await)
         };
         let said = tokio::time::timeout(SIGN_IN_LIMIT, asked).await;
-        matches!(said, Ok(Some(Err(PluginError::CliAuthError(_)))))
+        // The runtime takes more for it than is, and that must not keep a
+        // workflow from starting.
+        matches!(said, Ok(Some(Err(PluginError::CliAuthError { said, .. })))
+            if says_nobody_is_signed_in(&said))
     }
 }
 

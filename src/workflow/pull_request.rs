@@ -28,14 +28,14 @@ use std::time::Duration;
 use futures_util::future::{Fuse, FusedFuture, FutureExt};
 use serde::{Deserialize, Serialize};
 
-pub use self::provider::Provider;
+pub use self::provider::{OPERATIONS, Provider};
 use crate::git::commit::{self, GitProcess, Worktree};
 use crate::git::message::readable;
 use crate::git::push::{PushError, Target, short};
 use crate::ops::changes::{
     ActiveWorkspace, PullRequestGates, PullRequestHost, create_pull_request_once,
 };
-use crate::scm::types::PullRequest;
+use crate::scm::types::{PrState, PullRequest};
 use crate::scm::workspace_pr::{NewPullRequest, ScmOperations};
 
 #[cfg(test)]
@@ -86,6 +86,10 @@ pub mod code {
     /// The provider could not be asked, so nothing was opened. The text is its
     /// own.
     pub const PROVIDER_FAILED: &str = "provider_failed";
+    /// That plugin lacks one of [`OPERATIONS`](super::OPERATIONS).
+    pub const PROVIDER_CANNOT: &str = "provider_cannot";
+    /// The provider said no to opening one. The text is its own.
+    pub const PROVIDER_REFUSED: &str = "provider_refused";
     /// The command line tool of that plugin is not installed.
     pub const PROVIDER_TOOL_MISSING: &str = "provider_tool_missing";
     /// The run could not be read, or how far this is not be saved, so it did
@@ -98,9 +102,10 @@ pub mod code {
     /// and not at the pushed commit as far as the provider says.
     pub const AT_OTHER_COMMIT: &str = "at_other_commit";
 
-    pub const ALL: [&str; 19] = [
+    pub const ALL: [&str; 22] = [
         NO_REMOTE,
         BASE_ON_OTHER_REMOTE,
+        SEVERAL_PUSH_URLS,
         INVALID_NAME,
         PROTECTED_BRANCH,
         WRONG_BRANCH,
@@ -114,6 +119,8 @@ pub mod code {
         REMOTE_MOVED,
         NO_PROVIDER,
         PROVIDER_FAILED,
+        PROVIDER_CANNOT,
+        PROVIDER_REFUSED,
         PROVIDER_TOOL_MISSING,
         DATABASE_FAILED,
         MAY_BE_OPEN,
@@ -183,16 +190,18 @@ pub enum Step {
     Pushed,
     /// And there may be a pull request nobody knows the number of.
     Creating,
-    Created {
-        pull_request: OpenedPullRequest,
-    },
+    /// It was opened, and nobody has read yet which commit it is at.
+    Opened { pull_request: OpenedPullRequest },
+    /// It is open at the pushed commit.
+    Created { pull_request: OpenedPullRequest },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenedPullRequest {
     pub number: u64,
     pub url: String,
-    /// The pushed commit, which the pull request is at.
+    /// The pushed commit. The pull request is at it, except in
+    /// [`Step::Opened`], where that is yet to be read.
     pub commit: String,
     /// False for one that was there already.
     pub created: bool,
@@ -204,7 +213,7 @@ pub enum Ending {
     Done {
         pull_request: OpenedPullRequest,
     },
-    /// Nothing was opened. Ask the owner.
+    /// This opened nothing. Ask the owner.
     Refused {
         reason: Reason,
     },
@@ -305,6 +314,9 @@ impl<O: ScmOperations> Job<'_, O> {
         if let Some(Step::Created { pull_request }) = before {
             return Ok(pull_request.clone());
         }
+        if let Some(Step::Opened { pull_request }) = before {
+            return self.adopt(pull_request.clone(), None, cancel).await;
+        }
         // Before anything is refused or asked: it must not go on by itself.
         if let Some(Step::Pushing {
             process: Some(process),
@@ -321,7 +333,7 @@ impl<O: ScmOperations> Job<'_, O> {
                 }
             };
             match found {
-                Ok(Some(found)) => return self.adopt(found, cancel).await,
+                Ok(Some(found)) => return self.adopt_found(&found, cancel).await,
                 Ok(None) => {}
                 Err(why) => {
                     return Err(unknown(
@@ -382,36 +394,60 @@ impl<O: ScmOperations> Job<'_, O> {
             base: self.request.target.base.clone(),
             draft: false,
         };
-        let once = Once {
+        let mut once = Once {
             job: self,
             phase: Mutex::new(Phase::Looking),
+            closed: None,
         };
-        let made = {
-            let workspace = self.request.workspace;
-            let mut made = std::pin::pin!(create_pull_request_once(&once, gates, workspace, &new));
-            tokio::select! {
-                biased;
-                made = &mut made => made,
-                () = cancel.as_mut() => {
-                    if !matches!(*once.phase(), Phase::Creating) {
-                        return Err(Ending::Stopped);
+        let why = loop {
+            let made = {
+                let workspace = self.request.workspace;
+                let made = create_pull_request_once(&once, gates, workspace, &new);
+                let mut made = std::pin::pin!(made);
+                tokio::select! {
+                    biased;
+                    made = &mut made => made,
+                    () = cancel.as_mut() => {
+                        if !matches!(*once.phase(), Phase::Creating) {
+                            return Err(Ending::Stopped);
+                        }
+                        made.await
                     }
-                    made.await
+                }
+            };
+            let made = match made {
+                Ok(made) => made,
+                Err(why) => break why.to_string(),
+            };
+            let pr = made.pull_request;
+            if made.created {
+                return self.adopt(self.opened(&pr, true), None, cancel).await;
+            }
+            // Without its commit it is what the gate remembers. It may have
+            // been closed or merged since.
+            if pr.head_sha.is_none() && once.closed.is_none() {
+                let open = tokio::select! {
+                    open = self.provider.still_open(pr.number) => open,
+                    () = cancel.as_mut() => return Err(Ending::Stopped),
+                };
+                if matches!(open, Ok(None)) {
+                    once.closed = Some(PullRequest {
+                        state: PrState::Closed,
+                        ..pr
+                    });
+                    continue;
                 }
             }
+            return self.adopt_found(&pr, cancel).await;
         };
-        let why = match made {
-            Ok(made) if made.created => return Ok(self.opened(&made.pull_request, true)),
-            Ok(made) => return self.adopt(made.pull_request, cancel).await,
-            Err(why) => why.to_string(),
-        };
-        match &*once.phase() {
+        let said_no = match &*once.phase() {
             Phase::Looking => return Err(refused(code::PROVIDER_FAILED, why)),
             Phase::NotBegun(ending) => return Err(ending.clone()),
-            Phase::Creating => {}
-        }
+            Phase::Creating => false,
+            Phase::SaidNo => true,
+        };
         // It may be there all the same.
-        let found = if cancel.is_terminated() {
+        let found = if said_no || cancel.is_terminated() {
             self.provider.open_one().await
         } else {
             tokio::select! {
@@ -420,7 +456,8 @@ impl<O: ScmOperations> Job<'_, O> {
             }
         };
         match found {
-            Ok(Some(found)) => self.adopt(found, cancel).await,
+            Ok(Some(found)) => self.adopt_found(&found, cancel).await,
+            _ if said_no => Err(refused(code::PROVIDER_REFUSED, why)),
             Ok(None) => Err(unknown(
                 code::MAY_BE_OPEN,
                 format!(
@@ -438,24 +475,36 @@ impl<O: ScmOperations> Job<'_, O> {
         }
     }
 
+    /// [`Self::adopt`] one that was there already.
+    async fn adopt_found<F: Future<Output = ()>>(
+        &self,
+        found: &PullRequest,
+        cancel: Cancel<'_, F>,
+    ) -> Result<OpenedPullRequest, Ending> {
+        let head = found.head_sha.clone();
+        self.adopt(self.opened(found, false), head, cancel).await
+    }
+
     /// Use a pull request that is open, once it is at the pushed commit.
+    /// `head` is the commit it is at, if that was read: somebody can push in the
+    /// very moment it is opened.
     async fn adopt<F: Future<Output = ()>>(
         &self,
-        found: PullRequest,
+        opened: OpenedPullRequest,
+        head: Option<String>,
         mut cancel: Cancel<'_, F>,
     ) -> Result<OpenedPullRequest, Ending> {
-        let PullRequest { number, url, .. } = &found;
+        let OpenedPullRequest { number, url, .. } = &opened;
         let commit = self.request.commit;
-        let mut seen = Ok(Some(found.clone()));
+        let mut seen = Ok(Some(head.clone()));
         for look in 0..self.request.pace.looks.max(1) {
-            // One that was just opened here comes without its commit.
-            if look > 0 || found.head_sha.is_none() {
-                seen = self.provider.still_open(*number).await;
+            if look > 0 || head.is_none() {
+                let read = self.provider.still_open(*number).await;
+                seen = read.map(|open| open.map(|pr| pr.head_sha));
             }
-            if let Ok(Some(seen)) = &seen
-                && seen.head_sha.as_deref() == Some(commit)
+            if let Ok(Some(Some(seen))) = &seen
+                && seen == commit
             {
-                let opened = self.opened(seen, false);
                 // Without it the next start finds the pull request again.
                 let _ = self.keep(Step::Created {
                     pull_request: opened.clone(),
@@ -471,10 +520,8 @@ impl<O: ScmOperations> Job<'_, O> {
             }
         }
         let at = match seen {
-            Ok(Some(seen)) => match seen.head_sha {
-                Some(head) => format!("is at {}", short(&head)),
-                None => "does not say which commit it is at".into(),
-            },
+            Ok(Some(Some(head))) => format!("is at {}", short(&head)),
+            Ok(Some(None)) => "does not say which commit it is at".into(),
             Ok(None) => "was closed meanwhile".into(),
             Err(why) => format!("could not be read: {why}"),
         };
@@ -549,12 +596,17 @@ enum Phase {
     NotBegun(Ending),
     /// From here on a pull request may be open.
     Creating,
+    /// The provider was asked, and refused.
+    SaidNo,
 }
 
 /// The provider, as [`create_pull_request_once`] needs it.
 struct Once<'a, O> {
     job: &'a Job<'a, O>,
     phase: Mutex<Phase>,
+    /// The pull request that the gate remembers as just opened, and that is
+    /// not open any more.
+    closed: Option<PullRequest>,
 }
 
 impl<O> Once<'_, O> {
@@ -565,7 +617,8 @@ impl<O> Once<'_, O> {
 
 impl<O: ScmOperations> PullRequestHost for Once<'_, O> {
     async fn current_pull_request(&self, _: &str) -> Result<Option<PullRequest>, String> {
-        self.job.provider.open_one().await
+        let open = self.job.provider.open_one().await?;
+        Ok(open.or_else(|| self.closed.clone()))
     }
 
     async fn open_pull_request(
@@ -579,9 +632,14 @@ impl<O: ScmOperations> PullRequestHost for Once<'_, O> {
             return Err("it did not begin".into());
         }
         *self.phase() = Phase::Creating;
-        let made = self.job.provider.create(request).await?;
+        let made = self.job.provider.create(request).await.map_err(|not| {
+            if not.refused {
+                *self.phase() = Phase::SaidNo;
+            }
+            not.why
+        })?;
         // It is open, whether this is saved or not.
-        let _ = self.job.keep(Step::Created {
+        let _ = self.job.keep(Step::Opened {
             pull_request: self.job.opened(&made, true),
         });
         Ok(made)

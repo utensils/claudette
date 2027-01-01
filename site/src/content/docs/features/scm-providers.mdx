@@ -91,7 +91,7 @@ The bundled GitHub provider uses `gh run view --log-failed`; the bundled GitLab 
 
 A [workflow](/claudette/features/workflow-files/#how-a-pull-request-is-opened) can push the branch and open its pull request with the same provider. For GitLab that is a merge request, opened with `glab mr create`. `glab` does not report the new merge request as data, so Claudette reads its number from the address `glab` prints.
 
-Before it opens one, Claudette calls `list_pull_requests` for the branch and `get_pull_request` for what it finds, and afterwards it checks that the pull request is at the pushed commit. A custom plugin therefore needs both operations, `create_pull_request`, and both `head_sha` and `is_fork` from `get_pull_request`.
+Before it opens one, Claudette calls `list_pull_requests` for the branch and `get_pull_request` for what it finds, and afterwards it checks that the pull request is at the pushed commit. A custom plugin therefore needs both operations, `create_pull_request`, and both `head_sha` and `is_fork` from `get_pull_request`. Its manifest has to list all three in `operations`, or the workflow does not start.
 
 ## Custom Plugins
 

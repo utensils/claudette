@@ -54,8 +54,10 @@ export const FIXES = {
   no_bot_to_choose: ["bot_settings"],
   no_remote: [],
   base_on_other_remote: [],
+  several_push_urls: [],
   protected_branch: ["new_workspace"],
   no_provider: ["plugin_settings"],
+  provider_cannot: ["plugin_settings"],
   provider_tool_missing: [],
   provider_not_signed_in: [],
 } as const satisfies Record<WorkflowStartProblemCode, readonly ProblemFix[]>;

@@ -136,10 +136,22 @@ pub async fn open_pull_request<O: ScmOperations>(
     workspace: WorkspaceInfo,
     request: &NewPullRequest,
 ) -> Result<Value, String> {
+    create_pull_request(ops, provider, workspace, request)
+        .await
+        .map_err(|e| write_error::describe("create_pull_request", &e))
+}
+
+/// The same with the provider's own error, for a caller that has to know
+/// whether it was a clear no ([`write_error::refused_to_create`]).
+pub async fn create_pull_request<O: ScmOperations>(
+    ops: &O,
+    provider: &str,
+    workspace: WorkspaceInfo,
+    request: &NewPullRequest,
+) -> Result<Value, PluginError> {
     let args = request.provider_args(&workspace.branch);
     ops.call(provider, "create_pull_request", args, workspace)
         .await
-        .map_err(|e| write_error::describe("create_pull_request", &e))
 }
 
 #[cfg(test)]

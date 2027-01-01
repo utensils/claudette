@@ -556,7 +556,7 @@ fn github_current_user_asks_the_repos_own_host() {
 }
 
 /// A workflow does not start when the tool says so, and does when it only
-/// failed to answer.
+/// failed to answer. The plugins print hosts and certificates too.
 #[test]
 fn current_user_fails_when_nobody_is_signed_in() {
     let says = |src, tool: &str, code, stderr: &str| {
@@ -567,7 +567,11 @@ fn current_user_fails_when_nobody_is_signed_in() {
             _ => vec![user],
         };
         let (result, _) = call_scripted(src, &replies, "current_user({})");
-        crate::plugin_runtime::says_not_signed_in(&result.unwrap_err())
+        let said = result.unwrap_err();
+        let narrow = crate::plugin_runtime::says_nobody_is_signed_in(&said);
+        // Otherwise the runtime would not call it a matter of signing in.
+        assert!(!narrow || crate::plugin_runtime::says_not_signed_in(&said));
+        narrow
     };
     // As gh 2 prints it. What glab prints holds the status of the answer.
     let gh = "To get started with GitHub CLI, please run:  gh auth login";
@@ -578,6 +582,15 @@ fn current_user_fails_when_nobody_is_signed_in() {
     assert!(!says(GITHUB_SRC, "gh", 1, offline));
     let offline = "Get \"https://gitlab.com/api/v4/user\": dial tcp: no such host";
     assert!(!says(GITLAB_SRC, "glab", 1, offline));
+    for other in [
+        "tls: failed to verify certificate: x509: certificate signed by unknown authority",
+        "Get \"https://gitlab.auth.corp/api/v4/user\": dial tcp: no such host",
+        "dial tcp login.corp:443: i/o timeout",
+        "error connecting to ghe.corp:40123",
+    ] {
+        assert!(!says(GITHUB_SRC, "gh", 1, other), "{other}");
+        assert!(!says(GITLAB_SRC, "glab", 1, other), "{other}");
+    }
 }
 
 #[test]

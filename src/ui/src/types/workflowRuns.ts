@@ -223,14 +223,16 @@ export type WorkflowPullRequestProblemCode =
   | "no_remote"
   /** The base branch is on another remote than the branch goes to. */
   | "base_on_other_remote"
+  /** The remote has more than one address to push to. */
+  | "several_push_urls"
   /** A branch or the remote has a name that git could take for an option. */
   | "invalid_name"
   /** The base branch, or one that is the remote's default. */
   | "protected_branch"
   /** The workspace is on another branch, or on none. */
   | "wrong_branch"
-  /** Only if the new commit could not be read: otherwise the run goes back to
-   *  the approval. */
+  /** The run goes back to the approval, unless the new commit could not be
+   *  read. */
   | "branch_moved"
   | "uncommitted_changes"
   | "remote_unreachable"
@@ -243,7 +245,11 @@ export type WorkflowPullRequestProblemCode =
   /** The branch on the remote is not where it was pushed to. */
   | "remote_moved"
   | "no_provider"
+  /** The plugin lacks an operation that the step needs. */
+  | "provider_cannot"
   | "provider_tool_missing"
+  /** The provider said no to opening one. */
+  | "provider_refused"
   /** The provider could not be asked, so nothing was opened. */
   | "provider_failed"
   | "database_failed"
@@ -466,9 +472,11 @@ export type WorkflowStartProblemCode =
   /** These are about the step that opens a pull request. */
   | "no_remote"
   | "base_on_other_remote"
+  | "several_push_urls"
   | "protected_branch"
   /** No source control plugin is for the remote, or it is turned off. */
   | "no_provider"
+  | "provider_cannot"
   | "provider_tool_missing"
   | "provider_not_signed_in";
 

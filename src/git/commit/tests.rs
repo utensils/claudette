@@ -132,3 +132,15 @@ async fn a_lock_that_goes_away_is_waited_for() {
     let (made, ()) = futures::join!(commit(&dir, Duration::from_secs(30)), frees);
     made.unwrap();
 }
+
+/// What is left of a credential does not look like one any more.
+#[test]
+fn what_git_says_is_not_cut_inside_a_word() {
+    let long = format!(
+        "https://bob:{}@example.com/x is gone",
+        "s".repeat(MAX_SAID_BYTES)
+    );
+    assert_eq!(end_of(&long), " is gone");
+    assert_eq!(end_of("a short one"), "a short one");
+    assert_eq!(end_of(&"s".repeat(MAX_SAID_BYTES + 1)), "");
+}

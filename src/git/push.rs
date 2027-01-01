@@ -7,6 +7,10 @@
 //! **Never forced**, and only ever `<commit>:refs/heads/<branch>`: what the
 //! person's settings would push along (tags, submodules) stays. Pushing the same
 //! commit again does nothing, so an interrupted push is simply made again.
+//!
+//! A remote can be pushed to at another address than it is read from
+//! (`pushurl`, `pushInsteadOf`). What is asked of it is asked of the address
+//! the push goes to ([`Worktree::push_url`]).
 
 use std::time::Duration;
 
@@ -40,6 +44,8 @@ pub mod code {
     pub const NO_REMOTE: &str = "no_remote";
     /// The base branch is on another remote than the branch goes to.
     pub const BASE_ON_OTHER_REMOTE: &str = "base_on_other_remote";
+    /// One push would go to several repositories, and only some might take it.
+    pub const SEVERAL_PUSH_URLS: &str = "several_push_urls";
     pub const INVALID_NAME: &str = "invalid_name";
     /// The branch is one that others build on.
     pub const PROTECTED_BRANCH: &str = "protected_branch";
@@ -201,16 +207,40 @@ impl Worktree<'_> {
         Ok(())
     }
 
-    /// Ask the remote for its default branch and for `branch`.
+    /// The one address that a push to `remote` goes to. Asks only git's own
+    /// settings.
+    pub async fn push_url(&self, remote: &str) -> Result<String, PushError> {
+        check_name("remote", remote)?;
+        let ask = ["remote", "get-url", "--push", "--all", "--", remote];
+        let urls = self.git(&ask).await?;
+        let mut urls = urls.lines();
+        match (urls.next(), urls.next()) {
+            (Some(url), None) => Ok(url.into()),
+            (None, _) => refused(
+                code::NO_REMOTE,
+                format!("the remote `{remote}` has no address to push to"),
+            ),
+            (Some(_), Some(_)) => refused(
+                code::SEVERAL_PUSH_URLS,
+                format!(
+                    "the remote `{remote}` has more than one address to push to, and the commit is \
+                     to go to one repository"
+                ),
+            ),
+        }
+    }
+
+    /// Ask the repository that a push to `remote` goes to for its default
+    /// branch and for `branch`.
     pub async fn remote_state(
         &self,
         remote: &str,
         branch: &str,
         withdrawn: impl Future<Output = ()>,
     ) -> Result<RemoteState, PushError> {
-        check_name("remote", remote)?;
+        let url = self.push_url(remote).await?;
         let full = format!("refs/heads/{branch}");
-        let ask = ["ls-remote", "--symref", "--", remote, "HEAD", &full];
+        let ask = ["ls-remote", "--symref", "--", &url, "HEAD", &full];
         let bounded = Worktree {
             limit: self.limit.min(ASK_LIMIT),
             ..*self

@@ -149,17 +149,21 @@ pub mod code {
     pub const NO_REMOTE: &str = "no_remote";
     /// The base branch is on another remote than the branch would go to.
     pub const BASE_ON_OTHER_REMOTE: &str = "base_on_other_remote";
+    /// The remote has more than one address to push to.
+    pub const SEVERAL_PUSH_URLS: &str = "several_push_urls";
     /// The workspace is on a branch that others build on, such as the base
     /// branch.
     pub const PROTECTED_BRANCH: &str = "protected_branch";
     /// No source control plugin is for the repository's remote, or it is off.
     pub const NO_PROVIDER: &str = "no_provider";
+    /// That plugin cannot do what the step needs.
+    pub const PROVIDER_CANNOT: &str = "provider_cannot";
     /// The command line tool of that plugin is not installed.
     pub const PROVIDER_TOOL_MISSING: &str = "provider_tool_missing";
     /// That tool says that nobody is signed in.
     pub const PROVIDER_NOT_SIGNED_IN: &str = "provider_not_signed_in";
 
-    pub const ALL: [&str; 38] = [
+    pub const ALL: [&str; 40] = [
         WORKSPACE_NOT_FOUND,
         REPOSITORY_NOT_FOUND,
         WORKSPACE_UNAVAILABLE,
@@ -194,8 +198,10 @@ pub mod code {
         NO_BOT_TO_CHOOSE,
         NO_REMOTE,
         BASE_ON_OTHER_REMOTE,
+        SEVERAL_PUSH_URLS,
         PROTECTED_BRANCH,
         NO_PROVIDER,
+        PROVIDER_CANNOT,
         PROVIDER_TOOL_MISSING,
         PROVIDER_NOT_SIGNED_IN,
     ];
@@ -283,6 +289,10 @@ async fn check_branch(
     let target = worktree
         .push_target(repo.default_remote.as_deref(), &base)
         .await;
+    let target = match target {
+        Ok(target) => worktree.push_url(&target.remote).await.map(|_| target),
+        none => none,
+    };
     let checked = target.and_then(|target| {
         let Some(place) = place else { return Ok(()) };
         let prefix = format!("{}/", target.remote);
@@ -294,7 +304,11 @@ async fn check_branch(
     match checked {
         // Any other is for the step to say: the start must not fail for it.
         Err(PushError::Refused {
-            code: why @ (code::BASE_ON_OTHER_REMOTE | code::PROTECTED_BRANCH | code::NO_REMOTE),
+            code:
+                why @ (code::BASE_ON_OTHER_REMOTE
+                | code::SEVERAL_PUSH_URLS
+                | code::PROTECTED_BRANCH
+                | code::NO_REMOTE),
             text,
         }) => Err((why, text)),
         _ => Ok(()),

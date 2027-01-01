@@ -98,7 +98,7 @@ A step with `"type": "scm"` and the action `create_pull_request` pushes the work
 
 - **What you approved, exactly.** It pushes the commit you approved, by its ID. If the branch has a newer commit by then, nothing is pushed and the run asks for your approval of that one. Your approval and your trust in the workspace are read again right before the push. With `"needs_approval": false` it does not wait for you.
 - **At most one.** If a pull request is already open from the branch, the run uses it. If the provider cannot say whether there is one, nothing is opened.
-- **Its text** is made of what you asked for, the plan, and how the checks and reviews ended. It never has the output of a command.
+- **Its text** is made of what you asked for, the plan, the notes with which you asked for changes after it, and how the checks and reviews ended. It never has the output of a command. A name such as `@team` or the words "fixes #12" in a plan or a note notify nobody and close nothing. In your own request they work as usual.
 - **As you.** Git pushes with your settings, sign-in and hooks, and with the variables an agent in this workspace gets. It has no terminal: a push that asks for a password or a passphrase fails. Afterwards the branch follows the one on the remote.
 - **Alone.** Messages and bots that edit files wait until it is done.
 
@@ -106,13 +106,14 @@ It never does any of these:
 
 - force a push, or overwrite commits on the remote that the branch does not have
 - push the base branch, the remote's default branch, or `main` or `master`
+- push to a remote with more than one push address
 - push tags, submodules, changes that are not committed, or any other branch
 - push from a [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces)
 - merge, ask for reviewers, set labels, or open a draft
 
-If it cannot finish, the run asks you and says why, with the words of git or the provider. Addresses are shown without the sign-in details they may hold. `retry` tries again, and `stop` ends the run. If the provider's answer got lost, a pull request may be open that Claudette could not see. Look at the provider before you answer. A retry looks for it first, too.
+If it cannot finish, the run asks you and says why, with the words of git or the provider. Addresses are shown without the sign-in details they may hold. `retry` tries again, and `stop` ends the run. A new pull request counts only once it is at the commit you approved: if somebody pushes to the branch in that moment, the run asks you. If the provider's answer got lost, a pull request may be open that Claudette could not see. Look at the provider before you answer. A retry looks for it first, too.
 
-If Claudette quits or crashes in the middle, the step goes on by itself at the next launch. It looks at what is already on the remote and at the provider, so there is still only one pull request. If you stop the run, the push is stopped. A pull request that is just being opened cannot be taken back: the run ends once its number is known, and its page shows it.
+If Claudette quits or crashes in the middle, the step goes on by itself at the next launch. It looks at what is already on the remote and at the provider, so there is still only one pull request. If you stop the run, the push is stopped. A pull request that is just being opened cannot be taken back. The run is stopped all the same, the workspace stays taken until the provider has answered, and the page of the run then shows the pull request.
 
 Claudette uses the [source control provider](/claudette/features/scm-providers/) of the repository, which needs its command line tool, signed in.
 
@@ -152,8 +153,8 @@ Claudette checks everything before it starts a workflow, and names every problem
 - its commands need your approval
 - a bot does not exist, needs your approval, cannot run its agent, or may only read in a step that writes
 - the plugin a step chooses its bots with is missing or turned off
-- a step opens a pull request, and the repository has no remote, its base branch is on another remote, or the workspace is on a branch that is never pushed
-- a step opens a pull request, and the repository has no source control provider, its command line tool is missing, or that tool says nobody is signed in. If it gives no answer within a few seconds, the workflow starts all the same
+- a step opens a pull request, and the repository has no remote or one with several push addresses, its base branch is on another remote, or the workspace is on a branch that is never pushed
+- a step opens a pull request, and the repository has no source control provider or one that cannot open a pull request for a workflow, its command line tool is missing, or that tool says nobody is signed in. If it gives no answer within a few seconds, the workflow starts all the same
 - it has a source control (`scm`) step with another action, which this version cannot run yet
 
 For a workspace that does not exist yet, Claudette can check everything that does not depend on it. It checks the rest when it starts the workflow there.

@@ -377,6 +377,12 @@ async fn a_branch_that_moved_goes_back_to_the_approval() {
     until("the gate", gate).await;
     assert_eq!((f.pushed(), fake.creates()), (None, 0));
     f.is_free().await;
+    // The visit before does not look as if it still pushed.
+    let moved = f.step_shown(&run).problem.unwrap();
+    assert_eq!(
+        (moved.code.as_str(), moved.may_be_open),
+        (code::BRANCH_MOVED, false)
+    );
     f.owner_says(&run, "approve", None).await;
     f.executor.drive(Some(&run)).await;
     f.is_over(&run).await;
@@ -437,6 +443,111 @@ async fn after_a_lost_answer_a_retry_looks_first() {
     assert!(!f.shown(&run).pull_request.unwrap().created);
 }
 
+/// A retry that got nowhere does not forget what the try before it may have
+/// left, and says so too.
+#[tokio::test]
+async fn a_retry_that_got_nowhere_still_says_that_one_may_be_open() {
+    let (f, fake) = Fixture::with_work();
+    *fake.create.lock().unwrap() = Create::Fails;
+    let run = f.approved().await;
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.asks(&run).await, no_pull_request(code::MAY_BE_OPEN));
+    *fake.create.lock().unwrap() = Create::Answers;
+
+    f.pick_provider("gone");
+    let lists = fake.lists.load(Ordering::SeqCst);
+    f.owner_says(&run, "retry", None).await;
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.asks(&run).await, no_pull_request(code::NO_PROVIDER));
+    assert_eq!(fake.lists.load(Ordering::SeqCst), lists);
+    let problem = f.step_shown(&run).problem.unwrap();
+    assert!(problem.may_be_open, "{problem:?}");
+
+    // It shows only the second time somebody looks.
+    f.pick_provider("fake");
+    fake.add(None, "open", Some(false));
+    fake.lists_fail.store(1, Ordering::SeqCst);
+    f.owner_says(&run, "retry", None).await;
+    f.executor.drive(Some(&run)).await;
+    f.is_over(&run).await;
+    assert_eq!((fake.creates(), fake.open()), (1, 1));
+}
+
+/// The app was cut off while one was opened, and then nobody can look: an agent
+/// it cannot end has the workspace, or the run is stopped.
+#[tokio::test]
+async fn the_owner_hears_that_one_may_be_open_also_when_nobody_looks() {
+    for stopped in [false, true] {
+        let (mut f, fake) = Fixture::with_work();
+        let run = f.approved().await;
+        f.cut_off(&run, Some(Step::Creating));
+        if stopped {
+            f.executor.apply(&run, &Event::Stop, None).unwrap();
+        }
+        assert_eq!(f.step_shown(&run).problem, None);
+        f.restart();
+        let busy = crate::agent_host::SessionLiveness {
+            background: true,
+            ..Default::default()
+        };
+        f.host.set_live(&f.chat, busy);
+        f.open_app().await;
+        let shown = f.step_shown(&run);
+        let problem = shown.problem.expect("it says so");
+        assert_eq!(
+            (shown.phase, problem.code.as_str(), problem.may_be_open),
+            (Phase::Creating, code::MAY_BE_OPEN, true)
+        );
+        assert_eq!(fake.lists.load(Ordering::SeqCst), 0);
+        if stopped {
+            continue;
+        }
+        // Once it can, it goes on and finds out.
+        f.git(&["push", "origin", BRANCH]);
+        fake.add(None, "open", Some(false));
+        f.host.set_live(&f.chat, Default::default());
+        f.executor.drive(Some(&run)).await;
+        f.is_over(&run).await;
+        assert_eq!(f.step_shown(&run).problem, None);
+        assert_eq!(fake.creates(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_provider_that_says_no_has_opened_nothing() {
+    let (f, fake) = Fixture::with_work();
+    *fake.create.lock().unwrap() = Create::Refuses;
+    let run = f.approved().await;
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.asks(&run).await, no_pull_request(code::PROVIDER_REFUSED));
+    let problem = f.step_shown(&run).problem.unwrap();
+    assert!(problem.text.contains("No commits between"), "{problem:?}");
+    assert!(!problem.may_be_open);
+    assert_eq!(fake.creates(), 1);
+}
+
+/// The step is the workflow's own to allow, and no answer of the owner is
+/// needed or looked for.
+#[tokio::test]
+async fn a_step_that_needs_no_approval_opens_one_by_itself() {
+    let (f, fake) = Fixture::with_work();
+    let done = json!({"type": "end", "stage": "done"});
+    let alone = workflow(
+        "open_pr",
+        json!({
+            "open_pr": {"type": "scm", "stage": "awaiting_approval", "needs_approval": false,
+                        "action": "create_pull_request", "on": {"created": "done"}},
+            "done": done,
+        }),
+    );
+    let run = f.start(&alone, &cast()).await;
+    f.executor.drive(Some(&run)).await;
+    f.is_over(&run).await;
+    assert_eq!(f.status(&run), R::Done);
+    assert_eq!(f.pushed(), Some(f.head_sha()));
+    assert_eq!((fake.creates(), fake.open()), (1, 1));
+}
+
 #[tokio::test]
 async fn without_a_provider_nothing_is_pushed() {
     let (f, fake) = Fixture::with_work();
@@ -480,6 +591,28 @@ async fn stopping_the_run_ends_the_push() {
     assert!(!running.iter().any(|p| p.pid == hook));
     assert_eq!((f.pushed(), fake.creates()), (None, 0));
     f.is_free().await;
+}
+
+/// Nobody can see the run any more, so it ends, and its push with it.
+#[tokio::test]
+async fn closing_the_chat_ends_the_push() {
+    let (f, fake) = Fixture::with_work();
+    f.hook(
+        "pre-push",
+        "echo $$ > \"$T/began\"\nwhile [ -d \"$T\" ]; do sleep 0.05; done\n",
+    );
+    let run = f.approved().await;
+    f.executor.drive(Some(&run)).await;
+    until("the push", || f.note("began").ends_with('\n')).await;
+    let hook: u32 = f.note("began").trim().parse().unwrap();
+    f.db().archive_chat_session_only(&f.chat).unwrap();
+    f.executor.tick(Utc::now()).await.unwrap();
+    assert_eq!(f.status(&run), R::Stopped);
+    f.executor.wait_for_commands("w1").await;
+    let running = crate::process_tree::running().unwrap();
+    assert!(!running.iter().any(|p| p.pid == hook));
+    assert_eq!((f.pushed(), fake.creates()), (None, 0));
+    assert!(recorded_editor(&f.db(), "w1").unwrap().is_none());
 }
 
 /// A moment before the push, when nobody looks whether the run goes on.
@@ -623,7 +756,25 @@ async fn a_restart_at_any_step_ends_in_one_pull_request() {
         f.is_free().await;
     }
 
-    // Its number is known, so nobody is asked.
+    // Its number is known, and only its commit is read.
+    let (mut f, fake) = Fixture::with_work();
+    let run = f.approved().await;
+    let Step::Created { pull_request } = opened(f.head_sha()) else {
+        unreachable!()
+    };
+    f.cut_off(&run, Some(Step::Opened { pull_request }));
+    let shown = f.step_shown(&run);
+    assert_eq!(shown.phase, Phase::Creating);
+    assert_eq!(shown.pull_request.unwrap().number, 1);
+    f.git(&["push", "origin", BRANCH]);
+    fake.add(None, "open", Some(false));
+    f.restart();
+    f.open_app().await;
+    f.is_over(&run).await;
+    assert!(f.shown(&run).pull_request.unwrap().created);
+    assert_eq!(*fake.log.lock().unwrap(), [""; 0]);
+
+    // All of it is known, so nobody is asked.
     let (mut f, fake) = Fixture::with_work();
     let run = f.approved().await;
     f.cut_off(&run, Some(opened(f.head_sha())));

@@ -29,6 +29,10 @@ pub(crate) enum Create {
     LosesAnswer,
     /// It never gets there.
     Fails,
+    /// The provider says no.
+    Refuses,
+    /// The plugin has no such operation.
+    Unsupported,
     /// It is made, and no answer ever comes.
     HangsAfter,
     HangsBefore,
@@ -42,6 +46,14 @@ pub(crate) enum SignIn {
     Missing,
     NeverAnswers,
     Fails,
+    SaysAuth(&'static str),
+}
+
+fn signed_out(said: &str) -> PluginError {
+    PluginError::CliAuthError {
+        cli: "gh".into(),
+        said: said.into(),
+    }
 }
 
 pub(crate) struct Pr {
@@ -72,6 +84,10 @@ pub(crate) struct Fake {
     /// Something hangs now.
     pub(crate) hangs: Notify,
     pub(crate) log: Arc<Mutex<Vec<String>>>,
+    /// The title and body of every create.
+    pub(crate) texts: Mutex<Vec<(String, String)>>,
+    /// Happens once, after one was made and before the answer.
+    pub(crate) on_create: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Fake {
@@ -89,6 +105,8 @@ impl Fake {
             list_hangs: AtomicBool::new(false),
             hangs: Notify::new(),
             log: Arc::default(),
+            texts: Mutex::default(),
+            on_create: Mutex::default(),
         }
     }
 
@@ -130,6 +148,11 @@ impl Fake {
     pub(crate) fn creates(&self) -> usize {
         let log = self.log.lock().unwrap();
         log.iter().filter(|said| *said == "create").count()
+    }
+
+    /// The owner closes it, or it is merged.
+    pub(crate) fn becomes(&self, number: u64, state: &'static str) {
+        self.prs.lock().unwrap()[number as usize - 1].state = state;
     }
 
     pub(crate) fn open(&self) -> usize {
@@ -189,6 +212,9 @@ impl ScmOperations for Fake {
                     (&args["base"], &args["draft"]),
                     (&json!("main"), &json!(false))
                 );
+                let text = |key: &str| args[key].as_str().unwrap().to_string();
+                let texts = (text("title"), text("body"));
+                self.texts.lock().unwrap().push(texts);
                 let create = *self.create.lock().unwrap();
                 if create == Create::HangsBefore {
                     self.hang().await;
@@ -207,6 +233,13 @@ impl ScmOperations for Fake {
                 if create == Create::Fails {
                     return Err(PluginError::Timeout);
                 }
+                if create == Create::Refuses {
+                    let no = "gh failed: GraphQL: No commits between main and feat/auth";
+                    return Err(signed_out(no));
+                }
+                if create == Create::Unsupported {
+                    return Err(PluginError::OperationNotSupported(operation.into()));
+                }
                 // The remote must have the branch, or there is nothing to open.
                 let full = format!("refs/heads/{}", self.branch);
                 git(&self.remote, &["rev-parse", "--verify", &full]);
@@ -214,6 +247,9 @@ impl ScmOperations for Fake {
                     return Err(PluginError::ScriptError("gh failed: already exists".into()));
                 }
                 let number = self.add(None, "open", Some(false));
+                if let Some(act) = self.on_create.lock().unwrap().take() {
+                    act();
+                }
                 match create {
                     Create::HangsAfter => self.hang().await,
                     Create::LosesAnswer => Err(PluginError::Timeout),
@@ -225,7 +261,9 @@ impl ScmOperations for Fake {
             }
             "current_user" => match self.signed_in() {
                 SignIn::Done => Ok(json!({"login": "owner"})),
-                SignIn::Missing => Err(PluginError::CliAuthError("gh".into())),
+                SignIn::Missing => Err(signed_out("please run:  gh auth login")),
+                // What the runtime takes for it, because of a word in it.
+                SignIn::SaysAuth(said) => Err(signed_out(said)),
                 SignIn::NeverAnswers => std::future::pending().await,
                 SignIn::Fails => Err(PluginError::ScriptError("gh failed: no network".into())),
             },

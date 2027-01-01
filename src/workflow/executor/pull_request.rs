@@ -57,6 +57,15 @@ struct Known {
     workspace: Result<ActiveWorkspace, OpsError>,
 }
 
+/// What ended a try early, and what is left to say about one before it.
+#[derive(Default)]
+struct Cut {
+    why: Option<Unwanted>,
+    /// A try before this one may have opened a pull request, and nobody has
+    /// looked yet.
+    unseen: bool,
+}
+
 /// A pull request to open.
 struct Job {
     run_id: String,
@@ -160,13 +169,18 @@ impl Executor {
     }
 
     async fn run_pull_request(&self, job: &Job) -> Done {
-        let mut why = None;
-        let ending = self.open_pull_request(job, &mut why).await;
-        let ending = match (ending, why) {
+        let mut cut = Cut::default();
+        let ending = self.open_pull_request(job, &mut cut).await;
+        let ending = match (ending, cut.why) {
             (Ending::Stopped, Some(Unwanted::NotTrusted)) => Ending::Refused {
                 reason: Reason::not_trusted(),
             },
             (ending, _) => ending,
+        };
+        let ending = match ending {
+            // This try opened nothing, and the one before it may have.
+            Ending::Refused { reason } if cut.unseen => Ending::Unknown { reason },
+            ending => ending,
         };
         let (run_id, action) = (&job.run_id, &job.action.id);
         if self.env.closing() && !matches!(ending, Ending::Done { .. }) {
@@ -179,23 +193,28 @@ impl Executor {
         self.pull_request_over(run_id, action)
     }
 
-    async fn open_pull_request(&self, job: &Job, why: &mut Option<Unwanted>) -> Ending {
+    async fn open_pull_request(&self, job: &Job, cut: &mut Cut) -> Ending {
         let Job { action, place, .. } = job;
         let Some(commit) = action.commit.as_deref() else {
             return refused(code::GIT_FAILED, "the branch's commit is not known");
         };
+        let known = match self.known(job) {
+            Ok(known) => known,
+            Err(e) => {
+                cut.unseen = true;
+                return refused(code::DATABASE_FAILED, e);
+            }
+        };
+        let may_be_open = |p: &Progress| may_be_open(&p.step) && p.commit == commit;
+        cut.unseen = known.before.as_ref().is_some_and(may_be_open);
         let mut unwanted = pin!(self.until_unwanted_pull_request(job));
         let env = tokio::select! {
             biased;
             unwanted = &mut unwanted => {
-                *why = Some(unwanted);
+                cut.why = Some(unwanted);
                 return Ending::Stopped;
             }
             env = self.pull_request_env(place) => env,
-        };
-        let known = match self.known(job) {
-            Ok(known) => known,
-            Err(e) => return refused(code::DATABASE_FAILED, e),
         };
         let Known {
             title,
@@ -260,6 +279,9 @@ impl Executor {
             pace: PACE,
         };
         let save = |progress: &Progress| self.save_progress(job, progress);
+        // From here on it is looked for before anything else.
+        cut.unseen = false;
+        let why = &mut cut.why;
         let cancel = async { *why = Some(unwanted.await) };
         let gates = self.runtime.pull_request_gates();
         pull_request::open(&provider, gates, &request, before.as_ref(), &save, cancel).await
@@ -308,9 +330,13 @@ impl Executor {
         // provider is asked before anything is opened all the same.
         let earlier = db.workflow_pull_request_before(run_id, action)?;
         let earlier: Option<Progress> = read(earlier).ok().flatten();
-        Ok(earlier.filter(|p| {
-            matches!(p.step, pull_request::Step::Creating)
-                && Some(&p.commit) == job.action.commit.as_ref()
+        let earlier = earlier
+            .filter(|p| may_be_open(&p.step) && Some(&p.commit) == job.action.commit.as_ref());
+        // One whose number was known may be closed by now, so that is looked
+        // for like any other.
+        Ok(earlier.map(|p| Progress {
+            step: pull_request::Step::Creating,
+            ..p
         }))
     }
 
@@ -408,7 +434,12 @@ impl Executor {
             && let commit @ Some(_) = self.head(&job.place).await
         {
             let moved = Event::CommitChanged { commit };
-            return self.apply(run_id, &moved, None).map(drop);
+            self.apply(run_id, &moved, None)?;
+            // The event is not the action's own, so it does not save this.
+            let why = serde_json::json!(ending).to_string();
+            (self.open()?).save_workflow_pull_request_end(run_id, &action, &why)?;
+            self.env.run_updated(run_id);
+            return Ok(());
         }
         let reason = format!("{}: {}", reason::NO_PULL_REQUEST, reason.code);
         let event = Event::Failed { action, reason };
@@ -461,6 +492,12 @@ const PACE: Pace = Pace {
     },
 };
 
+/// Whether an interrupted try at `step` may have left a pull request behind.
+fn may_be_open(step: &pull_request::Step) -> bool {
+    use pull_request::Step as At;
+    matches!(step, At::Creating | At::Opened { .. })
+}
+
 /// Whether the run is at `commit`, and the owner's latest answer stands for the
 /// commit the run is at, if the step `asks` for one.
 fn stands(state: &RunState, commit: Option<&String>, asks: bool) -> bool {
@@ -483,7 +520,8 @@ async fn branch_of(place: &Place) -> String {
     }
 }
 
-/// The title and the text: what was asked for, the plan, and the results about
+/// The title and the text: what was asked for, the plan with the changes asked
+/// for after it, and the results about
 /// this commit.
 fn texts(db: &Database, run_id: &str, run: &LoadedRun) -> Done<(String, String)> {
     let definition: &Definition = run.workflow.definition();
@@ -506,7 +544,7 @@ fn texts(db: &Database, run_id: &str, run: &LoadedRun) -> Done<(String, String)>
     let checked: Vec<Checked<'_>> = checked.into_iter().map(|(_, c)| c).collect();
     Ok(compose(
         request.as_deref().unwrap_or_default(),
-        context::newest_plan(definition, &rows),
+        &context::planned(definition, &rows, db.list_workflow_answers(run_id)?),
         &checked,
         definition.title.as_deref().unwrap_or(&definition.id),
     ))

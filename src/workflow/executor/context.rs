@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use super::super::combine::{CombineOptions, CombinedFinding, ReviewerResult, combine};
 use super::super::command::CommandResult;
 use super::super::format::{APPROVE, Definition, Report, Step, outcome};
+use super::super::pull_request::text::Planned;
 use super::super::store::LoadedRun;
 use super::Done;
 use super::output;
@@ -142,13 +143,30 @@ pub(super) fn plan_asked_about<'a>(
     }
 }
 
-/// The last plan somebody made, whether it was worked by or not.
-pub(super) fn newest_plan<'a>(
+/// The last plan somebody made, whether it was worked by or not, and what the
+/// owner wrote after it when they sent the work back. Not what came with an
+/// approval or with a `retry`.
+pub(super) fn planned(
     definition: &Definition,
-    rows: &'a [WorkflowRunAgent],
-) -> Option<&'a str> {
+    rows: &[WorkflowRunAgent],
+    answers: Vec<OwnerAnswer>,
+) -> Planned {
     // One the owner sent back is followed by another before the run goes on.
-    newest_plan_before(definition, rows, u32::MAX).and_then(plan_text)
+    let newest = newest_plan_before(definition, rows, u32::MAX);
+    let since = newest.map_or(0, |row| row.visit);
+    let sent_back = |a: &OwnerAnswer| {
+        let Some(Step::Gate(gate)) = definition.steps.get(&a.step) else {
+            return false;
+        };
+        let to = gate.on.get(&a.answer);
+        let to = to.and_then(|to| definition.steps.get(to));
+        a.answer != APPROVE && to.is_some_and(Step::writes) && visit_of(&a.action_id) > since
+    };
+    let notes = answers.into_iter().filter(|a| sent_back(a));
+    Planned {
+        plan: newest.and_then(plan_text).map(str::to_string),
+        notes: notes.filter_map(|a| a.comment).collect(),
+    }
 }
 
 fn plan_text(row: &WorkflowRunAgent) -> Option<&str> {
