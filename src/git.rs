@@ -206,6 +206,7 @@ impl fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
+pub mod commit;
 mod created_branch;
 pub use created_branch::delete_created_branch;
 

@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use tokio::sync::OnceCell;
 
@@ -18,7 +19,20 @@ pub struct WorkflowRuntime {
     sessions: Mutex<Sessions>,
     work: Mutex<HashMap<Key, Phase>>,
     changes: Mutex<HashMap<String, (u32, Change)>>,
+    /// The turns this process began for agents.
+    begun: Mutex<HashMap<Key, Begun>>,
+    /// The agents whose changes are being committed right now.
+    commits: Mutex<HashSet<Key>>,
     pub turns: WorkspaceTurns,
+}
+
+/// The first turn of an agent.
+struct Begun {
+    session: String,
+    /// Just before its message was sent.
+    at: Instant,
+    /// A turn that began since has ended.
+    over: bool,
 }
 
 /// The diff the agents of one step are told about.
@@ -126,6 +140,65 @@ impl WorkflowRuntime {
         Some(Busy { runtime: self, key })
     }
 
+    /// The agent has no task to end any more, so its action can be taken again.
+    pub(super) fn not_sent(&self, run: &str, action: &str) {
+        let key = (run.to_string(), action.to_string());
+        let mut work = lock(&self.work);
+        if work.get(&key) == Some(&Phase::Sent) {
+            work.remove(&key);
+        }
+    }
+
+    /// The agent is about to get a message in `session`. Only the first counts.
+    pub(super) fn begins(&self, run: &str, action: &str, session: &str) {
+        let key = (run.to_string(), action.to_string());
+        lock(&self.begun).entry(key).or_insert_with(|| Begun {
+            session: session.into(),
+            at: Instant::now(),
+            over: false,
+        });
+    }
+
+    /// Whether a turn that began at `began` is the agent's, or came after its
+    /// first: not one that was there before it.
+    pub(super) fn is_of(&self, run: &str, action: &str, began: Instant) -> bool {
+        let key = (run.to_string(), action.to_string());
+        let begun = lock(&self.begun);
+        begun.get(&key).is_some_and(|begun| begun.at <= began)
+    }
+
+    /// A turn in `session` that began at `began` ended.
+    pub(super) fn turn_over(&self, session: &str, began: Instant) {
+        for begun in lock(&self.begun).values_mut() {
+            begun.over |= begun.session == session && begun.at <= began;
+        }
+    }
+
+    /// Whether the turn this process began for the agent never ended. What
+    /// runs in its session after that is somebody else's.
+    pub(super) fn never_ended(&self, run: &str, action: &str) -> bool {
+        let key = (run.to_string(), action.to_string());
+        lock(&self.begun).get(&key).is_some_and(|begun| !begun.over)
+    }
+
+    pub(super) fn committing(&self, run: &str, action: &str) -> Committing<'_> {
+        let key = (run.to_string(), action.to_string());
+        lock(&self.commits).insert(key.clone());
+        Committing { runtime: self, key }
+    }
+
+    /// Wait until git has let go of the changes of an agent that was
+    /// cancelled, but not for one that does not end.
+    pub(super) async fn until_committed(&self, run: &str, action: &str) {
+        let key = (run.to_string(), action.to_string());
+        for _ in 0..200 {
+            if !lock(&self.commits).contains(&key) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
     /// What the agents of a run's `visit` share. An earlier visit's is dropped:
     /// its agents are over.
     pub(super) fn change(&self, run: &str, visit: u32) -> Change {
@@ -145,6 +218,7 @@ impl WorkflowRuntime {
     pub(super) fn forget(&self, run: &str) {
         self.turns.no_longer_waits(run);
         lock(&self.changes).remove(run);
+        lock(&self.begun).retain(|(of, _), _| of != run);
         lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
     }
 }
@@ -167,5 +241,16 @@ impl Drop for Busy<'_> {
         if work.get(&self.key) == Some(&Phase::Busy) {
             work.remove(&self.key);
         }
+    }
+}
+
+pub(super) struct Committing<'a> {
+    runtime: &'a WorkflowRuntime,
+    key: Key,
+}
+
+impl Drop for Committing<'_> {
+    fn drop(&mut self) {
+        lock(&self.runtime.commits).remove(&self.key);
     }
 }

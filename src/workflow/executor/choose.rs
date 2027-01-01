@@ -66,7 +66,11 @@ impl Executor {
                 return Err("the step runs no agents".into());
             };
             let db = self.open().map_err(|e| e.to_string())?;
-            routing::check(
+            let check = match stored.origin {
+                Some(_) => routing::check_in_workflow,
+                None => routing::check,
+            };
+            check(
                 &db,
                 &place.workspace,
                 (&action.step, step),

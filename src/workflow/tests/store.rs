@@ -240,7 +240,6 @@ fn a_saved_approval_that_ended_stays_ended() {
     sim.answer("approve");
     sim.expect("open_pr");
     assert!(sim.state.current_approval().is_some());
-    sim.fail();
     sim.send(moved("c2"));
     // Back on the approved commit, which must not revive the approval.
     sim.send(moved("c1"));

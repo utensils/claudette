@@ -69,6 +69,9 @@ pub(crate) struct FakeAgentHost {
     pub fail: Mutex<HashSet<Op>>,
     /// How long a send takes before the turn is running.
     pub send_delay: Mutex<Duration>,
+    /// A send waits for this before the turn is running, so whoever holds it
+    /// says when that is.
+    pub send_gate: tokio::sync::Mutex<()>,
     /// What [`AgentHost::check_agent`] finds, by backend id (`""` for none
     /// named); any other backend is usable.
     pub backends: Mutex<HashMap<String, BackendCheck>>,
@@ -77,6 +80,8 @@ pub(crate) struct FakeAgentHost {
     pub command_files: Mutex<HashMap<String, String>>,
     /// What every worktree's branch stands at.
     pub shas: Mutex<(Option<String>, Option<String>)>,
+    /// Ask git instead of `shas`.
+    pub real_shas: std::sync::atomic::AtomicBool,
 }
 
 impl FakeAgentHost {
@@ -165,6 +170,7 @@ impl AgentHost for FakeAgentHost {
         });
         let delay = *self.send_delay.lock().unwrap();
         tokio::time::sleep(delay).await;
+        drop(self.send_gate.lock().await);
         if self.fails(Op::Send) {
             return Err("backend unreachable".into());
         }
@@ -315,9 +321,12 @@ impl AgentHost for FakeAgentHost {
 
     async fn branch_shas(
         &self,
-        _worktree: &str,
-        _base_branch: &str,
+        worktree: &str,
+        base_branch: &str,
     ) -> (Option<String>, Option<String>) {
+        if self.real_shas.load(std::sync::atomic::Ordering::SeqCst) {
+            return super::branch_shas(worktree, base_branch).await;
+        }
         self.shas.lock().unwrap().clone()
     }
 }

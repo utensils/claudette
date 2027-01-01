@@ -44,13 +44,16 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use super::catalog::WorkflowSource;
 use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
+use super::executor::access;
 use super::format::Step;
 use super::state::{Position, RunState, Work};
 use super::{DefinitionError, Workflow, apply};
+use crate::bots::model::handle_key;
 use crate::db::{AgentEnd, Database, NewAgentRow, NewRunRow, StoredRun, StoredText, WorkflowTx};
 use crate::model::workflow::{WorkflowAgentStatus, WorkflowOriginKind, WorkflowRunStatus};
 
@@ -158,9 +161,32 @@ pub struct NewRun<'a> {
     pub commit: Option<&'a str>,
 }
 
-/// Save a new run and return its id. It begins with [`Event::Start`]; until
-/// then it is active and does nothing.
+/// What makes a run one of a workflow rather than of bots called from a chat.
+/// Only in such a run does a step's `access` limit its bots, does Claudette
+/// commit, and are bots told about a workflow.
+///
+/// Stored with the run (`workflow` in `extra_json`), because nothing else tells
+/// the two apart: bots called from a chat run a definition too, and anybody may
+/// give a workflow its id. A run without it is one of bots, as all runs of
+/// earlier versions are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowOrigin {
+    pub source: WorkflowSource,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RunExtra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow: Option<WorkflowOrigin>,
+}
+
+/// Save a new run of bots and return its id. It begins with [`Event::Start`];
+/// until then it is active and does nothing.
 pub fn create_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
+    insert_run(db, run, None)
+}
+
+fn insert_run(db: &Database, run: &NewRun<'_>, origin: Option<&WorkflowOrigin>) -> Stored<String> {
     for (step, spec) in &run.workflow.definition().steps {
         if let Step::Agents(spec) = spec {
             for bot in &spec.agents {
@@ -170,6 +196,12 @@ pub fn create_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
     }
     let id = uuid::Uuid::new_v4().to_string();
     let state = RunState::new(run.commit.map(str::to_string));
+    let extra = origin.map(|origin| {
+        encode(&RunExtra {
+            workflow: Some(origin.clone()),
+        })
+    });
+    let extra = extra.transpose()?;
     db.insert_workflow_run(&NewRunRow {
         id: &id,
         workspace_id: run.workspace_id,
@@ -183,6 +215,7 @@ pub fn create_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
         state_version: STATE_VERSION,
         state: &encode(&state)?,
         status: status_of(&state),
+        extra: extra.as_deref(),
     })?;
     Ok(id)
 }
@@ -190,9 +223,23 @@ pub fn create_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
 /// [`create_run`] and [`Event::Start`] in one transaction: after an error there
 /// is no run.
 pub fn start_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
-    // Held on `db`'s own connection, so `create_run` writes inside it.
+    start(db, run, None)
+}
+
+/// [`start_run`] for a workflow. Check [`access::read_only_writers`] first.
+/// Every bot a step names needs its copy in `bots`, by that name.
+pub fn start_workflow_run(
+    db: &Database,
+    run: &NewRun<'_>,
+    origin: &WorkflowOrigin,
+) -> Stored<String> {
+    start(db, run, Some(origin))
+}
+
+fn start(db: &Database, run: &NewRun<'_>, origin: Option<&WorkflowOrigin>) -> Stored<String> {
+    // Held on `db`'s own connection, so `insert_run` writes inside it.
     let tx = db.workflow_tx()?;
-    let id = create_run(db, run)?;
+    let id = insert_run(db, run, origin)?;
     let stored = tx.stored_run(&id)?.ok_or_else(|| no_such_run(&id))?;
     if let Applied::Ignored(why) = advance(&tx, &id, &stored, &Event::Start, None)? {
         return Err(StoreError::Inconsistent {
@@ -211,6 +258,8 @@ pub struct LoadedRun {
     pub workflow: Workflow,
     pub bots: Bots,
     pub state: RunState,
+    /// `None` for bots called from a chat.
+    pub origin: Option<WorkflowOrigin>,
 }
 
 /// Read a run. An active one that cannot be read ends, as in [`apply_event`].
@@ -293,12 +342,9 @@ fn advance(
     event: &Event,
     result: Option<&Value>,
 ) -> Stored<Applied> {
-    let LoadedRun {
-        workflow,
-        bots,
-        state,
-    } = read_run(run)?;
-    let next = apply(&workflow, &state, event);
+    let loaded = read_run(run)?;
+    let (workflow, state) = (&loaded.workflow, &loaded.state);
+    let next = apply(workflow, state, event);
     match next.ignored {
         None => {}
         Some(Ignored::NoSuchStep { step }) => return Err(no_such_step(&step)),
@@ -307,10 +353,10 @@ fn advance(
     let state_json = encode(&next.state)?;
     let event_json = encode(event)?;
 
-    settle(tx, run_id, &state, event, result)?;
+    settle(tx, run_id, state, event, result)?;
     let seq = tx.append_event(run_id, &event_json)?;
     for action in &next.actions {
-        save_action(tx, run_id, seq, &next.state, &bots, action)?;
+        save_action(tx, run_id, seq, &next.state, &loaded, action)?;
     }
     // Last, because it closes whatever is still open when the run is over.
     let over = next.state.is_over();
@@ -336,6 +382,7 @@ fn settle(
     }
     | Event::Finished { action, .. }
     | Event::Failed { action, .. }
+    | Event::CommitFailed { action, .. }
     | Event::AgentsChosen { action, .. }
     | Event::Answered { action, .. }) = event
     else {
@@ -365,7 +412,7 @@ fn settle(
             report: result,
             error: None,
         },
-        Event::Failed { reason, .. } => AgentEnd {
+        Event::Failed { reason, .. } | Event::CommitFailed { reason, .. } => AgentEnd {
             status: WorkflowAgentStatus::Failed,
             outcome: None,
             commit: None,
@@ -380,21 +427,28 @@ fn settle(
     Ok(())
 }
 
-/// Save an action the engine asked for. `state` is the one it left.
+/// Save an action the engine asked for. `state` is the one it left, `run` the
+/// run before it.
 fn save_action(
     tx: &WorkflowTx<'_>,
     run_id: &str,
     seq: i64,
     state: &RunState,
-    bots: &Bots,
+    run: &LoadedRun,
     action: &Action,
 ) -> Stored {
     let kind = kind_of(&action.kind);
     let id = (action.id.as_str(), action.step.as_str(), kind);
     tx.insert_action(run_id, seq, id, &encode(action)?)?;
     match &action.kind {
-        ActionKind::RunAgent { agent, .. } => {
-            let config = encode(bot_config(bots, &action.step, agent)?)?;
+        ActionKind::RunAgent { agent, access, .. } => {
+            // Everything that limits the agent reads this copy: its sends, its
+            // session's ceiling and the workspace's turn.
+            let copy = bot_config(&run.bots, &action.step, agent)?;
+            let config = match run.origin {
+                Some(_) => encode(&access::limited(*access, copy))?,
+                None => encode(copy)?,
+            };
             let row = NewAgentRow {
                 action_id: &action.id,
                 step: &action.step,
@@ -711,6 +765,7 @@ fn read_run(run: &StoredRun) -> Stored<LoadedRun> {
     let definition = definition.map_err(|e| unreadable("definition", e))?;
     let workflow = Workflow::parse(definition).map_err(StoreError::Definition)?;
     let bots = decode("bots", &run.bots)?;
+    let origin = read_origin(run)?;
     let state = read_state(run)?;
     if let Some(step) = state.step()
         && !workflow.definition().steps.contains_key(step)
@@ -726,7 +781,19 @@ fn read_run(run: &StoredRun) -> Stored<LoadedRun> {
         workflow,
         bots,
         state,
+        origin,
     })
+}
+
+/// What cannot be read ends the run: as one of bots, its steps would no longer
+/// limit them.
+fn read_origin(run: &StoredRun) -> Stored<Option<WorkflowOrigin>> {
+    let Some(extra) = &run.extra else {
+        return Ok(None);
+    };
+    let extra = extra.as_ref().map_err(|e| unreadable("origin", e))?;
+    let extra: RunExtra = serde_json::from_str(extra).map_err(|e| unreadable("origin", e))?;
+    Ok(extra.workflow)
 }
 
 fn read_state(run: &StoredRun) -> Stored<RunState> {
@@ -779,8 +846,18 @@ fn no_such_step(step: &str) -> StoreError {
     }
 }
 
+/// The copy of the bot a step calls `name`. Handles do not differ by case, so
+/// the copy may be kept under another spelling, such as a repository's own.
+pub(super) fn copy_of<'b>(bots: &'b Bots, name: &str) -> Option<&'b Value> {
+    let same = || {
+        bots.iter()
+            .find(|(key, _)| handle_key(key) == handle_key(name))
+    };
+    bots.get(name).or_else(|| Some(same()?.1))
+}
+
 fn bot_config<'b>(bots: &'b Bots, step: &str, bot: &str) -> Stored<&'b Value> {
-    bots.get(bot).ok_or_else(|| StoreError::MissingBot {
+    copy_of(bots, bot).ok_or_else(|| StoreError::MissingBot {
         step: step.into(),
         bot: bot.into(),
     })

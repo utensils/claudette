@@ -659,7 +659,7 @@ pub async fn run_workspace_setup(
 /// Returns `None` when the workspace has no worktree path yet (which
 /// shouldn't happen by the time we're about to spawn, but keeps the
 /// call sites defensive).
-async fn resolve_env_for_workspace(
+pub(crate) async fn resolve_env_for_workspace(
     state: &AppState,
     ws: &Workspace,
     repo_path: &str,

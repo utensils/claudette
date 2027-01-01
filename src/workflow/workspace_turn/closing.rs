@@ -88,7 +88,7 @@ impl WorkspaceTurns {
                 return Err(InUse::Closing);
             }
             // Before the live sessions: a turn leaves these for those.
-            if !seen.starting.is_empty() || seen.reading > 0 {
+            if !seen.starting.is_empty() || !seen.reading.is_empty() {
                 return Err(InUse::TurnStarting);
             }
             seen.closing = true;

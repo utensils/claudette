@@ -26,6 +26,7 @@ mod routing;
 mod step;
 mod trust;
 mod turns;
+mod workflow;
 
 struct TestEnv {
     plugins: Mutex<Arc<PluginRegistry>>,
@@ -37,6 +38,9 @@ struct TestEnv {
     /// The database [`WorkflowEnv::wake`] writes to.
     db_path: Mutex<PathBuf>,
     asked: Mutex<Vec<String>>,
+    command_env: Mutex<ResolvedEnv>,
+    /// Runs once, while the environment of a command is made.
+    on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for TestEnv {
@@ -50,6 +54,8 @@ impl Default for TestEnv {
             turns: Mutex::default(),
             db_path: Mutex::default(),
             asked: Mutex::default(),
+            command_env: Mutex::default(),
+            on_command_env: Mutex::default(),
         }
     }
 }
@@ -83,6 +89,13 @@ impl WorkflowEnv for TestEnv {
     }
     async fn plugins(&self) -> Arc<PluginRegistry> {
         self.plugins.lock().unwrap().clone()
+    }
+    async fn command_env(&self, _: &Workspace, _: &str) -> ResolvedEnv {
+        let once = self.on_command_env.lock().unwrap().take();
+        if let Some(once) = once {
+            once();
+        }
+        self.command_env.lock().unwrap().clone()
     }
 }
 
@@ -177,6 +190,8 @@ impl Fixture {
         self.env.closing.store(false, Ordering::SeqCst);
         let host = FakeAgentHost::new(&self.path);
         *host.shas.lock().unwrap() = self.host.shas.lock().unwrap().clone();
+        let real = self.host.real_shas.load(Ordering::SeqCst);
+        host.real_shas.store(real, Ordering::SeqCst);
         self.host = host;
         let old = self.executor.runtime.owner().to_string();
         self.db()
@@ -244,6 +259,12 @@ fn executor(host: &Arc<FakeAgentHost>, env: &Arc<TestEnv>) -> Executor {
 }
 
 impl Executor {
+    /// A turn that began just now ended.
+    async fn on_turn_end(&self, session: &str, end: TurnEnd) {
+        self.on_end_of_turn(session, std::time::Instant::now(), end)
+            .await;
+    }
+
     /// One look at every workspace where a bot has or waits for a turn.
     async fn settle_turns(&self, now: DateTime<Utc>) {
         let in_use = self.turns().in_use();

@@ -30,8 +30,9 @@
 //! finished. The database knows the order, so a restart or another try does
 //! not change it.
 //!
-//! **Read-only bots** are left out: they never wait, and nobody waits for
-//! them. Their sessions cannot edit whoever sends into them.
+//! **Read-only bots** are left out: they only wait for the chat they go on in,
+//! and nobody waits for them. Their sessions cannot edit whoever sends into
+//! them.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -161,8 +162,9 @@ struct WorkspaceTurn {
 struct Seen {
     /// Chat turns that may start and are not live yet, per session.
     starting: HashMap<String, usize>,
-    /// The same for the sessions of read-only bots, which hold up no bot.
-    reading: usize,
+    /// The same for the sessions of read-only bots, which hold up no bot but
+    /// the one that goes on there.
+    reading: HashMap<String, usize>,
     /// Somebody holds a [`Closing`].
     closing: bool,
     /// The bot this process gave the turn to. Kept past the end of its row,
@@ -187,7 +189,16 @@ pub struct StartedTurn(Option<(Arc<WorkspaceTurn>, Starting)>);
 
 enum Starting {
     Chat(String),
-    ReadOnly,
+    ReadOnly(String),
+}
+
+fn one_less(starting: &mut HashMap<String, usize>, session: &str) {
+    if let Some(count) = starting.get_mut(session) {
+        *count -= 1;
+        if *count == 0 {
+            starting.remove(session);
+        }
+    }
 }
 
 impl Drop for StartedTurn {
@@ -196,18 +207,9 @@ impl Drop for StartedTurn {
             return;
         };
         let mut seen = lock(&turn.seen);
-        let session = match starting {
-            Starting::Chat(session) => session,
-            Starting::ReadOnly => {
-                seen.reading -= 1;
-                return;
-            }
-        };
-        if let Some(count) = seen.starting.get_mut(&session) {
-            *count -= 1;
-            if *count == 0 {
-                seen.starting.remove(&session);
-            }
+        match starting {
+            Starting::Chat(session) => one_less(&mut seen.starting, &session),
+            Starting::ReadOnly(session) => one_less(&mut seen.reading, &session),
         }
         drop(seen);
         // It is live now, or its send failed.
@@ -342,7 +344,7 @@ impl WorkspaceTurns {
         };
         let turn = self.of(&workspace_id);
         if reads_only {
-            return begin_reading(turn).await;
+            return begin_reading(turn, session).await;
         }
         let _door = turn.door.lock().await;
         if lock(&turn.seen).closing {
@@ -437,6 +439,28 @@ impl WorkspaceTurns {
         }))
     }
 
+    /// What a bot that goes on in `session` waits for, if a turn runs there or
+    /// is on its way, whoever began it.
+    pub(super) async fn taken(
+        &self,
+        workspace_id: &str,
+        session: &str,
+        live: impl Future<Output = Option<SessionLiveness>> + Send,
+    ) -> Option<Blocked> {
+        // Before the look, so that a change during it is noticed.
+        let seen = self.signal.changes(workspace_id);
+        let turn = self.of(workspace_id);
+        let starts = {
+            let seen = lock(&turn.seen);
+            seen.starting.contains_key(session) || seen.reading.contains_key(session)
+        };
+        let busy = starts || live.await.is_some_and(|live| !live.idle());
+        busy.then(|| Blocked {
+            blocker: Blocker::Chat(session.into()),
+            seen,
+        })
+    }
+
     /// The bot this process gave the workspace's turn to.
     pub(super) fn given_to(&self, workspace_id: &str) -> Option<Editor> {
         let turn = lock(&self.workspaces).get(workspace_id)?.clone();
@@ -527,14 +551,18 @@ fn next_in_line(
 
 /// The turn of a read-only bot's session. It waits for nobody, except to learn
 /// whether a workspace that is being looked at is really closed.
-async fn begin_reading(turn: Arc<WorkspaceTurn>) -> Result<StartedTurn, TurnRefused> {
+async fn begin_reading(
+    turn: Arc<WorkspaceTurn>,
+    session: &str,
+) -> Result<StartedTurn, TurnRefused> {
     let begin = || {
         let mut seen = lock(&turn.seen);
         if seen.closing {
             return Err(TurnRefused::Closing);
         }
-        seen.reading += 1;
-        Ok(StartedTurn(Some((turn.clone(), Starting::ReadOnly))))
+        *seen.reading.entry(session.to_string()).or_default() += 1;
+        let reading = Starting::ReadOnly(session.to_string());
+        Ok(StartedTurn(Some((turn.clone(), reading))))
     };
     if let Ok(begun) = begin() {
         return Ok(begun);
@@ -579,7 +607,7 @@ async fn editor_of(
 /// This is all a process without bots, such as the standalone server, needs.
 pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Option<Editor>> {
     for row in db.workflow_agents_at_work(workspace_id)? {
-        if !session_bot(db, &row.session_id)?.is_some_and(|access| access.edits_files())
+        if !stored_access(row.bot_config).edits_files()
             || !row
                 .claimed_by
                 .as_deref()

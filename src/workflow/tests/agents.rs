@@ -104,12 +104,11 @@ fn a_retried_agent_that_answers_counts() {
 }
 
 #[test]
-fn a_command_that_cannot_run_is_retried_then_asks() {
+fn a_command_that_cannot_run_asks_and_is_never_retried() {
     let mut sim = Sim::new(plan_to_pr());
     sim.finish("ready", "c0");
     sim.answer("approve");
     sim.finish("completed", "c1");
-    sim.fail();
     assert!(matches!(sim.open().kind, ActionKind::RunCommand { .. }));
     sim.fail();
     let reason = "timed out".into();
@@ -117,6 +116,54 @@ fn a_command_that_cannot_run_is_retried_then_asks() {
     sim.answer("stop");
     let step = Some("checks".into());
     assert_eq!(sim.state.position, Position::Stopped { step });
+}
+
+/// Whatever the definition says about failures: that is for agents.
+#[test]
+fn a_command_or_scm_action_without_a_result_always_goes_to_the_owner() {
+    let steps = [
+        json!({"type": "command", "run": ["make"], "needs_approval": false, "on": {"passed": "done", "failed": "done"}}),
+        json!({"type": "scm", "action": "create_pull_request", "needs_approval": false, "on": {"created": "done"}}),
+    ];
+    for mut step in steps {
+        step["stage"] = json!("in_flight");
+        let mut sim = Sim::new(json!({
+            "version": 1, "id": "one", "start": "work",
+            "defaults": {"failed": {"retry": 5, "then": "done"}},
+            "steps": {"work": step, "done": {"type": "end", "stage": "done"}},
+        }));
+        sim.fail();
+        let reason = "timed out".into();
+        assert_eq!(assert_asking(&sim), Why::ActionFailed { reason });
+        // Only their answer runs it again.
+        sim.answer("retry");
+        assert!(!matches!(sim.open().kind, ActionKind::AskOwner { .. }));
+        sim.expect("work");
+        sim.assert_ids_unique();
+    }
+}
+
+#[test]
+fn a_commit_that_fails_asks_the_owner_and_starts_no_agent() {
+    let commit_failed = |sim: &Sim| Event::CommitFailed {
+        action: sim.open().id,
+        reason: "a hook said no".into(),
+    };
+    let mut sim = Sim::new(plan_to_pr());
+    // Nothing of a step that reads is committed.
+    let action = sim.open().id;
+    sim.refuse(commit_failed(&sim), Ignored::WrongEvent { action });
+    sim.finish("ready", "c0");
+    sim.answer("approve");
+    sim.send(commit_failed(&sim));
+    let reason = "a hook said no".into();
+    assert_eq!(assert_asking(&sim), Why::CommitFailed { reason });
+    assert!(!sim.state.evidence.contains_key("implement"));
+    sim.answer("retry");
+    sim.expect("implement");
+    sim.finish("completed", "c1");
+    sim.expect("checks");
+    sim.assert_ids_unique();
 }
 
 #[test]

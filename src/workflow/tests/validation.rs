@@ -248,6 +248,15 @@ fn agents_steps() {
             agent: "a".into()
         }]
     );
+    // Handles are the same in any case.
+    let twice = changed(|s| s["plan"]["use"] = json!(["critic", "Critic"]));
+    assert_eq!(
+        twice,
+        [E::DuplicateAgent {
+            step: "plan".into(),
+            agent: "Critic".into()
+        }]
+    );
     let combine = changed(|s| s["plan"]["combine"] = json!("findings"));
     assert_eq!(
         combine,

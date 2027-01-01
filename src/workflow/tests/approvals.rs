@@ -252,7 +252,6 @@ fn approved(def: Value) -> Sim {
 fn a_retry_after_the_commit_moved_is_not_an_approval() {
     let mut sim = approved(released_after_approval());
     sim.fail();
-    sim.fail();
     assert!(matches!(sim.state.position, Position::AskOwner { .. }));
     let ask = sim.open().id;
     sim.send(moved("c2"));
@@ -266,7 +265,6 @@ fn a_retry_after_the_commit_moved_is_not_an_approval() {
 
     // With the commit still, a retry is all it takes.
     let mut sim = approved(released_after_approval());
-    sim.fail();
     sim.fail();
     sim.answer("retry");
     sim.expect("release");
@@ -714,7 +712,6 @@ fn a_way_around_the_gate_is_refused_and_a_lost_approval_is_asked_for_again() {
 fn a_retry_on_another_commit_goes_back_to_the_gate() {
     let mut sim = opening_an_approved_pull_request();
     sim.fail();
-    sim.fail();
     let ask = sim.open().id;
     sim.send(moved("c2"));
     sim.send(answered(&ask, "retry"));
@@ -722,7 +719,6 @@ fn a_retry_on_another_commit_goes_back_to_the_gate() {
 
     // With the commit still, a retry is all it takes.
     let mut sim = opening_an_approved_pull_request();
-    sim.fail();
     sim.fail();
     sim.answer("retry");
     sim.expect("open_pr");

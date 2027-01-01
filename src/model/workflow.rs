@@ -161,6 +161,18 @@ pub struct WorkflowRunAgent {
     pub finished_at: Option<String>,
 }
 
+/// What the owner answered to one question of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OwnerAnswer {
+    /// The question's action.
+    pub action_id: String,
+    /// The gate, or the step the run asked about.
+    pub step: String,
+    pub answer: String,
+    pub comment: Option<String>,
+    pub answered_at: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
