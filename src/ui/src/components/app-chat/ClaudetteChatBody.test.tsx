@@ -50,6 +50,23 @@ vi.mock("../../services/tauri/factory", async (importOriginal) => {
 
 import { ClaudetteChatBody } from "./ClaudetteChatBody";
 
+function editDraft(input: HTMLTextAreaElement, text: string) {
+  return actUi(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function pressEnter(input: HTMLTextAreaElement, options: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", {
+    key: "Enter", bubbles: true, cancelable: true, ...options,
+  });
+  await actUi(() => {
+    input.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+
 function makeProposal(
   overrides: Partial<AppChatFactoryProposal> = {},
 ): AppChatFactoryProposal {
@@ -94,6 +111,8 @@ describe("ClaudetteChatBody", () => {
     vi.clearAllMocks();
     useAppStore.setState({
       appChat: { ...INITIAL_APP_CHAT_STATE },
+      appChatDraft: "",
+      appChatSending: false,
       repositories: [],
       workspaces: [],
       factories: [],
@@ -124,6 +143,93 @@ describe("ClaudetteChatBody", () => {
 
     expect(mocks.appChatSendMessage).toHaveBeenCalledTimes(1);
     expect(mocks.appChatSendMessage.mock.calls[0][0].content).toContain("workspace");
+  });
+
+  it("leaves Shift+Enter and IME confirmation alone, then sends the multiline draft once", async () => {
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const input = container.querySelector("textarea")!;
+    await editDraft(input, "  Review changes\nSummarize them  ");
+    expect(await pressEnter(input, { shiftKey: true })).toBe(false);
+    expect(await pressEnter(input, { isComposing: true })).toBe(false);
+    expect(await pressEnter(input, { keyCode: 229 })).toBe(false);
+    expect(mocks.appChatSendMessage).not.toHaveBeenCalled();
+
+    expect(await pressEnter(input)).toBe(true);
+    expect(mocks.appChatSendMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.appChatSendMessage.mock.calls[0][0].content).toBe("Review changes\nSummarize them");
+    expect(input.value).toBe("");
+  });
+
+  it("fits wrapped content and shrinks back to one row after sending", async () => {
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const input = container.querySelector("textarea")!;
+    // happy-dom has no layout engine, so stand in for the browser's measurement.
+    Object.defineProperty(input, "scrollHeight", { get: () => input.value ? 72 : 32 });
+    await editDraft(input, "First line\nSecond line\nThird line");
+    expect(input.style.height).toBe("72px");
+    await pressEnter(input);
+    expect(input.style.height).toBe("32px");
+  });
+
+  it("keeps unsent text when using a starter or moving to the drawer", async () => {
+    const { container, rerender } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const input = container.querySelector("textarea")!;
+    await editDraft(input, "Save this for later");
+    await actUi(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="app-chat-empty-state"] button')!.click();
+    });
+    expect(input.value).toBe("Save this for later");
+    await rerender(<ClaudetteChatBody key="drawer" mode="drawer" />);
+    expect(container.querySelector("textarea")!.value).toBe("Save this for later");
+  });
+
+  it("keeps edits made during a send and blocks duplicate submissions", async () => {
+    let finish!: () => void;
+    mocks.appChatSendMessage.mockReturnValueOnce(new Promise<void>((resolve) => {
+      finish = resolve;
+    }));
+    const { container } = await renderUi(<ClaudetteChatBody mode="drawer" />);
+    const input = container.querySelector("textarea")!;
+    await editDraft(input, "First question");
+    await pressEnter(input);
+    await editDraft(input, "Follow-up");
+    await pressEnter(input);
+    expect(mocks.appChatSendMessage).toHaveBeenCalledTimes(1);
+    await actUi(finish);
+    expect(input.value).toBe("Follow-up");
+  });
+
+  it("keeps failed drafts for retry and returns focus after clicking Send", async () => {
+    mocks.appChatSendMessage.mockRejectedValueOnce(new Error("Could not send"));
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const input = container.querySelector("textarea")!;
+    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+    await editDraft(input, "  ");
+    expect(send.disabled).toBe(true);
+    await editDraft(input, "Retry this");
+    await actUi(() => {
+      send.focus();
+      send.click();
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not send");
+    expect(input.value).toBe("Retry this");
+    expect(document.activeElement).toBe(input);
+    await actUi(() => send.click());
+    expect(input.value).toBe("");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("lets you draft while running without sending or stopping on Enter", async () => {
+    useAppStore.setState({ appChat: { ...INITIAL_APP_CHAT_STATE, status: "running" } });
+    const { container } = await renderUi(<ClaudetteChatBody mode="drawer" />);
+    const input = container.querySelector("textarea")!;
+    await editDraft(input, "Next question");
+    await pressEnter(input);
+    expect(mocks.appChatSendMessage).not.toHaveBeenCalled();
+    expect(mocks.appChatStop).not.toHaveBeenCalled();
+    await actUi(() => container.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click());
+    expect(mocks.appChatStop).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("Next question");
   });
 
   it("renders messages and expandable tool calls", async () => {
