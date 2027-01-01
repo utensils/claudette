@@ -171,10 +171,7 @@ impl Executor {
         let workflow = one_step(&copies)?;
         let mut bots = Bots::new();
         for copy in &copies {
-            let json = serde_json::to_value(copy).map_err(|e| {
-                StoreError::Database(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-            })?;
-            bots.insert(copy.bot.handle.clone(), json);
+            bots.insert(copy.bot.handle.clone(), copy.to_value()?);
         }
         // Before the run is saved: a run in a sleeping workspace is stopped.
         let woken = self.env.wake(&start.workspace_id).await;

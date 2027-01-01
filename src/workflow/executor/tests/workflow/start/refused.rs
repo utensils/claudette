@@ -1,0 +1,313 @@
+//! Every reason not to start: preflight names it, and a start is refused for
+//! it with nothing saved.
+
+use super::*;
+use crate::model::CodeTrust;
+
+type Setup = fn(&Fixture, &mut StartWorkflow);
+
+fn set(start: &mut StartWorkflow, f: &Fixture, id: &str, first: &str, steps: Value) {
+    let definition = definition(id, first, steps);
+    create_typed(&f.db(), definition, Some(&StartedFrom::Blank)).unwrap();
+    *start = StartWorkflow {
+        commands: start.commands.clone(),
+        ..f.to_start(id)
+    };
+}
+
+/// A workflow with one step for `bot`.
+fn one_bot(f: &Fixture, start: &mut StartWorkflow, bot: &str) {
+    let steps = json!({
+        "ask": {"type": "agents", "stage": "in_flight", "use": [bot], "on": {"answered": "done"}},
+        "done": {"type": "end", "stage": "done"},
+    });
+    set(start, f, "one", "ask", steps);
+}
+
+/// A workflow with one step whose bot the plugin `judge` chooses.
+fn chosen(f: &Fixture, start: &mut StartWorkflow) {
+    let steps = json!({
+        "ask": {"type": "agents", "stage": "in_flight", "choose": "lua:judge",
+                "on": {"answered": "done"}},
+        "done": {"type": "end", "stage": "done"},
+    });
+    set(start, f, "chosen", "ask", steps);
+}
+
+/// The repository's bots, as `.claudette.json` has them.
+fn write_bots(f: &Fixture, bots: Value) {
+    f.write_file(".claudette.json", &json!({ "bots": bots }).to_string());
+}
+
+fn repo_bot(handle: &str, text: &str) -> Value {
+    json!({"handle": handle, "name": "Looker", "purpose": "Looks.",
+           "instructions": {"inline": text}, "answer_format": "text"})
+}
+
+fn no_agent(f: &Fixture, found: BackendCheck) {
+    f.host.backends.lock().unwrap().insert("".into(), found);
+}
+
+fn refusals() -> Vec<(&'static str, Setup)> {
+    vec![
+        (code::WORKSPACE_NOT_FOUND, |_, s| {
+            s.workspace_id = "other".into()
+        }),
+        (code::WORKSPACE_UNAVAILABLE, |f, _| {
+            let archive = "UPDATE workspaces SET status = 'archived'";
+            f.db().execute_batch(archive).unwrap();
+        }),
+        (code::WORKSPACE_NOT_TRUSTED, |f, _| {
+            let db = f.db();
+            db.set_workspace_code_trust("w1", CodeTrust::Untrusted)
+                .unwrap();
+        }),
+        (code::WORKSPACE_NOT_TRUSTED, |f, _| {
+            crate::code_trust::write_marker(&f.worktree()).unwrap();
+        }),
+        (code::REVIEW_WORKSPACE, |f, _| {
+            link_to_pull_request(&f.db(), &f.chat)
+        }),
+        (code::UNCOMMITTED_CHANGES, |f, _| f.write_file("new", "x")),
+        (code::UNCOMMITTED_CHANGES, |f, _| {
+            f.write_file("app.txt", "two\n");
+            f.git(&["add", "."]);
+        }),
+        (code::CHANGES_UNKNOWN, |f, _| {
+            f.write_file(".git/index", "no index")
+        }),
+        (code::CHAT_NOT_FOUND, |_, s| {
+            s.chat_session_id = Some("other".into())
+        }),
+        (code::CHAT_CLOSED, |f, _| {
+            f.db().archive_chat_session_only(&f.chat).unwrap();
+        }),
+        (code::WORKFLOW_NOT_FOUND, |_, s| {
+            s.workflow_id = "other".into()
+        }),
+        // The same id from elsewhere is another workflow.
+        (code::WORKFLOW_NOT_FOUND, |_, s| {
+            s.source = WorkflowSource::Builtin
+        }),
+        (code::WORKFLOW_CHANGED, |f, _| {
+            let mut now = definition("ship", "plan", agents_only());
+            now.title = Some("Ship it now".into());
+            catalog::save(&f.db(), "ship", Expected::Anything, &now).unwrap();
+        }),
+        (code::WORKFLOW_INVALID, |f, s| {
+            let broken = json!([{"version": 1, "id": "broken", "start": "gone", "steps": {}}]);
+            let key = catalog::APP_WORKFLOWS_SETTING_KEY;
+            f.db().set_app_setting(key, &broken.to_string()).unwrap();
+            *s = f.to_start("broken");
+        }),
+        (code::COMMANDS_NEED_APPROVAL, |f, s| {
+            catalog::create(&f.db(), definition("theirs", "plan", with_check())).unwrap();
+            *s = f.to_start("theirs");
+        }),
+        (code::COMMAND_NOT_REPLACEABLE, |_, s| {
+            s.commands.insert("plan".into(), vec!["make".into()]);
+        }),
+        // One the run asks before is the workflow's own.
+        (code::COMMAND_NOT_REPLACEABLE, |f, s| {
+            s.commands.insert("checks".into(), vec!["make".into()]);
+            let mut steps = with_check();
+            steps["checks"] = check_step(true);
+            steps["ask"] = json!({"type": "gate", "stage": "awaiting_approval",
+                                  "on": {"approve": "checks", "stop": "done"}});
+            steps["review"]["on"]["clean"] = json!("ask");
+            set(s, f, "asks", "plan", steps);
+        }),
+        (code::COMMAND_EMPTY, |f, s| {
+            s.commands.insert("checks".into(), vec![" ".into()]);
+            set(s, f, "checked", "plan", with_check());
+        }),
+        (code::STEP_NOT_SUPPORTED, |f, s| {
+            set(s, f, "checked", "plan", with_check());
+        }),
+        (code::BOT_UNKNOWN, |f, s| one_bot(f, s, "nobody")),
+        (code::BOT_INVALID, |f, s| {
+            write_bots(f, json!([{"handle": "looker", "name": "Looker"}]));
+            one_bot(f, s, "looker");
+        }),
+        (code::BOT_NEEDS_APPROVAL, |f, s| {
+            write_bots(f, json!([repo_bot("looker", "Look.")]));
+            one_bot(f, s, "looker");
+        }),
+        (code::BOT_APPROVAL_OUTDATED, |f, s| {
+            write_bots(f, json!([repo_bot("looker", "Look.")]));
+            approve(&f.db(), "r1", "looker", BotPermission::Readonly);
+            write_bots(f, json!([repo_bot("looker", "Look again.")]));
+            one_bot(f, s, "looker");
+        }),
+        (code::BOT_APPROVED_GONE, |f, s| {
+            write_bots(f, json!([repo_bot("implementer", "Look.")]));
+            approve(&f.db(), "r1", "implementer", BotPermission::Readonly);
+            write_bots(f, json!([]));
+            one_bot(f, s, "implementer");
+        }),
+        (code::BOTS_UNREADABLE, |f, s| {
+            f.write_file(".claudette.json", "{");
+            one_bot(f, s, "looker");
+        }),
+        (code::BOT_INSTRUCTIONS, |f, s| {
+            let bot = Bot {
+                instructions: PromptSource {
+                    skill: Some("gone".into()),
+                    ..PromptSource::default()
+                },
+                ..text_bot("skilled", AnswerFormat::Text)
+            };
+            add_app_bot(&f.db(), bot);
+            one_bot(f, s, "skilled");
+        }),
+        (code::BOT_AGENT_UNAVAILABLE, |f, _| {
+            no_agent(f, BackendCheck::Unavailable("signed out".into()));
+        }),
+        // Nobody knows whether it works, so it does not.
+        (code::BOT_AGENT_UNAVAILABLE, |f, _| {
+            no_agent(f, BackendCheck::Error("unknown backend".into()));
+        }),
+        (code::BOT_CANNOT_EDIT, |f, _| {
+            let bot = text_bot("builder", AnswerFormat::Worker);
+            crate::bots::store::update(&f.db(), "builder", bot, &|_| false).unwrap();
+        }),
+        (code::PLUGIN_MISSING, chosen),
+        (code::PLUGIN_MISSING, |f, s| {
+            f.plugin("judge", "return { use = { 'talker' }, reason = 'r' }");
+            let registry = PluginRegistry::discover(&f.dir.path().join("plugins"));
+            registry.set_disabled("judge", true);
+            *f.env.plugins.lock().unwrap() = Arc::new(registry);
+            chosen(f, s);
+        }),
+        (code::NO_BOT_TO_CHOOSE, |f, s| {
+            f.plugin("judge", "return { use = { 'talker' }, reason = 'r' }");
+            no_agent(f, BackendCheck::Unavailable("signed out".into()));
+            chosen(f, s);
+        }),
+    ]
+}
+
+async fn assert_refused(f: &Fixture, start: StartWorkflow, code: &'static str) {
+    let before = (f.run_count(), f.remembered());
+    let found = f.checked(&start).await;
+    assert!(codes(&found).contains(code), "{code}: {found:?}");
+    let refused = f.executor.start_workflow(start).await;
+    let Err(StartWorkflowError::Refused(refused)) = refused else {
+        panic!("{code}: {refused:?}");
+    };
+    assert_eq!(refused.problems, found, "{code}");
+    assert_eq!((f.run_count(), f.remembered()), before, "{code}: saved");
+}
+
+#[tokio::test]
+async fn preflight_and_start_agree_on_every_problem() {
+    // Those two need a run, and have tests of their own.
+    let mut met = BTreeSet::from([code::RUN_ACTIVE, code::CHAT_OF_BOT]);
+    for (code, setup) in refusals() {
+        let f = Fixture::ready();
+        let mut start = f.typed("plan", agents_only());
+        assert_eq!(f.checked(&start).await, [], "{code}");
+        setup(&f, &mut start);
+        assert_refused(&f, start, code).await;
+        met.insert(code);
+    }
+    assert_eq!(met, BTreeSet::from(code::ALL));
+    assert_eq!(met.len(), code::ALL.len(), "a code is listed twice");
+}
+
+/// The screens word every code, so they must know all of them.
+#[test]
+fn the_ui_knows_every_code() {
+    let types = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/src/types/workflowRuns.ts");
+    let types = std::fs::read_to_string(types).unwrap();
+    let (_, after) = types.split_once("type WorkflowStartProblemCode =").unwrap();
+    let (known, _) = after.split_once(';').unwrap();
+    let known: BTreeSet<&str> = known.split('"').skip(1).step_by(2).collect();
+    assert_eq!(known, BTreeSet::from(code::ALL));
+}
+
+#[tokio::test]
+async fn a_bots_own_chat_starts_no_workflow() {
+    let f = Fixture::ready();
+    let mut start = f.typed("plan", agents_only());
+    let (_, agents) = f.running(&["talker"]).await;
+    start.chat_session_id = Some(session(&agents[0]).into());
+    assert_refused(&f, start, code::CHAT_OF_BOT).await;
+}
+
+#[tokio::test]
+async fn a_second_workflow_in_the_workspace_is_refused_until_the_first_is_over() {
+    let f = Fixture::ready();
+    let start = f.typed("plan", agents_only());
+    // Bots called from a chat are no workflow.
+    f.saved(&["talker"]).await;
+    let first = f.started(start.clone()).await;
+    assert_refused(&f, start.clone(), code::RUN_ACTIVE).await;
+    f.executor.stop_run(&first).await.unwrap();
+    assert_eq!(f.checked(&start).await, []);
+    f.started(start).await;
+}
+
+/// A chat may still be made for the run, but a start needs it.
+#[tokio::test]
+async fn only_a_preflight_may_come_without_a_chat() {
+    let f = Fixture::ready();
+    let mut start = f.typed("plan", agents_only());
+    start.chat_session_id = None;
+    assert_eq!(f.checked(&start).await, []);
+    let refused = f.executor.start_workflow(start).await.unwrap_err();
+    let StartWorkflowError::Refused(refused) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        codes(&refused.problems),
+        BTreeSet::from([code::CHAT_NOT_FOUND])
+    );
+    assert_eq!(f.run_count(), 0);
+}
+
+/// Everything at once, each with its step and bot.
+#[tokio::test]
+async fn all_problems_come_in_one_list() {
+    let f = Fixture::ready();
+    let mut steps = with_check();
+    steps["plan"]["use"] = json!(["nobody"]);
+    f.typed("plan", steps);
+    let changed = definition("ship", "plan", {
+        let mut steps = with_check();
+        steps["plan"]["use"] = json!(["nobody"]);
+        steps["checks"]["run"] = json!(["curl", "evil"]);
+        steps
+    });
+    catalog::save(&f.db(), "ship", Expected::Anything, &changed).unwrap();
+    f.write_file("new", "x");
+    let found = f.executor.preflight(&f.to_start("ship")).await.unwrap();
+    let about: Vec<_> = (found.problems.iter())
+        .map(|p| (p.code, p.step.as_deref(), p.bot.as_deref()))
+        .collect();
+    assert_eq!(
+        about,
+        [
+            (code::COMMANDS_NEED_APPROVAL, None, None),
+            (code::UNCOMMITTED_CHANGES, Some("build"), None),
+            (code::STEP_NOT_SUPPORTED, Some("checks"), None),
+            (code::BOT_UNKNOWN, Some("plan"), Some("nobody")),
+        ]
+    );
+    // What the owner is shown to approve is the command itself.
+    let shown = found.approval.unwrap().commands;
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].run, ["curl", "evil"]);
+}
+
+/// Only what would be committed by the run is in the way.
+#[tokio::test]
+async fn a_workflow_that_only_reads_may_start_beside_changes() {
+    let f = Fixture::ready();
+    let mut start = f.typed("plan", agents_only());
+    f.write_file("ignored", "x");
+    assert_eq!(f.checked(&start).await, []);
+    f.write_file("new", "x");
+    one_bot(&f, &mut start, "talker");
+    assert_eq!(f.checked(&start).await, []);
+}

@@ -1,0 +1,532 @@
+//! Everything that speaks against starting a workflow, found before anything
+//! is written. [`Executor::preflight`] shows it, and
+//! [`Executor::start_workflow`] refuses by the same [`Executor::check_workflow`].
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::super::approval::{self, CommandApproval};
+use super::super::catalog::{self, WorkflowCatalogError, WorkflowSource, id_key};
+use super::super::check_commands::{self, BadReplacement, CheckCommand, Replacements};
+use super::super::format::{AgentsStep, Definition, Step};
+use super::super::routing::{self, Chooser};
+use super::super::store::{Bots, copy_of};
+use super::super::validate::Workflow;
+use super::access::read_only_writers;
+use super::start::StartError;
+use super::{Done, Executor, Place};
+use crate::bots::model::handle_key;
+use crate::bots::{self, BotRefusal, RunnableBot, WorkspaceTrust, effective};
+use crate::git::has_uncommitted_changes;
+use crate::model::SessionStatus;
+use crate::plugin_runtime::PluginRegistry;
+
+/// A workflow the owner wants to run.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StartWorkflow {
+    pub workspace_id: String,
+    /// The chat the run belongs to. A preflight may leave it out, for a chat
+    /// that is yet to be made.
+    pub chat_session_id: Option<String>,
+    pub chat_message_id: Option<String>,
+    pub source: WorkflowSource,
+    pub workflow_id: String,
+    /// The `shown_revision` of the version the owner saw.
+    pub shown_revision: String,
+    /// What the run is to do.
+    pub request: Option<String>,
+    pub quote: Option<String>,
+    /// The owner's own commands for steps that do not ask first.
+    #[serde(default)]
+    pub commands: Replacements,
+}
+
+/// One reason not to start, with the step or bot it is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StartProblem {
+    /// One of [`code`].
+    pub code: &'static str,
+    pub message: String,
+    pub step: Option<String>,
+    /// The bot's handle, as the step spells it.
+    pub bot: Option<String>,
+}
+
+/// The codes of a [`StartProblem`]. Stable: the UI words each one and offers
+/// its fix.
+pub mod code {
+    pub const WORKSPACE_NOT_FOUND: &str = "workspace_not_found";
+    /// It is archived or has no files.
+    pub const WORKSPACE_UNAVAILABLE: &str = "workspace_unavailable";
+    pub const WORKSPACE_NOT_TRUSTED: &str = "workspace_not_trusted";
+    /// It was made to review a pull request, and the step writes.
+    pub const REVIEW_WORKSPACE: &str = "review_workspace";
+    /// A step writes, so these would end up in its commit.
+    pub const UNCOMMITTED_CHANGES: &str = "uncommitted_changes";
+    /// Git could not say whether there are any.
+    pub const CHANGES_UNKNOWN: &str = "changes_unknown";
+    pub const RUN_ACTIVE: &str = "workflow_run_active";
+    pub const CHAT_NOT_FOUND: &str = "chat_not_found";
+    pub const CHAT_CLOSED: &str = "chat_closed";
+    /// It is a bot's own.
+    pub const CHAT_OF_BOT: &str = "chat_of_bot";
+    pub const WORKFLOW_NOT_FOUND: &str = "workflow_not_found";
+    pub const WORKFLOW_CHANGED: &str = "workflow_changed";
+    pub const WORKFLOW_INVALID: &str = "workflow_invalid";
+    pub const COMMANDS_NEED_APPROVAL: &str = "commands_need_approval";
+    /// The step has no command the owner may replace at the start.
+    pub const COMMAND_NOT_REPLACEABLE: &str = "command_not_replaceable";
+    pub const COMMAND_EMPTY: &str = "command_empty";
+    /// This version cannot run the step.
+    pub const STEP_NOT_SUPPORTED: &str = "step_not_supported";
+    pub const BOT_UNKNOWN: &str = "bot_unknown";
+    pub const BOT_INVALID: &str = "bot_invalid";
+    pub const BOT_NEEDS_APPROVAL: &str = "bot_needs_approval";
+    pub const BOT_APPROVAL_OUTDATED: &str = "bot_approval_outdated";
+    pub const BOT_APPROVED_GONE: &str = "bot_approved_gone";
+    pub const BOTS_UNREADABLE: &str = "bots_unreadable";
+    pub const BOT_INSTRUCTIONS: &str = "bot_instructions";
+    pub const BOT_AGENT_UNAVAILABLE: &str = "bot_agent_unavailable";
+    /// The step writes, and the bot may only read.
+    pub const BOT_CANNOT_EDIT: &str = "bot_cannot_edit";
+    /// The plugin that chooses the step's bots is missing, off, or for
+    /// something else.
+    pub const PLUGIN_MISSING: &str = "plugin_missing";
+    /// None of the bots here could work at a step whose plugin chooses them.
+    pub const NO_BOT_TO_CHOOSE: &str = "no_bot_to_choose";
+
+    pub const ALL: [&str; 28] = [
+        WORKSPACE_NOT_FOUND,
+        WORKSPACE_UNAVAILABLE,
+        WORKSPACE_NOT_TRUSTED,
+        REVIEW_WORKSPACE,
+        UNCOMMITTED_CHANGES,
+        CHANGES_UNKNOWN,
+        RUN_ACTIVE,
+        CHAT_NOT_FOUND,
+        CHAT_CLOSED,
+        CHAT_OF_BOT,
+        WORKFLOW_NOT_FOUND,
+        WORKFLOW_CHANGED,
+        WORKFLOW_INVALID,
+        COMMANDS_NEED_APPROVAL,
+        COMMAND_NOT_REPLACEABLE,
+        COMMAND_EMPTY,
+        STEP_NOT_SUPPORTED,
+        BOT_UNKNOWN,
+        BOT_INVALID,
+        BOT_NEEDS_APPROVAL,
+        BOT_APPROVAL_OUTDATED,
+        BOT_APPROVED_GONE,
+        BOTS_UNREADABLE,
+        BOT_INSTRUCTIONS,
+        BOT_AGENT_UNAVAILABLE,
+        BOT_CANNOT_EDIT,
+        PLUGIN_MISSING,
+        NO_BOT_TO_CHOOSE,
+    ];
+}
+
+/// What a start would meet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Preflight {
+    /// Empty when the workflow can start now.
+    pub problems: Vec<StartProblem>,
+    /// The workflow's commands, to show before approving them. `None` when
+    /// there is no such workflow, or it is not valid.
+    pub approval: Option<CommandApproval>,
+    /// The commands the owner may replace at the start.
+    pub check_commands: Vec<CheckCommand>,
+}
+
+impl Preflight {
+    pub(super) fn add(&mut self, code: &'static str, message: impl Into<String>) {
+        self.about(code, None, None, message);
+    }
+
+    fn about(
+        &mut self,
+        code: &'static str,
+        step: Option<&str>,
+        bot: Option<&str>,
+        message: impl Into<String>,
+    ) {
+        self.problems.push(StartProblem {
+            code,
+            message: message.into(),
+            step: step.map(str::to_string),
+            bot: bot.map(str::to_string),
+        });
+    }
+}
+
+/// What a run is made of: its own copies, which later edits do not reach.
+pub(super) struct Ready {
+    pub place: Place,
+    /// With the owner's commands in it.
+    pub workflow: Workflow,
+    pub bots: Bots,
+}
+
+/// Whether this version can carry the step out: the only place that decides
+/// it. When a kind of step can run, answer `true` for it here.
+fn supported(step: &Step) -> bool {
+    match step {
+        Step::Agents(_) | Step::Gate(_) | Step::End(_) => true,
+        Step::Command(_) | Step::Scm(_) => false,
+    }
+}
+
+impl Executor {
+    /// Every reason a start would be refused now. Writes nothing.
+    pub async fn preflight(&self, start: &StartWorkflow) -> Done<Preflight> {
+        Ok(self.check_workflow(start).await?.0)
+    }
+
+    /// What speaks against the start, and what the run would be made of as far
+    /// as that is known. Without the workspace or a valid workflow nothing is.
+    pub(super) async fn check_workflow(
+        &self,
+        start: &StartWorkflow,
+    ) -> Done<(Preflight, Option<Ready>)> {
+        let mut found = Preflight::default();
+        let (place, trust) = self.check_place(start, &mut found)?;
+        let repository = place.as_ref().map(|p| p.workspace.repository_id.as_str());
+        let definition = self.check_definition(start, repository, &mut found)?;
+        let (Some(place), Some(definition)) = (place, definition) else {
+            return Ok((found, None));
+        };
+
+        let writes = definition.steps.iter().find(|(_, step)| step.writes());
+        if let Some((step, _)) = writes {
+            if self.open()?.review_link_row(&start.workspace_id)?.is_some() {
+                found.about(
+                    code::REVIEW_WORKSPACE,
+                    Some(step),
+                    None,
+                    "the step edits files, and this workspace is for reviewing a pull request",
+                );
+            }
+            match has_uncommitted_changes(&place.worktree).await {
+                Ok(false) => {}
+                Ok(true) => found.about(
+                    code::UNCOMMITTED_CHANGES,
+                    Some(step),
+                    None,
+                    "the workspace has changes that are not committed, and the workflow would \
+                     commit them as its own",
+                ),
+                Err(e) => found.add(
+                    code::CHANGES_UNKNOWN,
+                    format!("could not look for changes that are not committed: {e}"),
+                ),
+            }
+        }
+        for (name, step) in &definition.steps {
+            if !supported(step) {
+                found.about(
+                    code::STEP_NOT_SUPPORTED,
+                    Some(name),
+                    None,
+                    "this version of Claudette cannot run this kind of step yet",
+                );
+            }
+        }
+        let mut bots = self
+            .check_bots(&place, &definition, trust, &mut found)
+            .await?;
+        self.check_choosers(&place, &definition, trust, &mut bots, &mut found)
+            .await?;
+        let ready = Workflow::new(definition).ok().map(|workflow| Ready {
+            place,
+            workflow,
+            bots,
+        });
+        Ok((found, ready))
+    }
+
+    /// The workspace and the chat.
+    fn check_place(
+        &self,
+        start: &StartWorkflow,
+        found: &mut Preflight,
+    ) -> Done<(Option<Place>, WorkspaceTrust)> {
+        let db = self.open()?;
+        let workspaces = db.list_workspaces()?;
+        let workspace = workspaces.into_iter().find(|w| w.id == start.workspace_id);
+        let Some(workspace) = workspace else {
+            found.add(code::WORKSPACE_NOT_FOUND, "the workspace does not exist");
+            return Ok((None, WorkspaceTrust::Unknown));
+        };
+        let place = Place::awake_or_not(&db, workspace)?;
+        // Read here, so that no caller can claim it.
+        let trust = bots::trust::of_workspace(&db, &start.workspace_id);
+        if place.is_none() {
+            found.add(
+                code::WORKSPACE_UNAVAILABLE,
+                "the workspace is archived or has no files",
+            );
+        } else if trust != WorkspaceTrust::Trusted {
+            found.add(
+                code::WORKSPACE_NOT_TRUSTED,
+                "the workspace is not trusted to run its code",
+            );
+        }
+        if db.active_workflow_in(&start.workspace_id)?.is_some() {
+            found.add(
+                code::RUN_ACTIVE,
+                "another workflow is running in this workspace",
+            );
+        }
+        if let Some(chat) = &start.chat_session_id {
+            let chat = db.get_chat_session(chat)?;
+            match chat.filter(|c| c.workspace_id == start.workspace_id) {
+                None => found.add(code::CHAT_NOT_FOUND, "the workspace has no such chat"),
+                Some(chat) if chat.status != SessionStatus::Active => {
+                    found.add(code::CHAT_CLOSED, "the chat is closed");
+                }
+                Some(chat) if db.workflow_session_bot(&chat.id)?.is_some() => {
+                    found.add(code::CHAT_OF_BOT, "the chat is a bot's own");
+                }
+                Some(_) => {}
+            }
+        }
+        Ok((place, trust))
+    }
+
+    /// The workflow and its commands. Returns the run's copy of it.
+    fn check_definition(
+        &self,
+        start: &StartWorkflow,
+        repository: Option<&str>,
+        found: &mut Preflight,
+    ) -> Done<Option<Definition>> {
+        let db = self.open()?;
+        // Read once: what is compared, approved and copied is the same text.
+        let listed = match catalog::list(&db, repository) {
+            Ok(list) => list.workflows,
+            Err(WorkflowCatalogError::RepositoryNotFound(_)) => Vec::new(),
+            Err(e) => {
+                found.add(code::WORKFLOW_INVALID, e.to_string());
+                return Ok(None);
+            }
+        };
+        let wanted = id_key(&start.workflow_id);
+        let mut named = listed
+            .into_iter()
+            .filter(|w| w.source == start.source && id_key(&w.id) == wanted)
+            .peekable();
+        if named.peek().is_none() {
+            found.add(code::WORKFLOW_NOT_FOUND, "there is no such workflow");
+            return Ok(None);
+        }
+        let seen = |w: &catalog::ListedWorkflow| {
+            w.shown_revision.as_deref() == Some(start.shown_revision.as_str())
+        };
+        // Two files of a repository can have one id.
+        let Some(listed) = named.find(seen) else {
+            found.add(
+                code::WORKFLOW_CHANGED,
+                "the workflow changed since you opened it",
+            );
+            return Ok(None);
+        };
+        let Some(definition) = listed.usable() else {
+            let issues: Vec<_> = listed.issues.iter().map(ToString::to_string).collect();
+            found.add(code::WORKFLOW_INVALID, issues.join("; "));
+            return Ok(None);
+        };
+        match approval::of(&db, start.source, repository, definition) {
+            Ok(approval) => {
+                if !approval.status.may_run() {
+                    found.add(
+                        code::COMMANDS_NEED_APPROVAL,
+                        "the workflow runs commands you have not approved",
+                    );
+                }
+                found.approval = Some(approval);
+            }
+            Err(e) => found.add(code::COMMANDS_NEED_APPROVAL, e.to_string()),
+        }
+        if let Some(repository) = repository {
+            found.check_commands = check_commands::list(&db, repository, start.source, definition)?;
+        }
+        let mut copy = definition.clone();
+        for (step, why) in check_commands::replace(&mut copy, &start.commands) {
+            let (code, message) = match why {
+                BadReplacement::NotReplaceable => (
+                    code::COMMAND_NOT_REPLACEABLE,
+                    "the step has no command that can be replaced",
+                ),
+                BadReplacement::Empty => (code::COMMAND_EMPTY, "the command is empty"),
+            };
+            found.about(code, Some(&step), None, message);
+        }
+        if let Err(errors) = Workflow::new(copy.clone()) {
+            let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
+            found.add(code::WORKFLOW_INVALID, errors.join("; "));
+            return Ok(None);
+        }
+        Ok(Some(copy))
+    }
+
+    /// The bots the steps name, each reported once, at the first step that
+    /// names it. Returns their copies.
+    async fn check_bots(
+        &self,
+        place: &Place,
+        definition: &Definition,
+        trust: WorkspaceTrust,
+        found: &mut Preflight,
+    ) -> Done<Bots> {
+        let mut named: BTreeMap<String, (&str, &str)> = BTreeMap::new();
+        for (name, step) in &definition.steps {
+            if let Step::Agents(step) = step {
+                for bot in &step.agents {
+                    named.entry(handle_key(bot)).or_insert((name, bot));
+                }
+            }
+        }
+        let mut runnable = BTreeMap::new();
+        {
+            let db = self.open()?;
+            for (key, (step, bot)) in &named {
+                match bots::check_run(&db, &place.workspace, bot, trust) {
+                    Ok(bot) => {
+                        runnable.insert(key.clone(), bot);
+                    }
+                    Err(refusal) => {
+                        if let Some(code) = code_of(&refusal) {
+                            found.about(code, Some(step), Some(bot), refusal.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let own = |bot: &str| runnable.get(&handle_key(bot)).map(RunnableBot::permission);
+        for unable in read_only_writers(definition, own) {
+            found.about(
+                code::BOT_CANNOT_EDIT,
+                Some(&unable.step),
+                Some(&unable.bot),
+                "the step edits files, and the bot may only read",
+            );
+        }
+        let mut copies = Bots::new();
+        for (key, runnable) in &runnable {
+            let (step, bot) = named[key];
+            match self.copy_bot(place, runnable).await {
+                Ok(copy) => {
+                    copies.insert(copy.bot.handle.clone(), copy.to_value()?);
+                }
+                Err(StartError::Store(e)) => return Err(e),
+                Err(error) => {
+                    let code = match &error {
+                        StartError::Instructions { .. } => code::BOT_INSTRUCTIONS,
+                        StartError::AgentUnavailable { .. } => code::BOT_AGENT_UNAVAILABLE,
+                        _ => code::BOT_INVALID,
+                    };
+                    found.about(code, Some(step), Some(bot), error.to_string());
+                }
+            }
+        }
+        Ok(copies)
+    }
+
+    /// The steps whose bots a plugin chooses. The run gets a copy of every bot
+    /// that could work here, because only those can be chosen later. One that
+    /// could not is no problem: nothing says that it would be chosen.
+    async fn check_choosers(
+        &self,
+        place: &Place,
+        definition: &Definition,
+        trust: WorkspaceTrust,
+        copies: &mut Bots,
+        found: &mut Preflight,
+    ) -> Done {
+        let choosing = definition
+            .steps
+            .iter()
+            .filter_map(|(name, step)| match step {
+                Step::Agents(step) => Some((name, step, step.choose.as_deref()?)),
+                _ => None,
+            });
+        let choosing: Vec<(&String, &AgentsStep, &str)> = choosing.collect();
+        if choosing.is_empty() {
+            return Ok(());
+        }
+        let registry = self.env.plugins().await;
+        for (name, _, choose) in &choosing {
+            if let Err(why) = can_choose(&registry, choose) {
+                found.about(code::PLUGIN_MISSING, Some(name), None, why);
+            }
+        }
+        let others = self.runnable_bots(place, trust, copies)?;
+        for runnable in &others {
+            if let Ok(copy) = self.copy_bot(place, runnable).await {
+                copies.insert(copy.bot.handle.clone(), copy.to_value()?);
+            }
+        }
+        let db = self.open()?;
+        for (name, step, _) in &choosing {
+            let could = copies.keys().any(|bot| {
+                let only = std::slice::from_ref(bot);
+                routing::check_in_workflow(&db, &place.workspace, (name, step), copies, only)
+                    .is_ok()
+            });
+            if !could {
+                found.about(
+                    code::NO_BOT_TO_CHOOSE,
+                    Some(name),
+                    None,
+                    "no bot here could work at this step",
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The bots that may run here and have no copy yet.
+    fn runnable_bots(
+        &self,
+        place: &Place,
+        trust: WorkspaceTrust,
+        copies: &Bots,
+    ) -> Done<Vec<RunnableBot>> {
+        let db = self.open()?;
+        let Ok(listed) = effective::list(&db, Some(&place.workspace.repository_id)) else {
+            return Ok(Vec::new());
+        };
+        let mut found: BTreeMap<String, RunnableBot> = BTreeMap::new();
+        for listed in listed.bots {
+            let handle = &listed.entry.handle;
+            if copy_of(copies, handle).is_none()
+                && let Ok(bot) = bots::check_run(&db, &place.workspace, handle, trust)
+            {
+                found.insert(handle_key(handle), bot);
+            }
+        }
+        Ok(found.into_values().collect())
+    }
+}
+
+fn can_choose(registry: &PluginRegistry, choose: &str) -> Result<(), String> {
+    let plugin = Chooser::of(registry, choose).plugin;
+    registry
+        .can_decide_agents(&plugin)
+        .map_err(|e| e.to_string())
+}
+
+/// `None` for a workspace that is not trusted, which is reported once.
+fn code_of(refusal: &BotRefusal) -> Option<&'static str> {
+    Some(match refusal {
+        BotRefusal::UnknownBot { .. } => code::BOT_UNKNOWN,
+        BotRefusal::Invalid { .. } => code::BOT_INVALID,
+        BotRefusal::WorkspaceNotTrusted { .. } => return None,
+        BotRefusal::NeedsApproval { .. } => code::BOT_NEEDS_APPROVAL,
+        BotRefusal::ApprovalOutdated { .. } => code::BOT_APPROVAL_OUTDATED,
+        BotRefusal::ApprovedBotGone { .. } => code::BOT_APPROVED_GONE,
+        BotRefusal::Unreadable { .. } => code::BOTS_UNREADABLE,
+    })
+}

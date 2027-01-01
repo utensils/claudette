@@ -18,6 +18,7 @@ mod progress;
 mod prompt;
 mod session;
 mod sleep;
+mod start;
 
 /// Plan, approve, build, check, review, and fix in the builder's chat.
 pub(super) fn steps() -> Value {

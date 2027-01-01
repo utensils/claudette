@@ -37,6 +37,7 @@ use crate::commands::workspace::resolve_env_for_workspace;
 use crate::state::{APP_SHUTTING_DOWN, AppState, AttentionKind};
 
 pub(crate) mod turn;
+pub mod workflows;
 
 /// Emitted with [`WorkflowRunUpdated`] whenever a run or one of its agents
 /// changes.

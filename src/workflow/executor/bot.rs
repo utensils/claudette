@@ -34,6 +34,11 @@ impl BotCopy {
         Self::deserialize(stored).map_err(|e| format!("the run's bot cannot be read: {e}"))
     }
 
+    pub(super) fn to_value(&self) -> super::Done<Value> {
+        serde_json::to_value(self)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)).into())
+    }
+
     /// How the bot is sent to. The only place its sends get a level from, so
     /// none can go without.
     pub(super) fn send_spec(&self) -> SendSpec {

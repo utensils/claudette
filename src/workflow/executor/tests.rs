@@ -1149,6 +1149,8 @@ fn bots_are_started_only_from_the_app_window() {
     let mut callers: Vec<_> = files
         .iter()
         .filter(|p| !p.starts_with(&own) && !p.ends_with("src/workflow/executor.rs"))
+        // What saves a run. Nothing outside this module reaches it: see below.
+        .filter(|p| !p.ends_with("src/workflow/store.rs"))
         .filter(|p| {
             let text = std::fs::read_to_string(p).unwrap();
             [
@@ -1158,6 +1160,9 @@ fn bots_are_started_only_from_the_app_window() {
                 // `retry` runs bots again.
                 "answer_workflow_run",
                 "answer_run_question",
+                "answer_and_wake",
+                "start_workflow",
+                "StartWorkflow",
             ]
             .iter()
             .any(|name| text.contains(name))
@@ -1169,13 +1174,18 @@ fn bots_are_started_only_from_the_app_window() {
         callers,
         [
             Path::new("src-tauri/src/commands/workflow/mod.rs"),
+            Path::new("src-tauri/src/commands/workflow/workflows.rs"),
             Path::new("src-tauri/src/main.rs"),
         ]
     );
     // Its hooks for the agent bridge must not start one either.
     let commands = std::fs::read_to_string(root.join(callers[0].as_path())).unwrap();
     let hooks = &commands[commands.find("// ----- hooks -----").unwrap()..];
-    assert!(!hooks.contains("start_bot") && !hooks.contains("answer_"));
+    assert!(
+        ["start_bot", "start_workflow", "answer_"]
+            .iter()
+            .all(|name| !hooks.contains(name))
+    );
 }
 
 /// An error tells the caller to try again, which would start the bots twice.

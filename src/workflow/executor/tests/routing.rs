@@ -61,7 +61,7 @@ impl Fixture {
     }
 
     /// Install a plugin whose `M.agents(args)` is `body`.
-    fn plugin(&self, name: &str, body: &str) {
+    pub(super) fn plugin(&self, name: &str, body: &str) {
         let dir = self.plugin_dir().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let manifest = json!({

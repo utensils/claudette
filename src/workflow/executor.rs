@@ -64,11 +64,13 @@ mod commit;
 mod context;
 pub mod detail;
 mod output;
+pub mod preflight;
 mod report;
 mod runtime;
 mod session;
 mod sleep;
 mod start;
+mod start_workflow;
 mod step;
 mod task;
 #[cfg(test)]
@@ -81,6 +83,7 @@ use runtime::Busy;
 pub use runtime::WorkflowRuntime;
 pub(super) use start::has_text_of;
 pub use start::{StartBots, StartError};
+pub use start_workflow::StartWorkflowError;
 
 /// Why an agent gave no result. The `error` of its row.
 pub mod reason {
