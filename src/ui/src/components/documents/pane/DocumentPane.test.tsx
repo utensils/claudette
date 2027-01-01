@@ -46,6 +46,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 const { useAppStore } = await import("../../../stores/useAppStore");
 const { DocumentPane } = await import("./DocumentPane");
+const { MessageMarkdown } = await import("../../chat/MessageMarkdown");
 const { makeWorkspace } = await import("../../sidebar/sidebarTreeFixtures");
 const { openDocumentBesideChat } = await import("../../chat/documents/docCardActions");
 
@@ -226,6 +227,19 @@ beforeEach(() => {
 afterEach(async () => {
   await cleanupUi();
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver = savedResizeObserver;
+});
+
+it("displays the older version linked from chat in the document frame", async () => {
+  const { container } = await renderUi(
+    <>
+      <MessageMarkdown content={`[Read the investigation](claudette-doc://${ID}/v1)`} />
+      <Slot />
+    </>,
+  );
+  await actUi(() => container.querySelector<HTMLButtonElement>('[role="link"]')?.click());
+  await flush();
+  expect(frameSrc()).toContain(`${ID}/v1`);
+  expect(docs.openDocumentInBrowser).not.toHaveBeenCalled();
 });
 
 describe("DocumentPane keyboard and focus", () => {

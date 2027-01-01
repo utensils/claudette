@@ -202,14 +202,23 @@
 }
 
 /* Links */
-.body :where(a) {
+.body :where(button[role="link"]) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.body :where(a, button[role="link"]) {
   color: var(--accent-primary);
   text-decoration: none;
   border-bottom: 1px solid rgba(var(--accent-primary-rgb), 0.25);
   transition: border-color var(--transition-fast);
 }
 
-.body :where(a:hover) {
+.body :where(a:hover, button[role="link"]:hover) {
   border-color: var(--accent-primary);
 }
 
