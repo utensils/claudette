@@ -83,7 +83,11 @@ async fn a_run_shows_every_step_round_and_answer() {
 async fn a_gate_shows_the_results_about_its_commit() {
     let f = Fixture::with_git();
     let mut steps = steps();
-    steps["review"]["on"]["clean"] = json!("approve");
+    // First by its id, last to run.
+    let mut review = steps.as_object_mut().unwrap().remove("review").unwrap();
+    review["on"]["clean"] = json!("approve");
+    steps["a_review"] = review;
+    steps["checks"]["on"]["passed"] = json!("a_review");
     steps["approve"] = json!({"type": "gate", "stage": "awaiting_approval",
                               "on": {"approve": "open", "request_changes": "fix"}});
     steps["open"] = json!({"type": "scm", "stage": "awaiting_approval",
@@ -106,8 +110,12 @@ async fn a_gate_shows_the_results_about_its_commit() {
     let results: Vec<_> = (shown.results.iter())
         .map(|r| (r.step.as_str(), r.outcome.as_str()))
         .collect();
-    let all = results.contains(&("checks", "passed")) && results.contains(&("review", "clean"));
-    assert!(all, "{results:?}");
+    let ran = [
+        ("build", "completed"),
+        ("checks", "passed"),
+        ("a_review", "clean"),
+    ];
+    assert_eq!(results, ran);
     let head = f.head_sha();
     assert!(
         shown

@@ -326,9 +326,12 @@ impl Walk<'_> {
             self.agents,
             self.state.visit,
         );
+        // In the order they ran, not by the steps' ids.
+        let mut results: Vec<_> = self.state.evidence.keys().filter_map(current).collect();
+        results.sort_by_key(|result| result.visit);
         Shown {
             plan: plan.map(str::to_string),
-            results: self.state.evidence.keys().filter_map(current).collect(),
+            results,
             missing,
         }
     }
