@@ -69,7 +69,6 @@ export function useChatPanelStore() {
   const chatPaginationState = useAppStore((s) =>
     activeSessionId ? s.chatPagination[activeSessionId] : undefined,
   );
-  const openPluginSettings = useAppStore((s) => s.openPluginSettings);
   const openSettings = useAppStore((s) => s.openSettings);
   const appVersion = useAppStore((s) => s.appVersion);
   const keybindings = useAppStore((s) => s.keybindings);
@@ -273,7 +272,6 @@ export function useChatPanelStore() {
     noOpenTabs,
     oldestMessageId,
     openChatAuthLoginPanel,
-    openPluginSettings,
     openSettings,
     pendingApproval,
     pendingCreateRepoName,

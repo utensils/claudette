@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskStatus, TrackedTask } from "../../hooks/useTaskTracker";
 import type { WorkspaceTaskHistoryResult } from "../../hooks/useWorkspaceTaskHistory";
 import "../../i18n";
+const confirmStop = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@tauri-apps/plugin-dialog", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@tauri-apps/plugin-dialog")>(),
+  ask: confirmStop,
+}));
 const stopAgentBackgroundTask = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("../../services/tauri/pty", () => ({
   stopAgentBackgroundTask,
@@ -13,7 +18,7 @@ vi.mock("../../services/tauri/pty", () => ({
 
 import { useAppStore } from "../../stores/useAppStore";
 import { subagentSessionKey } from "../../types/subagent";
-import type { TerminalTab } from "../../types/terminal";
+import type { BackgroundTask } from "../../types/backgroundTaskStatus";
 import enCommon from "../../locales/en/common.json";
 import { AgentsPanel } from "./AgentsPanel";
 import { TaskList } from "./TaskList";
@@ -595,19 +600,16 @@ describe("TaskList", () => {
 
 describe("AgentsPanel", () => {
   const chatKey = subagentSessionKey(null, "chat");
-  function backgroundTab(): TerminalTab {
+  function backgroundTask(): BackgroundTask {
     return {
-      id: 7,
       workspace_id: "ws",
-      title: "bun run dev",
-      kind: "agent_task",
-      is_script_output: false,
-      sort_order: 7,
+      command: "bun run dev",
+      tool_use_id: null,
       created_at: new Date(Date.now() - 20_000).toISOString(),
-      agent_chat_session_id: "chat",
-      agent_task_id: "bg-1",
-      task_status: "running",
-      task_summary: null,
+      chat_session_id: "chat",
+      task_id: "bg-1",
+      status: "running",
+      summary: null,
     };
   }
   function childRun() {
@@ -645,7 +647,7 @@ describe("AgentsPanel", () => {
 
   it("lists launched agents next to background processes when the checklist is empty", async () => {
     useAppStore.setState({
-      agentBackgroundTasksBySessionId: { chat: [backgroundTab()] },
+      agentBackgroundTasksBySessionId: { chat: [backgroundTask()] },
       childRuns: { [chatKey]: [childRun()] },
     });
     const container = await render(<AgentsPanel workspaceId="ws" taskHistory={historyWith([])} />);
@@ -654,13 +656,35 @@ describe("AgentsPanel", () => {
     expect(container.textContent).not.toContain(EMPTY);
   });
 
+  it("confirms stopping the bound process without opening a shell", async () => {
+    stopAgentBackgroundTask.mockClear();
+    const store = useAppStore.getState();
+    const initialTabs = store.terminalTabs;
+    const start = backgroundTask();
+    store.updateBackgroundTask({ ...start, task_id: "tool", status: "starting" });
+    const container = await render(<AgentsPanel workspaceId="ws" taskHistory={historyWith([])} />);
+    expect(container.querySelector('button[aria-label="Stop background task"]')).toBeNull();
+    await act(async () => store.updateBackgroundTask({ ...start, command: null, tool_use_id: "tool" }));
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[aria-label="Stop background task"]');
+    expect(buttons).toHaveLength(1);
+    expect(container.textContent).toContain("bun run dev");
+    confirmStop.mockResolvedValueOnce(false);
+    await act(async () => buttons[0].click());
+    expect(stopAgentBackgroundTask).not.toHaveBeenCalled();
+    await act(async () => buttons[0].click());
+    expect(stopAgentBackgroundTask).toHaveBeenCalledWith("chat", "bg-1");
+    await act(async () => store.updateBackgroundTask({ ...start, command: null, status: "stopped" }));
+    expect(container.querySelector('button[aria-label="Stop background task"]')).toBeNull();
+    expect(useAppStore.getState().terminalTabs).toBe(initialTabs);
+  });
+
   it("orders the tab like the design: current, agents, processes, history", async () => {
     const history = taskHistory();
     history.subagents = [{
       id: "toolu-A", label: "Agent A: build pagination", tasks: [], completedCount: 0, totalCount: 0, status: "running",
     }];
     useAppStore.setState({
-      agentBackgroundTasksBySessionId: { chat: [backgroundTab()] },
+      agentBackgroundTasksBySessionId: { chat: [backgroundTask()] },
       childRuns: { [chatKey]: [childRun()] },
       childProcesses: {
         [chatKey]: {

@@ -134,9 +134,6 @@ export async function applyLiveAppSetting(
     case "claudette_mcp_enabled":
       store.setClaudetteMcpEnabled(value === "true");
       return;
-    case "claudette_terminal_enabled":
-      store.setClaudetteTerminalEnabled(value !== "false");
-      return;
     case "tool_display_mode":
       if (value === "inline" || value === "grouped") {
         store.setToolDisplayMode(value);

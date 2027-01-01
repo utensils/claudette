@@ -56,12 +56,6 @@ If you need higher throughput, the supported path is API-key authentication via 
 
 To use an API key instead of (or alongside) OAuth, follow the official Claude Code setup — Claudette will pick up whatever credentials the CLI is configured with. There's no Claudette-specific API-key configuration to set.
 
-## Plugin secrets
-
-Claude Code plugins may require their own secrets (API keys, OAuth tokens for third-party services, etc.). Claudette stores these in the same secure-storage object Claude Code itself uses — the macOS Keychain entry `Claude Code-credentials` or `~/.claude/.credentials.json` on Linux — but only under its own `pluginSecrets` namespace.
-
-Your Claude OAuth tokens (`claudeAiOauth.*`) are never read or written by Claudette's plugin code. The two namespaces are isolated by key prefix.
-
 ## Agent providers
 
 Claudette supports running an agent against [agent providers](/claudette/features/providers/) (Ollama, OpenAI, Codex) via **Settings > Models**. Each provider has its own credential expectations — see the per-provider docs. The Anthropic Pro/Max OAuth flow described above only applies when the active provider is the official `claude` CLI.

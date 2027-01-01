@@ -107,24 +107,6 @@ describe("effortLevel (per-workspace)", () => {
   });
 });
 
-describe("Claudette terminal setting", () => {
-  it("defaults to enabled so workspace provisioning + agent shell output are visible out of the box", () => {
-    // Read the default rather than resetting first — this asserts the
-    // initial-state contract callers (GeneralSettings, TerminalPanel) rely
-    // on. Flipping the default to `true` was the whole point of
-    // promoting this out of Experimental.
-    expect(useAppStore.getState().claudetteTerminalEnabled).toBe(true);
-  });
-
-  it("can be toggled off and back on from settings state", () => {
-    useAppStore.getState().setClaudetteTerminalEnabled(false);
-    expect(useAppStore.getState().claudetteTerminalEnabled).toBe(false);
-
-    useAppStore.getState().setClaudetteTerminalEnabled(true);
-    expect(useAppStore.getState().claudetteTerminalEnabled).toBe(true);
-  });
-});
-
 describe("chat conclusions", () => {
   beforeEach(() => {
     useAppStore.setState({ chatConclusions: {} });
@@ -402,89 +384,7 @@ describe("plugin settings routing", () => {
     useAppStore.setState({
       settingsOpen: false,
       settingsSection: null,
-      pluginSettingsTab: "installed",
-      pluginSettingsRepoId: null,
-      pluginSettingsIntent: null,
-      pluginRefreshToken: 0,
     });
-  });
-
-  it("openPluginSettings opens settings and stores the merged intent", () => {
-    useAppStore.getState().openPluginSettings({
-      action: "install",
-      repoId: "repo-1",
-      scope: "project",
-      source: "demo@market",
-      tab: "installed",
-    });
-
-    const state = useAppStore.getState();
-    expect(state.settingsOpen).toBe(true);
-    expect(state.settingsSection).toBe("claude-code-plugins");
-    expect(state.pluginSettingsTab).toBe("installed");
-    expect(state.pluginSettingsRepoId).toBe("repo-1");
-    expect(state.pluginSettingsIntent).toEqual({
-      action: "install",
-      repoId: "repo-1",
-      scope: "project",
-      source: "demo@market",
-      tab: "installed",
-      target: null,
-    });
-  });
-
-  it("openPluginSettings defaults repo context to global when none is provided", () => {
-    useAppStore.setState({
-      pluginSettingsRepoId: "repo-stale",
-      pluginSettingsTab: "installed",
-    });
-
-    useAppStore.getState().openPluginSettings({
-      tab: "available",
-    });
-
-    const state = useAppStore.getState();
-    expect(state.pluginSettingsRepoId).toBeNull();
-    expect(state.pluginSettingsIntent).toEqual({
-      action: null,
-      repoId: null,
-      scope: "user",
-      source: null,
-      tab: "available",
-      target: null,
-    });
-  });
-
-  it("manual claude-code-plugins settings entry resets to global available view", () => {
-    useAppStore.setState({
-      pluginSettingsRepoId: "repo-1",
-      pluginSettingsIntent: {
-        action: "install",
-        repoId: "repo-1",
-        scope: "project",
-        source: "demo@market",
-        tab: "installed",
-        target: null,
-      },
-      pluginSettingsTab: "installed",
-    });
-
-    useAppStore.getState().setSettingsSection("claude-code-plugins");
-
-    const state = useAppStore.getState();
-    expect(state.settingsSection).toBe("claude-code-plugins");
-    expect(state.pluginSettingsRepoId).toBeNull();
-    expect(state.pluginSettingsIntent).toBeNull();
-    expect(state.pluginSettingsTab).toBe("available");
-  });
-
-  it("opens the claude-code-plugins section directly", () => {
-    useAppStore.getState().setSettingsSection("claude-code-plugins");
-
-    const state = useAppStore.getState();
-    expect(state.settingsSection).toBe("claude-code-plugins");
-    expect(state.pluginSettingsIntent).toBeNull();
-    expect(state.pluginSettingsRepoId).toBeNull();
   });
 
   it("keeps the Plugins (Claudette) section accessible", () => {
@@ -499,12 +399,6 @@ describe("plugin settings routing", () => {
     const state = useAppStore.getState();
     expect(state.settingsOpen).toBe(true);
     expect(state.settingsSection).toBe("plugins");
-  });
-
-  it("openSettings('claude-code-plugins') opens Claude Code Plugins", () => {
-    useAppStore.getState().openSettings("claude-code-plugins");
-
-    expect(useAppStore.getState().settingsSection).toBe("claude-code-plugins");
   });
 
   it("routes the Claude auth focus target to Models and clears it on manual section changes", () => {
@@ -542,12 +436,6 @@ describe("plugin settings routing", () => {
     useAppStore.getState().setClaudeAuthFailure(null);
 
     expect(useAppStore.getState().claudeAuthFailure).toBeNull();
-  });
-
-  it("bumpPluginRefreshToken increments monotonically", () => {
-    useAppStore.getState().bumpPluginRefreshToken();
-    useAppStore.getState().bumpPluginRefreshToken();
-    expect(useAppStore.getState().pluginRefreshToken).toBe(2);
   });
 });
 

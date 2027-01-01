@@ -11,8 +11,8 @@ describe("getAppSections", () => {
     );
   });
 
-  it("shows the Claude Code Plugins section", () => {
-    expect(getAppSections().map((section) => section.id)).toContain(
+  it("omits Claude Code plugin management", () => {
+    expect(getAppSections().map((section) => section.id)).not.toContain(
       "claude-code-plugins",
     );
   });

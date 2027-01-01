@@ -30,8 +30,6 @@ import {
   writePty,
   resizePty,
   closePty,
-  startAgentTaskTail,
-  stopAgentTaskTail,
 } from "../../services/tauri";
 import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { stripTerminalTabs } from "./terminalStripTabs";
@@ -62,7 +60,6 @@ import {
 import { TerminalEnvOverlay } from "./TerminalEnvOverlay";
 import { TerminalPaneTree } from "./TerminalPaneTree";
 import { TerminalSearchBar } from "./TerminalSearchBar";
-import type { TerminalTab } from "../../types/terminal";
 import {
   collectNeededLeaves,
   diffLeaves,
@@ -88,12 +85,6 @@ import { reclaimScrollLines } from "./terminalReclaim";
 import "@xterm/xterm/css/xterm.css";
 import styles from "./TerminalPanel.module.css";
 
-interface AgentTaskOutputPayload {
-  tab_id: number;
-  data: number[];
-  reset?: boolean;
-}
-
 const terminalInputEncoder = new TextEncoder();
 const terminalContextMenuOptions = { capture: true };
 
@@ -116,8 +107,6 @@ interface LeafInstance {
   fit: FitAddon;
   search: SearchAddon;
   ptyId: number;
-  isAgentTask: boolean;
-  agentTaskTailPath: string | null;
   unlisten: (() => void) | null;
   resizeObserver: ResizeObserver;
   fitTimer: ReturnType<typeof setTimeout> | null;
@@ -308,12 +297,6 @@ function closePtyBestEffort(ptyId: number) {
   });
 }
 
-function stopAgentTaskTailBestEffort(tabId: number) {
-  void stopAgentTaskTail(tabId).catch((err) => {
-    console.error(`Failed to stop agent task tail ${tabId}:`, err);
-  });
-}
-
 function forwardPtyResize(
   inst: LeafInstance,
   nextSize: PtySizeSnapshot = { cols: inst.term.cols, rows: inst.term.rows },
@@ -367,9 +350,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
   const terminalPanelVisible = useAppStore(selectTerminalViewActive);
   const revealedTerminalTabIds = useAppStore((s) =>
     s.selectedWorkspaceId ? s.revealedTerminalTabIds[s.selectedWorkspaceId] : undefined,
-  );
-  const claudetteTerminalEnabled = useAppStore(
-    (s) => s.claudetteTerminalEnabled,
   );
   const terminalPaneTrees = useAppStore((s) => s.terminalPaneTrees);
   const activeTerminalPaneId = useAppStore((s) => s.activeTerminalPaneId);
@@ -434,19 +414,16 @@ export const TerminalPanel = memo(function TerminalPanel() {
     activeTerminalTabIdRef.current = activeTerminalTabId;
   }, [activeTerminalTabId]);
 
-  // The selected workspace's tabs as its tab strip shows them. A hidden
-  // Claudette terminal gets no pane tree, so no xterm or tail runs for it
-  // until it is revealed.
+  // The selected workspace's tabs as its tab strip shows them.
   const tabs = useMemo(
     () =>
       selectedWorkspaceId
         ? stripTerminalTabs(
             terminalTabs[selectedWorkspaceId],
             revealedTerminalTabIds,
-            claudetteTerminalEnabled,
           )
         : [],
-    [claudetteTerminalEnabled, revealedTerminalTabIds, selectedWorkspaceId, terminalTabs],
+    [revealedTerminalTabIds, selectedWorkspaceId, terminalTabs],
   );
 
   const handleCreateTab = useCallback(async () => {
@@ -475,9 +452,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
       const activeTabId = useAppStore.getState().activeTerminalTabId[queued.workspaceId];
       // Run in a shell the strip already shows; a row the user never opened
       // (an old auto-created "Terminal 1") is not reused behind their back.
-      const ptyTabs = currentStripTerminalTabs(queued.workspaceId).filter(
-        (tab) => tab.kind !== "agent_task",
-      );
+      const ptyTabs = currentStripTerminalTabs(queued.workspaceId);
       let target =
         ptyTabs.find((tab) => tab.id === activeTabId) ??
         ptyTabs[0];
@@ -558,10 +533,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
   ]);
 
   // Load the selected workspace's terminal tabs so the tab strip can list
-  // them. Nothing is created here: a workspace with no terminals shows
-  // none. The Claudette terminal row the backend keeps for every workspace
-  // stays out of the strip until a setup script (or the Agents panel)
-  // reveals it.
+  // them. Nothing is created here: a workspace with no terminals shows none.
   useEffect(() => {
     if (!selectedWorkspaceId) return;
     const wsId = selectedWorkspaceId;
@@ -579,7 +551,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
 
   // Keep the terminal view pointed at a tab the strip shows. With nothing
   // to show (the view was turned on for a workspace with no terminals, from
-  // the hotkey, the toggle or the Agents panel), open a shell once.
+  // the hotkey or the toggle), open a shell once.
   useEffect(() => {
     if (!selectedWorkspaceId || !terminalPanelVisible) {
       autoCreatedRef.current = null;
@@ -670,8 +642,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
           return;
         case "split-pane": {
           if (!activePaneId) return;
-          const activeTab = (state.terminalTabs[wsId] ?? []).find((t) => t.id === tabId);
-          if (activeTab?.kind === "agent_task") return;
           splitPane(tabId, activePaneId, action.direction);
           return;
         }
@@ -873,11 +843,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
         fit,
         search,
         ptyId: -1,
-        isAgentTask:
-          Object.values(terminalTabs)
-            .flat()
-            .find((tab) => tab.id === spec.tabId)?.kind === "agent_task",
-        agentTaskTailPath: null,
         unlisten: null,
         fitTimer: null,
         reclaimTimer: null,
@@ -890,12 +855,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
       };
       currentInst = inst;
       inst.resizeObserver.observe(container);
-
-      if (inst.isAgentTask) {
-        term.options.cursorBlink = false;
-        safeFit(inst);
-        return inst;
-      }
 
       // Spawn the PTY asynchronously. If the instance has been destroyed
       // by the time we resolve, close the PTY we just spawned and bail.
@@ -999,7 +958,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
 
       return inst;
     },
-    [setContextMenu, setPanePtyId, setPaneSpawnError, terminalFontSize, terminalTabs],
+    [setContextMenu, setPanePtyId, setPaneSpawnError, terminalFontSize],
   );
 
   const destroyInstance = useCallback((leafId: string) => {
@@ -1017,7 +976,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
     );
     inst.term.dispose();
     if (inst.unlisten) inst.unlisten();
-    if (inst.isAgentTask) stopAgentTaskTailBestEffort(inst.tabId);
     if (inst.ptyId >= 0) closePtyBestEffort(inst.ptyId);
     inst.container.remove();
     instancesRef.current.delete(leafId);
@@ -1197,48 +1155,6 @@ export const TerminalPanel = memo(function TerminalPanel() {
     destroyInstance,
     detachPanePty,
   ]);
-
-  useEffect(() => {
-    const tabsById = new Map<number, TerminalTab>();
-    for (const wsTabs of Object.values(terminalTabs)) {
-      for (const tab of wsTabs) tabsById.set(tab.id, tab);
-    }
-    for (const inst of instancesRef.current.values()) {
-      if (!inst.isAgentTask) continue;
-      const tab = tabsById.get(inst.tabId);
-      const outputPath = tab?.output_path ?? null;
-      if (!outputPath || inst.agentTaskTailPath === outputPath) continue;
-      if (inst.unlisten) {
-        inst.unlisten();
-        inst.unlisten = null;
-      }
-      stopAgentTaskTailBestEffort(inst.tabId);
-      inst.agentTaskTailPath = outputPath;
-      inst.term.clear();
-      (async () => {
-        const unlistenFn = await listen<AgentTaskOutputPayload>(
-          "agent-task-output",
-          (event) => {
-            if (event.payload.tab_id === inst.tabId) {
-              if (event.payload.reset) inst.term.clear();
-              if (event.payload.data.length > 0) {
-                inst.term.write(new Uint8Array(event.payload.data));
-              }
-            }
-          },
-        );
-        if (instancesRef.current.get(inst.leafId) !== inst) {
-          unlistenFn();
-          stopAgentTaskTailBestEffort(inst.tabId);
-          return;
-        }
-        inst.unlisten = unlistenFn;
-        await startAgentTaskTail(inst.tabId, outputPath);
-      })().catch((err) => {
-        console.error("Failed to start agent task tail:", err);
-      });
-    }
-  }, [terminalTabs, tabs]);
 
   // Font / theme propagation across all live instances. uiFontSize is
   // bundled in here because it drives the page-zoom compensation: when

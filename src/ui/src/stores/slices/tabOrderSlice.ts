@@ -78,7 +78,6 @@ export const createTabOrderSlice: StateCreator<
     const terminalTabs = stripTerminalTabs(
       state.terminalTabs[workspaceId],
       state.revealedTerminalTabIds[workspaceId],
-      state.claudetteTerminalEnabled,
     );
 
     const entries = buildWorkspaceTabNavEntries({

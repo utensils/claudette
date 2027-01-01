@@ -270,14 +270,6 @@ static SPECS: &[SettingSpec] = &[
         default_value: "en",
     },
     SettingSpec {
-        key: "claudette_terminal_enabled",
-        label: "Claudette Terminal",
-        description: "Show the read-only Claudette Terminal mirroring provisioning and agent shell output.",
-        category: "general",
-        kind: SettingKind::Bool,
-        default_value: "true",
-    },
-    SettingSpec {
         key: "archive_on_merge",
         label: "Archive workspace on merge",
         description: "Automatically archive a workspace once its pull request is merged.",

@@ -292,7 +292,6 @@
 
   "rail_tab_agents": "エージェント",
   "rail_processes_title": "プロセス",
-  "rail_process_open": "ターミナルで開く",
 
   "rail_changes_vs": "{{base}} との差分",
   "rail_changes_commit": "コミット…",

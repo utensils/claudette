@@ -104,7 +104,6 @@ pub use scm::{RepoScmListCacheRow, ScmStatusCacheRow, WorkspaceScmLinkRow, work_
 mod scheduling;
 
 mod terminal;
-pub use terminal::CLAUDETTE_TERMINAL_TITLE;
 
 mod remote;
 

@@ -67,10 +67,6 @@ Claudette stores workspace metadata and chat history in a local **SQLite databas
 
 This database contains workspace names, chat messages, and settings — all stored locally. You can back it up, delete it, or move it at any time.
 
-## Plugin Secrets
-
-Claude Code plugins may require their own secrets — API keys, tokens, etc. Claudette stores these in the same secure-storage object Claude Code itself uses (the macOS Keychain entry `Claude Code-credentials`, or `~/.claude/.credentials.json` on Linux), but only under its own `pluginSecrets` namespace. Your Claude OAuth tokens (`claudeAiOauth.*`) are never read or written by Claudette's plugin code.
-
 ## Remote Workspaces
 
 The optional [remote workspaces](/claudette/features/remote-workspaces/) feature connects to servers **you** set up and control. Claudette never routes traffic through our infrastructure. The connection is:

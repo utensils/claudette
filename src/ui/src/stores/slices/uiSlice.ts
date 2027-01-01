@@ -1,10 +1,6 @@
 import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
 import type { StateCreator } from "zustand";
 import type { AttachmentInput } from "../../types";
-import type {
-  PluginSettingsIntent,
-  PluginSettingsTab,
-} from "../../types/plugins";
 import type { AppState } from "../useAppStore";
 import type { MetricsRange } from "../../types/metrics";
 import type {
@@ -199,15 +195,6 @@ export interface UiSlice {
   openChatAuthLoginPanel: () => void;
   closeChatAuthLoginPanel: () => void;
   setChatAuthLoginStartedRequestId: (requestId: number | null) => void;
-  pluginSettingsTab: PluginSettingsTab;
-  pluginSettingsRepoId: string | null;
-  pluginSettingsIntent: PluginSettingsIntent | null;
-  pluginRefreshToken: number;
-  openPluginSettings: (intent?: Partial<PluginSettingsIntent>) => void;
-  setPluginSettingsTab: (tab: PluginSettingsTab) => void;
-  setPluginSettingsRepoId: (repoId: string | null) => void;
-  clearPluginSettingsIntent: () => void;
-  bumpPluginRefreshToken: () => void;
   /** Voice provider whose details panel should be expanded on next render
    *  of PluginsSettings. Set when the user clicks the mic button and is
    *  redirected to settings to grant permissions / install models, so the
@@ -429,9 +416,8 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   openSettings: (section = "general", focus = null) => {
     if (section === "workflows") return get().openWorkflows();
     const nextSection = focus === "claude-auth" && section === "general" ? "models" : section;
-    const resetMarketplaceIntent = nextSection === "claude-code-plugins";
     const open = () =>
-      set((state) => ({
+      set({
         settingsOpen: true,
         schedulerOpen: false,
         documentsOpen: false,
@@ -439,16 +425,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         claudetteChatOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
-        pluginSettingsIntent: resetMarketplaceIntent
-          ? null
-          : state.pluginSettingsIntent,
-        pluginSettingsRepoId: resetMarketplaceIntent
-          ? null
-          : state.pluginSettingsRepoId,
-        pluginSettingsTab: resetMarketplaceIntent
-          ? "available"
-          : state.pluginSettingsTab,
-      }));
+      });
     if (nextSection === get().settingsSection) open();
     // Settings may be mounted but hidden: show it, so the section's question can be seen.
     else if (leaveSettingsSection(open)) set({ settingsOpen: true, schedulerOpen: false, documentsOpen: false, claudetteChatOpen: false, workflowsOpen: false });
@@ -543,8 +520,6 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         settingsSection: null,
         settingsFocus: null,
         settingsOverlayCount: 0,
-        pluginSettingsIntent: null,
-        pluginSettingsRepoId: null,
       }),
     );
   },
@@ -556,21 +531,11 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       });
       return;
     }
-    const resetMarketplaceIntent = section === "claude-code-plugins";
     const show = () =>
-      set((state) => ({
+      set({
         settingsSection: section,
         settingsFocus: null,
-        pluginSettingsIntent: resetMarketplaceIntent
-          ? null
-          : state.pluginSettingsIntent,
-        pluginSettingsRepoId: resetMarketplaceIntent
-          ? null
-          : state.pluginSettingsRepoId,
-        pluginSettingsTab: resetMarketplaceIntent
-          ? "available"
-          : state.pluginSettingsTab,
-      }));
+      });
     if (section === get().settingsSection) show();
     else leaveSettingsSection(show);
   },
@@ -590,43 +555,8 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     }),
   setChatAuthLoginStartedRequestId: (requestId) =>
     set({ chatAuthLoginStartedRequestId: requestId }),
-  pluginSettingsTab: "available",
-  pluginSettingsRepoId: null,
-  pluginSettingsIntent: null,
-  pluginRefreshToken: 0,
-  openPluginSettings: (intent = {}) => {
-    const open = () =>
-      set((state) => {
-        const mergedIntent: PluginSettingsIntent = {
-          action: intent.action ?? null,
-          repoId: intent.repoId ?? null,
-          scope: intent.scope ?? "user",
-          source: intent.source ?? null,
-          tab: intent.tab ?? state.pluginSettingsTab,
-          target: intent.target ?? null,
-        };
-        return {
-          settingsOpen: true,
-          schedulerOpen: false,
-          documentsOpen: false,
-          workflowsOpen: false,
-          claudetteChatOpen: false,
-          settingsSection: "claude-code-plugins",
-          settingsFocus: null,
-          pluginSettingsTab: mergedIntent.tab,
-          pluginSettingsRepoId: mergedIntent.repoId,
-          pluginSettingsIntent: mergedIntent,
-        };
-      });
-    if (leaveSettingsSection(open)) set({ settingsOpen: true });
-  },
-  setPluginSettingsTab: (tab) => set({ pluginSettingsTab: tab }),
-  setPluginSettingsRepoId: (repoId) => set({ pluginSettingsRepoId: repoId }),
-  clearPluginSettingsIntent: () => set({ pluginSettingsIntent: null }),
   voiceProviderFocus: null,
   focusVoiceProvider: (providerId) => set({ voiceProviderFocus: providerId }),
-  bumpPluginRefreshToken: () =>
-    set((state) => ({ pluginRefreshToken: state.pluginRefreshToken + 1 })),
 
   // Modals
   activeModal: null,
