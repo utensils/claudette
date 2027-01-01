@@ -128,6 +128,7 @@ impl WorkflowRuntime {
         let mut sessions = lock(&self.sessions);
         sessions.bots.remove(chat_session_id);
         sessions.origins.remove(chat_session_id);
+        lock(&self.begun).retain(|_, begun| begun.session != chat_session_id);
     }
 
     /// Take an action to work on it. `None` when this process already does or
@@ -226,11 +227,11 @@ impl WorkflowRuntime {
         }
     }
 
-    /// Forget the agents of a run that is over.
+    /// Forget the agents of a run that is over, but not what they were sent:
+    /// their sessions are stopped after this.
     pub(super) fn forget(&self, run: &str) {
         self.turns.no_longer_waits(run);
         lock(&self.changes).remove(run);
-        lock(&self.begun).retain(|(of, _), _| of != run);
         lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
     }
 }

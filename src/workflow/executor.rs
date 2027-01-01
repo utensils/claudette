@@ -388,12 +388,10 @@ impl Executor {
     }
 
     async fn time_out(&self, agent: &WorkflowRunAgent) -> Done {
-        // After a restart it may still wait to go on, and a turn in its chat is
-        // a person's. Asked first, because a run that is over is forgotten.
-        let begun = self.runtime.has_begun(&agent.run_id, &agent.action_id);
         self.fail(&agent.run_id, &agent.action_id, reason::TIME_LIMIT)?;
-        if let Some(session) = agent.chat_session_id.as_ref().filter(|_| begun) {
-            self.stop_session(session).await;
+        if let Some(session) = &agent.chat_session_id {
+            self.stop_bot(&agent.run_id, &agent.action_id, session)
+                .await;
         }
         Ok(())
     }
@@ -496,7 +494,7 @@ impl Executor {
                 if let Some(session) = agent.and_then(|a| a.chat_session_id)
                     && stopping != Some(session.as_str())
                 {
-                    self.stop_session(&session).await;
+                    self.stop_bot(&open.run_id, target, &session).await;
                 }
                 self.runtime.until_committed(&open.run_id, target).await;
                 self.end_leftover_commit(&open.run_id, target).await;
@@ -613,7 +611,7 @@ impl Executor {
             Sent::Blocked(blocked) => return self.wait_for(&turn, &blocked),
             Sent::Failed(e) => {
                 self.fail(run_id, &action.id, &e)?;
-                self.stop_session(&session).await;
+                self.stop_bot(run_id, &action.id, &session).await;
                 return Ok(());
             }
             // Before anything that can fail: an action that is not marked as
@@ -625,7 +623,7 @@ impl Executor {
         // will stop what just started.
         let row = self.open()?.get_workflow_run_agent(run_id, &action.id)?;
         if row.is_none_or(|r| r.finished_at.is_some() && r.report.is_none()) {
-            self.stop_session(&session).await;
+            self.stop_bot(run_id, &action.id, &session).await;
         }
         Ok(())
     }
@@ -726,7 +724,8 @@ impl Executor {
             && (!live.busy || live.needs_attention || late)
             && self.runtime.turns.may_stop(workspace, now)
         {
-            self.stop_session(&editor.session_id).await;
+            self.stop_bot(&editor.run_id, &editor.action_id, &editor.session_id)
+                .await;
         }
         // Forgets the bot if it is done.
         let live = self.host.live_sessions();
@@ -848,13 +847,18 @@ impl Executor {
         self.apply(run_id, event, None).map(drop)
     }
 
-    /// Stop a session's agent, if it is doing anything. The agent of a bot that
-    /// edits files also loses what it left in the background, or the workspace
-    /// would stay taken for as long as that runs. Not while the app is
-    /// quitting: that kills every agent anyway, and the host's stop also calls
-    /// [`Self::on_user_stop`], for a run [`Self::fail`] left open.
-    async fn stop_session(&self, session: &str) {
-        if self.env.closing() {
+    /// Stop what the bot of `action` does in its session, if anything. The only
+    /// stop of a session, so that every caller keeps one rule: not if this start
+    /// of the app sent the bot nothing. The host knows no agent of an earlier
+    /// start, so what it shows in the chat is a person's.
+    ///
+    /// The agent of a bot that edits files also loses what it left in the
+    /// background, or the workspace would stay taken for as long as that runs.
+    /// Not while the app is quitting: that kills every agent anyway, and the
+    /// host's stop also calls [`Self::on_user_stop`], for a run [`Self::fail`]
+    /// left open.
+    async fn stop_bot(&self, run_id: &str, action: &str, session: &str) {
+        if self.env.closing() || !self.runtime.has_begun(run_id, action) {
             return;
         }
         self.host.session_locks().wait_for_send(session).await;

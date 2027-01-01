@@ -161,7 +161,7 @@ impl Executor {
             if !own && (!here || live.busy || live.needs_attention) {
                 continue;
             }
-            self.stop_session(&session).await;
+            self.stop_bot(&t.run_id, &t.action_id, &session).await;
             let live = self.host.session(&session).await.unwrap_or_default();
             if live.busy || live.needs_attention {
                 return Ok(false);

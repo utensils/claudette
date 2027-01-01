@@ -508,3 +508,86 @@ async fn a_run_waits_for_as_long_as_one_of_its_readers_does() {
     f.step_on(&run).await;
     assert_eq!((f.sends().len(), f.waiting_for(&run)), (4, None));
 }
+
+/// A builder at work that did `before`. Then, if `restarted`, the app is gone,
+/// and who works in the chat now is the owner.
+async fn in_the_builders_chat(
+    restarted: bool,
+    before: impl AsyncFnOnce(&Fixture, &str),
+) -> (Fixture, String, String) {
+    let mut f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let chat = session(&f.latest(&run, "builder")).to_string();
+    f.write_file("app.txt", "two\n");
+    before(&f, &chat).await;
+    if restarted {
+        f.restart();
+        f.executor.startup().await.unwrap();
+        f.host.set_live(&chat, BUSY);
+        f.executor.tick(Utc::now()).await.unwrap();
+    }
+    (f, run, chat)
+}
+
+impl Fixture {
+    /// Only the bot's own turn is stopped.
+    async fn stopped_unless(&self, theirs: bool, chat: &str) {
+        let stops = if theirs {
+            vec![]
+        } else {
+            vec![chat.to_string()]
+        };
+        assert_eq!(self.stops(), stops, "theirs: {theirs}");
+        assert_eq!(self.host.session(chat).await.unwrap().busy, theirs);
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_run_does_not_stop_the_owners_turn() {
+    for theirs in [false, true] {
+        let (f, run, chat) = in_the_builders_chat(theirs, async |_, _| {}).await;
+        f.executor.stop_run(&run).await.unwrap();
+        assert_eq!(f.status(&run), R::Stopped);
+        f.stopped_unless(theirs, &chat).await;
+    }
+}
+
+#[tokio::test]
+async fn a_commit_past_the_time_limit_waits_for_the_owners_turn() {
+    for theirs in [false, true] {
+        let (f, run, chat) = in_the_builders_chat(theirs, async |f, chat| {
+            let report = worked("completed");
+            f.executor.submit_report(chat, &report).await.unwrap();
+            f.db()
+                .execute_batch(
+                    "UPDATE workflow_run_agents SET deadline = '2020-01-01T00:00:00+00:00'",
+                )
+                .unwrap();
+        })
+        .await;
+        let base = f.head_sha();
+        f.executor.drive(Some(&run)).await;
+        f.stopped_unless(theirs, &chat).await;
+        if theirs {
+            assert_eq!((f.status(&run), f.head_sha()), (R::Running, base.clone()));
+            f.turn_ends(&chat).await;
+        }
+        assert_eq!(f.status(&run), R::Done);
+        assert_ne!(f.head_sha(), base);
+    }
+}
+
+#[tokio::test]
+async fn damaged_notes_do_not_stop_the_owners_turn() {
+    for theirs in [false, true] {
+        let (f, run, chat) = in_the_builders_chat(theirs, async |f, _| {
+            f.db()
+                .execute_batch("UPDATE workflow_run_agents SET extra_json = '{'")
+                .unwrap();
+        })
+        .await;
+        f.executor.drive(Some(&run)).await;
+        assert!(matches!(f.why(&run), Why::CommitFailed { .. }));
+        f.stopped_unless(theirs, &chat).await;
+    }
+}
