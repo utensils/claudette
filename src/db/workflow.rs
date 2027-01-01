@@ -16,6 +16,8 @@ use crate::model::workflow::{
 use super::{Database, retry_on_busy};
 
 mod active;
+mod agent_process;
+pub(crate) use agent_process::NotedProcesses;
 mod command;
 pub(crate) use command::CommandAtWork;
 mod record;

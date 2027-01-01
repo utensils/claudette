@@ -16,6 +16,8 @@ mod answer;
 #[cfg(unix)]
 mod command;
 mod commit;
+#[cfg(unix)]
+mod leftover;
 mod progress;
 mod prompt;
 mod session;

@@ -140,6 +140,7 @@
       "command_changed": "The command of this step is not the one this run started with, so it did not run.",
       "interrupted": "Claudette closed while the command was at work. It may already have done some or all of it.",
       "may_still_run": "Claudette closed while the command was at work, and something it started may still be running.",
+      "bot_may_still_run": "The command did not run: a bot from before Claudette restarted may still be working in this workspace.",
       "other": "The command gave no result, for a reason this version of Claudette does not know ({{code}})."
     },
     "next": {

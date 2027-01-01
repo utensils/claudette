@@ -140,6 +140,7 @@
       "command_changed": "O comando desta etapa não é o mesmo com que esta execução começou, então não foi executado.",
       "interrupted": "O Claudette foi fechado enquanto o comando rodava. Ele pode já ter feito parte ou todo o trabalho.",
       "may_still_run": "O Claudette foi fechado enquanto o comando rodava, e algo que ele iniciou pode ainda estar em execução.",
+      "bot_may_still_run": "O comando não foi executado: um bot de antes de o Claudette reiniciar pode ainda estar trabalhando neste espaço de trabalho.",
       "other": "O comando não deu resultado, por um motivo que esta versão do Claudette não conhece ({{code}})."
     },
     "next": {

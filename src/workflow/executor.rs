@@ -64,6 +64,7 @@ mod command;
 mod commit;
 mod context;
 pub mod detail;
+mod leftover;
 mod output;
 pub mod preflight;
 mod report;
@@ -372,7 +373,8 @@ impl Executor {
         if let Err(e) = self.forget_deleted().await {
             warn("all", "could not forget what was deleted", &e);
         }
-        self.end_left_commands().await
+        let (agents, commands) = futures::join!(self.end_left_agents(), self.end_left_commands());
+        agents.and(commands)
     }
 
     /// The agents this process answers for whose time is up.
@@ -498,6 +500,12 @@ impl Executor {
         }
         if !open.claimed
             && store::claim_action(&self.open()?, &open.run_id, &open.action_id, me)?.is_none()
+        {
+            return Ok(());
+        }
+        if !self
+            .earlier_agents_gone(&open.run_id, &action, open.claimed)
+            .await?
         {
             return Ok(());
         }
@@ -866,13 +874,18 @@ impl Executor {
     }
 
     fn settle_failed(&self, run_id: &str, event: &Event) -> Done {
+        self.settle_failed_with(run_id, event, None)
+    }
+
+    /// With the report of an agent whose work is done, for the one after it.
+    fn settle_failed_with(&self, run_id: &str, event: &Event, report: Option<&Value>) -> Done {
         if self.env.closing() {
             return Ok(());
         }
         if self.place(&self.open()?, run_id)?.is_none() {
             return self.stop_run_later(run_id);
         }
-        self.apply(run_id, event, None).map(drop)
+        self.apply(run_id, event, report).map(drop)
     }
 
     /// Stop what the bot of `action` does in its session, if anything. The only

@@ -26,6 +26,9 @@ pub struct WorkflowRuntime {
     commits: Mutex<HashSet<Key>>,
     commands: Mutex<HashMap<Key, RunningHere>>,
     pub turns: WorkspaceTurns,
+    /// As if no agent an earlier start left could be stopped.
+    #[cfg(test)]
+    pub(super) agents_do_not_end: std::sync::atomic::AtomicBool,
 }
 
 /// A command this process runs, from before it starts until nothing of it is
@@ -74,7 +77,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl WorkflowRuntime {
-    pub(super) fn owner(&self) -> &ClaimOwner {
+    pub(in crate::workflow) fn owner(&self) -> &ClaimOwner {
         &self.owner
     }
 

@@ -46,6 +46,7 @@ function codeOf(reason: string): string {
   if (reason.startsWith("no_result:")) return reason.slice("no_result:".length).trim();
   if (reason === "workspace_not_trusted") return "not_trusted";
   if (reason === "interrupted: may_still_run") return "may_still_run";
+  if (reason.startsWith("still_running:")) return "bot_may_still_run";
   return reason;
 }
 
@@ -119,6 +120,10 @@ export function noResult(words: RunWords, code: string, command: WorkflowVisitCo
       what = t("command.why.may_still_run");
       next = t("command.next.may_still_run", answers);
       break;
+    case "bot_may_still_run":
+      what = t("command.why.bot_may_still_run");
+      next = t("command.next.may_still_run", answers);
+      break;
     default:
       what = t("command.why.other", { code: revealHidden(code) });
   }
@@ -146,7 +151,10 @@ export function commandProblem(
   const ofCommand =
     reason.startsWith("no_result:") || reason === "command_changed" || isCommandStep(definition, problem.step);
   if (!ofCommand) return null;
-  return noResult(words, codeOf(reason), commandVisit(run, problem.step, before)?.command ?? null);
+  const code = codeOf(reason);
+  const why = noResult(words, code, commandVisit(run, problem.step, before)?.command ?? null);
+  // The process to end is all there is to go on.
+  return code === "bot_may_still_run" ? { ...why, error: revealHidden(reason.slice("still_running:".length).trim()) } : why;
 }
 
 /** "failed with exit code 2", for a command that did. */

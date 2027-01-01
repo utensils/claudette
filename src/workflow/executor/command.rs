@@ -204,7 +204,7 @@ impl Executor {
                 warn(&job.run_id, "could not carry out a command", &e);
             }
             drop(here);
-            self.command_let_go(&job.place.workspace.id);
+            self.turn_let_go(&job.place.workspace.id);
             if self.env.closing() {
                 return;
             }
@@ -394,7 +394,8 @@ impl Executor {
         Ok(self.open()?.note_workflow_command_over(run_id, action)?)
     }
 
-    fn command_let_go(&self, workspace_id: &str) {
+    /// Whoever waits for the workspace may look again.
+    pub(super) fn turn_let_go(&self, workspace_id: &str) {
         self.runtime.turns.changed(workspace_id);
         self.env.turn_changed(workspace_id);
     }
@@ -483,7 +484,7 @@ impl Executor {
 
     fn free(&self, left: &CommandAtWork) -> Done {
         self.command_over(&left.run_id, &left.action_id)?;
-        self.command_let_go(&left.workspace_id);
+        self.turn_let_go(&left.workspace_id);
         Ok(())
     }
 

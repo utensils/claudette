@@ -140,6 +140,7 @@
       "command_changed": "La commande de cette étape n’est plus celle du début de cette exécution, elle n’a donc pas été exécutée.",
       "interrupted": "Claudette s’est fermée pendant que la commande tournait. Elle a peut-être déjà fait une partie ou la totalité de son travail.",
       "may_still_run": "Claudette s’est fermée pendant que la commande tournait, et un programme qu’elle a lancé tourne peut-être encore.",
+      "bot_may_still_run": "La commande n’a pas été lancée : un bot d’avant le redémarrage de Claudette travaille peut-être encore dans cet espace de travail.",
       "other": "La commande n’a donné aucun résultat, pour une raison que cette version de Claudette ne connaît pas ({{code}})."
     },
     "next": {

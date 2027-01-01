@@ -140,6 +140,7 @@
       "command_changed": "此步骤的命令与本次运行开始时的不同，因此没有运行。",
       "interrupted": "命令运行时 Claudette 关闭了。它可能已完成部分或全部工作。",
       "may_still_run": "命令运行时 Claudette 关闭了，它启动的程序可能仍在运行。",
+      "bot_may_still_run": "命令没有运行：Claudette 重新启动之前的机器人可能仍在此工作区中工作。",
       "other": "命令没有返回结果，原因是此版本的 Claudette 无法识别的（{{code}}）。"
     },
     "next": {

@@ -163,7 +163,8 @@ mod read_only;
 
 mod workflow;
 pub(crate) use workflow::{
-    AgentEnd, CommandAtWork, NewAgentRow, NewRunRow, StoredRun, StoredText, WorkflowTx,
+    AgentEnd, CommandAtWork, NewAgentRow, NewRunRow, NotedProcesses, StoredRun, StoredText,
+    WorkflowTx,
 };
 
 #[cfg(test)]

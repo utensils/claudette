@@ -22,6 +22,8 @@
 //!   `AgentHost`, and brings the results back as events.
 //! - [`routing`] lets a plugin choose a step's bots from the change.
 //! - [`bot_tools`] says which of the app's MCP tools a bot's session may use.
+//! - `agent_process` notes the process an agent works in, so that the next
+//!   start of the app can end what a crash left.
 //! - [`workspace_turn`] decides who may work in a workspace now: a bot that
 //!   edits files works there alone. Every turn start asks it. `turn_signal`
 //!   says when to look again.
@@ -29,6 +31,7 @@
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows.
 
+mod agent_process;
 pub mod approval;
 pub mod bot_tools;
 pub mod catalog;

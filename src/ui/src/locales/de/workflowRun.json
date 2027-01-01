@@ -140,6 +140,7 @@
       "command_changed": "Der Befehl dieses Schritts ist nicht der, mit dem dieser Lauf begann, daher wurde er nicht ausgeführt.",
       "interrupted": "Claudette wurde beendet, während der Befehl lief. Er kann bereits einen Teil oder alles erledigt haben.",
       "may_still_run": "Claudette wurde beendet, während der Befehl lief, und etwas, das er gestartet hat, läuft vielleicht noch.",
+      "bot_may_still_run": "Der Befehl wurde nicht ausgeführt: Ein Bot aus der Zeit vor dem Neustart von Claudette arbeitet vielleicht noch in diesem Arbeitsbereich.",
       "other": "Der Befehl lieferte kein Ergebnis, aus einem Grund, den diese Version von Claudette nicht kennt ({{code}})."
     },
     "next": {

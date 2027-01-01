@@ -40,7 +40,7 @@ If a bot cannot start, your message and its pill stay where they are and Claudet
 
 ## The card
 
-One message makes one card, also when you ask several bots. The card is still there after you restart Claudette. If you quit while a bot works, it goes on in the same tab when you open Claudette again.
+One message makes one card, also when you ask several bots. The card is still there after you restart Claudette. If you quit while a bot works, it goes on in the same tab when you open Claudette again. After a crash it does so too, once [what is left of it](#after-a-crash) has ended.
 
 | State | Meaning |
 |---|---|
@@ -85,6 +85,12 @@ The turn ends when the bot answers, fails, is stopped, or runs out of time. A co
 Mention a bot that edits files on its own: a message to several bots can have only bots without edit access. It cannot be used in a workspace made for a pull request review.
 
 Bots without edit access do not wait, and nobody waits for them.
+
+### After a crash
+
+If Claudette crashes or is force-quit, the agent of a bot can go on working without it. The next time you open Claudette, it ends that agent and everything the agent started, and only then starts the bot again. Until that is done, the workspace still counts as taken by a bot that edits files, and your messages wait.
+
+If the agent cannot be ended, the bot fails and is not started beside it, and the workspace stays taken until the agent is gone. If Claudette cannot tell whether a process is the agent, it leaves the process alone and the bot fails once, so that you can look before you try again. [Workflows](/claudette/features/workflow-files/#how-a-command-runs) follow the same rules before they run a command or commit, and ask you.
 
 ## Send an answer to the chat
 

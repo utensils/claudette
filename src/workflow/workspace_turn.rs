@@ -35,6 +35,9 @@
 //! (`Database::note_workflow_command`) until the one that nothing of it runs
 //! any more, whatever becomes of its run.
 //!
+//! **An agent that outlived the app**, after a crash, has the turn for as long as
+//! its process runs (`super::agent_process`).
+//!
 //! **Read-only bots** are left out: they only wait for the chat they go on in,
 //! and nobody waits for them. Their sessions cannot edit whoever sends into
 //! them.
@@ -49,6 +52,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::{OwnedMutexGuard, watch};
 
+use super::agent_process::left_editor;
 use super::executor::{session_bot, stored_access};
 use super::store::{ClaimOwner, StoreError};
 use super::turn_signal::{Look, Signal};
@@ -145,7 +149,7 @@ pub struct Editor {
     pub run_id: String,
     #[serde(skip)]
     pub action_id: String,
-    /// Empty for a command.
+    /// Empty for a command, and for an agent that outlived the app.
     pub session_id: String,
     /// The bot's name, for people. For a command its step.
     pub bot: String,
@@ -668,13 +672,16 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
         let owner = c.claimed_by.as_deref().and_then(ClaimOwner::parse);
         c.closed || owner.is_some_and(|owner| owner.is_running())
     });
-    Ok(running.map(|c| Editor {
-        run_id: c.run_id,
-        action_id: c.action_id,
-        session_id: String::new(),
-        bot: c.step,
-        kind: EditorKind::Command,
-    }))
+    if let Some(c) = running {
+        return Ok(Some(Editor {
+            run_id: c.run_id,
+            action_id: c.action_id,
+            session_id: String::new(),
+            bot: c.step,
+            kind: EditorKind::Command,
+        }));
+    }
+    left_editor(db, workspace_id)
 }
 
 /// [`TurnRefused::Busy`] when a bot other than `session`'s own has the turn,

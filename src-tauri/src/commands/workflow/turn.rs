@@ -248,6 +248,13 @@ mod tests {
         let live = chat.find("session.active_pid = Some(spawned_pid)").unwrap();
         assert!(live < chat.find("drop(begun);").unwrap());
         assert_eq!(count(send, "turn::begin_turn("), 2);
+        // And saves the process before it gets the message, kept or new.
+        let sends: Vec<_> = chat.split(".send_turn_with_uuid(").collect();
+        assert_eq!(sends.len(), 4);
+        for before in &sends[..3] {
+            let noted = before.rfind("workflow::note_agent_process(").unwrap();
+            assert!(!before[noted..].contains("start_persistent("));
+        }
 
         let ask = background.find("turn::wait_for_turn(").unwrap();
         assert!(ask < background.find(".send_turn_with_uuid(").unwrap());

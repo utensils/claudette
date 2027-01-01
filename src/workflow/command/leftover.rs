@@ -32,11 +32,22 @@ enum Seen {
     Unclear,
 }
 
+/// Nothing outlives the start of the machine it ran in.
+fn cannot_run(started: &StartedCommand) -> bool {
+    let now = process_tree::boot_id();
+    started.pid == 0 || (now.is_some() && started.boot_id.is_some() && now != started.boot_id)
+}
+
+/// Whether [`stop_leftover`] would find anything, without stopping it. Also
+/// when that cannot be told.
+pub(in crate::workflow) fn may_run(started: &StartedCommand) -> bool {
+    !cannot_run(started) && !(0..2).all(|_| matches!(look(started), Seen::Nothing))
+}
+
 /// Stop a command that an earlier run of the app left behind, with everything
 /// it started. A process that only has its pid is left alone.
 pub async fn stop_leftover(started: &StartedCommand, grace: Duration) -> Leftover {
-    let now = process_tree::boot_id();
-    if started.pid == 0 || (now.is_some() && started.boot_id.is_some() && now != started.boot_id) {
+    if cannot_run(started) {
         return Leftover::NotRunning;
     }
     // A process can end, or begin, while the list is made. So nothing is only

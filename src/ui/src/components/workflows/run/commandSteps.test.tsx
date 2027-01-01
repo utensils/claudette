@@ -151,6 +151,7 @@ describe("a command on the run's page", () => {
     ["command_changed", null, "is not the one this run started with"],
     ["interrupted", noResult({ code: "interrupted" }, { duration_ms: 0 }), "Claudette closed while the command was at work. It may"],
     ["interrupted: may_still_run", noResult({ code: "interrupted" }, { still_running: true }), "may still be running"],
+    ["still_running: claude (process 7)", null, "a bot from before Claudette restarted may still be working in this workspace.claude (process 7)"],
     ["no_result: from_the_future", null, "does not know (from_the_future)"],
   ])("words %s in the question", async (reason, result, words) => {
     await page(asking(reason, result));

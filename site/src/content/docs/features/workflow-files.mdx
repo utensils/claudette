@@ -88,6 +88,8 @@ Output is kept as plain text, standard output and errors together, up to the las
 
 If you stop the run, take back your trust in the workspace, put it to sleep or archive it, the command is stopped. Quitting Claudette stops it too. The next time you open Claudette, the run asks you whether to run it again, because the command may already have done something. It is never repeated without your answer.
 
+If Claudette crashes or is force-quit while a bot works, the bot's agent can go on without it. The next time you open Claudette, that agent is ended before the run starts a bot, runs a command or commits. If it cannot be ended, the run asks you, and the workspace stays taken until the agent is gone. For a command or a commit, the question names the process, so that you can end it yourself and then choose to try again.
+
 Before a command, Claudette may enter your Nix dev shell or run another environment provider. If you stop the run during that, the workspace stays taken until the provider is done or reaches its time limit. If Claudette quits or crashes right then, or the provider runs out of time, a background process that your shell hook started can keep running.
 
 ## Commands need your approval

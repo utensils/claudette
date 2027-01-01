@@ -418,6 +418,17 @@ pub(crate) fn session_bot(
         .map_err(|e| e.to_string())
 }
 
+/// A message is about to go to the process `pid` of the session. Call it before
+/// every one: a bot's process is saved, so that the next start of the app can end
+/// it if this one crashes. After an error nothing may be sent.
+pub(crate) fn note_agent_process(
+    db_path: &Path,
+    chat_session_id: &str,
+    pid: u32,
+) -> Result<(), String> {
+    RUNTIME.note_agent_process(db_path, chat_session_id, pid)
+}
+
 /// A check found a bot's session in the database: the hooks apply to it from
 /// now on.
 pub(crate) fn note_bot_session(chat_session_id: &str) {

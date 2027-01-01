@@ -41,6 +41,8 @@ struct TestEnv {
     command_env: Mutex<ResolvedEnv>,
     /// Runs once, while the environment of a command is made.
     on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs once, just before a bot is sent its next message.
+    on_send: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     on_wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Making that environment does not end while this is set.
     slow_command_env: AtomicBool,
@@ -62,6 +64,7 @@ impl Default for TestEnv {
             asked: Mutex::default(),
             command_env: Mutex::default(),
             on_command_env: Mutex::default(),
+            on_send: Mutex::default(),
             on_wake: Mutex::default(),
             slow_command_env: AtomicBool::default(),
             on_closing: Mutex::default(),
@@ -81,7 +84,12 @@ impl WorkflowEnv for TestEnv {
     fn needs_owner(&self, run_id: &str) {
         self.asked.lock().unwrap().push(run_id.into());
     }
-    fn bind_selection(&self, _: &str, _: &SendSpec) {}
+    fn bind_selection(&self, _: &str, _: &SendSpec) {
+        let once = self.on_send.lock().unwrap().take();
+        if let Some(once) = once {
+            once();
+        }
+    }
     fn lacks_slash_commands(&self, _: &RecipeAgent) -> bool {
         false
     }
@@ -217,7 +225,10 @@ impl Fixture {
         self.db()
             .execute_batch(&format!(
                 "UPDATE workflow_actions SET claimed_by = '{DEAD_OWNER}'
-                 WHERE claimed_by = '{old}'"
+                 WHERE claimed_by = '{old}';
+                 UPDATE workflow_run_agents
+                 SET extra_json = replace(extra_json, '{old}', '{DEAD_OWNER}')
+                 WHERE extra_json IS NOT NULL"
             ))
             .unwrap();
         self.executor = executor(&self.host, &self.env);

@@ -2377,6 +2377,7 @@ pub async fn send_chat_message(
         // mistake the CLI's `--replay-user-messages` echo of this local prompt
         // for a remote-origin turn.
         let reuse_pid = ps.pid();
+        crate::commands::workflow::note_agent_process(&state.db_path, &chat_session_id, reuse_pid)?;
         let local_user_message_uuid = uuid::Uuid::new_v4().to_string();
         session.active_pid = Some(reuse_pid);
         session.remember_local_user_message_uuid(local_user_message_uuid.clone());
@@ -2549,6 +2550,11 @@ pub async fn send_chat_message(
                     let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
                     session.remember_local_user_message_uuid(local_user_message_uuid.clone());
                 }
+                crate::commands::workflow::note_agent_process(
+                    &state.db_path,
+                    &chat_session_id,
+                    ps.pid(),
+                )?;
                 child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
                 ps.set_cyber_access_program(
                     agent_settings.backend_runtime.cyber_access_program.clone(),
@@ -2713,6 +2719,7 @@ pub async fn send_chat_message(
             let session = agents.get_mut(&chat_session_id).ok_or("Session lost")?;
             session.remember_local_user_message_uuid(local_user_message_uuid.clone());
         }
+        crate::commands::workflow::note_agent_process(&state.db_path, &chat_session_id, ps.pid())?;
         child_events = Some((ps.subscribe(), ps.child_control_replay(), generation));
         ps.set_cyber_access_program(agent_settings.backend_runtime.cyber_access_program.clone());
         let handle = if is_native_compact {
