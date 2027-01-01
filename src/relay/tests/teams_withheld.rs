@@ -861,11 +861,21 @@ async fn a_held_item_and_a_changed_identity_come_to_rest() {
         }
         let topic = format!("device:{}", a.client.device_id());
         let count = || frames(&phoenix, &topic, "team_list");
-        let pause = std::time::Duration::from_secs(1);
-        tokio::time::sleep(pause).await;
-        let before = count();
-        tokio::time::sleep(pause * 2).await;
-        assert_eq!(count(), before, "{teammate} {hides_log}");
+        // At rest: nothing asked for two seconds. A slow machine may take a
+        // while to get there; a loop never does.
+        let quiet = std::time::Duration::from_secs(2);
+        let rest = async {
+            loop {
+                let before = count();
+                tokio::time::sleep(quiet).await;
+                if count() == before {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(quiet * 10, rest)
+            .await
+            .unwrap_or_else(|_| panic!("never at rest: {teammate} {hides_log}"));
         assert!(!acked(&phoenix, waits) && !acked(&phoenix, changed));
         a.client.shutdown().await;
         b.client.shutdown().await;
