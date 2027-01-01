@@ -13,7 +13,7 @@ fn observer_id() -> &'static str {
 const COLUMNS: &str = "session_id,harness,run_id,parent_run_id,assignment,status,summary,tool_use_id,report_kind,report_summary,updated_at,revision,
     (SELECT linked_session_id FROM team_agent_tabs WHERE subagent_runs.harness='claude'
         AND parent_session_id=subagent_runs.session_id AND team_agent_tabs.tool_use_id=subagent_runs.tool_use_id),
-    model";
+    model,resume_tool_use_id";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<SubagentRun> {
     Ok(SubagentRun {
@@ -27,6 +27,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<SubagentRun> {
             summary: row.get(6)?,
             tool_use_id: row.get(7)?,
             model: row.get(13)?,
+            resume_tool_use_id: row.get(14)?,
         },
         linked_session_id: row.get(12)?,
         report_kind: row.get(8)?,
@@ -126,7 +127,9 @@ impl Database {
         ))?;
         stmt.query_map([session], |r| {
             let mut row = read(r)?;
-            if r.get::<_, String>(14)? != observer_id() && !terminal(row.native.status.as_deref()) {
+            if r.get::<_, String>("observer_id")? != observer_id()
+                && !terminal(row.native.status.as_deref())
+            {
                 row.native.status = Some("disconnected".into());
             }
             Ok(row)
@@ -152,7 +155,7 @@ impl Database {
         );
         let current = tx
             .query_row(&sql, params![session, update.harness, update.run_id], |r| {
-                Ok((read(r)?, r.get::<_, String>(14)?))
+                Ok((read(r)?, r.get::<_, String>("observer_id")?))
             })
             .optional()?;
         if current.is_none() && update.status.as_deref() == Some("disconnected") {
@@ -167,7 +170,17 @@ impl Database {
         if let Some(value) = &update.parent_run_id {
             next.parent_run_id = Some(value.clone());
         }
-        if let Some(value) = &update.tool_use_id {
+        if let Some(attempt) = &update.resume_tool_use_id {
+            // A duplicate acknowledgement must not revive an attempt after its stop.
+            if next.resume_tool_use_id.as_ref() == Some(attempt) {
+                return Ok(None);
+            }
+            next.resume_tool_use_id = Some(attempt.clone());
+        }
+        if let Some(value) = &update.tool_use_id
+            && next.resume_tool_use_id.as_ref() != Some(value)
+            && (next.resume_tool_use_id.is_none() || next.tool_use_id.is_none())
+        {
             next.tool_use_id = Some(value.clone());
         }
         if let Some(value) = &update.assignment {
@@ -180,6 +193,9 @@ impl Database {
         // A replayed start must never reopen a finished worker. Only an explicit
         // native resume operation may start work again under the same identity.
         let resumed = update.status.as_deref() == Some("resumed");
+        if resumed && (update.resume_tool_use_id.is_some() || terminal(next.status.as_deref())) {
+            next.summary = None;
+        }
         if resumed
             || update.status.is_none()
             || !terminal(next.status.as_deref())
@@ -202,10 +218,10 @@ impl Database {
         {
             return Ok(None);
         }
-        let sql = format!("INSERT INTO subagent_runs(session_id,harness,run_id,parent_run_id,assignment,status,summary,tool_use_id,updated_at,revision,observer_id,launch_message_id,model)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10,(SELECT id FROM chat_messages WHERE chat_session_id=?1 AND role='user' ORDER BY rowid DESC LIMIT 1),?11) ON CONFLICT(session_id,harness,run_id) DO UPDATE SET
+        let sql = format!("INSERT INTO subagent_runs(session_id,harness,run_id,parent_run_id,assignment,status,summary,tool_use_id,updated_at,revision,observer_id,launch_message_id,model,resume_tool_use_id)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10,(SELECT id FROM chat_messages WHERE chat_session_id=?1 AND role='user' ORDER BY rowid DESC LIMIT 1),?11,?12) ON CONFLICT(session_id,harness,run_id) DO UPDATE SET
             observer_id=excluded.observer_id,parent_run_id=excluded.parent_run_id,assignment=excluded.assignment,status=excluded.status,summary=excluded.summary,
-            tool_use_id=excluded.tool_use_id,model=excluded.model,updated_at=excluded.updated_at,revision=revision+1 RETURNING {COLUMNS}");
+            tool_use_id=excluded.tool_use_id,model=excluded.model,resume_tool_use_id=excluded.resume_tool_use_id,updated_at=excluded.updated_at,revision=revision+1 RETURNING {COLUMNS}");
         let row = tx.query_row(
             &sql,
             params![
@@ -219,7 +235,8 @@ impl Database {
                 next.tool_use_id,
                 now(),
                 observer_id(),
-                next.model
+                next.model,
+                next.resume_tool_use_id
             ],
             read,
         )?;
@@ -423,6 +440,51 @@ mod tests {
         assert_eq!(rows[0].native, update);
         db.delete_chat_messages_for_session(&session).unwrap();
         assert!(db.list_subagent_runs(&session).unwrap().is_empty());
+    }
+
+    #[test]
+    fn claude_resume_keeps_the_launch_and_rejects_a_duplicate_after_completion() {
+        let db = crate::db::test_support::setup_db_with_workspace();
+        let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        let mut u = SubagentRunUpdate {
+            harness: "claude".into(),
+            run_id: "worker".into(),
+            tool_use_id: Some("launch".into()),
+            status: Some("completed".into()),
+            summary: Some("old result".into()),
+            ..Default::default()
+        };
+        db.observe_subagent(&session, 0, &u).unwrap();
+        let generation = db.begin_subagent_generation(&session).unwrap();
+        u.tool_use_id = None;
+        u.summary = None;
+        u.status = Some("resumed".into());
+        u.resume_tool_use_id = Some("message".into());
+        let live = db
+            .observe_subagent(&session, generation, &u)
+            .unwrap()
+            .unwrap();
+        assert_eq!(live.native.status.as_deref(), Some("running"));
+        assert_eq!(live.native.tool_use_id.as_deref(), Some("launch"));
+        assert_eq!(live.native.summary, None);
+        assert_eq!(db.list_subagent_runs(&session).unwrap(), vec![live]);
+        let done = SubagentRunUpdate {
+            status: Some("completed".into()),
+            resume_tool_use_id: None,
+            ..u.clone()
+        };
+        db.observe_subagent(&session, generation, &done).unwrap();
+        assert!(
+            db.observe_subagent(&session, generation, &u)
+                .unwrap()
+                .is_none()
+        );
+        u.resume_tool_use_id = Some("another".into());
+        assert!(
+            db.observe_subagent(&session, generation, &u)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

@@ -60,10 +60,9 @@ export function pruneForegroundAgentTasks(state: AppState, sessionId: string): v
   }
 }
 
-/** Whether a chat session has live non-Claude native workers (Codex, ACP)
- *  recorded in `subagentRuns`. Claude workers use `liveAgentTasks` so
- *  foreground calls are pruned at turn end; Codex/ACP workers never emit
- *  Claude `task_*` events and live exclusively in `subagentRuns`. */
+/** Ordinary Claude calls use liveAgentTasks so foreground work can be
+ * pruned. Confirmed SendMessage resumes run in the background and may
+ * have no launch activity in this process, just like Codex/ACP workers. */
 function sessionHasLiveNativeRuns(
   subagentRuns: Readonly<Record<string, readonly SubagentRun[]>> | undefined,
   sessionId: string,
@@ -73,7 +72,7 @@ function sessionHasLiveNativeRuns(
     for (const run of runs) {
       if (
         run.session_id === sessionId &&
-        run.harness !== "claude" &&
+        (run.harness !== "claude" || run.resume_tool_use_id) &&
         isLiveSubagentStatus(run.status)
       ) {
         return true;

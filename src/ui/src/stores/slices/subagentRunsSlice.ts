@@ -37,12 +37,13 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
     mergeSubagentRuns: (connectionId, runs) => set((state) => {
       const next = { ...state.subagentRuns };
       const changed = new Set<string>();
-      const liveAgentTasks = withHostEndedRuns(state.liveAgentTasks, runs);
+      const accepted: SubagentRun[] = [];
       for (const run of runs) {
         const key = subagentSessionKey(connectionId, run.session_id);
         const rows = next[key] ?? [];
         const index = rows.findIndex((other) => other.harness === run.harness && other.run_id === run.run_id);
         if (index !== -1 && rows[index].revision >= run.revision) continue;
+        accepted.push(run);
         if (!changed.has(key)) {
           next[key] = [...rows];
           changed.add(key);
@@ -50,8 +51,8 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
         if (index === -1) next[key].push(run);
         else next[key][index] = run;
       }
-      if (!changed.size) return liveAgentTasks === state.liveAgentTasks ? state : { liveAgentTasks };
-      return { subagentRuns: next, liveAgentTasks };
+      if (!changed.size) return state;
+      return { subagentRuns: next, liveAgentTasks: withHostEndedRuns(state.liveAgentTasks, accepted) };
     }),
     reloadSubagentRuns: async (connectionId, sessionId, invalidate = false) => {
       const key = subagentSessionKey(connectionId, sessionId);

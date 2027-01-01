@@ -9,6 +9,8 @@ export interface SubagentRun {
   status: string | null;
   summary: string | null;
   tool_use_id: string | null;
+  /** Claude confirmed this background attempt through SendMessage. */
+  resume_tool_use_id?: string | null;
   report_kind: string | null;
   report_summary: string | null;
   updated_at: string;

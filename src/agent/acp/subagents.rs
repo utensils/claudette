@@ -28,6 +28,8 @@ struct DelegationsState {
     pending_tool_calls: HashSet<(String, String)>,
     /// Child session IDs announced via standard ACP `subagent_update`.
     announced_children: HashSet<String>,
+    idle_children: HashSet<String>,
+    loading_history: Option<super::protocol::AcpRpcId>,
     /// Ordered fallback run IDs (from `invoke_subagent` tool calls or unannounced
     /// child permission requests) that never receive a standard ACP
     /// `subagent_update` completion event and must be closed when the turn ends.
@@ -47,6 +49,13 @@ impl DelegationsState {
 }
 
 impl Delegations {
+    pub(super) fn begin_load(&self, id: super::protocol::AcpRpcId) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .loading_history = Some(id);
+    }
+
     /// Inspect the wire envelope before its `sessionId` is discarded by turn decoding.
     /// Returns `true` when the message was fully handled and must not enter the
     /// parent turn stream.
@@ -60,6 +69,15 @@ impl Delegations {
         tx: &broadcast::Sender<AgentEvent>,
     ) -> bool {
         match message {
+            AcpRpcMessage::Response(response) => {
+                // End replay in wire order, before the next live notification.
+                // Waiting for the request future to wake would race that frame.
+                let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+                if response.id == state.loading_history {
+                    state.loading_history = None;
+                }
+                false
+            }
             AcpRpcMessage::Notification(n) if n.method == "session/update" => {
                 let Some(params) = &n.params else {
                     return false;
@@ -74,27 +92,47 @@ impl Delegations {
                 if kind == Some("subagent_update")
                     && let Some(child_id) = update["sessionId"].as_str().filter(|s| !s.is_empty())
                 {
-                    {
-                        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
-                        state.announced_children.insert(child_id.to_owned());
-                        state.untrack_fallback(child_id);
-                    }
                     let assignment = update["title"]
                         .as_str()
                         .or_else(|| update["description"].as_str())
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned);
-                    let status = update["state"]
+                    let mut status = update["state"]
                         .as_str()
                         .or_else(|| update["status"].as_str())
                         .and_then(map_subagent_state);
+                    {
+                        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+                        state.announced_children.insert(child_id.to_owned());
+                        state.untrack_fallback(child_id);
+                        if state.loading_history.is_some() {
+                            // session/load replays historical updates. Remember
+                            // identity only until the provider sends live state.
+                            state.idle_children.insert(child_id.to_owned());
+                            return true;
+                        }
+                        // A session may go idle between assignments. Only a new
+                        // active edge can reopen it, never an arbitrary patch.
+                        match status {
+                            Some("completed") => {
+                                state.idle_children.insert(child_id.to_owned());
+                            }
+                            Some("running") if state.idle_children.remove(child_id) => {
+                                status = Some("resumed")
+                            }
+                            Some("failed" | "stopped") => {
+                                state.idle_children.remove(child_id);
+                            }
+                            _ => {}
+                        }
+                    }
                     let summary = update["summary"]
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned);
-                    emit(
+                    approvals.emit_run(
                         tx,
                         SubagentRunUpdate {
                             run_id: child_id.to_owned(),
@@ -128,6 +166,9 @@ impl Delegations {
                     let raw_status = update["status"].as_str();
                     {
                         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+                        if state.loading_history.is_some() {
+                            return sid != root;
+                        }
                         if update["name"] == "invoke_subagent" {
                             state.pending_tool_calls.insert(key.clone());
                         } else if !state.pending_tool_calls.contains(&key) {
@@ -152,7 +193,7 @@ impl Delegations {
                         Some("completed") => Some("delegated"),
                         _ => None,
                     };
-                    emit(
+                    approvals.emit_run(
                         tx,
                         SubagentRunUpdate {
                             run_id: id,
@@ -225,7 +266,7 @@ impl Delegations {
             return;
         };
         for run_id in to_close {
-            emit(
+            approvals.emit_run(
                 tx,
                 SubagentRunUpdate {
                     run_id,
@@ -249,10 +290,6 @@ fn map_subagent_state(state: &str) -> Option<&'static str> {
     }
 }
 
-fn emit(tx: &broadcast::Sender<AgentEvent>, update: SubagentRunUpdate) {
-    let _ = tx.send(AgentEvent::SubagentRun(update));
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::protocol::{AcpRpcId, AcpRpcNotification, AcpRpcRequest};
@@ -265,6 +302,60 @@ mod tests {
             method: "session/update".into(),
             params: Some(json!({"sessionId":session,"update":update})),
         })
+    }
+
+    #[test]
+    fn session_load_does_not_replay_historical_workers_as_live() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let approvals = ChildApprovals::default();
+        let delegations = Delegations::default();
+        let activate = notification(
+            "parent",
+            json!({"sessionUpdate":"subagent_update","sessionId":"a","state":"active"}),
+        );
+        delegations.begin_load(AcpRpcId::Integer(42));
+        delegations.route(&approvals, "acp", "ACP", "parent", &activate, &tx);
+        assert!(rx.try_recv().is_err());
+        assert!(approvals.replay("acp").reconcile(true).is_empty());
+        let response = AcpRpcMessage::Response(super::super::protocol::AcpRpcResponse {
+            id: Some(AcpRpcId::Integer(42)),
+            result: json!({}),
+        });
+        assert!(!delegations.route(&approvals, "acp", "ACP", "parent", &response, &tx));
+        delegations.route(&approvals, "acp", "ACP", "parent", &activate, &tx);
+        assert!(
+            matches!(rx.try_recv(),Ok(AgentEvent::SubagentRun(u)) if u.status.as_deref()==Some("resumed"))
+        );
+    }
+
+    #[test]
+    fn only_a_fresh_activation_after_idle_resumes_the_child() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let approvals = ChildApprovals::default();
+        let delegations = Delegations::default();
+        for (child, state, expected) in [
+            ("a", "active", "running"),
+            ("a", "idle", "completed"),
+            ("b", "active", "running"),
+            ("a", "active", "resumed"),
+            ("a", "active", "running"),
+        ] {
+            delegations.route(
+                &approvals,
+                "acp",
+                "ACP",
+                "parent",
+                &notification(
+                    "parent",
+                    json!({"sessionUpdate":"subagent_update","sessionId":child,"state":state}),
+                ),
+                &tx,
+            );
+            let AgentEvent::SubagentRun(run) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(run.status.as_deref(), Some(expected));
+        }
     }
 
     #[test]
