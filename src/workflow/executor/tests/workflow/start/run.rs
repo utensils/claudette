@@ -258,3 +258,97 @@ async fn an_approval_lets_a_workflow_of_the_repository_run() {
         "{found:?}"
     );
 }
+
+/// What becomes of a bot while the run waits changes as little for a step with
+/// a plugin as for one that names it.
+#[tokio::test]
+async fn a_bot_that_changed_while_the_run_waited_is_still_chosen() {
+    type Change = fn(&Fixture);
+    let own = |f: &Fixture, permission| {
+        let bot = Bot {
+            permission,
+            instructions: PromptSource {
+                inline: Some("You are theirs.".into()),
+                ..PromptSource::default()
+            },
+            ..text_bot("fixer", AnswerFormat::Text)
+        };
+        add_app_bot(&f.db(), bot);
+    };
+    let of_repository = |f: &Fixture, text: &str| {
+        let bot = json!({"handle": "fixer", "name": "Fixer", "purpose": "Fixes.",
+            "instructions": {"inline": text}, "answer_format": "text",
+            "permission": "standard"});
+        f.write_file(".claudette.json", &json!({"bots": [bot]}).to_string());
+    };
+    let changes: [(bool, Change); 4] = [
+        (false, |f| {
+            crate::bots::store::delete(&f.db(), "fixer").unwrap();
+        }),
+        (false, |f| {
+            let bot = text_bot("fixer", AnswerFormat::Text);
+            crate::bots::store::update(&f.db(), "fixer", bot, &|_| false).unwrap();
+        }),
+        (true, |f| {
+            let path = f.worktree().join(".claudette.json");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, text.replace("theirs", "changed")).unwrap();
+        }),
+        (true, |f| {
+            std::fs::remove_file(f.worktree().join(".claudette.json")).unwrap();
+        }),
+    ];
+    for (repository, change) in changes {
+        let f = Fixture::ready();
+        f.plugin("judge", "return { use = { 'fixer' }, reason = 'r' }");
+        match repository {
+            true => {
+                of_repository(&f, "You are theirs.");
+                approve(&f.db(), "r1", "fixer", BotPermission::Standard);
+                f.git(&["add", "."]);
+                f.git(&["commit", "-m", "bots"]);
+            }
+            false => own(&f, BotPermission::Standard),
+        }
+        let steps = json!({
+            "wait": {"type": "gate", "stage": "in_flight", "on": {"approve": "ask", "stop": "done"}},
+            "ask": {"type": "agents", "stage": "in_flight", "choose": "lua:judge",
+                    "access": "write", "report": "text", "on": {"answered": "done"}},
+            "done": {"type": "end", "stage": "done"},
+        });
+        let run = f.started(f.typed("wait", steps)).await;
+        assert_eq!(f.status(&run), R::NeedsOwner);
+        change(&f);
+        f.owner_says(&run, "approve", None).await;
+        f.executor.drive(Some(&run)).await;
+        let agent = f.latest(&run, "fixer");
+        assert_eq!(agent.status, A::Running, "{agent:?}");
+        let (_, prompt, spec) = f.last_send();
+        assert!(prompt.contains("You are theirs."), "{prompt}");
+        assert_eq!(spec.permission, "standard");
+    }
+}
+
+/// Trust is the workspace's, and counts as it is now.
+#[tokio::test]
+async fn a_repositorys_bot_is_not_chosen_once_the_workspace_is_not_trusted() {
+    let f = Fixture::ready();
+    f.plugin("judge", "return { use = { 'fixer' }, reason = 'r' }");
+    let bot = json!({"handle": "fixer", "name": "Fixer", "purpose": "Fixes.",
+        "instructions": {"inline": "Fix."}, "answer_format": "text"});
+    f.write_file(".claudette.json", &json!({"bots": [bot]}).to_string());
+    approve(&f.db(), "r1", "fixer", BotPermission::Readonly);
+    let steps = json!({
+        "wait": {"type": "gate", "stage": "in_flight", "on": {"approve": "ask", "stop": "done"}},
+        "ask": {"type": "agents", "stage": "in_flight", "choose": "lua:judge",
+                "on": {"answered": "done"}},
+        "done": {"type": "end", "stage": "done"},
+    });
+    let run = f.started(f.typed("wait", steps)).await;
+    let untrusted = crate::model::CodeTrust::Untrusted;
+    f.db().set_workspace_code_trust("w1", untrusted).unwrap();
+    f.owner_says(&run, "approve", None).await;
+    f.executor.drive(Some(&run)).await;
+    assert!(matches!(f.why(&run), Why::ChoiceFailed { reason } if reason.contains("not trusted")));
+    assert_eq!(f.sends().len(), 0);
+}

@@ -19,7 +19,7 @@ use super::executor::{BotCopy, has_text_of};
 use super::format::{Access, AgentsStep, LUA_PREFIX, Report};
 use super::store::{Bots, copy_of};
 use super::validate::check_roster;
-use crate::bots::{self, BotSource, WorkspaceTrust, effective};
+use crate::bots::{self, BotSource, RunnableBot, WorkspaceTrust, effective};
 use crate::db::Database;
 use crate::model::Workspace;
 use crate::model::workflow::WorkflowRun;
@@ -119,7 +119,7 @@ pub fn check(
 
 /// [`check`] for a run of a workflow, where the step's access limits the bot:
 /// one that edits files may be chosen to read, and one that only reads not to
-/// write.
+/// write. The run's copies decide, and the workspace's trust as it is now.
 pub fn check_in_workflow(
     db: &Database,
     workspace: &Workspace,
@@ -150,6 +150,21 @@ fn at(workspace: &Workspace) -> At<'_> {
     (&workspace.repository_id, Some(workspace))
 }
 
+/// What was checked just now has to be what runs.
+fn unchanged(copy: BotCopy, now: &RunnableBot) -> Result<BotCopy, String> {
+    let same = copy.source == now.source()
+        && copy.bot.permission <= now.permission()
+        && (copy.source != BotSource::Repository
+            || (copy.bot == *now.bot() && has_text_of(&copy, now)));
+    match same {
+        true => Ok(copy),
+        false => Err(format!(
+            "the bot {:?} changed since the run began",
+            copy.bot.handle
+        )),
+    }
+}
+
 fn check_as(
     in_workflow: bool,
     db: &Database,
@@ -166,20 +181,27 @@ fn check_as(
         bots::trust::of_workspace(db, &w.id)
     });
     for handle in chosen {
-        let now = bots::check_run(db, repository_id, handle, trust)
-            .map_err(|refusal| refusal.to_string())?;
-        let copy = copy_of(copies, handle)
-            .ok_or_else(|| format!("the run began without the bot {handle:?}"))?;
-        let copy = BotCopy::read(copy)?;
-        // What was checked just now has to be what runs.
-        if copy.source != now.source() || copy.bot.permission > now.permission() {
-            return Err(format!("the bot {handle:?} changed since the run began"));
-        }
-        if copy.source == BotSource::Repository
-            && (copy.bot != *now.bot() || !has_text_of(&copy, &now))
-        {
-            return Err(format!("the bot {handle:?} changed since the run began"));
-        }
+        let copy = copy_of(copies, handle);
+        let missing = || format!("the run began without the bot {handle:?}");
+        let copy = match in_workflow {
+            // As a bot the step names: the run has its own, and what became of
+            // the one in Settings since changes nothing.
+            true => {
+                let copy = BotCopy::read(copy.ok_or_else(missing)?)?;
+                if copy.source == BotSource::Repository && trust != WorkspaceTrust::Trusted {
+                    return Err(format!(
+                        "the bot {handle:?} comes from the repository, and this workspace is not \
+                         trusted"
+                    ));
+                }
+                copy
+            }
+            false => {
+                let now = bots::check_run(db, repository_id, handle, trust)
+                    .map_err(|refusal| refusal.to_string())?;
+                unchanged(BotCopy::read(copy.ok_or_else(missing)?)?, &now)?
+            }
+        };
         let edits = match in_workflow {
             true => in_step(step.access, copy.bot.permission).edits_files(),
             false => copy.edits_files(),
