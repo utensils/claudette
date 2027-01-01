@@ -96,6 +96,33 @@ impl Fixture {
         self.to_start("ship")
     }
 
+    fn write_workflow(&self, steps: Value) {
+        let dir = self.worktree().join(catalog::REPO_WORKFLOWS_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = serde_json::to_string(&definition("theirs", "plan", steps)).unwrap();
+        std::fs::write(dir.join("theirs.json"), text).unwrap();
+        self.git(&["add", "."]);
+        self.git(&["commit", "-m", "workflow"]);
+    }
+
+    /// Commit a workflow file, to start it.
+    fn repository_start(&self, steps: Value) -> StartWorkflow {
+        self.write_workflow(steps);
+        let source = WorkflowSource::Repository;
+        let listed = catalog::get_from(&self.db(), Some("r1"), source, "theirs").unwrap();
+        StartWorkflow {
+            source,
+            workflow_id: "theirs".into(),
+            shown_revision: listed.shown_revision.unwrap(),
+            ..self.to_start("ship")
+        }
+    }
+
+    fn without_commits(&self) {
+        std::fs::remove_dir_all(self.worktree().join(".git")).unwrap();
+        self.git(&["init", "-b", "main"]);
+    }
+
     async fn checked(&self, start: &StartWorkflow) -> Vec<StartProblem> {
         self.executor
             .preflight(&start.into())

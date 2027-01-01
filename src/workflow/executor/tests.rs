@@ -1146,7 +1146,13 @@ fn bots_are_started_only_from_the_app_window() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for dir in ["src", "src-tauri/src", "src-server/src", "src-cli/src"] {
+    for dir in [
+        "src",
+        "src-tauri/src",
+        "src-server/src",
+        "src-cli/src",
+        "src-mobile/src",
+    ] {
         rust_files(&root.join(dir), &mut files);
     }
     let own = root.join("src/workflow/executor");

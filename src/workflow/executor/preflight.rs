@@ -82,6 +82,8 @@ pub struct StartProblem {
     pub step: Option<String>,
     /// The bot's handle, as the step spells it.
     pub bot: Option<String>,
+    /// The workflow that runs in the workspace already.
+    pub run: Option<String>,
 }
 
 /// The codes of a [`StartProblem`]. Stable: the UI words each one and offers
@@ -99,12 +101,18 @@ pub mod code {
     pub const UNCOMMITTED_CHANGES: &str = "uncommitted_changes";
     /// Git could not say whether there are any.
     pub const CHANGES_UNKNOWN: &str = "changes_unknown";
+    /// The step needs a commit to ask or choose about, and the branch has none
+    /// that can be read.
+    pub const NO_COMMIT: &str = "no_commit";
+    /// [`StartProblem::run`] says which.
     pub const RUN_ACTIVE: &str = "workflow_run_active";
     pub const CHAT_NOT_FOUND: &str = "chat_not_found";
     pub const CHAT_CLOSED: &str = "chat_closed";
     /// It is a bot's own.
     pub const CHAT_OF_BOT: &str = "chat_of_bot";
     pub const WORKFLOW_NOT_FOUND: &str = "workflow_not_found";
+    /// Two files of the repository have its id.
+    pub const WORKFLOW_ID_TWICE: &str = "workflow_id_twice";
     pub const WORKFLOW_CHANGED: &str = "workflow_changed";
     pub const WORKFLOW_INVALID: &str = "workflow_invalid";
     pub const COMMANDS_NEED_APPROVAL: &str = "commands_need_approval";
@@ -129,7 +137,7 @@ pub mod code {
     /// None of the bots here could work at a step whose plugin chooses them.
     pub const NO_BOT_TO_CHOOSE: &str = "no_bot_to_choose";
 
-    pub const ALL: [&str; 29] = [
+    pub const ALL: [&str; 31] = [
         WORKSPACE_NOT_FOUND,
         REPOSITORY_NOT_FOUND,
         WORKSPACE_UNAVAILABLE,
@@ -137,11 +145,13 @@ pub mod code {
         REVIEW_WORKSPACE,
         UNCOMMITTED_CHANGES,
         CHANGES_UNKNOWN,
+        NO_COMMIT,
         RUN_ACTIVE,
         CHAT_NOT_FOUND,
         CHAT_CLOSED,
         CHAT_OF_BOT,
         WORKFLOW_NOT_FOUND,
+        WORKFLOW_ID_TWICE,
         WORKFLOW_CHANGED,
         WORKFLOW_INVALID,
         COMMANDS_NEED_APPROVAL,
@@ -191,6 +201,17 @@ impl Preflight {
             message: message.into(),
             step: step.map(str::to_string),
             bot: bot.map(str::to_string),
+            run: None,
+        });
+    }
+
+    pub(super) fn add_active(&mut self, run: String) {
+        self.problems.push(StartProblem {
+            code: code::RUN_ACTIVE,
+            message: "another workflow is running in this workspace".into(),
+            step: None,
+            bot: None,
+            run: Some(run),
         });
     }
 }
@@ -273,6 +294,21 @@ impl Executor {
                 ),
             }
         }
+        let needs_commit = definition.steps.iter().find(|(_, step)| match step {
+            Step::Agents(step) => step.choose.is_some(),
+            Step::Gate(gate) => gate.approves_commit(),
+            _ => false,
+        });
+        if let (Some((step, _)), Some(place)) = (needs_commit, &target.place)
+            && self.head(place).await.is_none()
+        {
+            found.about(
+                code::NO_COMMIT,
+                Some(step),
+                None,
+                "the branch has no commit that can be read, and the step needs one",
+            );
+        }
         for (name, step) in &definition.steps {
             if !supported(step) {
                 found.about(
@@ -325,11 +361,8 @@ impl Executor {
                 "the workspace is not trusted to run its code",
             );
         }
-        if db.active_workflow_in(workspace_id)?.is_some() {
-            found.add(
-                code::RUN_ACTIVE,
-                "another workflow is running in this workspace",
-            );
+        if let Some(run) = db.active_workflow_in(workspace_id)? {
+            found.add_active(run);
         }
         if let Some(chat) = &asked.chat_session_id {
             let chat = db.get_chat_session(chat)?;
@@ -370,25 +403,30 @@ impl Executor {
             }
         };
         let wanted = id_key(&asked.workflow_id);
-        let mut named = listed
+        let named = listed
             .into_iter()
-            .filter(|w| w.source == asked.source && id_key(&w.id) == wanted)
-            .peekable();
-        if named.peek().is_none() {
-            found.add(code::WORKFLOW_NOT_FOUND, "there is no such workflow");
-            return Ok(None);
-        }
-        let seen = |w: &catalog::ListedWorkflow| {
-            w.shown_revision.as_deref() == Some(asked.shown_revision.as_str())
+            .filter(|w| w.source == asked.source && id_key(&w.id) == wanted);
+        let named: Vec<_> = named.collect();
+        let listed = match named.as_slice() {
+            [] => {
+                found.add(code::WORKFLOW_NOT_FOUND, "there is no such workflow");
+                return Ok(None);
+            }
+            [one] => one,
+            // An approval is kept by the id, so it would not say for which.
+            _ => {
+                let twice = WorkflowCatalogError::IdTwice(asked.workflow_id.clone());
+                found.add(code::WORKFLOW_ID_TWICE, twice.to_string());
+                return Ok(None);
+            }
         };
-        // Two files of a repository can have one id.
-        let Some(listed) = named.find(seen) else {
+        if listed.shown_revision.as_deref() != Some(asked.shown_revision.as_str()) {
             found.add(
                 code::WORKFLOW_CHANGED,
                 "the workflow changed since you opened it",
             );
             return Ok(None);
-        };
+        }
         let Some(definition) = listed.usable() else {
             let issues: Vec<_> = listed.issues.iter().map(ToString::to_string).collect();
             found.add(code::WORKFLOW_INVALID, issues.join("; "));

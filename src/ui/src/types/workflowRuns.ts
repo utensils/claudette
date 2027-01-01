@@ -299,11 +299,13 @@ export type WorkflowStartProblemCode =
   | "review_workspace"
   | "uncommitted_changes"
   | "changes_unknown"
+  | "no_commit"
   | "workflow_run_active"
   | "chat_not_found"
   | "chat_closed"
   | "chat_of_bot"
   | "workflow_not_found"
+  | "workflow_id_twice"
   | "workflow_changed"
   | "workflow_invalid"
   | "commands_need_approval"
@@ -329,6 +331,8 @@ export interface WorkflowStartProblem {
   step: string | null;
   /** The bot's handle, as the step spells it. */
   bot: string | null;
+  /** For `workflow_run_active`: the run that is in the way. */
+  run: string | null;
 }
 
 /** What a start would meet. */

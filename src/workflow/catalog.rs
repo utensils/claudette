@@ -148,6 +148,9 @@ pub enum WorkflowCatalogError {
     Changed(String),
     /// The commands are not the ones the owner was shown.
     CommandsChanged(String),
+    /// Two workflows of one source have this id, such as two files of a
+    /// repository, so the id does not say which is meant.
+    IdTwice(String),
     NotFound(String),
     BuiltinReadOnly(String),
     RepositoryNotFound(String),
@@ -162,6 +165,7 @@ impl WorkflowCatalogError {
             Self::IdTaken(_) => "workflow_id_taken",
             Self::Changed(_) => "workflow_changed",
             Self::CommandsChanged(_) => "commands_changed",
+            Self::IdTwice(_) => "workflow_id_twice",
             Self::NotFound(_) | Self::RepositoryNotFound(_) => "not_found",
             Self::BuiltinReadOnly(_) => "workflow_builtin",
             Self::Settings(_) => "config_invalid",
@@ -185,6 +189,10 @@ impl fmt::Display for WorkflowCatalogError {
             Self::CommandsChanged(id) => write!(
                 f,
                 "the commands of workflow {id:?} changed since they were shown; look at them again before approving"
+            ),
+            Self::IdTwice(id) => write!(
+                f,
+                "two workflows here have the id {id:?}; give one of them another id"
             ),
             Self::NotFound(id) => write!(f, "no workflow with id {id:?}"),
             Self::BuiltinReadOnly(id) => write!(
@@ -954,7 +962,8 @@ pub fn get(
         .ok_or_else(|| WorkflowCatalogError::NotFound(id.to_string()))
 }
 
-/// The workflow `id` of exactly this source, shadowed or not.
+/// The workflow `id` of exactly this source, shadowed or not. Refused if two
+/// have that id.
 pub fn get_from(
     db: &Database,
     repository_id: Option<&str>,
@@ -963,8 +972,13 @@ pub fn get_from(
 ) -> Result<ListedWorkflow, WorkflowCatalogError> {
     let wanted = id_key(id);
     let is_it = |w: &ListedWorkflow| w.source == source && id_key(&w.id) == wanted;
-    let listed = list(db, repository_id)?.workflows;
-    (listed.into_iter().find(is_it)).ok_or_else(|| WorkflowCatalogError::NotFound(id.to_string()))
+    let mut found = list(db, repository_id)?.workflows.into_iter().filter(is_it);
+    let not_found = || WorkflowCatalogError::NotFound(id.to_string());
+    let workflow = found.next().ok_or_else(not_found)?;
+    match found.next() {
+        Some(_) => Err(WorkflowCatalogError::IdTwice(id.to_string())),
+        None => Ok(workflow),
+    }
 }
 
 /// Create a new app workflow definition. Its commands are not approved; what

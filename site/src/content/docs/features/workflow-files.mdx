@@ -97,7 +97,8 @@ Claudette checks everything before it starts a workflow, and names every problem
 - the workspace is [not trusted](/claudette/features/untrusted-code/), or Claudette cannot tell
 - another workflow is running in the workspace, also one that waits for you
 - a step writes and the workspace has changes that are not committed, or is for [reviewing a pull request](/claudette/features/project-view-issues-prs/#review-workspaces)
-- the workflow is not valid, or changed since you opened it
+- the workflow is not valid, changed since you opened it, or has the same `id` as another file of the repository
+- a step asks about a commit, or a plugin chooses its bots, and the branch has no commit yet
 - its commands need your approval
 - a bot does not exist, needs your approval, cannot run its agent, or may only read in a step that writes
 - the plugin a step chooses its bots with is missing or turned off

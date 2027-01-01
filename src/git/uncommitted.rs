@@ -27,3 +27,70 @@ pub async fn has_uncommitted_changes(path: &str) -> Result<bool, GitError> {
     }
     Ok(!output.stdout.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let done = crate::process::std_command("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=.none"])
+            .args(["-c", "protocol.file.allow=always"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    }
+
+    async fn changed(dir: &Path) -> bool {
+        has_uncommitted_changes(dir.to_str().unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_repository_without_commits_has_what_is_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init"]);
+        assert!(!changed(dir.path()).await);
+        std::fs::write(dir.path().join("new"), "x").unwrap();
+        assert!(changed(dir.path()).await);
+    }
+
+    #[tokio::test]
+    async fn settings_that_hide_changes_hide_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, main) = (dir.path().join("library"), dir.path().join("main"));
+        for repo in [&library, &main] {
+            std::fs::create_dir(repo).unwrap();
+            git(repo, &["init"]);
+            std::fs::write(repo.join("a"), "x").unwrap();
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-m", "a"]);
+        }
+        let from = library.to_str().unwrap();
+        git(&main, &["submodule", "add", from, "inner"]);
+        git(&main, &["commit", "-m", "inner"]);
+        git(&main, &["config", "status.showUntrackedFiles", "no"]);
+        git(&main, &["config", "diff.ignoreSubmodules", "all"]);
+        git(&main, &["config", "submodule.inner.ignore", "all"]);
+        assert!(!changed(&main).await);
+
+        std::fs::write(main.join("new"), "x").unwrap();
+        assert!(changed(&main).await, "an untracked file");
+        std::fs::remove_file(main.join("new")).unwrap();
+        std::fs::write(main.join("inner/a"), "y").unwrap();
+        assert!(changed(&main).await, "an edit in a submodule");
+    }
+
+    #[tokio::test]
+    async fn outside_a_repository_nobody_can_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = has_uncommitted_changes(dir.path().to_str().unwrap()).await;
+        assert!(found.is_err());
+    }
+}

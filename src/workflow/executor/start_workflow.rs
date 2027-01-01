@@ -110,12 +110,9 @@ impl Executor {
         let started = store::start_workflow_run_with(&self.open()?, &run, &origin, remember);
         let run = started.map_err(|e| match e {
             // Another one was faster.
-            StoreError::RunActive { .. } => {
+            StoreError::RunActive { run } => {
                 let mut found = Preflight::default();
-                found.add(
-                    code::RUN_ACTIVE,
-                    "another workflow is running in this workspace",
-                );
+                found.add_active(run);
                 StartWorkflowError::Refused(Box::new(found))
             }
             e => e.into(),

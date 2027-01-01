@@ -2,6 +2,7 @@
 
 use std::sync::mpsc;
 
+use super::super::super::super::detail::active::active_runs;
 use super::*;
 use crate::workflow::store::StoreError;
 
@@ -220,4 +221,40 @@ async fn a_start_wakes_the_workspace_and_a_refused_one_does_not() {
     f.started(start).await;
     assert!(!asleep());
     assert_eq!(f.sends().len(), 1);
+}
+
+#[tokio::test]
+async fn a_workflow_of_the_repository_runs_from_its_own_copy() {
+    let f = Fixture::ready();
+    f.typed("plan", agents_only());
+    let run = f.started(f.repository_start(agents_only())).await;
+    let before = f.shown(&run).workflow.unwrap();
+    assert_eq!(before.source, WorkflowSource::Repository);
+    assert_eq!(before.id, "theirs");
+    let listed = active_runs(&f.db()).unwrap();
+    assert_eq!(listed[0].source, WorkflowSource::Repository);
+    std::fs::remove_dir_all(f.worktree().join(catalog::REPO_WORKFLOWS_DIR)).unwrap();
+    f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
+        .await;
+    f.owner_says(&run, "approve", None).await;
+    assert_eq!(f.latest(&run, "Builder").status, A::Running);
+    assert_eq!(f.shown(&run).workflow.unwrap(), before);
+}
+
+/// With its commands approved for the repository, only the kind of step is in
+/// the way.
+#[tokio::test]
+async fn an_approval_lets_a_workflow_of_the_repository_run() {
+    use crate::workflow::approval::{approve, shown};
+    let f = Fixture::ready();
+    f.typed("plan", agents_only());
+    let start = f.repository_start(with_check());
+    let (db, source) = (f.db(), WorkflowSource::Repository);
+    let commands = shown(&db, source, Some("r1"), "theirs").unwrap();
+    approve(&db, source, Some("r1"), "theirs", &commands.fingerprint).unwrap();
+    let found = codes(&f.checked(&start).await);
+    assert!(
+        found.is_subset(&BTreeSet::from([code::STEP_NOT_SUPPORTED])),
+        "{found:?}"
+    );
 }

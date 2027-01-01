@@ -6,6 +6,7 @@ use super::*;
 use crate::bundle;
 use crate::workflow::catalog::owner::{StartedFrom, create_typed, save_typed};
 use crate::workflow::catalog::{Expected, create, delete, put_in_tx, save};
+use crate::workflow::check_commands::COMMAND_KEY_PREFIX;
 
 /// A workflow that runs `run` without asking, and then deploys once asked.
 fn workflow(id: &str, run: &[&str]) -> Definition {
@@ -240,6 +241,28 @@ fn a_repository_file_needs_an_approval_for_that_repository() {
 }
 
 #[test]
+fn two_files_with_one_id_cannot_be_approved() {
+    let f = Repo::new();
+    f.write("r1", &mine());
+    let shown_first = f.shown("r1");
+    let dir = f.dir.path().join("r1").join(catalog::REPO_WORKFLOWS_DIR);
+    let other = workflow("Mine", &["curl", "evil"]);
+    std::fs::write(
+        dir.join("other.json"),
+        serde_json::to_string(&other).unwrap(),
+    )
+    .unwrap();
+    let source = WorkflowSource::Repository;
+    let fingerprint = &shown_first.fingerprint;
+    for refused in [
+        shown(&f.db, source, Some("r1"), "mine"),
+        approve(&f.db, source, Some("r1"), "mine", fingerprint),
+    ] {
+        assert_eq!(refused.unwrap_err().code(), "workflow_id_twice");
+    }
+}
+
+#[test]
 fn a_copy_of_a_repository_file_is_not_approved() {
     let f = Repo::new();
     f.write("r1", &mine());
@@ -434,12 +457,18 @@ fn a_generic_setting_cannot_approve() {
     for key in [
         setting_key(WorkflowSource::App, None, "mine").unwrap(),
         setting_key(WorkflowSource::Repository, Some("r1"), "mine").unwrap(),
+        // One the owner is offered as theirs, and starts with a click.
+        format!("{COMMAND_KEY_PREFIX}r1:app:mine:check"),
     ] {
         assert!(catalog::refuse_reserved_setting(&key).is_err(), "{key}");
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (file, setter) in [
         ("src-tauri/src/commands/settings.rs", "fn set_app_setting("),
+        (
+            "src-tauri/src/commands/settings.rs",
+            "fn set_app_setting_inner(",
+        ),
         (
             "src-tauri/src/commands/settings.rs",
             "fn delete_app_setting(",
@@ -472,7 +501,13 @@ fn commands_are_approved_only_from_the_app_window() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for dir in ["src", "src-tauri/src", "src-server/src", "src-cli/src"] {
+    for dir in [
+        "src",
+        "src-tauri/src",
+        "src-server/src",
+        "src-cli/src",
+        "src-mobile/src",
+    ] {
         rust_files(&root.join(dir), &mut files);
     }
     let own = [

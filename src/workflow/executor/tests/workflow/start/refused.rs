@@ -76,6 +76,21 @@ fn refusals() -> Vec<(&'static str, Setup)> {
         (code::CHANGES_UNKNOWN, |f, _| {
             f.write_file(".git/index", "no index")
         }),
+        // One step asks about a commit, the other chooses by it.
+        (code::NO_COMMIT, |f, s| {
+            let steps = json!({
+                "ask": {"type": "gate", "stage": "awaiting_approval",
+                        "on": {"approve": "done", "stop": "done"}},
+                "done": {"type": "end", "stage": "done"},
+            });
+            set(s, f, "asks", "ask", steps);
+            f.without_commits();
+        }),
+        (code::NO_COMMIT, |f, s| {
+            f.plugin("judge", "return { use = { 'talker' }, reason = 'r' }");
+            chosen(f, s);
+            f.without_commits();
+        }),
         (code::CHAT_NOT_FOUND, |_, s| {
             s.chat_session_id = Some("other".into())
         }),
@@ -88,6 +103,25 @@ fn refusals() -> Vec<(&'static str, Setup)> {
         // The same id from elsewhere is another workflow.
         (code::WORKFLOW_NOT_FOUND, |_, s| {
             s.source = WorkflowSource::Builtin
+        }),
+        (code::WORKFLOW_ID_TWICE, |f, s| {
+            *s = f.repository_start(agents_only());
+            f.write_file(
+                ".claudette/workflows/other.json",
+                &json!({"version": 1, "id": "THEIRS", "start": "done",
+                        "steps": {"done": {"type": "end", "stage": "done"}}})
+                .to_string(),
+            );
+        }),
+        // A file of the repository, changed on disk.
+        (code::WORKFLOW_CHANGED, |f, s| {
+            *s = f.repository_start(agents_only());
+            let mut steps = agents_only();
+            steps["plan"]["use"] = json!(["talker"]);
+            f.write_workflow(steps);
+        }),
+        (code::COMMANDS_NEED_APPROVAL, |f, s| {
+            *s = f.repository_start(with_check());
         }),
         (code::WORKFLOW_CHANGED, |f, _| {
             let mut now = definition("ship", "plan", agents_only());
@@ -248,6 +282,8 @@ async fn a_second_workflow_in_the_workspace_is_refused_until_the_first_is_over()
     f.saved(&["talker"]).await;
     let first = f.started(start.clone()).await;
     assert_refused(&f, start.clone(), code::RUN_ACTIVE).await;
+    let found = f.checked(&start).await;
+    assert_eq!(found[0].run.as_deref(), Some(first.as_str()));
     f.executor.stop_run(&first).await.unwrap();
     assert_eq!(f.checked(&start).await, []);
     f.started(start).await;
@@ -343,6 +379,7 @@ async fn a_preflight_for_a_new_workspace_leaves_out_only_what_needs_one() {
         code::REVIEW_WORKSPACE,
         code::UNCOMMITTED_CHANGES,
         code::CHANGES_UNKNOWN,
+        code::NO_COMMIT,
         code::CHAT_NOT_FOUND,
         code::CHAT_CLOSED,
     ]);

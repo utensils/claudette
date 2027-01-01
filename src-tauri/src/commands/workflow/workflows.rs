@@ -115,13 +115,14 @@ mod tests {
             message: "no such bot".into(),
             step: Some("plan".into()),
             bot: None,
+            run: None,
         });
         assert_eq!(
             to_value(StartedWorkflow::Refused { preflight }).unwrap(),
             json!({
                 "result": "refused",
                 "problems": [{"code": "bot_unknown", "message": "no such bot",
-                              "step": "plan", "bot": null}],
+                              "step": "plan", "bot": null, "run": null}],
                 "approval": null,
                 "check_commands": [],
             })
