@@ -130,6 +130,20 @@ async fn archiving_or_closing_the_chat_stops_a_waiting_run() {
     }
 }
 
+/// A paired server archives without the executor, and it may have slept.
+#[tokio::test]
+async fn a_look_stops_a_waiting_run_of_an_archived_workspace() {
+    for sleeping in [false, true] {
+        let f = Fixture::with_git();
+        let run = f.at_the_gate().await;
+        f.db().set_workspace_sleeping("w1", sleeping).unwrap();
+        let archive = "UPDATE workspaces SET status = 'archived'";
+        f.db().execute_batch(archive).unwrap();
+        f.executor.tick(Utc::now()).await.unwrap();
+        assert_eq!(f.status(&run), R::Stopped, "sleeping: {sleeping}");
+    }
+}
+
 #[tokio::test]
 async fn an_answer_that_does_not_count_wakes_nothing() {
     let f = Fixture::with_git();

@@ -452,9 +452,17 @@ fn commands_are_approved_only_from_the_app_window() {
         "save_typed",
     ];
     assert_eq!(names_one(&approving), [commands]);
-    // The path from inside this module. The bots have an `approval` too.
-    let inside = names_one(&["approval::approve"]);
-    assert!(!inside.iter().any(|p| p.starts_with("src/workflow")));
+    // By a shorter path. The bots have an `approval` too.
+    let by_module = names_one(&["approval::approve"]);
+    let of_bots = [
+        "src/bots/test_support.rs",
+        "src/bots/tests.rs",
+        "src-tauri/src/commands/bots.rs",
+    ]
+    .map(Path::new);
+    let mut known = of_bots.to_vec();
+    known.push(commands);
+    assert_eq!(by_module, known);
     let of_window = [
         "approve_workflow_commands",
         "create_workflow_definition",

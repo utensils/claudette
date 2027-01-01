@@ -73,3 +73,51 @@ pub async fn list_workflow_runs_ended_by(
     let db = Database::open(&state.db_path).map_err(internal)?;
     active::runs_ended_by(&db, &ending).map_err(|e| CommandError::new(e.code(), e.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use claudette::workflow::executor::preflight::{StartProblem, code};
+    use serde_json::{json, to_value};
+
+    use super::*;
+
+    /// The shapes in `src/ui/src/types/workflowRuns.ts`.
+    #[test]
+    fn a_start_is_sent_and_answered_as_the_window_expects() {
+        let input: StartWorkflow = serde_json::from_value(json!({
+            "workspace_id": "w1", "chat_session_id": null, "chat_message_id": null,
+            "source": "app", "workflow_id": "ship", "shown_revision": "r",
+            "request": "Add a dark mode", "quote": null,
+        }))
+        .unwrap();
+        assert!(input.commands.is_empty() && input.chat_session_id.is_none());
+
+        let run_id = "run".to_string();
+        assert_eq!(
+            to_value(StartedWorkflow::Started { run_id }).unwrap(),
+            json!({"result": "started", "run_id": "run"})
+        );
+        let mut preflight = Box::new(Preflight::default());
+        preflight.problems.push(StartProblem {
+            code: code::BOT_UNKNOWN,
+            message: "no such bot".into(),
+            step: Some("plan".into()),
+            bot: None,
+        });
+        assert_eq!(
+            to_value(StartedWorkflow::Refused { preflight }).unwrap(),
+            json!({
+                "result": "refused",
+                "problems": [{"code": "bot_unknown", "message": "no such bot",
+                              "step": "plan", "bot": null}],
+                "approval": null,
+                "check_commands": [],
+            })
+        );
+        let ending = json!({"kind": "close_chat", "chat_session_id": "c"});
+        assert!(matches!(
+            serde_json::from_value(ending),
+            Ok(Ending::CloseChat { .. })
+        ));
+    }
+}
