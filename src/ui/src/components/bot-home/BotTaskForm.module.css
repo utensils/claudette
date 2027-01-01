@@ -1,0 +1,101 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  overflow-wrap: anywhere;
+}
+.form h2 {
+  margin: 0;
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-lh);
+  font-weight: var(--type-title-lg-weight);
+}
+.form p {
+  margin: 0;
+}
+.hint {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+.source {
+  border-top: 1px solid var(--divider);
+  padding-top: var(--space-4);
+}
+.source p {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: var(--type-body-strong-weight);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-1);
+  font-weight: var(--type-body-strong-weight);
+}
+.field select,
+.field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-primary);
+  background: var(--hover-bg);
+  font: inherit;
+  font-weight: var(--type-body-weight);
+}
+.field select {
+  appearance: auto;
+}
+.field textarea {
+  padding: var(--space-2);
+  resize: vertical;
+}
+.field select:focus-visible,
+.field textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.chat, .actions, .toggle {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.chat .field {
+  flex: 1 1 140px;
+}
+.toggle {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.actions {
+  border-top: 1px solid var(--divider);
+  padding-top: var(--space-4);
+  justify-content: flex-end;
+}
+.access {
+  background: var(--hover-bg);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+}
+.access p {
+  margin-top: var(--space-1);
+}
+.problem {
+  color: var(--accent-error-fg);
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  flex-direction: column;
+}

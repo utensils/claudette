@@ -189,6 +189,8 @@
   "palette_cmd_open_claudette_chat_desc": "Abrir o assistente efêmero em tela cheia",
   "palette_cmd_toggle_claudette_chat_drawer": "Alternar gaveta do Claudette Chat",
   "palette_cmd_toggle_claudette_chat_drawer_desc": "Mostrar ou ocultar a gaveta lateral ao lado do workspace",
+  "palette_cmd_open_bot_home": "Abrir Bots",
+  "palette_cmd_open_bot_home_desc": "Ver a atividade e os resultados dos bots",
   "palette_cmd_open_workflows": "Abrir fluxos de trabalho",
   "palette_cmd_open_workflows_desc": "Ver, editar e compartilhar fluxos de trabalho de várias etapas e políticas Lua",
   "palette_cmd_export_bundle": "Export Bots, Workflows & Factories",

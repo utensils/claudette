@@ -1,28 +1,24 @@
 import type { AppState } from "./useAppStore";
 
-/** The state that decides which page fills the center view. */
+/** Top-level pages share the center and retain the workspace to return to. */
+export const closedCenterPages = {
+  schedulerOpen: false,
+  documentsOpen: false,
+  workflowsOpen: false,
+  botHomeOpen: false,
+  claudetteChatOpen: false,
+} as const;
+
 export type CenterViewState = Pick<
   AppState,
-  | "selectedWorkspaceId"
-  | "selectedRepositoryId"
-  | "schedulerOpen"
-  | "documentsOpen"
-  | "workflowsOpen"
-  | "claudetteChatOpen"
+  "selectedWorkspaceId" | "selectedRepositoryId" | keyof typeof closedCenterPages
 >;
 
-/**
- * True on the global dashboard: no workspace, project page, Loops and
- * Schedules, Documents, Workflows, or Claudette Chat is open. `goToDashboard` and the
- * sidebar's Dashboard row both read this, so they can't disagree.
- */
+export function isCenterPageOpen(s: CenterViewState): boolean {
+  return s.schedulerOpen || s.documentsOpen || s.workflowsOpen || s.botHomeOpen || s.claudetteChatOpen;
+}
+
+/** Used by both goToDashboard and the sidebar's Dashboard row. */
 export function isOnGlobalDashboard(s: CenterViewState): boolean {
-  return (
-    s.selectedWorkspaceId === null &&
-    s.selectedRepositoryId === null &&
-    !s.schedulerOpen &&
-    !s.documentsOpen &&
-    !s.workflowsOpen &&
-    !s.claudetteChatOpen
-  );
+  return s.selectedWorkspaceId === null && s.selectedRepositoryId === null && !isCenterPageOpen(s);
 }

@@ -24,6 +24,8 @@ export interface StatTileProps {
   onOpen?: () => void;
   /** Stable id on the button, so focus can return to it after a modal. */
   tileId?: string;
+  /** Set false when the tile filters the current page in place. */
+  opensDialog?: boolean;
 }
 
 /** Dashboard tile: caption, one mono metric, an optional chart and a line
@@ -37,6 +39,7 @@ export function StatTile({
   className,
   onOpen,
   tileId,
+  opensDialog = true,
 }: StatTileProps) {
   if (!onOpen) {
     return (
@@ -76,7 +79,7 @@ export function StatTile({
       onClick={onOpen}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
-      aria-haspopup="dialog"
+      aria-haspopup={opensDialog ? "dialog" : undefined}
       data-metric-tile={tileId}
     >
       <span className={cx(styles.caption, styles.captionRow)}>

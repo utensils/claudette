@@ -16,6 +16,7 @@ const store = vi.hoisted(() => ({
   terminalViewByWorkspace: {} as Record<string, boolean>,
   activeTerminalTabId: {} as Record<string, number | null>,
   schedulerOpen: false,
+  botHomeOpen: false,
   documentsOpen: false,
   claudetteChatOpen: false,
   claudetteChatDrawerOpen: false,
@@ -81,6 +82,9 @@ vi.mock("../../hooks/useWorkspaceFileWatcher", () => ({ useWorkspaceFileWatcher:
 vi.mock("../../hooks/useWorkspaceEnvironmentPreparation", () => ({
   useWorkspaceEnvironmentPreparation: vi.fn(),
 }));
+vi.mock("../bot-home/BotHomePage", () => ({
+  BotHomePage: () => <div data-testid="bot-home" />,
+}));
 vi.mock("../documents/library/DocumentsLibrary", () => ({
   DocumentsLibrary: () => <div data-testid="documents-library" />,
 }));
@@ -127,6 +131,7 @@ describe("AppLayout terminal owner", () => {
     store.terminalViewByWorkspace = {};
     store.activeTerminalTabId = {};
     store.documentsOpen = false;
+    store.botHomeOpen = false;
     store.claudetteChatOpen = false;
     store.claudetteChatDrawerOpen = false;
     store.documentPane = null;
@@ -171,6 +176,23 @@ describe("AppLayout terminal owner", () => {
     const view = container.querySelector('[data-testid="terminal-view"]');
     expect(view?.getAttribute("aria-hidden")).toBe("false");
     expect(view?.querySelector('[data-testid="session-tabs"]')).not.toBeNull();
+    expect(view?.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
+  });
+
+  it("shows Bot Home without workspace panels and keeps the terminal mounted", async () => {
+    store.selectedWorkspaceId = "ws-1";
+    store.terminalViewByWorkspace = { "ws-1": true };
+    store.activeTerminalTabId = { "ws-1": 4 };
+    store.documentPane = { documentId: "d1", version: null, compareTo: null };
+    store.botHomeOpen = true;
+    const container = await renderAppLayout();
+
+    expect(container.querySelector('[data-testid="bot-home"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="right-sidebar"]')).toBeNull();
+    expect(container.querySelector('[data-testid="untrusted-code-banner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="document-pane"]')).toBeNull();
+    const view = container.querySelector('[data-testid="terminal-view"]');
+    expect(view?.getAttribute("aria-hidden")).toBe("true");
     expect(view?.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
   });
 

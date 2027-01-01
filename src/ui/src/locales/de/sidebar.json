@@ -196,6 +196,7 @@
   "nav_aria": "Seiten",
   "nav_dashboard": "Dashboard",
   "nav_documents": "Dokumente",
+  "nav_bots": "Bots",
   "nav_workflows": "Workflows",
   "nav_scheduled": "Geplant",
   "nav_documents_count_one": "{{count}} Dokument",

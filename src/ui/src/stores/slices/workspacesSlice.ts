@@ -5,7 +5,7 @@ import { notifyWorkspaceSelected, wakeWorkspace } from "../../services/tauri";
 import type { Workspace } from "../../types";
 import { prewarmWorkspaceFiles } from "../../utils/workspaceFileCache";
 import type { AppState } from "../useAppStore";
-import { isOnGlobalDashboard } from "../navigation";
+import { closedCenterPages, isCenterPageOpen, isOnGlobalDashboard } from "../navigation";
 
 // Fire-and-forget wrapper around the typed service call. Errors are
 // swallowed because selection is a pure UI action — a failed notification
@@ -628,14 +628,7 @@ export const createWorkspacesSlice: StateCreator<
     }),
   selectWorkspace: (id) =>
     set((s) => {
-      if (
-        id === s.selectedWorkspaceId &&
-        !s.schedulerOpen &&
-        !s.documentsOpen &&
-        !s.workflowsOpen &&
-        !s.claudetteChatOpen
-      )
-        return s;
+      if (id === s.selectedWorkspaceId && !isCenterPageOpen(s)) return s;
       notifyBackendSelection(id);
       prewarmWorkspaceSelection(
         id,
@@ -675,12 +668,7 @@ export const createWorkspacesSlice: StateCreator<
 
       const updates: Partial<AppState> = {
         selectedWorkspaceId: id,
-        // Navigating to a workspace leaves the Loops-and-Schedules view, the
-        // same way it leaves the Dashboard.
-        schedulerOpen: false,
-        documentsOpen: false,
-        workflowsOpen: false,
-        claudetteChatOpen: false,
+        ...closedCenterPages,
         // Selecting a workspace always wins over a project-scoped view.
         // We only clear when a workspace is being selected so explicit
         // `selectWorkspace(null)` (Back-to-Dashboard) preserves any
@@ -733,10 +721,7 @@ export const createWorkspacesSlice: StateCreator<
       if (
         id === s.selectedRepositoryId &&
         (id === null || !s.selectedWorkspaceId) &&
-        !s.schedulerOpen &&
-        !s.documentsOpen &&
-        !s.workflowsOpen &&
-        !s.claudetteChatOpen
+        !isCenterPageOpen(s)
       ) {
         // No-op when we're already in this exact state — avoids a needless
         // store mutation that would re-render every subscriber.
@@ -747,10 +732,7 @@ export const createWorkspacesSlice: StateCreator<
       if (id && s.selectedWorkspaceId) notifyBackendSelection(null);
       return {
         selectedRepositoryId: id,
-        schedulerOpen: false,
-        documentsOpen: false,
-        workflowsOpen: false,
-        claudetteChatOpen: false,
+        ...closedCenterPages,
         // Picking a project clears any open workspace so the project-scoped
         // view actually surfaces. Clearing the selection (id === null) leaves
         // the workspace alone — that's just "exit project view" semantics.
@@ -764,10 +746,7 @@ export const createWorkspacesSlice: StateCreator<
       return {
         selectedWorkspaceId: null,
         selectedRepositoryId: null,
-        schedulerOpen: false,
-        documentsOpen: false,
-        workflowsOpen: false,
-        claudetteChatOpen: false,
+        ...closedCenterPages,
       };
     }),
   setWorkspaceEnvironment: (id, status, error) =>

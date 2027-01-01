@@ -27,6 +27,8 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
     openModal: vi.fn(),
     openSettings: vi.fn(),
     openWorkflows: vi.fn(),
+    openBotHome: vi.fn(),
+    botHomeOpen: false,
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
     resetZoom: vi.fn(),
@@ -65,6 +67,24 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
     ...overrides,
   };
 }
+
+it("opens Bot Home from navigation without requiring a workspace", () => {
+  const ctx = makeContext();
+  const command = buildCommands(ctx).find((c) => c.id === "open-bot-home")!;
+  expect(command.category).toBe("navigation");
+  command.execute();
+  expect(ctx.openBotHome).toHaveBeenCalledOnce();
+  expect(ctx.close).toHaveBeenCalledOnce();
+});
+
+it("omits actions on the hidden workspace while Bot Home is open", () => {
+  const ctx = makeContext({ botHomeOpen: true, selectedWorkspaceId: "w1", selectedSessionId: "s1" });
+  const commands = buildCommands(ctx);
+  expect(commands.some((cmd) => cmd.category === "agent")).toBe(false);
+  for (const id of ["open-file", "toggle-terminal", "toggle-changes"]) {
+    expect(commands.some((cmd) => cmd.id === id)).toBe(false);
+  }
+});
 
 describe("buildCommands — new factory", () => {
   it("opens the create-factory modal for the current project, or without one", () => {
