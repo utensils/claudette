@@ -41,7 +41,7 @@
   "found_problems_unknown": "发现问题",
   "passed": "通过",
   "not_passed": "未通过",
-  "no_result": "未运行完",
+  "no_result": "无结果",
   "pr_created": "已创建拉取请求",
   "needs_decision": "需要你决定",
   "blocked": "无法继续",
@@ -89,7 +89,8 @@
     "asked": "工作流会在出现此结果后询问你。",
     "rounds_exhausted": "轮数已全部用完。",
     "commit_kept_moving": "步骤运行期间分支一直在变化。",
-    "other": "此次运行需要你处理。"
+    "other": "此次运行需要你处理。",
+    "not_trusted": "此工作区未受信任，因此该步骤没有运行。"
   },
   "ended": {
     "session_deleted": "此次运行的对话已删除。",
@@ -106,5 +107,48 @@
   "asks_before_push": "推送任何内容前会再次询问你。",
   "pushes_without_asking": "它可能不经询问就推送。",
   "went_to": "接下来进入：{{step}}",
-  "approval_not_counted": "此次批准未生效。"
+  "approval_not_counted": "此次批准未生效。",
+  "command": {
+    "running": "正在运行命令",
+    "running_step": "正在运行“{{step}}”的命令。",
+    "failed": "失败，退出码 {{code}}",
+    "failed_step": "“{{step}}”失败，退出码 {{code}}。",
+    "at_step": "“{{step}}”：{{what}}",
+    "decide": "请决定如何继续。",
+    "show_more": "显示更多输出",
+    "more_failed": "无法读取其余输出：{{message}}",
+    "changed_files": "已更改的文件",
+    "system_said": "系统返回的信息",
+    "more_files_one": "另有 {{count}} 个文件",
+    "more_files_other": "另有 {{count}} 个文件",
+    "also_branch": "另外，它开始于分支 {{from}}，结束于 {{to}}。",
+    "also_files": "git 跟踪的文件发生了更改：",
+    "no_branch": "无分支",
+    "why": {
+      "not_trusted": "此工作区未受信任，因此命令没有运行。",
+      "trust_taken_back": "对此工作区的信任已撤销，因此命令已停止。",
+      "program_not_found": "在此工作区中找不到程序“{{program}}”。",
+      "could_not_start": "无法启动命令。",
+      "signal": "命令尚未完成就被系统结束了（信号 {{signal}}）。",
+      "timed_out": "命令运行超过 {{time}}，已停止。",
+      "out_of_time": "命令运行时间过长，已停止。",
+      "stopped": "命令在完成前已停止。",
+      "unknown": "无法得知命令是如何结束的。",
+      "changed_files": "命令更改了 git 跟踪的文件，因此结果不算数。",
+      "changed_branch": "命令开始于分支 {{from}}，结束于 {{to}}，因此结果不算数。",
+      "changed_branch_unnamed": "命令结束时所在分支与开始时不同，因此结果不算数。",
+      "command_changed": "此步骤的命令与本次运行开始时的不同，因此没有运行。",
+      "interrupted": "命令运行时 Claudette 关闭了。它可能已完成部分或全部工作。",
+      "may_still_run": "命令运行时 Claudette 关闭了，它启动的程序可能仍在运行。",
+      "other": "命令没有返回结果，原因是此版本的 Claudette 无法识别的（{{code}}）。"
+    },
+    "next": {
+      "usual": "“{{retry}}”会再运行一次命令。“{{stop}}”会结束工作流。",
+      "not_trusted": "请先信任工作区。然后“{{retry}}”会运行命令。“{{stop}}”会结束工作流。",
+      "changed_files": "更改会保留在工作区中。“{{retry}}”会在保留这些更改的情况下重新运行命令，因此请先撤销不需要的更改。“{{stop}}”会结束工作流并保留更改。",
+      "changed_branch": "“{{retry}}”会在届时检出的分支上运行命令，因此请先切换到你要的分支。“{{stop}}”会结束工作流。",
+      "interrupted": "选择前请先检查它做了什么。“{{retry}}”会重新运行整个命令。“{{stop}}”会结束工作流。",
+      "may_still_run": "请先结束仍在运行的程序。“{{retry}}”会重新运行整个命令。“{{stop}}”会结束工作流。"
+    }
+  }
 }

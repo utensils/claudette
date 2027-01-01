@@ -37,7 +37,7 @@ import { DocRefCountChip } from "./documents/DocRefPill";
 import { countQueuedChoices, splitQueuedContent } from "./documents/queuedDocRefs";
 import { BotRunsLoadError } from "./bots/BotRunEntry";
 import { useBotRuns } from "./bots/useBotRuns";
-import { useEditingBot } from "./bots/workspaceTurn";
+import { useTurnNotice } from "./bots/workspaceTurn";
 import { usePendingChatPrompt } from "./usePendingChatPrompt";
 import styles from "./ChatPanel.module.css";
 import type { useChatPanelStore } from "./useChatPanelStore";
@@ -183,7 +183,7 @@ export function ChatPanelSessionView({
 }: ChatPanelSessionViewProps) {
   const { t } = useTranslation("chat");
   const botRuns = useBotRuns(selectedWorkspaceId, activeSessionId, isRemote);
-  const editingBot = useEditingBot(activeSessionId);
+  const turnNotice = useTurnNotice(activeSessionId);
   const cliInvocation = activeChatSessionRecord?.cli_invocation ?? null;
   // Steering text may carry document blocks: show typed text plus a chip.
   const steerShown =
@@ -421,7 +421,7 @@ export function ChatPanelSessionView({
           supportsMidTurnSteer={supportsMidTurnSteer}
           isSteeringQueued={isSteeringQueued}
           steerQueuedTooltip={steerQueuedTooltip}
-          editingBot={editingBot}
+          turnNotice={turnNotice?.text ?? null}
           onEditingChange={(isEditing) =>
             setQueuedMessageEditing(activeSessionId, isEditing)
           }

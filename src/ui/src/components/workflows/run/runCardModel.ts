@@ -6,6 +6,8 @@ import { stepTitle } from "../../../utils/readableName";
 import { revealHidden } from "../../../utils/revealInvisible";
 import type { IconName } from "../../ui/glyphs.generated";
 import { describeStep, readWorkflow, topology } from "../map";
+import { commandProblem, commandVisit, failedText, isCommandStep } from "./commandText";
+import type { RunWords } from "./runModel";
 import type { RunPhase } from "./runStateText";
 
 export interface CardStep {
@@ -43,12 +45,14 @@ export function currentVisit(run: Pick<WorkflowRunDetail, "history" | "current_s
 
 /** One sentence on how things stand. */
 export function runSentence(
-  t: TFunction<"workflows">,
+  words: RunWords,
   run: WorkflowRunDetail,
   definition: WorkflowDefinition,
   phase: RunPhase,
 ): string {
+  const t = words.tw;
   const step = run.current_step === null ? "" : stepName(definition, run.current_step);
+  const command = run.current_step !== null && isCommandStep(definition, run.current_step);
   switch (phase) {
     case "starting":
       return t("card.starting");
@@ -56,13 +60,20 @@ export function runSentence(
       return t("card.waiting", { step });
     case "working": {
       const rounds = run.steps.find((s) => s.step === run.current_step)?.rounds;
-      const now = t("card.working", { step });
-      return rounds && rounds.used > 0
-        ? `${now} ${t("card.round", { round: rounds.used, max: rounds.limit })}`
-        : now;
+      const now = command ? words.t("command.running_step", { step }) : t("card.working", { step });
+      const round = rounds && rounds.used > 0 ? t("card.round", { round: rounds.used, max: rounds.limit }) : null;
+      // The command that just failed is why this step is at work.
+      const before = run.history[run.history.length - 2];
+      const failed = before ? failedText(words, stepName(definition, before.step), before.command) : null;
+      return [failed, now, round].filter(Boolean).join(" ");
     }
     case "needs_you": {
       const why = run.question?.problem?.why;
+      const problem = commandProblem(words, definition, run, run.question?.problem);
+      if (problem) return words.t("command.at_step", { step, what: problem.what });
+      const failed =
+        why && command ? failedText(words, step, commandVisit(run, run.current_step!)?.command) : null;
+      if (failed) return `${failed} ${words.t("command.decide")}`;
       if (why === "agents_failed") return t("card.agents_failed", { step });
       if (why === "commit_kept_moving") return t("card.commit_moved", { step });
       if (why === "choice_failed") {

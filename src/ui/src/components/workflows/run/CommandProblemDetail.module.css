@@ -1,0 +1,39 @@
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.files {
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  list-style: none;
+}
+
+.note {
+  color: var(--text-muted);
+}
+
+.error {
+  max-height: 120px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--app-bg);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  white-space: pre-wrap;
+}
+
+.error:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

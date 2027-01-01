@@ -3,13 +3,16 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
 import type {
-  WorkflowCommandResult,
   WorkflowRunDetail,
   WorkflowStepVisit,
 } from "../../../types/workflowRuns";
 import { formatElapsedCompact } from "../../../utils/format";
 import { revealHidden } from "../../../utils/revealInvisible";
 import { AgentStatus, Icon } from "../../ui";
+import { CommandOutput } from "./CommandOutput";
+import { CommandProblemDetail } from "./CommandProblemDetail";
+import { commandProblem, isCommandStep, noResult } from "./commandText";
+import { PlainText } from "./PlainText";
 import { openCommit, openRunChat } from "./runLinks";
 import {
   agentName,
@@ -58,29 +61,6 @@ function Fold({ show, hide, children }: { show: string; hide: string; children: 
       </button>
       {open && <div id={id}>{children()}</div>}
     </div>
-  );
-}
-
-export function PlainText({ text, label }: { text: string; label?: string }) {
-  return (
-    <pre className={styles.text} tabIndex={0} aria-label={label}>
-      {revealHidden(text)}
-    </pre>
-  );
-}
-
-function CommandOutput({ command }: { command: WorkflowCommandResult }) {
-  const { t } = useTranslation("workflowRun");
-  return (
-    <>
-      {command.output.dropped_bytes > 0 && <p className={styles.note}>{t("output_dropped")}</p>}
-      {command.still_running && <p className={styles.warning}>{t("still_running")}</p>}
-      {command.output.text ? (
-        <PlainText text={command.output.text} label={t("output")} />
-      ) : (
-        <p className={styles.note}>{t("output_empty")}</p>
-      )}
-    </>
   );
 }
 
@@ -139,7 +119,23 @@ export function VisitEntry({ run, definition, visit, now, heading }: VisitEntryP
   const commit = writes && visit.status === "done" ? agents.find((a) => a.result_commit && a.result_commit !== a.commit)?.result_commit : null;
   const status = visitStatus(definition, visit);
   const exit = exitOf(definition, visit);
-  const seconds = step?.type === "gate" || visit.kind === "ask_owner" ? null : secondsBetween(visit.started_at, visit.finished_at, now);
+  const { command } = visit;
+  const words = { t, tw };
+  // A command's own time leaves out the wait for the workspace.
+  let seconds: number | null = null;
+  if (own && isCommandStep(definition, visit.step)) {
+    if (command) seconds = command.duration_ms > 0 ? command.duration_ms / 1000 : null;
+    else if (visit.status === "running" && run.waiting_for === null) seconds = secondsBetween(visit.started_at, null, now);
+  } else if (step?.type !== "gate" && visit.kind !== "ask_owner") {
+    seconds = secondsBetween(visit.started_at, visit.finished_at, now);
+  }
+  const why =
+    command?.outcome.type === "no_result" ? noResult(words, command.outcome.reason.code, command) : null;
+  // A command with a result says what happened itself.
+  const asked = command ? null : commandProblem(words, definition, run, visit.problem, own ? visit.visit + 1 : visit.visit);
+  // What it changed is said however it ended.
+  const changed =
+    why ?? (command?.changed_files || command?.changed_branch ? noResult(words, "changed_files", command) : null);
   const show = async (hash: string) => {
     setChanges(null);
     try {
@@ -163,9 +159,14 @@ export function VisitEntry({ run, definition, visit, now, heading }: VisitEntryP
             {t("went_to", { step: exit.to === null ? t("asked_how") : stepTitle(definition, exit.next) })}
           </span>
         )}
-        {visit.problem && !(visit.outcome && visit.kind === "step") && (
-          <span className={styles.note}>{problemText(t, visit.problem, nameOf)}</span>
+        {!command && visit.problem && !(visit.outcome && visit.kind === "step") && (
+          <span className={styles.note}>{asked?.what ?? problemText(t, visit.problem, nameOf)}</span>
         )}
+        {why && <span className={styles.note}>{why.what}</span>}
+        {changed && (changed.also.length > 0 || changed.files.length > 0 || changed.error !== null) && (
+          <CommandProblemDetail problem={changed} />
+        )}
+        {command?.still_running && <span className={styles.warning}>{t("still_running")}</span>}
         {agents
           .filter((a) => a.status === "failed" && a.error)
           .map((a) => (
@@ -184,9 +185,9 @@ export function VisitEntry({ run, definition, visit, now, heading }: VisitEntryP
             {() => <Findings findings={findings} />}
           </Fold>
         )}
-        {visit.command && (
+        {command && (command.duration_ms > 0 || command.output.text !== "") && (
           <Fold show={t("show_output")} hide={t("hide_output")}>
-            {() => <CommandOutput command={visit.command!} />}
+            {() => <CommandOutput key={command.action_id} runId={run.id} command={command} />}
           </Fold>
         )}
         {answers.map((a) => (

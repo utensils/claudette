@@ -85,11 +85,13 @@ function WaitingFor({ run }: { run: WorkflowRunDetail }) {
   const name = useAppStore(
     (s) => s.sessionsByWorkspace[run.workspace_id]?.find((x) => x.id === session)?.name ?? null,
   );
+  const command = useAppStore((s) => s.workspaceEditors[run.workspace_id]?.kind === "command");
   const here = session === run.origin_session_id;
   let text = t("bot_waits_workspace");
   if (kind === "chat" && here) text = t("bot_waits_this_chat");
   else if (kind === "chat" && name) text = t("bot_waits_chat", { name });
   else if (kind === "bot" && name) text = t("bot_waits_bot", { name });
+  else if (kind === "bot" && !session && command) text = t("bot_waits_command");
   else if (kind === "remote_control" && here) text = t("bot_waits_remote_control_here");
   else if (kind === "remote_control" && name) text = t("bot_waits_remote_control", { name });
   return <p className={styles.problem}>{text}</p>;

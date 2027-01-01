@@ -156,6 +156,7 @@ export function problemText(
     case "agents_failed":
       return t("problem.agents_failed", { names: Object.keys(problem.agents ?? {}).map(nameOf).join(", ") });
     case "action_failed":
+      if (reason === "workspace_not_trusted") return t("problem.not_trusted");
       return reason === "interrupted"
         ? t("problem.interrupted")
         : reason === "time_limit"
@@ -204,7 +205,8 @@ export function visitText(
   if (step?.type === "gate" && visit.outcome) return answered();
   switch (visitStatus(definition, visit)) {
     case "running":
-      return run.waiting_for === null ? t("step.running") : t("phase.waiting");
+      if (run.waiting_for !== null) return t("phase.waiting");
+      return t(step?.type === "command" ? "command.running" : "step.running");
     case "needs_owner":
       return t("step.needs_owner");
     case "replaced":
@@ -216,7 +218,14 @@ export function visitText(
     default:
       break;
   }
-  if (step?.type === "command" && visit.command?.outcome.type === "no_result") return t("no_result");
+  if (step?.type === "command") {
+    const outcome = visit.command?.outcome;
+    if (outcome?.type === "passed") return t("passed");
+    if (outcome?.type === "failed") return t("command.failed", { code: outcome.exit_code });
+    if (outcome?.type === "no_result" || (!outcome && !visit.outcome && visit.status === "problem")) {
+      return t("no_result");
+    }
+  }
   switch (visit.outcome) {
     case "ready":
       return t("plan_written");

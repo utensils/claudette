@@ -41,7 +41,7 @@
   "found_problems_unknown": "Problèmes trouvés",
   "passed": "Réussi",
   "not_passed": "Non réussi",
-  "no_result": "N’a pas terminé",
+  "no_result": "Aucun résultat",
   "pr_created": "Pull request ouverte",
   "needs_decision": "Votre décision est nécessaire",
   "blocked": "N’a pas pu continuer",
@@ -89,7 +89,8 @@
     "asked": "Le workflow vous consulte après ce résultat.",
     "rounds_exhausted": "Tous les tours ont été utilisés.",
     "commit_kept_moving": "La branche n’a cessé de changer pendant l’étape.",
-    "other": "L’exécution a besoin de vous."
+    "other": "L’exécution a besoin de vous.",
+    "not_trusted": "Cet espace de travail n’est pas approuvé, l’étape n’a donc pas été exécutée."
   },
   "ended": {
     "session_deleted": "La discussion de l’exécution a été supprimée.",
@@ -106,5 +107,48 @@
   "asks_before_push": "On vous redemandera avant de pousser quoi que ce soit.",
   "pushes_without_asking": "Il peut pousser sans vous demander.",
   "went_to": "La suite : {{step}}",
-  "approval_not_counted": "Cette approbation n’a pas compté."
+  "approval_not_counted": "Cette approbation n’a pas compté.",
+  "command": {
+    "running": "Commande en cours",
+    "running_step": "La commande de « {{step}} » est en cours.",
+    "failed": "Échec avec le code de sortie {{code}}",
+    "failed_step": "« {{step}} » a échoué avec le code de sortie {{code}}.",
+    "at_step": "« {{step}} » : {{what}}",
+    "decide": "Décidez comment continuer.",
+    "show_more": "Afficher plus de la sortie",
+    "more_failed": "Le reste de la sortie n’a pas pu être lu : {{message}}",
+    "changed_files": "Fichiers modifiés",
+    "system_said": "Message du système",
+    "more_files_one": "Et {{count}} autre fichier",
+    "more_files_other": "Et {{count}} autres fichiers",
+    "also_branch": "De plus, elle a commencé sur la branche {{from}} et s’est terminée sur {{to}}.",
+    "also_files": "Des fichiers suivis par git ont été modifiés :",
+    "no_branch": "aucune branche",
+    "why": {
+      "not_trusted": "Cet espace de travail n’est pas approuvé, la commande n’a donc pas été exécutée.",
+      "trust_taken_back": "La confiance accordée à cet espace de travail a été retirée, la commande a donc été arrêtée.",
+      "program_not_found": "Le programme « {{program}} » est introuvable dans cet espace de travail.",
+      "could_not_start": "La commande n’a pas pu être lancée.",
+      "signal": "Le système a mis fin à la commande avant qu’elle ait terminé (signal {{signal}}).",
+      "timed_out": "La commande a duré plus de {{time}} et a été arrêtée.",
+      "out_of_time": "La commande a duré trop longtemps et a été arrêtée.",
+      "stopped": "La commande a été arrêtée avant d’avoir terminé.",
+      "unknown": "On ne sait pas comment la commande s’est terminée.",
+      "changed_files": "La commande a modifié des fichiers suivis par git, son résultat ne compte donc pas.",
+      "changed_branch": "La commande a commencé sur la branche {{from}} et s’est terminée sur {{to}}, son résultat ne compte donc pas.",
+      "changed_branch_unnamed": "La commande s’est terminée sur une autre branche que celle du début, son résultat ne compte donc pas.",
+      "command_changed": "La commande de cette étape n’est plus celle du début de cette exécution, elle n’a donc pas été exécutée.",
+      "interrupted": "Claudette s’est fermée pendant que la commande tournait. Elle a peut-être déjà fait une partie ou la totalité de son travail.",
+      "may_still_run": "Claudette s’est fermée pendant que la commande tournait, et un programme qu’elle a lancé tourne peut-être encore.",
+      "other": "La commande n’a donné aucun résultat, pour une raison que cette version de Claudette ne connaît pas ({{code}})."
+    },
+    "next": {
+      "usual": "« {{retry}} » relance la commande. « {{stop}} » met fin au workflow.",
+      "not_trusted": "Approuvez d’abord l’espace de travail. Ensuite, « {{retry}} » lance la commande. « {{stop}} » met fin au workflow.",
+      "changed_files": "Les changements restent dans l’espace de travail. « {{retry}} » relance la commande avec eux, annulez donc d’abord ceux que vous ne voulez pas. « {{stop}} » met fin au workflow et les laisse.",
+      "changed_branch": "« {{retry}} » lance la commande sur la branche active à ce moment-là, passez donc d’abord sur la branche voulue. « {{stop}} » met fin au workflow.",
+      "interrupted": "Vérifiez ce qu’elle a fait avant de choisir. « {{retry}} » relance toute la commande. « {{stop}} » met fin au workflow.",
+      "may_still_run": "Arrêtez d’abord ce qui tourne encore. « {{retry}} » relance toute la commande. « {{stop}} » met fin au workflow."
+    }
+  }
 }

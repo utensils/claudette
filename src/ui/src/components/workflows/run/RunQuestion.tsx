@@ -8,8 +8,11 @@ import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryErr
 import { revealHidden } from "../../../utils/revealInvisible";
 import { Button } from "../../ui";
 import { answerNeedsText, answerWord } from "./answerWords";
+import { CommandProblemDetail } from "./CommandProblemDetail";
+import { commandProblem, commandVisit, failedText, isCommandStep } from "./commandText";
+import { PlainText } from "./PlainText";
 import { draftKey, problemText, stepTitle, visitText } from "./runModel";
-import { PlainText, StatusMark } from "./VisitEntry";
+import { StatusMark } from "./VisitEntry";
 import styles from "./Run.module.css";
 
 const MAX_COMMENT_CHARS = 10_000;
@@ -51,6 +54,13 @@ export function RunQuestion({ run, question, definition, onRun, onSending, onSet
   const hints = { definition, stepId: step, missing };
   const answers = [...question.answers].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const writing = draft && answers.includes(draft.answer) ? draft : null;
+  const command = commandProblem({ t, tw }, definition, run, question.problem);
+  // Also asked about a command that did run, and failed.
+  const about = question.problem?.step;
+  const failed =
+    about !== undefined && isCommandStep(definition, about)
+      ? failedText({ t, tw }, stepTitle(definition, about), commandVisit(run, about)?.command)
+      : null;
 
   // Cancel takes its button away: focus goes back to the answer it was for.
   const form = useRef<HTMLElement>(null);
@@ -101,7 +111,11 @@ export function RunQuestion({ run, question, definition, onRun, onSending, onSet
       <h2 id={heading} className={styles.sectionTitle}>
         {t("needs_you_title")}
       </h2>
-      {question.problem && <p className={styles.note}>{problemText(t, question.problem, nameOf)}</p>}
+      {failed && <p className={styles.note}>{failed}</p>}
+      {question.problem && (
+        <p className={styles.note}>{command?.what ?? problemText(t, question.problem, nameOf)}</p>
+      )}
+      {command && <CommandProblemDetail problem={command} answers={answers.includes("retry")} />}
       {shown?.plan && (
         <>
           <h3 className={styles.label}>{t("plan")}</h3>

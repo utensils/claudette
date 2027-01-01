@@ -41,7 +41,7 @@
   "found_problems_unknown": "Probleme gefunden",
   "passed": "Bestanden",
   "not_passed": "Nicht bestanden",
-  "no_result": "Nicht zu Ende gelaufen",
+  "no_result": "Kein Ergebnis",
   "pr_created": "Pull Request geöffnet",
   "needs_decision": "Braucht deine Entscheidung",
   "blocked": "Kam nicht weiter",
@@ -89,7 +89,8 @@
     "asked": "Der Workflow fragt dich nach diesem Ergebnis.",
     "rounds_exhausted": "Alle Runden sind verbraucht.",
     "commit_kept_moving": "Der Branch hat sich immer wieder geändert, während der Schritt lief.",
-    "other": "Der Lauf braucht dich."
+    "other": "Der Lauf braucht dich.",
+    "not_trusted": "Diesem Arbeitsbereich wird nicht vertraut, daher wurde der Schritt nicht ausgeführt."
   },
   "ended": {
     "session_deleted": "Der Chat des Laufs wurde gelöscht.",
@@ -106,5 +107,48 @@
   "asks_before_push": "Du wirst noch einmal gefragt, bevor etwas gepusht wird.",
   "pushes_without_asking": "Er kann pushen, ohne dich zu fragen.",
   "went_to": "Weiter ging es mit: {{step}}",
-  "approval_not_counted": "Diese Genehmigung hat nicht gezählt."
+  "approval_not_counted": "Diese Genehmigung hat nicht gezählt.",
+  "command": {
+    "running": "Befehl läuft",
+    "running_step": "Der Befehl von „{{step}}“ läuft.",
+    "failed": "Fehlgeschlagen mit Exit-Code {{code}}",
+    "failed_step": "„{{step}}“ ist mit Exit-Code {{code}} fehlgeschlagen.",
+    "at_step": "„{{step}}“: {{what}}",
+    "decide": "Entscheide, wie es weitergeht.",
+    "show_more": "Mehr von der Ausgabe anzeigen",
+    "more_failed": "Der Rest der Ausgabe konnte nicht gelesen werden: {{message}}",
+    "changed_files": "Geänderte Dateien",
+    "system_said": "Meldung des Systems",
+    "more_files_one": "Und {{count}} weitere Datei",
+    "more_files_other": "Und {{count}} weitere Dateien",
+    "also_branch": "Außerdem begann er auf dem Branch {{from}} und endete auf {{to}}.",
+    "also_files": "Dateien, die git verfolgt, wurden geändert:",
+    "no_branch": "kein Branch",
+    "why": {
+      "not_trusted": "Diesem Arbeitsbereich wird nicht vertraut, daher wurde der Befehl nicht ausgeführt.",
+      "trust_taken_back": "Das Vertrauen für diesen Arbeitsbereich wurde zurückgenommen, daher wurde der Befehl abgebrochen.",
+      "program_not_found": "Das Programm „{{program}}“ wurde in diesem Arbeitsbereich nicht gefunden.",
+      "could_not_start": "Der Befehl konnte nicht gestartet werden.",
+      "signal": "Das System hat den Befehl beendet, bevor er fertig war (Signal {{signal}}).",
+      "timed_out": "Der Befehl lief länger als {{time}} und wurde abgebrochen.",
+      "out_of_time": "Der Befehl lief zu lange und wurde abgebrochen.",
+      "stopped": "Der Befehl wurde abgebrochen, bevor er fertig war.",
+      "unknown": "Es ist nicht bekannt, wie der Befehl geendet hat.",
+      "changed_files": "Der Befehl hat Dateien geändert, die git verfolgt, daher zählt sein Ergebnis nicht.",
+      "changed_branch": "Der Befehl begann auf dem Branch {{from}} und endete auf {{to}}, daher zählt sein Ergebnis nicht.",
+      "changed_branch_unnamed": "Der Befehl endete auf einem anderen Branch als er begann, daher zählt sein Ergebnis nicht.",
+      "command_changed": "Der Befehl dieses Schritts ist nicht der, mit dem dieser Lauf begann, daher wurde er nicht ausgeführt.",
+      "interrupted": "Claudette wurde beendet, während der Befehl lief. Er kann bereits einen Teil oder alles erledigt haben.",
+      "may_still_run": "Claudette wurde beendet, während der Befehl lief, und etwas, das er gestartet hat, läuft vielleicht noch.",
+      "other": "Der Befehl lieferte kein Ergebnis, aus einem Grund, den diese Version von Claudette nicht kennt ({{code}})."
+    },
+    "next": {
+      "usual": "„{{retry}}“ führt den Befehl noch einmal aus. „{{stop}}“ beendet den Workflow.",
+      "not_trusted": "Vertraue zuerst dem Arbeitsbereich. Dann führt „{{retry}}“ den Befehl aus. „{{stop}}“ beendet den Workflow.",
+      "changed_files": "Die Änderungen bleiben im Arbeitsbereich. „{{retry}}“ führt den Befehl mit ihnen erneut aus, mache also vorher rückgängig, was du nicht willst. „{{stop}}“ beendet den Workflow und lässt sie bestehen.",
+      "changed_branch": "„{{retry}}“ führt den Befehl auf dem dann ausgecheckten Branch aus, wechsle also zuerst zum gewünschten Branch. „{{stop}}“ beendet den Workflow.",
+      "interrupted": "Prüfe vor der Wahl, was er getan hat. „{{retry}}“ führt den ganzen Befehl erneut aus. „{{stop}}“ beendet den Workflow.",
+      "may_still_run": "Beende zuerst, was noch läuft. „{{retry}}“ führt den ganzen Befehl erneut aus. „{{stop}}“ beendet den Workflow."
+    }
+  }
 }

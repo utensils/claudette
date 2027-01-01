@@ -49,7 +49,7 @@ Anything that stops the start is listed in the form, with a button that fixes it
 
 For a new workspace, Claudette checks the repository first and creates the workspace only when that check passes. The workflow is checked again in the new workspace. If it cannot start there, the workspace is kept and the form says so.
 
-Workflows run in workspaces on this computer. This version cannot run command or source control steps yet, and says so in the form.
+Workflows run in workspaces on this computer. This version cannot run source control steps, such as opening a pull request, and says so in the form.
 
 ## The card in the chat
 
@@ -84,6 +84,19 @@ A workflow that was started has a page of its own. It shows:
 - **What's happened**, newest first, with how long each part took. From here you can read the plan, the problems a review found, a command's output, a bot's answer or its chat, and open a commit's changes.
 
 A run that has ended stays readable and says why it ended. It keeps its own copy of the workflow, so editing or deleting the workflow later does not change it. The page updates by itself. **Back** returns to where you opened it from.
+
+### Command results
+
+A [command step](/claudette/features/workflow-files/) has the workspace to itself while it runs: messages to the chat's agent wait in the queue. The card and the run's page say that the command is running.
+
+Each time the command was run, the page says how it ended and how long it took:
+
+- **Passed**, or **Failed with exit code** and the number.
+- **No result**, and why: for example the program was not found, it took too long, Claudette closed while it was running, or it left tracked files changed or ended on another branch. Changed files are named, and both branches.
+
+**Show output** has the end of what it printed, as plain text with hidden characters marked. **Show more of the output** loads the rest of what was kept. The very start of a long output is not kept, and the page says when something was left out.
+
+A command without a result makes the run ask you. **Try again** runs the whole command again, and **Stop** ends the workflow. Neither undoes what the command changed, so look at that first.
 
 ## Actions
 

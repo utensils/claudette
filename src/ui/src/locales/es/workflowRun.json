@@ -41,7 +41,7 @@
   "found_problems_unknown": "Se encontraron problemas",
   "passed": "Superado",
   "not_passed": "No superado",
-  "no_result": "No terminó",
+  "no_result": "Sin resultado",
   "pr_created": "Pull request abierta",
   "needs_decision": "Necesita tu decisión",
   "blocked": "No pudo continuar",
@@ -89,7 +89,8 @@
     "asked": "El flujo te pregunta tras este resultado.",
     "rounds_exhausted": "Se usaron todas las rondas.",
     "commit_kept_moving": "La rama no dejó de cambiar mientras el paso estaba en marcha.",
-    "other": "La ejecución te necesita."
+    "other": "La ejecución te necesita.",
+    "not_trusted": "No se confía en este espacio de trabajo, así que el paso no se ejecutó."
   },
   "ended": {
     "session_deleted": "Se borró el chat de la ejecución.",
@@ -106,5 +107,48 @@
   "asks_before_push": "Se te volverá a preguntar antes de subir nada.",
   "pushes_without_asking": "Puede subir cambios sin preguntarte.",
   "went_to": "Siguió con: {{step}}",
-  "approval_not_counted": "Esta aprobación no contó."
+  "approval_not_counted": "Esta aprobación no contó.",
+  "command": {
+    "running": "Ejecutando el comando",
+    "running_step": "Ejecutando el comando de «{{step}}».",
+    "failed": "Falló con el código de salida {{code}}",
+    "failed_step": "«{{step}}» falló con el código de salida {{code}}.",
+    "at_step": "«{{step}}»: {{what}}",
+    "decide": "Decide cómo seguir.",
+    "show_more": "Mostrar más de la salida",
+    "more_failed": "No se pudo leer el resto de la salida: {{message}}",
+    "changed_files": "Archivos modificados",
+    "system_said": "Lo que dijo el sistema",
+    "more_files_one": "Y {{count}} archivo más",
+    "more_files_other": "Y {{count}} archivos más",
+    "also_branch": "Además, empezó en la rama {{from}} y terminó en {{to}}.",
+    "also_files": "Se modificaron archivos que git sigue:",
+    "no_branch": "ninguna rama",
+    "why": {
+      "not_trusted": "No se confía en este espacio de trabajo, así que el comando no se ejecutó.",
+      "trust_taken_back": "Se retiró la confianza en este espacio de trabajo, así que el comando se detuvo.",
+      "program_not_found": "No se encontró el programa «{{program}}» en este espacio de trabajo.",
+      "could_not_start": "No se pudo iniciar el comando.",
+      "signal": "El sistema terminó el comando antes de que acabara (señal {{signal}}).",
+      "timed_out": "El comando tardó más de {{time}} y se detuvo.",
+      "out_of_time": "El comando tardó demasiado y se detuvo.",
+      "stopped": "El comando se detuvo antes de terminar.",
+      "unknown": "No se sabe cómo terminó el comando.",
+      "changed_files": "El comando modificó archivos que git sigue, así que su resultado no cuenta.",
+      "changed_branch": "El comando empezó en la rama {{from}} y terminó en {{to}}, así que su resultado no cuenta.",
+      "changed_branch_unnamed": "El comando terminó en una rama distinta de la que empezó, así que su resultado no cuenta.",
+      "command_changed": "El comando de este paso no es el mismo con el que empezó esta ejecución, así que no se ejecutó.",
+      "interrupted": "Claudette se cerró mientras el comando estaba en marcha. Puede que ya haya hecho una parte o todo.",
+      "may_still_run": "Claudette se cerró mientras el comando estaba en marcha, y algo que inició puede seguir ejecutándose.",
+      "other": "El comando no dio ningún resultado, por un motivo que esta versión de Claudette no conoce ({{code}})."
+    },
+    "next": {
+      "usual": "«{{retry}}» ejecuta el comando una vez más. «{{stop}}» termina el flujo de trabajo.",
+      "not_trusted": "Primero confía en el espacio de trabajo. Después «{{retry}}» ejecuta el comando. «{{stop}}» termina el flujo de trabajo.",
+      "changed_files": "Los cambios se quedan en el espacio de trabajo. «{{retry}}» vuelve a ejecutar el comando con ellos, así que deshaz antes los que no quieras. «{{stop}}» termina el flujo de trabajo y los deja.",
+      "changed_branch": "«{{retry}}» ejecuta el comando en la rama que esté activa en ese momento, así que cambia antes a la rama que quieras. «{{stop}}» termina el flujo de trabajo.",
+      "interrupted": "Comprueba lo que hizo antes de elegir. «{{retry}}» vuelve a ejecutar el comando entero. «{{stop}}» termina el flujo de trabajo.",
+      "may_still_run": "Primero termina lo que siga en marcha. «{{retry}}» vuelve a ejecutar el comando entero. «{{stop}}» termina el flujo de trabajo."
+    }
+  }
 }

@@ -41,7 +41,7 @@
   "found_problems_unknown": "Found problems",
   "passed": "Passed",
   "not_passed": "Did not pass",
-  "no_result": "Did not finish",
+  "no_result": "No result",
   "pr_created": "Pull request opened",
   "needs_decision": "Needs your decision",
   "blocked": "Could not go on",
@@ -89,7 +89,8 @@
     "asked": "The workflow asks you after this result.",
     "rounds_exhausted": "All the rounds were used.",
     "commit_kept_moving": "The branch kept changing while the step was at work.",
-    "other": "The run needs you."
+    "other": "The run needs you.",
+    "not_trusted": "This workspace is not trusted, so the step did not run."
   },
   "ended": {
     "session_deleted": "The run’s chat was deleted.",
@@ -106,5 +107,48 @@
   "asks_before_push": "You’ll be asked again before anything is pushed.",
   "pushes_without_asking": "It can push without asking you.",
   "went_to": "It went on to: {{step}}",
-  "approval_not_counted": "This approval did not count."
+  "approval_not_counted": "This approval did not count.",
+  "command": {
+    "running": "Running the command",
+    "running_step": "Running the command of “{{step}}”.",
+    "failed": "Failed with exit code {{code}}",
+    "failed_step": "“{{step}}” failed with exit code {{code}}.",
+    "at_step": "“{{step}}”: {{what}}",
+    "decide": "Decide how to go on.",
+    "show_more": "Show more of the output",
+    "more_failed": "The rest of the output could not be read: {{message}}",
+    "changed_files": "Changed files",
+    "system_said": "What the system said",
+    "more_files_one": "And {{count}} more file",
+    "more_files_other": "And {{count}} more files",
+    "also_branch": "It also began on the branch {{from}} and ended on {{to}}.",
+    "also_files": "Files that git tracks were changed:",
+    "no_branch": "no branch",
+    "why": {
+      "not_trusted": "This workspace is not trusted, so the command did not run.",
+      "trust_taken_back": "Trust for this workspace was taken back, so the command was stopped.",
+      "program_not_found": "The program “{{program}}” was not found in this workspace.",
+      "could_not_start": "The command could not be started.",
+      "signal": "The system ended the command before it finished (signal {{signal}}).",
+      "timed_out": "The command took longer than {{time}} and was stopped.",
+      "out_of_time": "The command took too long and was stopped.",
+      "stopped": "The command was stopped before it finished.",
+      "unknown": "It is not known how the command ended.",
+      "changed_files": "The command changed files that git tracks, so its result does not count.",
+      "changed_branch": "The command began on the branch {{from}} and ended on {{to}}, so its result does not count.",
+      "changed_branch_unnamed": "The command ended on another branch than it began on, so its result does not count.",
+      "command_changed": "The command of this step is not the one this run started with, so it did not run.",
+      "interrupted": "Claudette closed while the command was at work. It may already have done some or all of it.",
+      "may_still_run": "Claudette closed while the command was at work, and something it started may still be running.",
+      "other": "The command gave no result, for a reason this version of Claudette does not know ({{code}})."
+    },
+    "next": {
+      "usual": "“{{retry}}” runs the command once more. “{{stop}}” ends the workflow.",
+      "not_trusted": "Trust the workspace first. Then “{{retry}}” runs the command. “{{stop}}” ends the workflow.",
+      "changed_files": "The changes stay in the workspace. “{{retry}}” runs the command again with them there, so first undo any you do not want. “{{stop}}” ends the workflow and leaves them.",
+      "changed_branch": "“{{retry}}” runs the command on whatever branch is checked out then, so first switch to the branch you mean. “{{stop}}” ends the workflow.",
+      "interrupted": "Check what it did before you choose. “{{retry}}” runs the whole command again. “{{stop}}” ends the workflow.",
+      "may_still_run": "First end what is still running. “{{retry}}” runs the whole command again. “{{stop}}” ends the workflow."
+    }
+  }
 }

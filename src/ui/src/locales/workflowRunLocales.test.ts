@@ -21,7 +21,7 @@ function flatten(tree: Tree, prefix = ""): Record<string, string> {
 const placeholders = (s: string) => (s.match(/{{\w+}}/g) ?? []).sort();
 const base = flatten(en);
 /** Words that are the same in that language. */
-const SAME_AS_ENGLISH: string[] = [];
+const SAME_AS_ENGLISH: string[] = ["pt-BR:command.at_step"];
 
 describe("workflowRun.json locales", () => {
   const others: [string, Tree][] = [

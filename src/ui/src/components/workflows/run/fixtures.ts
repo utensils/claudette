@@ -4,6 +4,7 @@ import type {
   WorkflowStepState,
   WorkflowStepStatus,
   WorkflowStepVisit,
+  WorkflowVisitCommand,
 } from "../../../types/workflowRuns";
 import { run, runAgent } from "../../chat/bots/fixtures";
 
@@ -98,4 +99,19 @@ export function atPlanGate(over: Partial<WorkflowRunDetail> = {}): WorkflowRunDe
     ],
     ...over,
   });
+}
+
+/** What a command step's visit says of its command. By default it failed. */
+export function command(over: Partial<WorkflowVisitCommand> = {}): WorkflowVisitCommand {
+  return {
+    outcome: { type: "failed", exit_code: 2 },
+    output: { text: "1 test failed", dropped_bytes: 0 },
+    duration_ms: 65_000,
+    still_running: false,
+    changed_files: null,
+    changed_branch: null,
+    more_output: false,
+    action_id: "3/checks/run/1",
+    ...over,
+  };
 }

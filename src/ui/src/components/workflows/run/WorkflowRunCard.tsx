@@ -12,6 +12,8 @@ import { applyWorkflowRun } from "../../chat/bots/workflowRunsLoader";
 import { AgentStatus, Button, Icon } from "../../ui";
 import { localized, titleOf } from "../page/pageModel";
 import { answerNeedsText, answerWord } from "./answerWords";
+import { CommandProblemDetail } from "./CommandProblemDetail";
+import { commandProblem } from "./commandText";
 import { openWorkflowRun } from "./openWorkflowRun";
 import { cardSteps, currentVisit, runSentence } from "./runCardModel";
 import { RUN_PHASE_GLYPH, runPhase, runPhaseName, stepStatusName } from "./runStateText";
@@ -31,6 +33,8 @@ export function WorkflowRunCard({ run, workflow }: { run: WorkflowRunDetail; wor
   const steps = useMemo(() => cardSteps(tMap, definition, run), [tMap, definition, run]);
   const phase = runPhase(run);
   const title = titleOf(definition, workflow);
+  const words = useMemo(() => ({ t: tRun, tw: t }), [tRun, t]);
+  const command = phase === "needs_you" ? commandProblem(words, definition, run, run.question?.problem) : null;
   // A bot at work may have a question of its own, asked in its own chat.
   const asking = useAppStore(
     useShallow((s) =>
@@ -119,7 +123,8 @@ export function WorkflowRunCard({ run, workflow }: { run: WorkflowRunDetail; wor
           );
         })}
       </ol>
-      <p>{runSentence(t, run, definition, phase)}</p>
+      <p>{runSentence(words, run, definition, phase)}</p>
+      {command && <CommandProblemDetail problem={command} answers={run.question?.answers.includes("retry")} />}
       {run.asks_before_push === true && (
         <p className={styles.muted}>{t("card.asks_before_push")}</p>
       )}

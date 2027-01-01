@@ -6,7 +6,7 @@ import "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { WorkflowRunDetail, WorkflowRunUpdated, WorkflowStepStatus } from "../../../types/workflowRuns";
 import { CHAT, run, runAgent, session, workspace, WS } from "../../chat/bots/fixtures";
-import { atPlanGate, DEFINITION, PLAN, stepStates, visit } from "./fixtures";
+import { atPlanGate, command, DEFINITION, PLAN, stepStates, visit } from "./fixtures";
 import { openWorkflowRun } from "./openWorkflowRun";
 import { TICK_MS, WorkflowRunPage } from "./WorkflowRunPage";
 
@@ -184,7 +184,7 @@ describe("WorkflowRunPage", () => {
         },
       }),
     );
-    expect(status()).toContain("Claudette closed while this step was at work");
+    expect(status()).toContain("Claudette closed while the command was at work");
     expect(button("Try again")).toBeDefined();
   });
 
@@ -430,12 +430,10 @@ describe("WorkflowRunPage", () => {
         visit(1, "checks", {
           status: "problem",
           outcome: "failed",
-          command: {
+          command: command({
             outcome: { type: "failed", exit_code: 1 },
             output: { text: "<script>bad()</script>", dropped_bytes: 10 },
-            duration_ms: 5,
-            still_running: false,
-          },
+          }),
         }),
         visit(2, "fix", { status: "running", finished_at: null }),
       ],
@@ -448,6 +446,8 @@ describe("WorkflowRunPage", () => {
     expect(panel().querySelector("pre")!.textContent).toBe("<script>bad()</script>");
     expect(host.querySelector("script")).toBeNull();
     expect(panel().textContent).toContain("The start of the output was left out.");
+    expect(panel().textContent).toContain("Failed with exit code 1");
+    expect(panel().textContent).toContain("1m");
   });
 
   it("still reads a run whose workflow cannot be read", async () => {

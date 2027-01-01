@@ -1,6 +1,7 @@
 /** The one line that says what a run does now. */
 import type { WorkflowDefinition } from "../../../types/workflowDefinitions";
 import type { WorkflowRunDetail } from "../../../types/workflowRuns";
+import { commandProblem } from "./commandText";
 import { endText, pushNote, problemText, roundText, stepTitle, type RunWords } from "./runModel";
 import { runPhase, runPhaseName, type RunPhase } from "./runStateText";
 
@@ -40,7 +41,8 @@ export function statusLine(
         gate && step
           ? stepTitle(definition, step)
           : run.question?.problem
-            ? problemText(t, run.question.problem, context.nameOf)
+            ? (commandProblem(words, definition, run, run.question.problem)?.what ??
+              problemText(t, run.question.problem, context.nameOf))
             : step
               ? stepTitle(definition, step)
               : name;

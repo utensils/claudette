@@ -129,7 +129,7 @@ export async function dispatchChatMessage({
     if (answersRun) current.setBotAnswerSent(sessionId, answersRun, null);
     rollbackChatTurnStarting(sessionId, workspaceId);
     if (isWorkspaceBusyError(errMsg)) {
-      // A bot is editing files. Nothing was saved, so the message leaves the
+      // A bot or a command has the workspace. Nothing was saved, so the message leaves the
       // chat and waits in the queue. Without a way to tell when the bot is
       // done, as in a remote workspace, the queue is held.
       const known = !workspace.remote_connection_id && (await loadWorkspaceTurn(workspaceId));

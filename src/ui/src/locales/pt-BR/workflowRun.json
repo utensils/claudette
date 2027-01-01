@@ -41,7 +41,7 @@
   "found_problems_unknown": "Problemas encontrados",
   "passed": "Passou",
   "not_passed": "Não passou",
-  "no_result": "Não terminou",
+  "no_result": "Sem resultado",
   "pr_created": "Pull request aberto",
   "needs_decision": "Precisa da sua decisão",
   "blocked": "Não conseguiu continuar",
@@ -89,7 +89,8 @@
     "asked": "O fluxo consulta você depois deste resultado.",
     "rounds_exhausted": "Todas as rodadas foram usadas.",
     "commit_kept_moving": "O branch não parou de mudar enquanto a etapa rodava.",
-    "other": "A execução precisa de você."
+    "other": "A execução precisa de você.",
+    "not_trusted": "Este espaço de trabalho não é confiável, então a etapa não foi executada."
   },
   "ended": {
     "session_deleted": "O chat da execução foi excluído.",
@@ -106,5 +107,48 @@
   "asks_before_push": "Você será consultado de novo antes de qualquer push.",
   "pushes_without_asking": "Ele pode fazer push sem perguntar.",
   "went_to": "Seguiu para: {{step}}",
-  "approval_not_counted": "Esta aprovação não valeu."
+  "approval_not_counted": "Esta aprovação não valeu.",
+  "command": {
+    "running": "Executando o comando",
+    "running_step": "Executando o comando de “{{step}}”.",
+    "failed": "Falhou com o código de saída {{code}}",
+    "failed_step": "“{{step}}” falhou com o código de saída {{code}}.",
+    "at_step": "“{{step}}”: {{what}}",
+    "decide": "Decida como continuar.",
+    "show_more": "Mostrar mais da saída",
+    "more_failed": "Não foi possível ler o restante da saída: {{message}}",
+    "changed_files": "Arquivos alterados",
+    "system_said": "O que o sistema disse",
+    "more_files_one": "E mais {{count}} arquivo",
+    "more_files_other": "E mais {{count}} arquivos",
+    "also_branch": "Além disso, começou no branch {{from}} e terminou em {{to}}.",
+    "also_files": "Arquivos rastreados pelo git foram alterados:",
+    "no_branch": "nenhum branch",
+    "why": {
+      "not_trusted": "Este espaço de trabalho não é confiável, então o comando não foi executado.",
+      "trust_taken_back": "A confiança neste espaço de trabalho foi retirada, então o comando foi interrompido.",
+      "program_not_found": "O programa “{{program}}” não foi encontrado neste espaço de trabalho.",
+      "could_not_start": "Não foi possível iniciar o comando.",
+      "signal": "O sistema encerrou o comando antes de ele terminar (sinal {{signal}}).",
+      "timed_out": "O comando levou mais de {{time}} e foi interrompido.",
+      "out_of_time": "O comando demorou demais e foi interrompido.",
+      "stopped": "O comando foi interrompido antes de terminar.",
+      "unknown": "Não se sabe como o comando terminou.",
+      "changed_files": "O comando alterou arquivos rastreados pelo git, então o resultado não vale.",
+      "changed_branch": "O comando começou no branch {{from}} e terminou em {{to}}, então o resultado não vale.",
+      "changed_branch_unnamed": "O comando terminou em um branch diferente daquele em que começou, então o resultado não vale.",
+      "command_changed": "O comando desta etapa não é o mesmo com que esta execução começou, então não foi executado.",
+      "interrupted": "O Claudette foi fechado enquanto o comando rodava. Ele pode já ter feito parte ou todo o trabalho.",
+      "may_still_run": "O Claudette foi fechado enquanto o comando rodava, e algo que ele iniciou pode ainda estar em execução.",
+      "other": "O comando não deu resultado, por um motivo que esta versão do Claudette não conhece ({{code}})."
+    },
+    "next": {
+      "usual": "“{{retry}}” executa o comando mais uma vez. “{{stop}}” encerra o fluxo de trabalho.",
+      "not_trusted": "Primeiro confie no espaço de trabalho. Depois “{{retry}}” executa o comando. “{{stop}}” encerra o fluxo de trabalho.",
+      "changed_files": "As alterações ficam no espaço de trabalho. “{{retry}}” executa o comando de novo com elas, então desfaça antes as que você não quer. “{{stop}}” encerra o fluxo de trabalho e as mantém.",
+      "changed_branch": "“{{retry}}” executa o comando no branch que estiver ativo na hora, então mude antes para o branch desejado. “{{stop}}” encerra o fluxo de trabalho.",
+      "interrupted": "Verifique o que ele fez antes de escolher. “{{retry}}” executa o comando inteiro de novo. “{{stop}}” encerra o fluxo de trabalho.",
+      "may_still_run": "Primeiro encerre o que ainda está rodando. “{{retry}}” executa o comando inteiro de novo. “{{stop}}” encerra o fluxo de trabalho."
+    }
+  }
 }

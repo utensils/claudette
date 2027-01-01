@@ -263,3 +263,12 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.output {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}

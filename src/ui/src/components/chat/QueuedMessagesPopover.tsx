@@ -25,8 +25,8 @@ interface QueuedMessagesPopoverProps {
   supportsMidTurnSteer?: boolean;
   isSteeringQueued: boolean;
   steerQueuedTooltip: string;
-  /** The bot that edits files, while messages to the chat's agent wait for it. */
-  editingBot?: string | null;
+  /** Why messages to the chat's agent wait, while a bot or a command has the workspace. */
+  turnNotice?: string | null;
   onEditingChange: (isEditing: boolean) => void;
   onClearQueue: () => void;
   onRemoveMessage: (queuedMessageId: string) => void;
@@ -41,7 +41,7 @@ export function QueuedMessagesPopover({
   supportsMidTurnSteer = true,
   isSteeringQueued,
   steerQueuedTooltip,
-  editingBot = null,
+  turnNotice = null,
   onEditingChange,
   onClearQueue,
   onRemoveMessage,
@@ -153,9 +153,9 @@ export function QueuedMessagesPopover({
           const isEditing = editingQueuedMessageId === message.id;
           const steers = isRunning && bots.length === 0;
           // A bot that has to wait does so by itself, so its message may go.
-          const waits = editingBot !== null && bots.length === 0;
+          const waits = turnNotice !== null && bots.length === 0;
           let sendTooltip = steers ? steerQueuedTooltip : t("send_message");
-          if (waits) sendTooltip = t("bot_editing_notice", { name: editingBot });
+          if (waits) sendTooltip = turnNotice;
           const canSaveEdit =
             queuedEditDraft.trim().length > 0 ||
             (message.attachments?.length ?? 0) > 0 ||
