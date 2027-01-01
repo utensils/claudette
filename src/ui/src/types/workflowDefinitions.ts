@@ -124,6 +124,8 @@ export interface ListedWorkflow {
   revision?: string | null;
   /** Names the version listed here, of any source: what the owner saw when they start or copy it. */
   shown_revision?: string | null;
+  /** Whether its commands may run. Only for one that can be used. */
+  command_approval?: CommandApprovalStatus;
 }
 
 /** What a new workflow began as. Commands nobody approved stay so in a copy. */

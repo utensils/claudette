@@ -10,7 +10,8 @@
 //! at a gate before that step. Commands that do not ask there need this
 //! approval most.
 //!
-//! Only the owner approves, in the app: by [`approve`], or by typing the
+//! Only the owner approves and withdraws, in the app: by [`approve`] and
+//! [`revoke`], or by typing the
 //! commands in the editor (`catalog::owner`). No agent tool, IPC method or
 //! paired client may call either; a test checks who does. Approvals are one
 //! settings row each, and the generic setters refuse them. Rows of a deleted
@@ -174,6 +175,20 @@ pub fn approve(
     })
 }
 
+/// Withdraw an approval, also of commands the owner typed. Does nothing when
+/// there is none. A run that has begun goes on: only a start asks.
+pub fn revoke(
+    db: &Database,
+    source: WorkflowSource,
+    repository_id: Option<&str>,
+    id: &str,
+) -> Result<(), WorkflowCatalogError> {
+    match setting_key(source, repository_id, id) {
+        Some(key) => db.delete_app_setting(&key).map_err(settings_error),
+        None => Ok(()),
+    }
+}
+
 fn store(
     db: &Database,
     source: WorkflowSource,
@@ -205,10 +220,7 @@ pub(super) fn typed_in_tx(db: &Database, def: &Definition) -> Result<(), Workflo
 
 /// The app workflow `id` is gone, and its approval with it.
 pub(super) fn forget_in_tx(db: &Database, id: &str) -> Result<(), WorkflowCatalogError> {
-    match setting_key(WorkflowSource::App, None, id) {
-        Some(key) => db.delete_app_setting(&key).map_err(settings_error),
-        None => Ok(()),
-    }
+    revoke(db, WorkflowSource::App, None, id)
 }
 
 #[cfg(test)]

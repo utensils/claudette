@@ -122,3 +122,16 @@ pub async fn approve_workflow_commands(
     approval::approve(&db, source, repository_id.as_deref(), &id, &fingerprint)
         .map_err(command_error)
 }
+
+/// Withdraw the approval of a workflow's commands. Does nothing when there is
+/// none. A run that has begun goes on.
+#[tauri::command]
+pub async fn revoke_workflow_commands_approval(
+    source: WorkflowSource,
+    id: String,
+    repository_id: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<()> {
+    approval::revoke(&open_db(&state)?, source, repository_id.as_deref(), &id)
+        .map_err(command_error)
+}

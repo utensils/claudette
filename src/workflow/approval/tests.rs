@@ -366,6 +366,57 @@ fn deleting_a_workflow_ends_its_approval() {
 }
 
 #[test]
+fn a_withdrawn_approval_ends_for_that_workflow_only() {
+    let f = Repo::new();
+    for repo in ["r1", "r2"] {
+        f.write(repo, &mine());
+        let shown = f.shown(repo);
+        let source = WorkflowSource::Repository;
+        approve(&f.db, source, Some(repo), "mine", &shown.fingerprint).unwrap();
+    }
+    create_typed(&f.db, mine(), Some(&StartedFrom::Blank)).unwrap();
+    let now = || {
+        [
+            f.shown("r1").status,
+            f.shown("r2").status,
+            status(&f.db, "mine"),
+        ]
+    };
+    let (yes, no) = (ApprovalStatus::Approved, ApprovalStatus::Needed);
+    assert_eq!(now(), [yes; 3]);
+    // Handles and ids do not differ by case.
+    revoke(&f.db, WorkflowSource::Repository, Some("r1"), "MINE").unwrap();
+    assert_eq!(now(), [no, yes, yes]);
+    revoke(&f.db, WorkflowSource::App, None, "mine").unwrap();
+    assert_eq!(now(), [no, yes, no]);
+    // Nothing is there to withdraw, and it can be approved again.
+    revoke(&f.db, WorkflowSource::App, None, "mine").unwrap();
+    revoke(&f.db, WorkflowSource::Builtin, None, "quick-review").unwrap();
+    edit(&f.db, "mine", &mine());
+    assert_eq!(now(), [no, yes, no], "an edit does not bring it back");
+    let shown = shown(&f.db, WorkflowSource::App, None, "mine").unwrap();
+    approve(&f.db, WorkflowSource::App, None, "mine", &shown.fingerprint).unwrap();
+    assert_eq!(now(), [no, yes, yes]);
+}
+
+#[test]
+fn the_list_says_whether_the_commands_are_approved() {
+    let db = db();
+    catalog::create(&db, mine()).unwrap();
+    let listed = || stored(&db, "mine").command_approval;
+    assert_eq!(listed(), Some(ApprovalStatus::Needed));
+    let shown = shown(&db, WorkflowSource::App, None, "mine").unwrap();
+    approve(&db, WorkflowSource::App, None, "mine", &shown.fingerprint).unwrap();
+    assert_eq!(listed(), Some(ApprovalStatus::Approved));
+    let builtin = catalog::get(&db, None, "quick-review").unwrap();
+    assert_eq!(builtin.command_approval, Some(ApprovalStatus::NotNeeded));
+    let broken = json!([{"version": 1, "id": "broken", "start": "gone", "steps": {}}]);
+    let key = catalog::APP_WORKFLOWS_SETTING_KEY;
+    db.set_app_setting(key, &broken.to_string()).unwrap();
+    assert_eq!(stored(&db, "broken").command_approval, None);
+}
+
+#[test]
 fn a_damaged_approval_counts_as_none() {
     let db = db();
     create_typed(&db, mine(), Some(&StartedFrom::Blank)).unwrap();
@@ -453,7 +504,7 @@ fn commands_are_approved_only_from_the_app_window() {
     ];
     assert_eq!(names_one(&approving), [commands]);
     // By a shorter path. The bots have an `approval` too.
-    let by_module = names_one(&["approval::approve"]);
+    let by_module = names_one(&["approval::approve", "approval::revoke"]);
     let of_bots = [
         "src/bots/test_support.rs",
         "src/bots/tests.rs",
@@ -465,6 +516,7 @@ fn commands_are_approved_only_from_the_app_window() {
     assert_eq!(by_module, known);
     let of_window = [
         "approve_workflow_commands",
+        "revoke_workflow_commands_approval",
         "create_workflow_definition",
         "update_workflow_definition",
     ];

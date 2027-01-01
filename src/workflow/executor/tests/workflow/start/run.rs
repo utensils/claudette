@@ -156,6 +156,26 @@ async fn the_owners_command_is_in_the_runs_copy_only_and_is_offered_again() {
     assert_eq!(command(ready.definition()), own);
 }
 
+#[tokio::test]
+async fn withdrawing_the_approval_does_not_touch_a_run_that_began() {
+    let f = Fixture::ready();
+    let start = f.typed("plan", with_check());
+    let (_, ready) = f.executor.check_workflow(&start).await.unwrap();
+    let run = f.executor.save_workflow(&start, ready.unwrap()).await;
+    let run = run.unwrap();
+    f.step_on(&run).await;
+    let before = f.shown(&run).workflow;
+    crate::workflow::approval::revoke(&f.db(), WorkflowSource::App, None, "ship").unwrap();
+    f.reports(&run, "planner", &json!({"plan": "1. Add a switch."}))
+        .await;
+    f.owner_says(&run, "approve", None).await;
+    assert_eq!(f.latest(&run, "Builder").status, A::Running);
+    assert_eq!(f.shown(&run).workflow, before);
+    // The next start asks.
+    let found = f.checked(&start).await;
+    assert!(codes(&found).contains(code::COMMANDS_NEED_APPROVAL));
+}
+
 /// Later only a bot with a copy can be chosen, so all that could be get one.
 #[tokio::test]
 async fn a_step_with_a_plugin_gets_a_copy_of_every_bot_it_may_choose() {

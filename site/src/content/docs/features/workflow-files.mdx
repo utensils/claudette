@@ -83,7 +83,8 @@ A command can change anything your account can, so a workflow with `command` ste
 - The approval covers every command, the step it is in and its `needs_approval`. If one of them changes, or a command step is added or removed, Claudette asks again. Another title, or a change to the other steps, does not matter.
 - If you edit your own approved workflow, or one without commands, what you typed is approved when you save. Editing a workflow that is not approved does not approve it, and neither does overwriting a version you have not seen.
 - An approval of a repository's workflow is for that repository only.
-- Only you can approve, in the app. Agents, the CLI and paired devices cannot.
+- You can withdraw an approval. A run that has already started goes on; the next start asks again.
+- Only you can approve or withdraw, in the app. Agents, the CLI and paired devices cannot.
 
 `needs_approval` in a step is something else: with `true`, the run asks you before the command every time. A workflow whose commands all have `false` still needs the approval above.
 

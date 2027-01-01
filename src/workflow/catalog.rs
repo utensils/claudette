@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::approval;
+use super::approval::{self, ApprovalStatus};
 use super::check_commands;
 use super::error::DefinitionError;
 use super::format::{
@@ -76,6 +76,9 @@ pub struct ListedWorkflow {
     /// owner saw when they start or copy it. Not for saving.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shown_revision: Option<String>,
+    /// Whether its commands may run. Only for one that can be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_approval: Option<ApprovalStatus>,
 }
 
 impl ListedWorkflow {
@@ -638,6 +641,7 @@ fn parse_entry(
                 origin_path,
                 revision: None,
                 shown_revision: None,
+                command_approval: None,
             };
         }
     };
@@ -666,6 +670,7 @@ fn parse_entry(
                 origin_path,
                 revision: None,
                 shown_revision,
+                command_approval: None,
             }
         }
         Err(mut issues) => {
@@ -688,6 +693,7 @@ fn parse_entry(
                 origin_path,
                 revision: None,
                 shown_revision,
+                command_approval: None,
             }
         }
     }
@@ -766,6 +772,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                     origin_path: Some(rel),
                     revision: None,
                     shown_revision: None,
+                    command_approval: None,
                 });
                 continue;
             }
@@ -782,6 +789,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                     origin_path: Some(rel),
                     revision: None,
                     shown_revision: None,
+                    command_approval: None,
                 });
                 continue;
             }
@@ -804,6 +812,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                 origin_path: Some(rel),
                 revision: None,
                 shown_revision: None,
+                command_approval: None,
             });
             continue;
         }
@@ -826,6 +835,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                 origin_path: Some(rel),
                 revision: None,
                 shown_revision: None,
+                command_approval: None,
             }),
         }
     }
@@ -885,6 +895,7 @@ pub fn list(
                 origin_path: None,
                 revision: None,
                 shown_revision,
+                command_approval: None,
             }
         })
         .collect();
@@ -916,6 +927,10 @@ pub fn list(
             if holder != entry.source {
                 entry.shadowed_by = Some(holder);
             }
+        }
+        if let Some(def) = entry.usable() {
+            let approval = approval::of(db, entry.source, repository_id, def)?;
+            entry.command_approval = Some(approval.status);
         }
         workflows.push(entry);
     }

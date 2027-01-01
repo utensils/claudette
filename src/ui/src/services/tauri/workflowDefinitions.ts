@@ -71,3 +71,12 @@ export function approveWorkflowCommands(
 ): Promise<CommandApproval> {
   return invoke("approve_workflow_commands", { source, id, repositoryId, fingerprint });
 }
+
+/** Does nothing when there is no approval. A run that has begun goes on. */
+export function revokeWorkflowCommandsApproval(
+  source: WorkflowSource,
+  id: string,
+  repositoryId: string | null,
+): Promise<void> {
+  return invoke("revoke_workflow_commands_approval", { source, id, repositoryId });
+}
