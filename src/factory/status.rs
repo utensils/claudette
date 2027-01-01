@@ -93,9 +93,11 @@ pub(crate) struct ApprovalFacts {
     /// The oldest open owner action of the task's current round. Completing
     /// it approves the task.
     pub pending_action_id: Option<i64>,
-    /// The owner's change request, in full, while it is the round's answer
+    /// The change request, in full, while it is the round's answer
     /// (nothing open, no completion after it).
     pub changes_requested: Option<String>,
+    /// Whether that is another account's, not the owner's (D101).
+    pub changes_requested_by_someone_else: bool,
 }
 
 /// [`ApprovalFacts`] for every `awaiting_approval` task with either fact,
@@ -120,11 +122,12 @@ pub(crate) fn approval_facts(
         let facts = match round.approval() {
             TaskApproval::Pending(open) => ApprovalFacts {
                 pending_action_id: open.first().copied(),
-                changes_requested: None,
+                ..Default::default()
             },
             TaskApproval::ChangesRequested { .. } => ApprovalFacts {
                 pending_action_id: None,
                 changes_requested: round.change_request.map(|(_, note)| note),
+                changes_requested_by_someone_else: round.change_request_by_someone_else,
             },
             TaskApproval::Approved | TaskApproval::NotRequested => continue,
         };
@@ -269,6 +272,9 @@ pub fn factory_status_with(
                         changes_requested: approvals
                             .get(&t.id)
                             .and_then(|a| a.changes_requested.clone()),
+                        changes_requested_by_someone_else: approvals
+                            .get(&t.id)
+                            .is_some_and(|a| a.changes_requested_by_someone_else),
                         stall,
                         review_round: loops.get(&t.id).and_then(|l| l.round_number()),
                         review_loop_state: loops.get(&t.id).and_then(|l| l.state()),

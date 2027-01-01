@@ -154,6 +154,7 @@ export function TaskDrawer({ factoryId, task, onClose }: TaskDrawerProps) {
             taskTitle={task.title}
             actionId={approvalActionId}
             changesRequested={approval?.changes_requested}
+            requestedBySomeoneElse={approval?.changes_requested_by_someone_else}
             deliveryMode={deliveryMode}
           />
         )}

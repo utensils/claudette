@@ -123,6 +123,9 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
 
     let config_path = options.config_path.unwrap_or_else(default_config_path);
 
+    // Before the config is created, so `new-pairing` never replaces it.
+    let in_use = auth::mark_in_use(&config_path);
+
     // Load or create config, applying overrides.
     let (config, stamp) = ServerConfig::edit_file_stamped(&config_path, |config| {
         config.server.port = options.port;
@@ -184,6 +187,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     let sync_pairing = Arc::clone(&pairing);
     let stopped_pairing = Arc::clone(&pairing);
     let task = tokio::spawn(async move {
+        let _in_use = in_use;
         // Picks up edits the `claudette-server` subcommands make to
         // `server.toml` while this server runs. Its own task, so a slow
         // file lock never holds up accepting connections.

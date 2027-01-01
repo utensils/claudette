@@ -17,8 +17,10 @@ interface ApprovalControlsProps {
   /** The open owner action whose completion approves the task (D32);
    *  `null` when nothing is open (after a change request). */
   actionId: number | null;
-  /** Your change request, while it is the round's answer (D38). */
+  /** The change request, while it is the round's answer (D38). */
   changesRequested?: string | null;
+  /** Another account's Owner made that request, not you (D101). */
+  requestedBySomeoneElse?: boolean;
   /** `card`: the compact links on a board card, whose own line already says
    *  what the task waits for. `drawer` (default): the marker and buttons. */
   variant?: "card" | "drawer";
@@ -32,7 +34,7 @@ interface ApprovalControlsProps {
  * in the drawer. Approve completes the task's approval action, after which
  * the lead may move the task to done. Request changes asks for a note,
  * closes the open approval ask and wakes the lead (D38); the card then
- * shows your request until the task changes stage, and Approve returns once
+ * shows the request until the task changes stage, and Approve returns once
  * the lead asks again.
  */
 export function ApprovalControls({
@@ -41,6 +43,7 @@ export function ApprovalControls({
   taskTitle,
   actionId,
   changesRequested,
+  requestedBySomeoneElse = false,
   variant = "drawer",
   mergeAfterApproval = false,
   deliveryMode = "per_task_pr",
@@ -90,12 +93,16 @@ export function ApprovalControls({
           until its stage changes (D37). */}
       {!compact && (
         <span className={`${styles.marker} ${changesRequested ? styles.marker_changes : styles.marker_awaiting}`}>
-          {changesRequested ? t("approval.you_asked_for_changes") : t("approval.awaiting")}
+          {!changesRequested
+            ? t("approval.awaiting")
+            : t(requestedBySomeoneElse ? "approval.other_asked_for_changes" : "approval.you_asked_for_changes")}
         </span>
       )}
       {changesRequested && (
         <p className={compact ? boardStyles.approvalNote : styles.approvalNote} title={changesRequested}>
-          {t("approval.changes_requested", { note: changesRequested })}
+          {t(requestedBySomeoneElse ? "approval.changes_requested_theirs" : "approval.changes_requested", {
+            note: changesRequested,
+          })}
         </p>
       )}
       {!asking && (

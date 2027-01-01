@@ -130,6 +130,7 @@
       "approved": "Revisores aprovaram · aguardando sua aprovação",
       "approved_merge": "Revisores aprovaram · mesclar após sua aprovação",
       "fixing": "Corrigindo as mudanças que você pediu · {{agent}}",
+      "fixing_theirs": "Corrigindo as mudanças que outra pessoa pediu · {{agent}}",
       "run_queued": "{{role}} · {{agent}} · na fila"
     },
     "stall": {
@@ -426,7 +427,9 @@
     "note_aria": "Alterações solicitadas para {{title}}",
     "send": "Enviar",
     "changes_requested": "Você pediu alterações: {{note}}",
+    "changes_requested_theirs": "Outra pessoa pediu alterações: {{note}}",
     "you_asked_for_changes": "Alterações pedidas por você",
+    "other_asked_for_changes": "Alterações pedidas por outra pessoa",
     "approve_merge": "Aprovar e mesclar"
   },
   "report": {

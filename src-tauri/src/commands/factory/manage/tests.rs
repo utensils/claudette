@@ -85,6 +85,7 @@ async fn fixture() -> Fixture {
     git_in(path, &["init", "-b", "main"]).await;
     git_in(path, &["config", "user.email", "t@t"]).await;
     git_in(path, &["config", "user.name", "T"]).await;
+    git_in(path, &["config", "commit.gpgsign", "false"]).await;
     std::fs::write(path.join("README.md"), "# t").unwrap();
     git_in(path, &["add", "-A"]).await;
     git_in(path, &["commit", "-m", "init"]).await;

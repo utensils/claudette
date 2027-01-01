@@ -9,10 +9,11 @@ import styles from "./FactoryOverview.module.css";
 /** Which chip an unfinished row wears. Only an open approval ask waits on you;
  *  once you answer (approve or ask for changes) the task waits on the lead
  *  until it moves the stage. */
-export function finishedChip(f: FinishedItem): "awaiting" | "changes_in_progress" | "with_lead" | null {
+export function finishedChip(f: FinishedItem): "awaiting" | "changes_in_progress" | "changes_in_progress_theirs" | "with_lead" | null {
   if (f.stage === "done") return null;
   if (f.pending_approval_action_id != null) return "awaiting";
-  return f.changes_requested ? "changes_in_progress" : "with_lead";
+  if (!f.changes_requested) return "with_lead";
+  return f.changes_requested_by_someone_else ? "changes_in_progress_theirs" : "changes_in_progress";
 }
 
 /** Merged work with its cycle time, fix rounds and cost; what waits on you comes first, with a chip. */

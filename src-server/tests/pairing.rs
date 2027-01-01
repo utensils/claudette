@@ -304,13 +304,46 @@ async fn an_edit_by_another_process_reaches_the_running_server() {
     assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
 
     // A fresh string printed by `new-pairing` is the one that pairs.
-    let printed = ServerConfig::edit_file(&f.config_path, |c| {
-        c.rotate_pairing_token();
-        c.auth.pairing_token.clone()
-    })
-    .unwrap();
+    let printed = ServerConfig::new_pairing(&f.config_path, None).unwrap();
+    let printed = printed.auth.pairing_token;
     let t = connect(&f).await;
     t.authenticate_pairing(&printed, "desktop").await.unwrap();
+}
+
+/// `new-pairing` while `server.toml` is missing: the running server would
+/// read a new, empty config as every device revoked.
+#[tokio::test]
+async fn new_pairing_never_replaces_a_running_servers_missing_config() {
+    let mut f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    // Again if the server wrote the file back in between.
+    let refused = (0..20).find_map(|_| {
+        std::fs::remove_file(&f.config_path).unwrap();
+        ServerConfig::new_pairing(&f.config_path, None).err()
+    });
+    let refused = refused.expect("a missing config was replaced").to_string();
+    assert!(refused.contains("a server is running with it"), "{refused}");
+    returns_and_is_served(&f, &token).await.unwrap();
+    // Now it is back, and so is the command.
+    let config = ServerConfig::new_pairing(&f.config_path, Some(Role::Viewer)).unwrap();
+    assert_eq!(config.sessions.len(), 1);
+    assert_eq!(config.auth.pairing_role.as_str(), "viewer");
+
+    // Without a server, nothing is lost by starting over.
+    f.handle.stop_and_wait().await;
+    std::fs::remove_file(&f.config_path).unwrap();
+    ServerConfig::new_pairing(&f.config_path, None).unwrap();
+}
+
+/// Setting up a machine: the string printed before the first start pairs.
+#[tokio::test]
+async fn new_pairing_works_before_the_first_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new/server.toml");
+    let config = ServerConfig::new_pairing(&path, Some(Role::Collaborator)).unwrap();
+    let saved: ServerConfig = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.auth.pairing_token, config.auth.pairing_token);
+    assert_eq!(saved.auth.pairing_role.as_str(), "collaborator");
 }
 
 #[tokio::test]

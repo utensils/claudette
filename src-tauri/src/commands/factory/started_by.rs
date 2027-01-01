@@ -3,6 +3,7 @@
 //! their agents. Never read from a request's params, except that a local
 //! caller may say it is an agent (the D34 hint).
 
+use claudette::factory::decided_by::DecidedBy;
 use claudette::factory::starter::{ResumedBy, Starter};
 use claudette::remote_access::CallerContext;
 use claudette::remote_work::StartedBy;
@@ -34,6 +35,12 @@ pub(super) async fn for_caller<F: std::future::Future>(
 /// The remote caller the current call runs for, if any.
 pub(crate) fn remote_caller() -> Option<CallerContext> {
     REMOTE_CALLER.try_with(CallerContext::clone).ok()
+}
+
+/// Who answers one of the factory's asks now. `None`: someone at this
+/// machine, who leaves no record.
+pub(super) fn decided_by() -> Option<DecidedBy> {
+    remote_caller().as_ref().map(DecidedBy::from_caller)
 }
 
 fn remote() -> Option<CmdResult<Starter>> {

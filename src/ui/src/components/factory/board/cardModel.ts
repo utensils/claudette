@@ -115,8 +115,9 @@ export type CardLine =
   | { kind: "blocked"; reason: string | null }
   | { kind: "approved"; merge: boolean }
   | { kind: "awaiting" }
-  | { kind: "fixing"; run: RunSummary }
-  | { kind: "changes_asked" };
+  | { kind: "fixing"; run: RunSummary; theirs?: boolean }
+  /** `theirs`: another account's Owner asked, not you. */
+  | { kind: "changes_asked"; theirs?: boolean };
 
 function waitsLine(waits: WaitsOn): CardLine {
   switch (waits.kind) {
@@ -148,11 +149,12 @@ export function cardLine(
   if (stage === "backlog") return data.waitsOn ? waitsLine(data.waitsOn) : null;
 
   if (stage === "awaiting_approval") {
-    // The owner's change request wins: a fix running for it is "fixing", never
+    // A change request wins: a fix running for it is "fixing", never
     // "approved" at the same time.
     if (task.changes_requested) {
       const fix = active.find((r) => r.role_kind !== "review" && r.role_kind !== "merge_review");
-      return fix ? { kind: "fixing", run: fix } : { kind: "changes_asked" };
+      const theirs = task.changes_requested_by_someone_else;
+      return fix ? { kind: "fixing", run: fix, theirs } : { kind: "changes_asked", theirs };
     }
     if (task.pending_approval_action_id != null) {
       return task.latest_review_verdict === "approve"

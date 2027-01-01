@@ -129,7 +129,11 @@ export function storyRow(entry: StoryEntry, index: number): StoryRow {
         key: `action-${entry.event_id}`,
         at: entry.at,
         glyph: entry.done_at ? { kind: "state", state: "done" } : { kind: "state", state: "needs-you" },
-        tkey: entry.done_at ? "owner_action_done" : "owner_action_open",
+        tkey: !entry.done_at
+          ? "owner_action_open"
+          : entry.done_by_someone_else
+            ? "owner_action_done_theirs"
+            : "owner_action_done",
         params: { summary: entry.summary },
       });
     case "change_request":
@@ -137,7 +141,7 @@ export function storyRow(entry: StoryEntry, index: number): StoryRow {
         key: `change-${entry.event_id}`,
         at: entry.at,
         glyph: { kind: "icon", icon: "edit" },
-        tkey: "change_request",
+        tkey: entry.by_someone_else ? "change_request_theirs" : "change_request",
         quote: entry.note,
       });
   }

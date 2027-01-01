@@ -524,7 +524,9 @@ pub(crate) fn answer_review_loop_with<H: FactoryHost>(
     ask_action_id: Option<i64>,
 ) -> CmdResult<AnswerOutcome> {
     let db = open_db(host.db_path())?;
-    let outcome = rounds::answer_ask(&db, factory_id, task_id, answer, ask_action_id)?;
+    let by = super::started_by::decided_by();
+    let outcome =
+        rounds::answer_ask_by(&db, factory_id, task_id, answer, ask_action_id, by.as_ref())?;
     host.factory_updated(factory_id);
     host.wake_lead(factory_id);
     Ok(outcome)

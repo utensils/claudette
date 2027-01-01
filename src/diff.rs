@@ -1484,6 +1484,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         // Force LF line endings in the working tree. Git for Windows
         // defaults to `core.autocrlf=true` globally, which rewrites LF to
         // CRLF on checkout and would make the revert assertions compare
@@ -1707,6 +1708,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("file.txt"), "original\n").unwrap();
         git_cmd(dir, &["add", "."]);
@@ -1731,6 +1733,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("file.txt"), "v1\n").unwrap();
         git_cmd(dir, &["add", "."]);
@@ -1762,6 +1765,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("keep.txt"), "keep\n").unwrap();
         git_cmd(dir, &["add", "."]);
@@ -1785,6 +1789,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
         git_cmd(dir, &["add", "."]);
         git_cmd(dir, &["commit", "-m", "initial"]);
@@ -1841,6 +1846,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         std::fs::write(dir.join("file.txt"), "content\n").unwrap();
         git_cmd(dir, &["add", "."]);
         git_cmd(dir, &["commit", "-m", "initial"]);
@@ -1859,6 +1865,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         std::fs::write(dir.join("base.txt"), "base content\n").unwrap();
         std::fs::write(dir.join("will-modify.txt"), "original\n").unwrap();
         git_cmd(dir, &["add", "."]);
@@ -1939,6 +1946,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("clean.txt"), "clean\n").unwrap();
         std::fs::write(dir.join("modified.txt"), "original\n").unwrap();
@@ -2025,6 +2033,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("index.rs"), "fn main() {}\n").unwrap();
         git_cmd(dir, &["add", "."]);
@@ -2056,6 +2065,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("index.rs"), "fn main() {}\n").unwrap();
         git_cmd(dir, &["add", "."]);
@@ -2094,6 +2104,7 @@ mod integration_tests {
         git_cmd(dir, &["init", "-b", "main"]);
         git_cmd(dir, &["config", "user.email", "test@test.com"]);
         git_cmd(dir, &["config", "user.name", "Test"]);
+        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
         git_cmd(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("a.rs"), "same contents\n").unwrap();
         std::fs::write(dir.join("b.rs"), "same contents\n").unwrap();

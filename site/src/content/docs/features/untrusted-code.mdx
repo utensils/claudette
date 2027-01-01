@@ -20,7 +20,7 @@ You can read the code, view diffs, chat with an agent about it, and open a termi
 | Other agents | Grok Build, Antigravity and custom ACP agents don't start, because they have no way to ignore a project's config |
 | MCP servers | Servers that run a command don't start. For Claude Code, servers reached by URL keep working |
 | Bots | [Bots](/claudette/features/bots/) defined by the repository don't run. Your own and the built-in ones do, under the limits in this table |
-| Git | Hooks, `core.fsmonitor`, and filter, diff and merge drivers are off. Git LFS, difftastic and delta keep working |
+| Git | Hooks, `core.fsmonitor`, and filter, diff and merge drivers are off. Git LFS, difftastic and delta keep working. A `gpg.program` (or `gpg.<format>.program`) set as a relative path is replaced by git's default, since it would run a file from the workspace; one set as a name or a full path keeps signing and checking commits. A `gpg.ssh.defaultKeyCommand` is kept when every word is a program, a plain flag or a full path (`ssh-add -L`, `cat ~/.ssh/id.pub`), and is off otherwise |
 
 The git rules also apply to git commands that agents and terminals run in the workspace.
 

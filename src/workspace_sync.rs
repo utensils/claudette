@@ -176,6 +176,11 @@ mod tests {
             &["config", "user.name", "Test"],
             "git config user.name",
         );
+        run_git(
+            path,
+            &["config", "commit.gpgsign", "false"],
+            "git config commit.gpgsign",
+        );
         std::fs::write(path.join("README.md"), "# test").unwrap();
         run_git(path, &["add", "-A"], "git add");
         run_git(path, &["commit", "-m", "initial"], "git commit");

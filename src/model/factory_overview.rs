@@ -380,9 +380,13 @@ pub struct FinishedItem {
     pub pr_url: Option<String>,
     #[serde(default)]
     pub pending_approval_action_id: Option<i64>,
-    /// The owner asked for changes and the task waits on them.
+    /// Changes were asked for and the task waits on them.
     #[serde(default)]
     pub changes_requested: bool,
+    /// Whether another account's Owner asked, not the machine's owner
+    /// (D101). Left out, and `false` from an older host, for the owner's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changes_requested_by_someone_else: bool,
 }
 
 /// Tasks in each board column, blocked ones included: the column counts
@@ -597,12 +601,18 @@ pub enum StoryEntry {
         approval: bool,
         #[serde(default)]
         done_at: Option<String>,
+        /// Another account's Owner answered it, not the machine's owner.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        done_by_someone_else: bool,
         at: String,
     },
     ChangeRequest {
         event_id: i64,
-        /// First line of the owner's note.
+        /// First line of the note.
         note: String,
+        /// Another account's Owner asked, not the machine's owner.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_someone_else: bool,
         at: String,
     },
 }

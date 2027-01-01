@@ -24,6 +24,7 @@ async fn list_includes_gitignored_files() {
         vec!["init"],
         vec!["config", "user.email", "test@test.com"],
         vec!["config", "user.name", "Test"],
+        vec!["config", "commit.gpgsign", "false"],
     ] {
         claudette::process::std_command("git")
             .args(&args)
@@ -97,6 +98,7 @@ async fn ignored_tree_does_not_starve_tracked_files() {
         vec!["init"],
         vec!["config", "user.email", "test@test.com"],
         vec!["config", "user.name", "Test"],
+        vec!["config", "commit.gpgsign", "false"],
     ] {
         claudette::process::std_command("git")
             .args(&args)

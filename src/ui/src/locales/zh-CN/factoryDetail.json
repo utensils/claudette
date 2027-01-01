@@ -66,7 +66,9 @@
     "round_no_report": "评审第 {{round}} 轮:没有评审者提交报告",
     "owner_action_open": "向你提出了问题:{{summary}}",
     "owner_action_done": "你已回复:{{summary}}",
-    "change_request": "你要求了修改"
+    "owner_action_done_theirs": "其他人已回复:{{summary}}",
+    "change_request": "你要求了修改",
+    "change_request_theirs": "其他人要求了修改"
   },
   "next": {
     "unblock": "下一步:解除阻塞后,它会回到队列。",

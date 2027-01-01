@@ -31,6 +31,7 @@ async fn setup() -> (
     run_git(repo_path, &["init", "-b", "main"]).await;
     run_git(repo_path, &["config", "user.email", "test@test.com"]).await;
     run_git(repo_path, &["config", "user.name", "Test"]).await;
+    run_git(repo_path, &["config", "commit.gpgsign", "false"]).await;
     std::fs::write(repo_path.join("README.md"), "# test").unwrap();
     run_git(repo_path, &["add", "-A"]).await;
     run_git(repo_path, &["commit", "-m", "initial"]).await;

@@ -1110,8 +1110,8 @@ fn a_task_the_owner_adds_is_pending_for_the_lead_and_the_leads_own_is_not() {
     create_task(&db, new("the lead's own")).unwrap();
     assert_eq!(pending_wake(&db, &f.id).unwrap(), None);
 
-    let one = create_task_by_owner(&db, new("Export orders as CSV")).unwrap();
-    let two = create_task_by_owner(&db, new("Second")).unwrap();
+    let one = create_task_by_owner(&db, new("Export orders as CSV"), None).unwrap();
+    let two = create_task_by_owner(&db, new("Second"), None).unwrap();
     let batch = pending_wake(&db, &f.id).unwrap().unwrap();
     assert_eq!(batch.items.len(), 2, "one batch names both");
     let message = format_wake_message(&batch);
@@ -1137,6 +1137,6 @@ fn a_task_the_owner_adds_is_pending_for_the_lead_and_the_leads_own_is_not() {
 
     // A refused task writes no note.
     let events = db.list_factory_events(&f.id).unwrap().len();
-    assert!(create_task_by_owner(&db, new("  ")).is_err());
+    assert!(create_task_by_owner(&db, new("  "), None).is_err());
     assert_eq!(db.list_factory_events(&f.id).unwrap().len(), events);
 }

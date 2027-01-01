@@ -4,6 +4,7 @@
 use crate::db::Database;
 use crate::model::{FactoryEvent, FactoryEventKind};
 
+use super::decided_by::DecidedBy;
 use super::outcome::OwnerActionOutcome;
 
 use super::{FactoryError, Result};
@@ -65,7 +66,18 @@ pub fn complete_owner_action(
     action_id: i64,
     note: &str,
 ) -> Result<FactoryEvent> {
-    match db.complete_owner_action(factory_id, action_id, note.trim())? {
+    complete_owner_action_by(db, factory_id, action_id, note, None)
+}
+
+/// [`complete_owner_action`] for the remote caller `by`, recorded with it.
+pub fn complete_owner_action_by(
+    db: &Database,
+    factory_id: &str,
+    action_id: i64,
+    note: &str,
+    by: Option<&DecidedBy>,
+) -> Result<FactoryEvent> {
+    match db.complete_owner_action(factory_id, action_id, note.trim(), by)? {
         OwnerActionOutcome::Completed(event) => Ok(event),
         OwnerActionOutcome::AlreadyDone => Err(FactoryError::OwnerActionAlreadyDone { action_id }),
         OwnerActionOutcome::NotFound => Err(FactoryError::not_found(

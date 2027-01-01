@@ -66,7 +66,9 @@
     "round_no_report": "Tour de revue {{round}} : aucun relecteur n'a rendu de rapport",
     "owner_action_open": "On vous a demandé : {{summary}}",
     "owner_action_done": "Vous avez répondu : {{summary}}",
-    "change_request": "Vous avez demandé des modifications"
+    "owner_action_done_theirs": "Une autre personne a répondu : {{summary}}",
+    "change_request": "Vous avez demandé des modifications",
+    "change_request_theirs": "Une autre personne a demandé des modifications"
   },
   "next": {
     "unblock": "Ensuite : une fois le blocage levé, elle retourne dans la file.",
