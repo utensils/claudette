@@ -59,10 +59,14 @@ fn fence_of(line: &str) -> Option<(Fence, &str)> {
 /// The lines of a text, and what in them is code.
 pub(super) struct Lines<'a> {
     fence: Option<Fence>,
-    /// A fence ended where a list did, and nobody can tell what comes after.
+    /// Nobody can tell what is code from here on, so nothing is taken for it:
+    /// a fence ended where a list did or began in a place that is not followed
+    /// here, such as behind the mark of a list, or there is HTML.
     lost: bool,
     /// A code span may go on from the line before.
     span_open: bool,
+    /// The line before is empty, or there is none.
+    after_blank: bool,
     rest: std::str::Lines<'a>,
 }
 
@@ -80,6 +84,7 @@ impl<'a> Lines<'a> {
             fence: None,
             lost: false,
             span_open: false,
+            after_blank: true,
             rest: text.lines(),
         }
     }
@@ -107,6 +112,8 @@ impl<'a> Lines<'a> {
             fence.mark == open.mark && fence.length >= open.length && rest.trim().is_empty()
         });
         if closes {
+            // Too far in, it may be a part of the code.
+            self.lost = indent > open.indent;
             self.fence = None;
         }
         true
@@ -115,7 +122,9 @@ impl<'a> Lines<'a> {
     fn opens(&mut self, line: &str) -> bool {
         // After a backtick in its first line it is a code span.
         let fence = fence_of(line).filter(|(f, rest)| f.mark == '~' || !rest.contains('`'));
-        let Some((fence, _)) = fence.filter(|_| !self.lost) else {
+        // That far in, it is the text of a paragraph that goes on.
+        let begins = |f: &Fence| f.indent < 4 || self.after_blank;
+        let Some((fence, _)) = fence.filter(|(f, _)| !self.lost && begins(f)) else {
             return false;
         };
         self.fence = Some(fence);
@@ -152,6 +161,14 @@ impl<'a> Lines<'a> {
     }
 }
 
+/// Whether a line outside of a fence can change what the next ones are.
+fn is_hard_to_follow(line: &str) -> bool {
+    let html =
+        |rest: &str| rest.starts_with(|c: char| c.is_ascii_alphabetic() || "!/?".contains(c));
+    let begins = line.trim_start_matches(|c: char| !c.is_alphabetic() && c != '<');
+    line.contains("```") || line.contains("~~~") || begins.strip_prefix('<').is_some_and(html)
+}
+
 /// Where backticks stand together.
 fn runs(line: &str) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = Vec::new();
@@ -170,6 +187,8 @@ impl<'a> Iterator for Lines<'a> {
     fn next(&mut self) -> Option<Line<'a>> {
         let text = self.rest.next()?;
         let fenced = self.goes_on(text) || self.opens(text);
+        self.lost |= !fenced && is_hard_to_follow(text);
+        self.after_blank = text.trim().is_empty();
         let spans = match fenced {
             true => Vec::new(),
             false => self.spans(text),
@@ -201,7 +220,7 @@ impl Line<'_> {
                 word = at + c.len_utf8();
             }
             kept.push(c);
-            if c == '@' && self.mentions(at) {
+            if c == '@' && self.mentions(at) || c == '&' && self.hides_a_sign(at) {
                 kept.push(BREAK);
             }
         }
@@ -218,9 +237,16 @@ impl Line<'_> {
     fn mentions(&self, at: usize) -> bool {
         let (before, after) = (&self.text[..at], &self.text[at + 1..]);
         let named = after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
-        // An address of mail is no mention.
-        let mail = before.ends_with(char::is_alphanumeric);
+        // An address of mail is no mention. After another letter it is one.
+        let mail = before.ends_with(|c: char| c.is_ascii_alphanumeric());
         named && !mail && !self.is_code(at) && !in_link(before)
+    }
+
+    /// `&#64;` and `&commat;` are an `@`, and `&#35;` and `&num;` a `#`.
+    fn hides_a_sign(&self, at: usize) -> bool {
+        let after = &self.text[at + 1..];
+        let sign = ["#", "commat", "num"];
+        sign.iter().any(|sign| after.starts_with(sign)) && !self.is_code(at)
     }
 
     /// Whether `word`, which is at `at`, and what follows close an issue.

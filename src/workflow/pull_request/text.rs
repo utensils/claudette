@@ -270,6 +270,26 @@ mod tests {
                 "- a\n  ```\n  @x\n@me\n```\n@me",
                 "- a\n  ```\n  @x\n@|me\n```\n@|me",
             ),
+            (
+                "- ```sh\n  npm i\n  ```\n  Ask @org/team, fixes #12",
+                "- ```sh\n  npm i\n  ```\n  Ask @|org/team, fixes| #12",
+            ),
+            ("> ```\n> x\n\n```\n@me", "> ```\n> x\n\n```\n@|me"),
+            (
+                "1. <details>\n```\n\n@me\n```",
+                "1. <details>\n```\n\n@|me\n```",
+            ),
+            (
+                "```\n      ```\n@x\n```\n@me",
+                "```\n      ```\n@|x\n```\n@|me",
+            ),
+            ("a\n    ```\n    @me", "a\n    ```\n    @|me"),
+            (
+                "&#64;me, &commat;me and fixes &#35;1",
+                "&|#64;me, &|commat;me and fixes| &|#35;1",
+            ),
+            ("é@me", "é@|me"),
+            ("`&#64;me` & co", "`&#64;me` & co"),
         ] {
             let shown = shown.replace('|', "\u{200b}");
             assert_eq!(material(said, 1_000, By::Other), shown, "{said}");
