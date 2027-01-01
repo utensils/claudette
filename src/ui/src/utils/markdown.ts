@@ -14,7 +14,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { AnsiUp } from "ansi_up";
 import { openInEditor, openUrl } from "../services/tauri";
 import { DocumentLink } from "../components/chat/documents/DocumentLink";
-import { DOCUMENT_SCHEME, parseDocumentLink } from "./documentLinks";
+import { DOCUMENT_SCHEME, parseDocumentLink } from "../components/documents/documentFrameMessages";
 import { CodeBlock } from "../components/chat/CodeBlock";
 import { MermaidBlock } from "../components/chat/MermaidBlock";
 import { RichBlock } from "../components/chat/richBlocks/RichBlock";
@@ -353,7 +353,7 @@ const MarkdownLink: NonNullable<Components["a"]> = ({
   if (document) {
     return createElement(
       DocumentLink,
-      { ...props, href, ...document },
+      { ...document, title: props.title, className: props.className },
       createElement(MarkdownFileLinkContext.Provider, { value: true }, children),
     );
   }

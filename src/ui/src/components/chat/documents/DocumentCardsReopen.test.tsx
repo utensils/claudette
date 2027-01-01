@@ -148,7 +148,10 @@ describe("document cards on reopen", () => {
         toolDisplayMode="grouped"
       />,
     );
-    await act(async () => container.querySelector<HTMLAnchorElement>(`a[href="${url}"]`)?.click());
+    const link = container.querySelector<HTMLButtonElement>('[role="link"]');
+    expect(link?.textContent).toBe(url);
+    expect(link?.hasAttribute("href")).toBe(false);
+    await act(async () => link?.click());
     expect(useAppStore.getState().documentPane).toEqual({ documentId: DOC_ID, version: 3, compareTo: null });
   });
 

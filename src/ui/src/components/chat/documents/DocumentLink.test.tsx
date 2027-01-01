@@ -33,7 +33,8 @@ describe("document links in chat Markdown", () => {
     const { container } = await renderUi(
       <MessageMarkdown content={`[Read the **full investigation**](${url})`} onOpenFile={openFile} />,
     );
-    const link = container.querySelector("a");
+    const link = container.querySelector<HTMLButtonElement>('[role="link"]');
+    expect(container.querySelector("[href]")).toBeNull();
     expect(link?.textContent).toBe("Read the full investigation");
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     await actUi(() => {
@@ -52,7 +53,7 @@ describe("document links in chat Markdown", () => {
     async (open) => {
       useAppStore.getState()[open]();
       const { container } = await renderUi(<MessageMarkdown content={`<${url}>`} />);
-      await actUi(() => container.querySelector("a")?.click());
+      await actUi(() => container.querySelector<HTMLButtonElement>('[role="link"]')?.click());
       expect(useAppStore.getState()).toMatchObject({
         documentsOpen: true,
         claudetteChatOpen: false,
@@ -67,8 +68,9 @@ describe("document links in chat Markdown", () => {
     const { container } = await renderUi(
       <MessageMarkdown content={`See ${url}. \`${url}\` [${url}](https://example.org)`} />,
     );
-    expect(Array.from(container.querySelectorAll("a"), (a) => a.getAttribute("href")))
-      .toEqual([url, "https://example.org"]);
+    expect(container.querySelector('[role="link"]')?.textContent).toBe(url);
+    expect(Array.from(container.querySelectorAll("[href]"), (a) => a.getAttribute("href")))
+      .toEqual(["https://example.org"]);
     expect(container.querySelector("code")?.textContent).toBe(url);
   });
 

@@ -295,7 +295,6 @@ function renderLinkedPlainText(
       <DocumentLink
         key={match.start}
         className="cc-file-path-link"
-        href={match.href}
         documentId={match.documentId}
         version={match.version}
       >

@@ -236,7 +236,7 @@ it("displays the older version linked from chat in the document frame", async ()
       <Slot />
     </>,
   );
-  await actUi(() => container.querySelector("a")?.click());
+  await actUi(() => container.querySelector<HTMLButtonElement>('[role="link"]')?.click());
   await flush();
   expect(frameSrc()).toContain(`${ID}/v1`);
   expect(docs.openDocumentInBrowser).not.toHaveBeenCalled();

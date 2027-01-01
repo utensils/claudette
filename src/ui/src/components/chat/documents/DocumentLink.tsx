@@ -1,17 +1,22 @@
-import type { ComponentPropsWithoutRef } from "react";
+import type { ReactNode } from "react";
 import { useAppStore } from "../../../stores/useAppStore";
 
-type DocumentLinkProps = ComponentPropsWithoutRef<"a"> & {
+interface DocumentLinkProps {
+  children?: ReactNode;
+  className?: string;
+  title?: string;
   documentId: string;
   version: number;
-};
+}
 
-/** Keep the URL copyable, but display the document only in a sandboxed viewer. */
+/** Only the sandboxed document frame may have a navigable document URL.
+ * Use a native control for keyboard activation without exposing an href. */
 export function DocumentLink({ documentId, version, ...props }: DocumentLinkProps) {
   return (
-    <a
+    <button
+      type="button"
+      role="link"
       {...props}
-      onAuxClick={(event) => event.preventDefault()}
       onClick={(event) => {
         event.preventDefault();
         const state = useAppStore.getState();
