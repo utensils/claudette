@@ -441,8 +441,10 @@ for n in nodes:
 }
 
 # What the smoke test leaves behind if nothing cleans it up: the log
-# recorder, its file, and what `smoke_resize` and `smoke_navigation` change.
+# recorder, its file, the setting for error dialogs, and what `smoke_resize`
+# and `smoke_navigation` change.
 smoke_dir=""
+smoke_dialogs=""
 smoke_logcat_pid=""
 smoke_font=""
 smoke_density=""
@@ -450,6 +452,11 @@ smoke_nav=""
 smoke_cleanup() {
   [ -z "$smoke_font" ] || smoke_restore_sizes
   [ -z "$smoke_nav" ] || smoke_restore_navigation
+  case "$smoke_dialogs" in
+    "") ;;
+    null) adb shell settings delete global hide_error_dialogs >/dev/null 2>&1 || true ;;
+    *) adb shell settings put global hide_error_dialogs "$smoke_dialogs" >/dev/null 2>&1 || true ;;
+  esac
   if [ -n "$smoke_logcat_pid" ]; then
     kill "$smoke_logcat_pid" 2>/dev/null || true
     wait "$smoke_logcat_pid" 2>/dev/null || true
@@ -461,11 +468,20 @@ smoke_cleanup() {
 # failure is too late: the buffers have wrapped by then, and the line that
 # says why the app's activity ended is gone. The `events` buffer has the
 # activity lifecycle (wm_*), process deaths (am_*) and configuration changes.
+#
+# Also keeps "not responding" dialogs of other apps (a slow emulator's home
+# screen) from covering ours. From Android 9 on, hide_error_dialogs makes
+# Android end such an app without asking; the broadcast does that for a
+# dialog that is already open. Ours is ended too, so the test still fails,
+# and the recorded log has the "ANR in" line.
 smoke_record() {
   smoke_dir="$(mktemp -d)"
   trap smoke_cleanup EXIT
   "$sdk/platform-tools/adb" logcat -b main,system,events,crash -v threadtime > "$smoke_dir/logcat.txt" 2>/dev/null &
   smoke_logcat_pid=$!
+  smoke_dialogs="$(adb shell settings get global hide_error_dialogs | tr -d '\r')"
+  adb shell settings put global hide_error_dialogs 1
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
 }
 
 # Puts a step of this test in the device's log, so its place among the
@@ -720,7 +736,7 @@ smoke_planted=""
 smoke_plant_store() { # application id
   local prefs="/data/data/$1/shared_prefs" owner
   smoke_planted="$1"
-  trap smoke_unplant EXIT
+  trap 'smoke_unplant; smoke_cleanup' EXIT
   adb shell pm clear "$1" >/dev/null
   owner="$(adb shell stat -c %U "/data/data/$1" | tr -d '\r')"
   # What the store crate writes: its configuration, and one item whose name
@@ -771,6 +787,7 @@ cmd_smoke_lost_key() {
   adb root >/dev/null
   adb wait-for-device
   adb install -r "$apk" >/dev/null
+  smoke_record
   prefs="/data/data/$id/shared_prefs"
   smoke_plant_store "$id"
 
