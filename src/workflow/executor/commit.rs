@@ -28,7 +28,7 @@ use serde_json::Value;
 use super::super::event::{Action, Event, Ignored};
 use super::super::format::{Access, AgentsStep, Definition, Step};
 use super::super::store::{self, Applied, LoadedRun};
-use super::super::workspace_turn::Editor;
+use super::super::workspace_turn::{Editor, EditorKind};
 use super::bot::BotCopy;
 use super::{Done, Executor, Place, Turn, reason, report, warn};
 use crate::agent_host::deadline::{DeadlineState, deadline_state};
@@ -211,6 +211,7 @@ impl Executor {
             action_id: turn.action_id.clone(),
             session_id: row.chat_session_id.clone().unwrap_or_default(),
             bot: turn.bot.clone(),
+            kind: EditorKind::Bot,
         };
         let mine = |db: &Database| self.still_wanted(db, &row);
         match taking.record(&self.open()?, editor, mine)? {

@@ -948,3 +948,76 @@ fn nothing_after_a_gate_runs_on_a_commit_not_decided_there() {
         walk_all(&workflow, &marks, &walk, 6);
     }
 }
+
+// ----- whether the owner is asked before a push -----
+
+fn asks(sim: &Sim) -> Option<bool> {
+    crate::workflow::engine::asks_before_push(sim.workflow.definition(), &sim.state)
+}
+
+/// After the approval a command runs, and then the pull request opens with no
+/// further question, unless the commit moves first.
+#[test]
+fn an_approval_that_stands_is_the_last_question_before_a_push() {
+    let def = || {
+        let steps = json!({ "release": free(command("open")), "open": scm("done") });
+        with_gate("approve", "release", steps)
+    };
+    let mut sim = Sim::new(def());
+    assert_eq!(asks(&sim), Some(true), "nothing is written yet");
+    sim.finish("completed", "c1");
+    sim.expect("approve");
+    assert_eq!(asks(&sim), Some(true), "it is asking");
+    sim.answer("approve");
+    sim.expect("release");
+    assert_eq!(asks(&sim), Some(false));
+    sim.send(moved("c2"));
+    assert_eq!(asks(&sim), Some(true), "nobody approved c2");
+    sim.finish("passed", "c2");
+    sim.expect("approve");
+    sim.answer("approve");
+    assert_eq!(asks(&sim), Some(false));
+    sim.finish("passed", "c2");
+    sim.expect("open");
+    sim.finish("created", "c2");
+    assert_eq!(asks(&sim), None, "over");
+
+    // A step that may push what nobody approved.
+    let steps = json!({ "open": free(scm("done")) });
+    assert_eq!(
+        asks(&Sim::new(with_gate("open", "done", steps))),
+        Some(false)
+    );
+    let steps = json!({ "release": command("done") });
+    let none = Sim::new(with_gate("approve", "release", steps));
+    assert_eq!(asks(&none), None, "it has no such step");
+}
+
+/// A step that writes ends the approval, and the step after it that needs one
+/// asks again, whatever the push itself needs.
+#[test]
+fn a_step_that_needs_an_approval_asks_for_the_push_after_it() {
+    let def = || {
+        let steps = json!({
+            "rework": writer("deploy"),
+            "deploy": command("open"),
+            "open": free(scm("done")),
+        });
+        let mut def = with_gate("approve", "deploy", steps);
+        def["steps"]["approve"]["on"]["request_changes"] = json!("rework");
+        def
+    };
+    let mut sim = Sim::new(def());
+    sim.finish("completed", "c1");
+    sim.answer("request_changes");
+    sim.expect("rework");
+    assert_eq!(asks(&sim), Some(true), "deploy has to ask");
+    sim.finish("completed", "c2");
+    sim.expect("approve");
+    sim.answer("approve");
+    sim.expect("deploy");
+    assert_eq!(asks(&sim), Some(false), "it is at work");
+    sim.finish("passed", "c2");
+    sim.expect("open");
+    assert_eq!(asks(&sim), Some(false));
+}

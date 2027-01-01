@@ -8,6 +8,7 @@ import { Button } from "../../ui";
 import { ChatMessageBubble } from "../ChatMessageBubble";
 import { ScrollContext } from "../ScrollContext";
 import { BotRunCard } from "./BotRunCard";
+import { WorkflowRunCard } from "../../workflows/run/WorkflowRunCard";
 import { loadWorkflowRuns } from "./workflowRunsLoader";
 import styles from "./Bots.module.css";
 
@@ -61,7 +62,11 @@ export const BotRunEntry = memo(function BotRunEntry({
           openFile={openFile}
         />
       )}
-      <BotRunCard run={run} openFile={openFile} resolveFilePath={resolveFilePath} />
+      {run.workflow ? (
+        <WorkflowRunCard run={run} workflow={run.workflow} />
+      ) : (
+        <BotRunCard run={run} openFile={openFile} resolveFilePath={resolveFilePath} />
+      )}
     </>
   );
 });

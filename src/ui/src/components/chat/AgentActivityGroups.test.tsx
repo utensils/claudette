@@ -445,6 +445,34 @@ describe("subagent rows", () => {
     ]);
   });
 
+  it.each(["a1", null])("reopens a checkpointed Claude worker with launch ID %s until its next completion", async (launchId) => {
+    const resumed = {
+      session_id: "s", run_id: "t1", linked_session_id: null, harness: "claude",
+      parent_run_id: null, assignment: null, status: "running", summary: null,
+      tool_use_id: launchId, resume_tool_use_id: "send", report_kind: null, report_summary: null,
+      updated_at: "2026-12-31T20:00:00Z", revision: 2,
+    };
+    useAppStore.setState({ subagentRuns: { [subagentSessionKey(null, "s")]: [resumed] } });
+    const container = await render(
+      <AgentRollupGroup
+        sessionId="s"
+        activities={[agent("a1", { agentStatus: "completed", agentTaskId: "t1", agentResultText: "old answer" })]}
+        collapsed={false}
+        onToggle={() => {}}
+        searchQuery=""
+      />,
+    );
+    expect(container.textContent).toContain("1 running");
+    expect(container.textContent).toContain("Stop all");
+    expect(container.textContent).not.toContain("old answer");
+    await act(async () => useAppStore.getState().mergeSubagentRuns(null, [
+      { ...resumed, revision: 3, status: "completed", summary: "new answer" },
+    ]));
+    expect(container.textContent).toContain("1 done");
+    expect(container.textContent).not.toContain("Stop all");
+    useAppStore.setState({ subagentRuns: {} });
+  });
+
   it("treats an agent the host marked disconnected as stopped", async () => {
     useAppStore.setState({
       workspaces: [{

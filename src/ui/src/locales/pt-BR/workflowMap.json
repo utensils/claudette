@@ -55,5 +55,6 @@
   },
   "unhandled_asks": "{{results}}: pergunta a você",
   "unhandled_goes": "{{results}}: vai para {{target}}",
-  "and_more": "E mais {{number}}"
+  "and_more": "E mais {{number}}",
+  "taken": "seguido"
 }

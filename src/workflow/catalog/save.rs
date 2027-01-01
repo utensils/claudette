@@ -3,8 +3,9 @@
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
-use super::{Definition, WorkflowCatalogError, change, checked, missing, position};
+use super::{Definition, WorkflowCatalogError, change, checked, id_key, missing, position};
 use crate::db::Database;
+use crate::workflow::approval;
 
 /// What a writer expects to find stored under the id it saves or deletes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +21,11 @@ pub enum Expected<'a> {
 /// Names one stored version of a workflow. It covers the stored text, so
 /// fields this version of the app does not know count too.
 pub(super) fn revision(raw: &RawValue) -> String {
-    format!("{:x}", Sha256::digest(raw.get().as_bytes()))
+    digest(raw.get())
+}
+
+pub(super) fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 impl Expected<'_> {
@@ -51,18 +56,34 @@ pub fn save(
     // The version is read and replaced in one transaction, so no other save
     // can come between.
     change(db, |raws| {
-        let at = position(raws, original_id);
-        expected.check(original_id, at.map(|at| &*raws[at]))?;
-        if position(raws, &def.id).is_some_and(|other| Some(other) != at) {
-            return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
-        }
-        match at {
-            Some(at) => raws[at] = raw,
-            None => raws.push(raw),
-        }
-        Ok(())
+        replace(db, raws, original_id, expected, raw, &def.id)
     })?;
     Ok(saved)
+}
+
+/// Put `raw`, the workflow `id`, in place of `original_id`, in the transaction
+/// that read `raws`.
+pub(super) fn replace(
+    db: &Database,
+    raws: &mut Vec<Box<RawValue>>,
+    original_id: &str,
+    expected: Expected<'_>,
+    raw: Box<RawValue>,
+    id: &str,
+) -> Result<(), WorkflowCatalogError> {
+    let at = position(raws, original_id);
+    expected.check(original_id, at.map(|at| &*raws[at]))?;
+    if position(raws, id).is_some_and(|other| Some(other) != at) {
+        return Err(WorkflowCatalogError::IdTaken(id.to_string()));
+    }
+    match at {
+        Some(at) => raws[at] = raw,
+        None => raws.push(raw),
+    }
+    if id_key(original_id) != id_key(id) {
+        approval::forget_in_tx(db, original_id)?;
+    }
+    Ok(())
 }
 
 /// Delete the app workflow `id`, if what is stored is `expected`.
@@ -71,7 +92,7 @@ pub fn delete(db: &Database, id: &str, expected: Expected<'_>) -> Result<(), Wor
         let at = position(raws, id).ok_or_else(|| missing(id))?;
         expected.check(id, Some(&raws[at]))?;
         raws.remove(at);
-        Ok(())
+        approval::forget_in_tx(db, id)
     })
 }
 

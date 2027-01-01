@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { ToolActivity } from "../../stores/useAppStore";
 import groupStyles from "./ToolCallGroup.module.css";
 import { activityMatchesSearch } from "./agentToolCallRendering";
-import { agentTaskState, isAgentRunningState, withHostAgentStatus } from "./agentActivityDisplay";
-import { useHostAgentStatuses } from "../../hooks/useHostAgentStatus";
+import { agentTaskState, isAgentRunningState, withHostAgentRun } from "./agentActivityDisplay";
+import { useHostAgentRuns } from "../../hooks/useHostAgentStatus";
 import rowStyles from "./SubagentRow.module.css";
 import { formatDurationMs } from "./chatHelpers";
 import { summarizeAgentGroup } from "./agentGroupSummary";
@@ -105,13 +105,10 @@ export const AgentRollupGroup = memo(function AgentRollupGroup({
 }) {
   const { t } = useTranslation("chat");
   const bodyId = useId();
-  const hostStatuses = useHostAgentStatuses(
-    savedActivities.map((a) => a.toolUseId),
-    sessionId,
-  );
+  const hostRuns = useHostAgentRuns(savedActivities, sessionId);
   const activities = useMemo(
-    () => savedActivities.map((a, i) => withHostAgentStatus(a, hostStatuses[i])),
-    [savedActivities, hostStatuses],
+    () => savedActivities.map((a, i) => withHostAgentRun(a, hostRuns[i])),
+    [savedActivities, hostRuns],
   );
   const anyRunning = activities.some((a) => isAgentRunningState(agentTaskState(a, live)));
   const now = useNow(anyRunning);

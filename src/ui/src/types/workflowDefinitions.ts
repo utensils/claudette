@@ -122,6 +122,34 @@ export interface ListedWorkflow {
   origin_path: string | null;
   /** Names the stored version of an app workflow, to pass back when saving over it. */
   revision?: string | null;
+  /** Names the version listed here, of any source: what the owner saw when they start or copy it. */
+  shown_revision?: string | null;
+  /** Whether its commands may run. Only for one that can be used. */
+  command_approval?: CommandApprovalStatus;
+}
+
+/** What a new workflow began as. Commands nobody approved stay so in a copy. */
+export type WorkflowStartedFrom =
+  | { kind: "blank" }
+  | { kind: "copy"; source: WorkflowSource; id: string; shown_revision: string | null };
+
+export type CommandApprovalStatus = "not_needed" | "needed" | "outdated" | "approved";
+
+export interface WorkflowStepCommand {
+  step: string;
+  title: string | null;
+  /** Program and arguments. */
+  run: string[];
+  /** Whether the run asks before this step. */
+  needs_approval: boolean;
+}
+
+/** The commands a workflow runs, and whether the owner wrote or approved exactly these. */
+export interface CommandApproval {
+  status: CommandApprovalStatus;
+  commands: WorkflowStepCommand[];
+  /** Names exactly these commands, to pass back when approving them. */
+  fingerprint: string;
 }
 
 export interface RepoLuaWorkflowInfo {

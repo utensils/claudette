@@ -41,6 +41,12 @@ struct TestEnv {
     command_env: Mutex<ResolvedEnv>,
     /// Runs once, while the environment of a command is made.
     on_command_env: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    on_wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Making that environment does not end.
+    slow_command_env: AtomicBool,
+    /// Each runs once, the last one when somebody next asks whether the app
+    /// quits.
+    on_closing: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for TestEnv {
@@ -56,6 +62,9 @@ impl Default for TestEnv {
             asked: Mutex::default(),
             command_env: Mutex::default(),
             on_command_env: Mutex::default(),
+            on_wake: Mutex::default(),
+            slow_command_env: AtomicBool::default(),
+            on_closing: Mutex::default(),
         }
     }
 }
@@ -82,9 +91,17 @@ impl WorkflowEnv for TestEnv {
     async fn wake(&self, workspace_id: &str) -> Result<(), String> {
         let db = Database::open(&self.db_path.lock().unwrap()).unwrap();
         db.set_workspace_sleeping(workspace_id, false).unwrap();
+        let once = self.on_wake.lock().unwrap().take();
+        if let Some(once) = once {
+            once();
+        }
         Ok(())
     }
     fn closing(&self) -> bool {
+        let once = self.on_closing.lock().unwrap().pop();
+        if let Some(once) = once {
+            once();
+        }
         self.closing.load(Ordering::SeqCst)
     }
     async fn plugins(&self) -> Arc<PluginRegistry> {
@@ -94,6 +111,9 @@ impl WorkflowEnv for TestEnv {
         let once = self.on_command_env.lock().unwrap().take();
         if let Some(once) = once {
             once();
+        }
+        if self.slow_command_env.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
         }
         self.command_env.lock().unwrap().clone()
     }
@@ -625,7 +645,11 @@ async fn a_run_saved_without_its_start_event_begins_at_the_present_commit() {
     let run = {
         // What `start_bots` does up to its first write.
         let (place, runnable) = f.executor.check_start(&f.request(&["talker"])).unwrap();
-        let copy = f.executor.copy_bot(&place, &runnable[0]).await.unwrap();
+        let copy = f
+            .executor
+            .copy_bot(&place.repo_path, &runnable[0])
+            .await
+            .unwrap();
         let workflow = start::one_step(std::slice::from_ref(&copy)).unwrap();
         let bots = [("talker".to_string(), serde_json::to_value(&copy).unwrap())];
         let new = store::NewRun {
@@ -1142,13 +1166,21 @@ fn bots_are_started_only_from_the_app_window() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for dir in ["src", "src-tauri/src", "src-server/src", "src-cli/src"] {
+    for dir in [
+        "src",
+        "src-tauri/src",
+        "src-server/src",
+        "src-cli/src",
+        "src-mobile/src",
+    ] {
         rust_files(&root.join(dir), &mut files);
     }
     let own = root.join("src/workflow/executor");
     let mut callers: Vec<_> = files
         .iter()
         .filter(|p| !p.starts_with(&own) && !p.ends_with("src/workflow/executor.rs"))
+        // What saves a run. Nothing outside this module reaches it: see below.
+        .filter(|p| !p.ends_with("src/workflow/store.rs"))
         .filter(|p| {
             let text = std::fs::read_to_string(p).unwrap();
             [
@@ -1158,6 +1190,9 @@ fn bots_are_started_only_from_the_app_window() {
                 // `retry` runs bots again.
                 "answer_workflow_run",
                 "answer_run_question",
+                "answer_and_wake",
+                "start_workflow",
+                "StartWorkflow",
             ]
             .iter()
             .any(|name| text.contains(name))
@@ -1169,13 +1204,18 @@ fn bots_are_started_only_from_the_app_window() {
         callers,
         [
             Path::new("src-tauri/src/commands/workflow/mod.rs"),
+            Path::new("src-tauri/src/commands/workflow/workflows.rs"),
             Path::new("src-tauri/src/main.rs"),
         ]
     );
     // Its hooks for the agent bridge must not start one either.
     let commands = std::fs::read_to_string(root.join(callers[0].as_path())).unwrap();
     let hooks = &commands[commands.find("// ----- hooks -----").unwrap()..];
-    assert!(!hooks.contains("start_bot") && !hooks.contains("answer_"));
+    assert!(
+        ["start_bot", "start_workflow", "answer_"]
+            .iter()
+            .all(|name| !hooks.contains(name))
+    );
 }
 
 /// An error tells the caller to try again, which would start the bots twice.

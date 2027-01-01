@@ -68,7 +68,7 @@ export function localized(
   };
 }
 
-export function titleOf(definition: unknown, listed: ListedWorkflow): string {
+export function titleOf(definition: unknown, listed: Pick<ListedWorkflow, "id">): string {
   const model = readWorkflow(definition);
   return model.title ?? revealHidden(readableName(listed.id) || listed.id);
 }

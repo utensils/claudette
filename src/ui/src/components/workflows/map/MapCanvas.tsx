@@ -27,7 +27,7 @@ const lineInfo = (line: PlacedLine): LineInfo => ({
 export function MapCanvas({ layout, text, top, startKey, renderStep, lineTone, lineControl }: MapCanvasProps) {
   const arrow = useId();
   const start = layout.nodes.find((n) => n.key === startKey);
-  const tones = [undefined, "done", "running"] as const;
+  const tones = [undefined, "done", "running", "idle"] as const;
   const marker = (tone: (typeof tones)[number]) => `${arrow}${tone ?? "plain"}`;
   return (
     <div className={styles.canvas} style={{ width: layout.width, height: layout.height }}>

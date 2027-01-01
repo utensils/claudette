@@ -1,3 +1,4 @@
+import type { SubagentRun } from "../../types/subagent";
 import type { ToolActivity } from "../../stores/useAppStore";
 import { isTerminalBackgroundTaskStatus } from "../../types/backgroundTaskStatus";
 import { nonEmptyStringField, parseToolInput } from "../../utils/toolInput";
@@ -39,12 +40,28 @@ export function agentResultText(activity: ToolActivity): string {
 export function withHostAgentStatus(
   activity: ToolActivity,
   hostStatus: string | null | undefined,
+  resume?: { summary?: string | null; updatedAt?: string },
 ): ToolActivity {
   const host = hostStatus?.toLowerCase();
+  if (resume && host) {
+    // The old checkpoint belongs to an earlier attempt. Preserve the launch
+    // and its tool history, but never offer its result or elapsed time as new.
+    const status = host === "disconnected" ? "stopped" : host === "needs_approval" ? "running" : host;
+    return {
+      ...activity, agentStatus: status, resultText: "",
+      agentResultText: isTerminalBackgroundTaskStatus(status) ? resume.summary : null,
+      agentLastEventAt: resume.updatedAt, startedAt: undefined, agentDurationMs: null,
+    };
+  }
   if (!host || isTerminalBackgroundTaskStatus(activity.agentStatus)) return activity;
   if (host === "disconnected") return { ...activity, agentStatus: "stopped" };
   if (isTerminalBackgroundTaskStatus(host)) return { ...activity, agentStatus: host };
   return activity;
+}
+
+export function withHostAgentRun(activity: ToolActivity, run?: SubagentRun): ToolActivity {
+  return withHostAgentStatus(activity, run?.status, run?.resume_tool_use_id
+    ? { summary: run.summary, updatedAt: run.updated_at } : undefined);
 }
 
 /**

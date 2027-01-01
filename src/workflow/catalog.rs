@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use super::approval::{self, ApprovalStatus};
+use super::check_commands;
 use super::error::DefinitionError;
 use super::format::{
     Access, AgentsStep, Combine, Defaults, Definition, EndStep, FORMAT_VERSION, FailurePolicy,
@@ -30,6 +32,7 @@ use crate::db::Database;
 use crate::factory::lua_workflow::LuaWorkflowSummary;
 use crate::model::TaskStage;
 
+pub mod owner;
 mod save;
 
 pub use save::{Expected, delete, save};
@@ -69,6 +72,13 @@ pub struct ListedWorkflow {
     /// over it (`save`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+    /// Names the version listed here, of any source, to say which one the
+    /// owner saw when they start or copy it. Not for saving.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown_revision: Option<String>,
+    /// Whether its commands may run. Only for one that can be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_approval: Option<ApprovalStatus>,
 }
 
 impl ListedWorkflow {
@@ -136,6 +146,11 @@ pub enum WorkflowCatalogError {
     IdTaken(String),
     /// Someone saved or deleted the workflow after it was read.
     Changed(String),
+    /// The commands are not the ones the owner was shown.
+    CommandsChanged(String),
+    /// Two workflows of one source have this id, such as two files of a
+    /// repository, so the id does not say which is meant.
+    IdTwice(String),
     NotFound(String),
     BuiltinReadOnly(String),
     RepositoryNotFound(String),
@@ -149,6 +164,8 @@ impl WorkflowCatalogError {
             Self::InvalidId(_) => "workflow_invalid_id",
             Self::IdTaken(_) => "workflow_id_taken",
             Self::Changed(_) => "workflow_changed",
+            Self::CommandsChanged(_) => "commands_changed",
+            Self::IdTwice(_) => "workflow_id_twice",
             Self::NotFound(_) | Self::RepositoryNotFound(_) => "not_found",
             Self::BuiltinReadOnly(_) => "workflow_builtin",
             Self::Settings(_) => "config_invalid",
@@ -169,6 +186,14 @@ impl fmt::Display for WorkflowCatalogError {
                 f,
                 "workflow {id:?} was saved or deleted by someone else since it was read"
             ),
+            Self::CommandsChanged(id) => write!(
+                f,
+                "the commands of workflow {id:?} changed since they were shown; look at them again before approving"
+            ),
+            Self::IdTwice(id) => write!(
+                f,
+                "two workflows here have the id {id:?}; give one of them another id"
+            ),
             Self::NotFound(id) => write!(f, "no workflow with id {id:?}"),
             Self::BuiltinReadOnly(id) => write!(
                 f,
@@ -182,9 +207,16 @@ impl fmt::Display for WorkflowCatalogError {
 
 impl std::error::Error for WorkflowCatalogError {}
 
-/// Refuse a generic settings write to [`APP_WORKFLOWS_SETTING_KEY`].
+/// Refuse a generic settings write to a key that holds app workflows, the
+/// owner's approval of a workflow's commands, or a command to offer them. The generic setters (the
+/// webview's and a paired client's) take any key, so without this one could
+/// approve commands nobody saw.
 pub fn refuse_reserved_setting(key: &str) -> Result<(), String> {
-    if key == APP_WORKFLOWS_SETTING_KEY {
+    let reserved = [
+        approval::APPROVAL_KEY_PREFIX,
+        check_commands::COMMAND_KEY_PREFIX,
+    ];
+    if key == APP_WORKFLOWS_SETTING_KEY || reserved.iter().any(|p| key.starts_with(p)) {
         return Err(format!(
             "The setting {key:?} can only be changed through the workflow commands"
         ));
@@ -526,7 +558,7 @@ fn quick_review() -> Definition {
     }
 }
 
-fn settings_error(e: rusqlite::Error) -> WorkflowCatalogError {
+pub(super) fn settings_error(e: rusqlite::Error) -> WorkflowCatalogError {
     WorkflowCatalogError::Settings(e.to_string())
 }
 
@@ -616,6 +648,8 @@ fn parse_entry(
                 shadowed_by: None,
                 origin_path,
                 revision: None,
+                shown_revision: None,
+                command_approval: None,
             };
         }
     };
@@ -625,6 +659,7 @@ fn parse_entry(
         .map(ToString::to_string)
         .unwrap_or_else(|| fallback_id.unwrap_or_default());
     let pretty = serde_json::to_string_pretty(&value).ok();
+    let shown_revision = pretty.as_deref().map(save::digest);
 
     match Workflow::from_value(value.clone()) {
         Ok(wf) => {
@@ -642,6 +677,8 @@ fn parse_entry(
                 shadowed_by: None,
                 origin_path,
                 revision: None,
+                shown_revision,
+                command_approval: None,
             }
         }
         Err(mut issues) => {
@@ -663,6 +700,8 @@ fn parse_entry(
                 shadowed_by: None,
                 origin_path,
                 revision: None,
+                shown_revision,
+                command_approval: None,
             }
         }
     }
@@ -740,6 +779,8 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                     shadowed_by: None,
                     origin_path: Some(rel),
                     revision: None,
+                    shown_revision: None,
+                    command_approval: None,
                 });
                 continue;
             }
@@ -755,6 +796,8 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                     shadowed_by: None,
                     origin_path: Some(rel),
                     revision: None,
+                    shown_revision: None,
+                    command_approval: None,
                 });
                 continue;
             }
@@ -776,6 +819,8 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                 shadowed_by: None,
                 origin_path: Some(rel),
                 revision: None,
+                shown_revision: None,
+                command_approval: None,
             });
             continue;
         }
@@ -797,6 +842,8 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                 shadowed_by: None,
                 origin_path: Some(rel),
                 revision: None,
+                shown_revision: None,
+                command_approval: None,
             }),
         }
     }
@@ -845,6 +892,7 @@ pub fn list(
         .into_iter()
         .map(|def| {
             let raw_json = serde_json::to_string_pretty(&def).ok();
+            let shown_revision = raw_json.as_deref().map(save::digest);
             ListedWorkflow {
                 source: WorkflowSource::Builtin,
                 id: def.id.clone(),
@@ -854,6 +902,8 @@ pub fn list(
                 shadowed_by: None,
                 origin_path: None,
                 revision: None,
+                shown_revision,
+                command_approval: None,
             }
         })
         .collect();
@@ -886,6 +936,10 @@ pub fn list(
                 entry.shadowed_by = Some(holder);
             }
         }
+        if let Some(def) = entry.usable() {
+            let approval = approval::of(db, entry.source, repository_id, def)?;
+            entry.command_approval = Some(approval.status);
+        }
         workflows.push(entry);
     }
 
@@ -908,17 +962,43 @@ pub fn get(
         .ok_or_else(|| WorkflowCatalogError::NotFound(id.to_string()))
 }
 
-/// Create a new app workflow definition.
+/// The workflow `id` of exactly this source, shadowed or not. Refused if two
+/// have that id.
+pub fn get_from(
+    db: &Database,
+    repository_id: Option<&str>,
+    source: WorkflowSource,
+    id: &str,
+) -> Result<ListedWorkflow, WorkflowCatalogError> {
+    let wanted = id_key(id);
+    let is_it = |w: &ListedWorkflow| w.source == source && id_key(&w.id) == wanted;
+    let mut found = list(db, repository_id)?.workflows.into_iter().filter(is_it);
+    let not_found = || WorkflowCatalogError::NotFound(id.to_string());
+    let workflow = found.next().ok_or_else(not_found)?;
+    match found.next() {
+        Some(_) => Err(WorkflowCatalogError::IdTwice(id.to_string())),
+        None => Ok(workflow),
+    }
+}
+
+/// Create a new app workflow definition. Its commands are not approved; what
+/// the owner types is saved with [`owner::create_typed`].
 pub fn create(db: &Database, def: Definition) -> Result<Definition, WorkflowCatalogError> {
     let raw = checked(&def)?;
-    change(db, |raws| {
-        if position(raws, &def.id).is_some() {
-            return Err(WorkflowCatalogError::IdTaken(def.id.clone()));
-        }
-        raws.push(raw);
-        Ok(())
-    })?;
+    change(db, |raws| push_new(raws, raw, &def.id))?;
     Ok(def)
+}
+
+fn push_new(
+    raws: &mut Vec<Box<RawValue>>,
+    raw: Box<RawValue>,
+    id: &str,
+) -> Result<(), WorkflowCatalogError> {
+    if position(raws, id).is_some() {
+        return Err(WorkflowCatalogError::IdTaken(id.to_string()));
+    }
+    raws.push(raw);
+    Ok(())
 }
 
 /// Save `def`, over an app workflow with its id if there is one, for a caller

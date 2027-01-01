@@ -30,6 +30,11 @@
 //! finished. The database knows the order, so a restart or another try does
 //! not change it.
 //!
+//! **A workflow's command** takes the turn like a bot that edits files. It has
+//! no session, and it has the turn from the note that it begins
+//! (`Database::note_workflow_command`) until the one that nothing of it runs
+//! any more, whatever becomes of its run.
+//!
 //! **Read-only bots** are left out: they only wait for the chat they go on in,
 //! and nobody waits for them. Their sessions cannot edit whoever sends into
 //! them.
@@ -73,6 +78,8 @@ pub fn is_workspace_busy(error: &str) -> bool {
 pub enum TurnRefused {
     /// A bot is editing files.
     Busy { bot: String },
+    /// A workflow's command runs, or something it left behind.
+    Command { step: String },
     /// The workspace is about to be archived: see [`Closing`].
     Closing,
     /// It could not be found out, which must not count as a yes.
@@ -86,6 +93,12 @@ impl fmt::Display for TurnRefused {
                 f,
                 "{WORKSPACE_BUSY} the bot {bot:?} is editing files in this workspace, so nothing \
                  was sent. Send it again when the bot is done, or stop the bot."
+            ),
+            Self::Command { step } => write!(
+                f,
+                "{WORKSPACE_BUSY} the command of the workflow's step {step:?} is running in this \
+                 workspace, so nothing was sent. Send it again when the command is done, or stop \
+                 the run."
             ),
             // Also busy: if the archive does not happen, the same send works.
             Self::Closing => write!(
@@ -126,18 +139,37 @@ impl fmt::Display for Blocker {
     }
 }
 
-/// The bot that has a workspace's turn.
+/// Who has a workspace's turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Editor {
     pub run_id: String,
     #[serde(skip)]
     pub action_id: String,
+    /// Empty for a command.
     pub session_id: String,
-    /// Its name, for people.
+    /// The bot's name, for people. For a command its step.
     pub bot: String,
+    pub kind: EditorKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorKind {
+    /// A bot that edits files, or whose changes are being committed.
+    Bot,
+    /// The command of a workflow's step. It edits nothing, but what it says is
+    /// only worth something if nobody else does either.
+    Command,
 }
 
 impl Editor {
+    fn refusal(self) -> TurnRefused {
+        match self.kind {
+            EditorKind::Bot => TurnRefused::Busy { bot: self.bot },
+            EditorKind::Command => TurnRefused::Command { step: self.bot },
+        }
+    }
+
     fn is(&self, run_id: &str, action_id: &str) -> bool {
         self.run_id == run_id && self.action_id == action_id
     }
@@ -354,7 +386,7 @@ impl WorkspaceTurns {
         if let Some(editor) = editor.map_err(failed)?
             && editor.session_id != session
         {
-            return Err(TurnRefused::Busy { bot: editor.bot });
+            return Err(editor.refusal());
         }
         *lock(&turn.seen)
             .starting
@@ -536,7 +568,7 @@ impl WorkspaceTurns {
 }
 
 /// The session of the first editing bot that was called before `run_id` and is
-/// not done, or an empty text if it has none yet.
+/// not done. An empty text if it has none yet, or if it is a command.
 fn next_in_line(
     db: &Database,
     workspace_id: &str,
@@ -546,7 +578,11 @@ fn next_in_line(
     let next = before
         .into_iter()
         .find(|(_, bot)| stored_access(bot.clone()).edits_files());
-    Ok(next.map(|(session, _)| session.unwrap_or_default()))
+    if let Some((session, _)) = next {
+        return Ok(Some(session.unwrap_or_default()));
+    }
+    let command = db.workflow_command_called_before(workspace_id, run_id)?;
+    Ok(command.then(String::new))
 }
 
 /// The turn of a read-only bot's session. It waits for nobody, except to learn
@@ -621,9 +657,24 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             action_id: row.action_id,
             session_id: row.session_id,
             bot: row.bot,
+            kind: EditorKind::Bot,
         }));
     }
-    Ok(None)
+    let mut commands = db.workflow_commands_at_work()?;
+    commands.retain(|c| c.workspace_id == workspace_id);
+    // One whose action is closed counts whoever began it: nobody has seen the
+    // end of it yet.
+    let running = commands.into_iter().find(|c| {
+        let owner = c.claimed_by.as_deref().and_then(ClaimOwner::parse);
+        c.closed || owner.is_some_and(|owner| owner.is_running())
+    });
+    Ok(running.map(|c| Editor {
+        run_id: c.run_id,
+        action_id: c.action_id,
+        session_id: String::new(),
+        bot: c.step,
+        kind: EditorKind::Command,
+    }))
 }
 
 /// [`TurnRefused::Busy`] when a bot other than `session`'s own has the turn,
@@ -637,7 +688,7 @@ pub fn check_recorded(db: &Database, session: &str) -> Result<(), TurnRefused> {
         Some(editor)
             if editor.session_id != session && !reads_only(db, session).map_err(failed)? =>
         {
-            Err(TurnRefused::Busy { bot: editor.bot })
+            Err(editor.refusal())
         }
         _ => Ok(()),
     }

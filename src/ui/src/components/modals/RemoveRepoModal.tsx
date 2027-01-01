@@ -4,6 +4,7 @@ import { SafeTrans } from "../shared/SafeTrans";
 import { useAppStore } from "../../stores/useAppStore";
 import { removeRepository } from "../../services/tauri";
 import { Modal } from "./Modal";
+import { RunningNote } from "../workflows/run/RunningNote";
 import shared from "./shared.module.css";
 
 export function RemoveRepoModal() {
@@ -54,6 +55,7 @@ export function RemoveRepoModal() {
           {t(active + archived > 1 ? "remove_repo_workspaces" : "remove_repo_workspace")}.
         </div>
       )}
+      <RunningNote repositoryId={repoId} />
       {error && <div className={shared.error}>{error}</div>}
       <div className={shared.actions}>
         <button className={shared.btn} onClick={closeModal}>

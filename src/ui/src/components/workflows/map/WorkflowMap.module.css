@@ -58,6 +58,10 @@ path.line_running {
   stroke-width: 2;
 }
 
+.line_idle {
+  stroke-dasharray: 4 4;
+}
+
 .label {
   position: absolute;
   box-sizing: border-box;

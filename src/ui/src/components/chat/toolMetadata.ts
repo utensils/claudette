@@ -121,6 +121,12 @@ export const TOOL_METADATA: Readonly<Record<string, ToolDisplayMeta>> = {
   // Memory / knowledge-graph MCP
   mcp__memory__create_entities: { contentField: "entities" },
   mcp__memory__search_nodes: { contentField: "query" },
+
+  // Claudette Chat MCP
+  mcp__claudette__claudette_update_setting: { contentField: "key" },
+  mcp__claudette__claudette_list_settings: { contentField: "category" },
+  claudette_update_setting: { contentField: "key" },
+  claudette_list_settings: { contentField: "category" },
 };
 
 /**

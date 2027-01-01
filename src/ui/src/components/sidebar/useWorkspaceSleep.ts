@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { sleepWorkspace, wakeWorkspace } from "../../services/tauri";
 import { useAppStore } from "../../stores/useAppStore";
+import { confirmEndsWorkflowRuns } from "../workflows/run/confirmEndsRuns";
 
 /**
  * Sleep / wake handlers for the sidebar's workspace context menu.
@@ -22,6 +23,10 @@ export function useWorkspaceSleep() {
       const snapshot = store.workspaces.find((w) => w.id === wsId);
       if (!snapshot || snapshot.sleeping) return;
       inFlight.current.add(wsId);
+      if (!(await confirmEndsWorkflowRuns({ kind: "sleep", workspace_id: wsId }))) {
+        inFlight.current.delete(wsId);
+        return;
+      }
       const wasSelected = store.selectedWorkspaceId === wsId;
       store.updateWorkspace(wsId, { sleeping: true, agent_status: "Idle" });
       if (wasSelected) store.selectWorkspace(null);

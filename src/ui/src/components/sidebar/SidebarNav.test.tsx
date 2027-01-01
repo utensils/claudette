@@ -129,6 +129,15 @@ describe("SidebarNav", () => {
       expect(currentRows()).toEqual(["Dashboard"]);
     });
 
+    it("Workflows shows the list from a run's page, then closes it", async () => {
+      useAppStore.setState({ workflowsOpen: true, workflowsSelected: null, workflowsRunId: "run-1" });
+      await mount();
+      await actUi(() => row("Workflows")!.click());
+      expect([useAppStore.getState().workflowsOpen, useAppStore.getState().workflowsRunId]).toEqual([true, null]);
+      await actUi(() => row("Workflows")!.click());
+      expect(useAppStore.getState().workflowsOpen).toBe(false);
+    });
+
     it("Scheduled opens its page, then closes it", async () => {
       await mount();
       await actUi(() => row("Scheduled")!.click());

@@ -110,7 +110,7 @@ impl Fixture {
     }
 
     fn check(&self, handle: &str, trust: WorkspaceTrust) -> Result<RunnableBot, BotRefusal> {
-        check_run(&self.db, &self.workspace, handle, trust)
+        check_run(&self.db, &self.workspace.repository_id, handle, trust)
     }
 
     fn check_trusted(&self, handle: &str) -> Result<RunnableBot, BotRefusal> {
@@ -809,7 +809,12 @@ fn a_repository_bot_needs_approval_and_only_for_its_own_repository() {
         ..f.workspace.clone()
     };
     assert_eq!(
-        check_run(&f.db, &elsewhere, "deploy", WorkspaceTrust::Trusted),
+        check_run(
+            &f.db,
+            &elsewhere.repository_id,
+            "deploy",
+            WorkspaceTrust::Trusted
+        ),
         Err(refused.clone())
     );
 

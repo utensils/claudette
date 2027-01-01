@@ -162,7 +162,7 @@ impl Executor {
         let (place, runnable) = self.check_start(&start)?;
         let mut copies = Vec::new();
         for bot in &runnable {
-            copies.push(self.copy_bot(&place, bot).await?);
+            copies.push(self.copy_bot(&place.repo_path, bot).await?);
         }
         let base = place.base_branch().await;
         // Read last, so the run starts at the commit the branch has now.
@@ -171,10 +171,7 @@ impl Executor {
         let workflow = one_step(&copies)?;
         let mut bots = Bots::new();
         for copy in &copies {
-            let json = serde_json::to_value(copy).map_err(|e| {
-                StoreError::Database(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-            })?;
-            bots.insert(copy.bot.handle.clone(), json);
+            bots.insert(copy.bot.handle.clone(), copy.to_value()?);
         }
         // Before the run is saved: a run in a sleeping workspace is stopped.
         let woken = self.env.wake(&start.workspace_id).await;
@@ -234,7 +231,7 @@ impl Executor {
                     handle: handle.clone(),
                 });
             }
-            let bot = bots::check_run(&db, &place.workspace, handle, trust)
+            let bot = bots::check_run(&db, &place.workspace.repository_id, handle, trust)
                 .map_err(StartError::Refused)?;
             if bots::refused_in_review(&db, &place.workspace.id, bot.permission())? {
                 let handle = bot.bot().handle.clone();
@@ -249,12 +246,16 @@ impl Executor {
         Ok((place, runnable))
     }
 
-    pub(super) async fn copy_bot(&self, place: &Place, runnable: &RunnableBot) -> Started<BotCopy> {
+    pub(super) async fn copy_bot(
+        &self,
+        repo_path: &str,
+        runnable: &RunnableBot,
+    ) -> Started<BotCopy> {
         let bot = runnable.bot();
         let handle = || bot.handle.clone();
         let agent = self.usable_agent(runnable).await?;
         let instructions = self
-            .instructions(Path::new(&place.repo_path), runnable, &agent)
+            .instructions(Path::new(repo_path), runnable, &agent)
             .map_err(|message| StartError::Instructions {
                 handle: handle(),
                 message,

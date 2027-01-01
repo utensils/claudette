@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ListedWorkflow, WorkflowDefinition } from "../../../types/workflowDefinitions";
@@ -19,6 +19,10 @@ interface WorkflowDetailProps {
   definition: unknown;
   bots: BotView | null;
   onBack: () => void;
+  /** Undefined when it cannot be started from here. */
+  onRun?: () => void;
+  /** Whether its commands may run. */
+  approval?: ReactNode;
   onEdit: (listed: ListedWorkflow) => void;
   onDuplicate: (listed: ListedWorkflow) => void;
   onExport: (listed: ListedWorkflow) => void;
@@ -126,6 +130,7 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
                 {t(`source.${listed.source}`)}
                 {listed.origin_path && <span className={styles.path}> · {revealHidden(listed.origin_path)}</span>}
               </p>
+              {props.approval}
               {listed.shadowed_by && (
                 <p className={styles.warning}>
                   <Icon name="warning" size={14} />
@@ -164,9 +169,15 @@ export function WorkflowDetail(props: WorkflowDetailProps) {
                   </Button>
                 ))}
               {editable && listed.definition && (
-                <Button size="sm" variant="primary" data-field="edit" onClick={() => props.onEdit(listed)}>
+                <Button size="sm" data-field="edit" onClick={() => props.onEdit(listed)}>
                   <Icon name="edit" size={14} />
                   <span>{t("edit")}</span>
+                </Button>
+              )}
+              {props.onRun && (
+                <Button size="sm" variant="primary" data-field="run" onClick={props.onRun}>
+                  <Icon name="play" size={14} />
+                  <span>{t("start.run")}</span>
                 </Button>
               )}
             </div>

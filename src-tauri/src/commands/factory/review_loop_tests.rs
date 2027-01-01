@@ -7,7 +7,7 @@ use claudette::model::{ReviewLoopState, StallCause};
 use claudette::slash_commands::SlashCommand;
 
 use super::*;
-use crate::commands::factory::review::resolve_groups_with;
+use crate::commands::factory::review::{archive_round_session, resolve_groups_with};
 
 const CODEX: &str = "codex/default";
 const AGY: &str = "antigravity/default";
@@ -694,10 +694,7 @@ async fn resolved_review_round_releases_idle_processes_and_archives_round_tabs()
     .await;
     let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
     let merge_session = merge.chat_session_id.clone().unwrap();
-    wait_until("the merge prompt", || {
-        !f.sends_to(&merge_session).is_empty()
-    })
-    .await;
+    wait_until("the merge turn", || f.fake.turn_started(&merge_session)).await;
     submit_report_with(&f.host, &merge_session, finding_report("approve", false)).unwrap();
     f.fake.set_idle(&merge_session);
     on_turn_end_with(
@@ -790,10 +787,7 @@ async fn resolved_review_round_skips_focused_tab_and_defers_busy_tab() {
     .await;
     let merge = runs_of(&f, RoleKind::MergeReview).remove(0);
     let merge_session = merge.chat_session_id.clone().unwrap();
-    wait_until("the merge prompt", || {
-        !f.sends_to(&merge_session).is_empty()
-    })
-    .await;
+    wait_until("the merge turn", || f.fake.turn_started(&merge_session)).await;
 
     // Submit merge report while merge turn is still busy (not yet set_idle).
     submit_report_with(&f.host, &merge_session, finding_report("approve", false)).unwrap();
@@ -857,4 +851,70 @@ async fn resolved_review_round_skips_focused_tab_and_defers_busy_tab() {
             .status,
         SessionStatus::Archived
     );
+}
+
+fn is_archived(f: &Fx, session: &str) -> bool {
+    f.db().get_chat_session(session).unwrap().unwrap().status == SessionStatus::Archived
+}
+
+/// #1467: the turn ends after the archive read the session as busy, and
+/// before the deferral is noted. That turn end finds nothing deferred, and no
+/// other one follows, so the archive must notice by itself.
+#[tokio::test]
+async fn a_turn_that_ends_while_its_archive_is_being_deferred_strands_nothing() {
+    let f = loop_fx();
+    let (task, _worker) = ready_for_review(&f).await;
+    let reviews = review(&f, &task).await.unwrap();
+    let session = reviews[0].chat_session_id.clone();
+    submit_report_with(&f.host, &session, finding_report("approve", false)).unwrap();
+
+    // The archive asks for the runtime right after it read the session, to
+    // note the deferral. Background wakes ask for it too, on other threads.
+    let (fake, host, ended) = (f.fake.clone(), f.host.clone(), session.clone());
+    let here = std::thread::current().id();
+    let fired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = fired.clone();
+    *f.fake.on_runtime.lock().unwrap() = Some(Arc::new(move || {
+        use std::sync::atomic::Ordering::SeqCst;
+        if std::thread::current().id() != here || count.fetch_add(1, SeqCst) > 0 {
+            return;
+        }
+        fake.set_idle(&ended);
+        let (host, ended) = (host.clone(), ended.clone());
+        // The whole turn end, on a thread that can block on it.
+        std::thread::spawn(move || {
+            let end = TurnEnd {
+                completed_ok: true,
+                ..Default::default()
+            };
+            tauri::async_runtime::block_on(on_turn_end_with(&host, &ended, end));
+        })
+        .join()
+        .unwrap();
+    }));
+    archive_round_session(&f.host, &session).await;
+    *f.fake.on_runtime.lock().unwrap() = None;
+
+    assert!(fired.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    assert!(is_archived(&f, &session), "the tab stays open");
+    let deferred = f.fake.runtime().deferred_round_archives.lock().unwrap();
+    assert!(!deferred.contains(&session));
+}
+
+/// A session whose row cannot be read is not taken for an archived one. One
+/// that is archived is left alone.
+#[tokio::test]
+async fn a_failed_read_does_not_count_as_already_archived() {
+    let f = loop_fx();
+    let workspace = f.db().list_workspaces().unwrap().remove(0).id;
+    let session = f.db().create_chat_session(&workspace).unwrap().id;
+    let archives = || f.fake.count(|c| matches!(c, Call::Archive { .. }));
+
+    f.fake.fail_db_open_in(1);
+    archive_round_session(&f.host, &session).await;
+    assert!(is_archived(&f, &session));
+    assert_eq!(archives(), 1);
+
+    archive_round_session(&f.host, &session).await;
+    assert_eq!(archives(), 1);
 }

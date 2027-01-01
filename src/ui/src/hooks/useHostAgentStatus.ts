@@ -1,8 +1,6 @@
-import { useMemo } from "react";
-import { useAppStore, type AppState } from "../stores/useAppStore";
-import { subagentSessionKey } from "../types/subagent";
-
-const SEPARATOR = "\u0000";
+import { useShallow } from "zustand/react/shallow";
+import { useAppStore, type AppState, type ToolActivity } from "../stores/useAppStore";
+import { subagentSessionKey, type SubagentRun } from "../types/subagent";
 
 function hostRuns(state: AppState, explicitSessionId?: string) {
   if (explicitSessionId) {
@@ -23,27 +21,20 @@ function hostRuns(state: AppState, explicitSessionId?: string) {
   return state.subagentRuns[subagentSessionKey(workspace?.remote_connection_id ?? null, sessionId)];
 }
 
-/**
- * The host's last word on each Agent call's run (`subagent_runs.status`),
- * in the order given; null where the host has no run for it. After an app
- * restart the host marks runs whose process died `disconnected`, while the
- * activity saved with the turn still says `running`.
- */
-export function useHostAgentStatuses(
-  toolUseIds: readonly string[],
+/** Keep the matching rows stable when an unrelated worker changes. Resumes
+ * need the new attempt's status, result and timestamp together. */
+export function useHostAgentRuns(
+  activities: readonly Pick<ToolActivity, "toolUseId" | "agentTaskId">[],
   sessionId?: string,
-): (string | null)[] {
-  const count = toolUseIds.length;
-  const joined = useAppStore((s) => {
-    if (count === 0) return "";
+): (SubagentRun | undefined)[] {
+  return useAppStore(useShallow((s) => {
     const runs = hostRuns(s, sessionId);
-    return toolUseIds
-      .map((id) => runs?.find((run) => run.tool_use_id === id)?.status ?? "")
-      .join(SEPARATOR);
-  });
-  // A stable array while the statuses are unchanged, for memo deps.
-  return useMemo(
-    () => (count === 0 ? [] : joined.split(SEPARATOR).map((status) => status || null)),
-    [count, joined],
-  );
+    return activities.map(({ toolUseId, agentTaskId }) =>
+      runs?.find((run) => run.tool_use_id === toolUseId) ??
+      // A resume after restart can have only a native Claude task ID.
+      (agentTaskId ? runs?.find((run) =>
+        run.harness === "claude" && run.resume_tool_use_id && !run.tool_use_id && run.run_id === agentTaskId,
+      ) : undefined),
+    );
+  }));
 }

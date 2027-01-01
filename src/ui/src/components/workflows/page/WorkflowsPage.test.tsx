@@ -13,9 +13,10 @@ import { starterWorkflow } from "../edit/create";
 const mocks = vi.hoisted(() => ({
   listWorkflowDefinitions: vi.fn<(repositoryId: string | null) => Promise<WorkflowList>>(),
   validateWorkflowDefinition: vi.fn(async () => []),
-  createWorkflowDefinition: vi.fn(async (def: unknown) => def),
+  createWorkflowDefinition: vi.fn(async (def: unknown, _from: unknown) => def),
   updateWorkflowDefinition: vi.fn(async (_id: string, def: unknown, _over: unknown) => def),
   getWorkflowDefinition: vi.fn(),
+  revokeWorkflowCommandsApproval: vi.fn(async () => undefined),
   deleteWorkflowDefinition: vi.fn(async (_id: string, _revision: string | null) => undefined),
   listBots: vi.fn<() => Promise<BotList>>(),
   listFactories: vi.fn(async () => []),
@@ -29,6 +30,7 @@ vi.mock("../../../services/tauri", () => mocks);
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(async () => null), open: vi.fn(async () => null) }));
 
+import { newEditing } from "./workflowActions";
 import { WorkflowsPage } from "./WorkflowsPage";
 
 function definition(id: string, bot = "reviewer"): WorkflowDefinition {
@@ -121,6 +123,51 @@ describe("WorkflowsPage", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  it("opens the start form from a row and from the workflow, for a new workspace", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [listed({ id: "mine", shown_revision: "r1" })],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    useAppStore.setState({
+      repositories: [{ id: "r1", name: "repo", path: "/r" }] as never,
+      workflowStart: null,
+      activeModal: null,
+    });
+    await render();
+    const asked = {
+      workflow: { source: "app", id: "mine" },
+      repositoryId: "r1",
+      where: "new",
+    };
+    for (const button of ['[data-run="app:mine"]', '[data-field="run"]']) {
+      if (button === '[data-field="run"]') await open("app:mine");
+      await click(button);
+      expect(useAppStore.getState().activeModal).toBe("startWorkflow");
+      expect(useAppStore.getState().workflowStart).toMatchObject(asked);
+      await act(async () => {
+        useAppStore.getState().discardWorkflowStart();
+        useAppStore.getState().closeModal();
+      });
+    }
+  });
+
+  it("withdraws an approval only after asking", async () => {
+    mocks.listWorkflowDefinitions.mockResolvedValue({
+      workflows: [listed({ id: "mine", command_approval: "approved" })],
+      repository_problem: null,
+      repository_lua_workflow: null,
+    });
+    await render();
+    await open("app:mine");
+    expect($('[data-testid="command-approval"]')!.textContent).toContain("Its commands are approved.");
+    await click('[data-field="withdraw"]');
+    expect($('[data-testid="command-approval"]')!.textContent).toContain("Runs already going continue.");
+    expect(mocks.revokeWorkflowCommandsApproval).not.toHaveBeenCalled();
+    await click('[data-field="withdraw-confirm"]');
+    expect(mocks.revokeWorkflowCommandsApproval).toHaveBeenCalledExactlyOnceWith("app", "mine", null);
   });
 
   it("groups the workflows and says why one cannot be read", async () => {
@@ -494,5 +541,16 @@ describe("WorkflowsPage", () => {
     // Told apart from the built-in in the list.
     expect(saved.title).toBe("Quick review copy");
     expect(saved.steps.review).toMatchObject({ use: ["other"] });
+    // So that commands nobody approved are not approved by copying them.
+    expect(mocks.createWorkflowDefinition.mock.calls[0][1]).toEqual({
+      kind: "copy",
+      source: "builtin",
+      id: "quick-review",
+      shown_revision: null,
+    });
+  });
+
+  it("says that a new workflow came from nowhere else", () => {
+    expect(newEditing(starterWorkflow([])).startedFrom).toEqual({ kind: "blank" });
   });
 });

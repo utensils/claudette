@@ -11,6 +11,7 @@ import type {
   AppChatMessage,
   AppChatPendingQuestion,
 } from "../../services/tauri/appChat";
+import { APP_CHAT_SESSION_ID } from "./appChatAdapter";
 
 const mocks = vi.hoisted(() => ({
   appChatSendMessage: vi.fn().mockResolvedValue(undefined),
@@ -25,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   }),
   appChatDismissFactoryProposal: vi.fn().mockResolvedValue(undefined),
   listFactories: vi.fn().mockResolvedValue([]),
+  getAppSetting: vi.fn().mockResolvedValue(null),
+  setAppSetting: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../services/tauri/appChat", async (importOriginal) => {
@@ -48,6 +51,15 @@ vi.mock("../../services/tauri/factory", async (importOriginal) => {
   };
 });
 
+vi.mock("../../services/tauri/settings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri/settings")>();
+  return {
+    ...actual,
+    getAppSetting: mocks.getAppSetting,
+    setAppSetting: mocks.setAppSetting,
+  };
+});
+
 import { ClaudetteChatBody } from "./ClaudetteChatBody";
 
 function editDraft(input: HTMLTextAreaElement, text: string) {
@@ -59,7 +71,10 @@ function editDraft(input: HTMLTextAreaElement, text: string) {
 
 async function pressEnter(input: HTMLTextAreaElement, options: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", {
-    key: "Enter", bubbles: true, cancelable: true, ...options,
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+    ...options,
   });
   await actUi(() => {
     input.dispatchEvent(event);
@@ -121,6 +136,16 @@ describe("ClaudetteChatBody", () => {
       selectedRepositoryId: null,
       claudetteChatOpen: true,
       claudetteChatDrawerOpen: false,
+      toolDisplayMode: "grouped",
+      extendedToolCallOutput: false,
+      collapsedToolGroupsBySession: {},
+      expandedToolUseIds: {},
+      selectedModel: {},
+      selectedModelProvider: {},
+      thinkingEnabled: {},
+      showThinkingBlocks: {},
+      effortLevel: {},
+      promptStartTime: {},
     });
   });
 
@@ -164,7 +189,7 @@ describe("ClaudetteChatBody", () => {
     const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
     const input = container.querySelector("textarea")!;
     // happy-dom has no layout engine, so stand in for the browser's measurement.
-    Object.defineProperty(input, "scrollHeight", { get: () => input.value ? 72 : 32 });
+    Object.defineProperty(input, "scrollHeight", { get: () => (input.value ? 72 : 32) });
     await editDraft(input, "First line\nSecond line\nThird line");
     expect(input.style.height).toBe("72px");
     await pressEnter(input);
@@ -185,9 +210,11 @@ describe("ClaudetteChatBody", () => {
 
   it("keeps edits made during a send and blocks duplicate submissions", async () => {
     let finish!: () => void;
-    mocks.appChatSendMessage.mockReturnValueOnce(new Promise<void>((resolve) => {
-      finish = resolve;
-    }));
+    mocks.appChatSendMessage.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
     const { container } = await renderUi(<ClaudetteChatBody mode="drawer" />);
     const input = container.querySelector("textarea")!;
     await editDraft(input, "First question");
@@ -232,7 +259,7 @@ describe("ClaudetteChatBody", () => {
     expect(input.value).toBe("Next question");
   });
 
-  it("renders messages and expandable tool calls", async () => {
+  it("groups direct and MCP tool calls like workspace chats and expands them on click", async () => {
     const messages: AppChatMessage[] = [
       {
         id: "m1",
@@ -250,7 +277,31 @@ describe("ClaudetteChatBody", () => {
         tool_calls: [
           {
             tool_use_id: "tu-1",
-            name: "claudette_update_setting",
+            name: "ToolSearch",
+            input: { query: "recipes" },
+            output: "ok",
+            is_error: false,
+            status: "done",
+          },
+          {
+            tool_use_id: "tu-2",
+            name: "Grep",
+            input: { pattern: "theme_mode", path: "src/" },
+            output: "src/theme.ts:1",
+            is_error: false,
+            status: "done",
+          },
+          {
+            tool_use_id: "tu-3",
+            name: "mcp__claudette__claudette_list_settings",
+            input: { category: "appearance" },
+            output: '{"count":1}',
+            is_error: false,
+            status: "done",
+          },
+          {
+            tool_use_id: "tu-4",
+            name: "mcp__claudette__claudette_update_setting",
             input: { key: "theme_mode", value: "light" },
             output: '{"ok":true}',
             is_error: false,
@@ -262,21 +313,125 @@ describe("ClaudetteChatBody", () => {
     ];
     useAppStore.setState({
       appChat: { ...INITIAL_APP_CHAT_STATE, messages },
+      showThinkingBlocks: { [APP_CHAT_SESSION_ID]: true },
     });
 
     const { container } = await renderUi(<ClaudetteChatBody mode="drawer" />);
 
     expect(container.textContent).toContain("Switch to light mode");
-    expect(container.textContent).toContain("claudette_update_setting");
-    expect(container.textContent).not.toContain('{"ok":true}');
+    expect(container.textContent).toContain("Updated theme_mode to light.");
+    // Direct tools and MCP tools are split into two collapsible workspace-style groups.
+    const groups = Array.from(container.querySelectorAll("[data-tool-group]"));
+    expect(groups).toHaveLength(2);
+    expect(groups[0].textContent).toContain("2 tool calls");
+    expect(groups[0].textContent).toContain("ToolSearch · Grep");
+    expect(groups[1].textContent).toContain("claudette");
+    expect(groups[1].textContent).toContain(
+      "claudette_list_settings · claudette_update_setting",
+    );
 
-    const toolToggle = container.querySelector<HTMLButtonElement>(
-      '[data-testid="app-chat-tool-chip"] button',
-    )!;
+    // Expanding the MCP group reveals bare tool names + summaries without the mcp__ prefix.
+    const mcpToggle = groups[1].querySelector<HTMLElement>('[role="button"]')!;
     await actUi(() => {
-      toolToggle.click();
+      mcpToggle.click();
     });
-    expect(container.textContent).toContain('{"ok":true}');
+    expect(groups[1].textContent).toContain("claudette_update_setting");
+    expect(groups[1].textContent).toContain("theme_mode");
+    expect(groups[1].textContent).not.toContain("mcp__claudette__");
+
+    // ThinkingBlock renders when showThinkingBlocks is enabled.
+    const thinkingBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((b) => b.textContent?.includes("Thinking"));
+    expect(thinkingBtn).toBeDefined();
+    await actUi(() => {
+      thinkingBtn!.click();
+    });
+    expect(container.textContent).toContain("Checking registry");
+  });
+
+  it("renders inline tool rows when toolDisplayMode is inline", async () => {
+    useAppStore.setState({
+      toolDisplayMode: "inline",
+      appChat: {
+        ...INITIAL_APP_CHAT_STATE,
+        status: "running",
+        active_tool_calls: [
+          {
+            tool_use_id: "tu-live-1",
+            name: "Read",
+            input: { file_path: "Cargo.toml" },
+            output: null,
+            is_error: false,
+            status: "running",
+          },
+        ],
+      },
+    });
+
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+
+    expect(container.querySelectorAll("[data-tool-group]")).toHaveLength(0);
+    expect(container.textContent).toContain("Read");
+    expect(container.textContent).toContain("Cargo.toml");
+    // ProcessingIndicator renders with role="status".
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+  });
+
+  it("preserves live tool-group expand choice when the turn finalizes", async () => {
+    const liveCall = {
+      tool_use_id: "tu-persist-1",
+      name: "Read",
+      input: { file_path: "README.md" },
+      output: "1→# Claudette",
+      is_error: false,
+      status: "done" as const,
+    };
+    useAppStore.setState({
+      appChat: {
+        ...INITIAL_APP_CHAT_STATE,
+        status: "running",
+        active_tool_calls: [liveCall],
+      },
+    });
+
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const liveHeader = container.querySelector<HTMLElement>(
+      '[data-tool-group] [role="button"]',
+    )!;
+    expect(liveHeader.getAttribute("aria-expanded")).toBe("false");
+
+    await actUi(() => {
+      liveHeader.click();
+    });
+    expect(liveHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("README.md");
+
+    // Finalize the turn with the same tool_use_id.
+    await actUi(() => {
+      useAppStore.setState({
+        appChat: {
+          ...INITIAL_APP_CHAT_STATE,
+          status: "idle",
+          messages: [
+            {
+              id: "m-final",
+              role: "assistant",
+              content: "All set.",
+              thinking: null,
+              tool_calls: [liveCall],
+              created_at: "2026-12-30T00:00:02Z",
+            },
+          ],
+        },
+      });
+    });
+
+    const completedHeader = container.querySelector<HTMLElement>(
+      '[data-tool-group] [role="button"]',
+    )!;
+    expect(completedHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("README.md");
   });
 
   it("renders inline factory proposal card and wires accept, draft, Lua preview, and dismiss", async () => {
@@ -318,7 +473,7 @@ describe("ClaudetteChatBody", () => {
     expect(mocks.appChatDismissFactoryProposal).toHaveBeenCalledWith("prop-1");
   });
 
-  it("renders inline question card and submits selected option", async () => {
+  it("renders workspace AgentQuestionCard for pending questions and submits on single-select click", async () => {
     const pendingQuestion: AppChatPendingQuestion = {
       tool_use_id: "tu-q1",
       questions: [
@@ -352,13 +507,6 @@ describe("ClaudetteChatBody", () => {
       optBtn.click();
     });
 
-    const submitBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
-      b.textContent?.includes("Submit answer"),
-    )!;
-    await actUi(() => {
-      submitBtn.click();
-    });
-
     expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith("tu-q1", {
       "Which cadence do you prefer?": "Weekdays 9am",
     });
@@ -383,36 +531,71 @@ describe("ClaudetteChatBody", () => {
     });
     const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
     const card = container.querySelector('[data-testid="app-chat-question-card"]')!;
-    const press = (label: string) =>
-      actUi(() => {
-        Array.from(card.querySelectorAll<HTMLButtonElement>("button"))
-          .find((b) => b.textContent === label)!
-          .click();
-      });
-    await press("Always allow: Allow");
-    expect(card.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
-    await press("Submit answer");
-    expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith("tu-q2", { "Go on?": "Allow" }, "always");
+    const alwaysBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Always allow: Allow",
+    )!;
+    expect(alwaysBtn).toBeDefined();
+
+    await actUi(() => {
+      alwaysBtn.click();
+    });
+    expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith(
+      "tu-q2",
+      { "Go on?": "Allow" },
+      "always",
+    );
   });
 
   it("does not believe an option's id and kind from an agent that asks no permission", async () => {
     const pending_question: AppChatPendingQuestion = {
       tool_use_id: "tu-q3",
-      questions: [{ question: "Go on?", options: [{ label: "Yes", optionId: "always", kind: "allow_always" }] }],
+      questions: [
+        {
+          question: "Go on?",
+          options: [{ label: "Yes", optionId: "always", kind: "allow_always" }],
+        },
+      ],
     };
     useAppStore.setState({
       appChat: { ...INITIAL_APP_CHAT_STATE, status: "needs_attention", pending_question },
     });
     const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
     const card = container.querySelector('[data-testid="app-chat-question-card"]')!;
-    for (const label of ["Yes", "Submit answer"]) {
-      await actUi(() => {
-        Array.from(card.querySelectorAll<HTMLButtonElement>("button"))
-          .find((b) => b.textContent === label)!
-          .click();
-      });
-    }
+    const yesBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent === "Yes",
+    )!;
+    expect(yesBtn).toBeDefined();
+
+    await actUi(() => {
+      yesBtn.click();
+    });
     expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith("tu-q3", { "Go on?": "Yes" });
+  });
+
+  it("forwards selected model, provider, thinking, and effort from composer state", async () => {
+    useAppStore.setState({
+      selectedModel: { [APP_CHAT_SESSION_ID]: "sonnet" },
+      selectedModelProvider: { [APP_CHAT_SESSION_ID]: "anthropic" },
+      thinkingEnabled: { [APP_CHAT_SESSION_ID]: true },
+      effortLevel: { [APP_CHAT_SESSION_ID]: "high" },
+    });
+
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const starters = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-testid="app-chat-empty-state"] button'),
+    );
+    await actUi(() => {
+      starters[0].click();
+    });
+
+    expect(mocks.appChatSendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backendId: "anthropic",
+        model: "sonnet",
+        thinkingEnabled: true,
+        effort: "high",
+      }),
+    );
   });
 
   it("switches between full view and drawer modes from header controls", async () => {

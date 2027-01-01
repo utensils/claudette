@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   archiveWorkspace: vi.fn(),
   restoreWorkspace: vi.fn(),
   getRepoConfig: vi.fn(),
+  confirmEndsWorkflowRuns: vi.fn(async () => true),
 }));
+
+vi.mock("../workflows/run/confirmEndsRuns", () => mocks);
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -107,6 +110,14 @@ describe("Sidebar archive refusal", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("archive_workspace_failed");
     expect(messages[0]).toContain('factory \\"Ship\\"');
+    expect(useAppStore.getState().workspaces.find((w) => w.id === "lead")?.status).toBe("Active");
+  });
+
+  it("archives nothing when the owner will not stop its workflow", async () => {
+    mocks.confirmEndsWorkflowRuns.mockResolvedValueOnce(false);
+    await archiveFromMenu();
+    expect(mocks.confirmEndsWorkflowRuns).toHaveBeenCalledWith({ kind: "archive", workspace_id: "lead" });
+    expect(mocks.archiveWorkspace).not.toHaveBeenCalled();
     expect(useAppStore.getState().workspaces.find((w) => w.id === "lead")?.status).toBe("Active");
   });
 

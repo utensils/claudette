@@ -1,4 +1,5 @@
 import i18n from "../../i18n";
+import { openStartFormFromChat } from "../workflows/start/openStartForm";
 import {
   type NativeSlashKind,
   type SlashCommand,
@@ -1160,6 +1161,16 @@ const factoryHandler: NativeHandler = {
   },
 };
 
+const workflowHandler: NativeHandler = {
+  name: "workflow",
+  aliases: [],
+  kind: "local_action",
+  execute: (ctx, args) => {
+    openStartFormFromChat(ctx, args);
+    return { kind: "handled" as const, canonicalName: "workflow" };
+  },
+};
+
 export const NATIVE_HANDLERS: NativeHandler[] = [
   reviewHandler("review", REVIEW_PROMPT),
   reviewHandler("security-review", SECURITY_REVIEW_PROMPT),
@@ -1182,6 +1193,7 @@ export const NATIVE_HANDLERS: NativeHandler[] = [
   scheduleHandler,
   addDirHandler,
   factoryHandler,
+  workflowHandler,
 ];
 
 /** Resolve a slash command token (no leading `/`) against the native handler table. */

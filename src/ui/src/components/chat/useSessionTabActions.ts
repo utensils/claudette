@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { confirmEndsWorkflowRuns } from "../workflows/run/confirmEndsRuns";
 import { closeStripTerminalTab } from "../terminal/terminalTabActions";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
@@ -155,6 +156,8 @@ export function useSessionTabActions({
 
   const archiveSessionImmediate = useCallback(
     async (session: ChatSession) => {
+      const ending = { kind: "close_chat", chat_session_id: session.id } as const;
+      if (!(await confirmEndsWorkflowRuns(ending))) return;
       try {
         // Decide whether the backend should auto-create a replacement. We
         // skip the replacement only when this is the LAST tab in the

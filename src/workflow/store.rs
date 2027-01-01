@@ -89,6 +89,13 @@ pub enum StoreError {
     Inconsistent {
         message: String,
     },
+    /// Another workflow runs in the workspace. Nothing was saved.
+    RunActive {
+        run: String,
+    },
+    /// The approval of the workflow's commands ended since the start was
+    /// checked. Nothing was saved.
+    CommandsNotApproved,
     Database(rusqlite::Error),
 }
 
@@ -101,6 +108,8 @@ impl StoreError {
             Self::Definition(_) => "invalid_definition",
             Self::Unreadable { .. } => "unreadable",
             Self::Inconsistent { .. } => "inconsistent",
+            Self::RunActive { .. } => "workflow_run_active",
+            Self::CommandsNotApproved => "commands_need_approval",
             Self::Database(_) => "database",
         }
     }
@@ -129,6 +138,12 @@ impl fmt::Display for StoreError {
                 write!(f, "the run's {what} cannot be read: {message}")
             }
             Self::Inconsistent { message } => write!(f, "the run contradicts itself: {message}"),
+            Self::RunActive { run } => {
+                write!(f, "the workflow run `{run}` is active in this workspace")
+            }
+            Self::CommandsNotApproved => {
+                write!(f, "the workflow runs commands you have not approved")
+            }
             Self::Database(e) => write!(f, "workflow storage: {e}"),
         }
     }
@@ -223,22 +238,45 @@ fn insert_run(db: &Database, run: &NewRun<'_>, origin: Option<&WorkflowOrigin>) 
 /// [`create_run`] and [`Event::Start`] in one transaction: after an error there
 /// is no run.
 pub fn start_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
-    start(db, run, None)
+    start(db, run, None, |_| Ok(()))
 }
 
 /// [`start_run`] for a workflow. Check [`access::read_only_writers`] first.
 /// Every bot a step names needs its copy in `bots`, by that name.
+///
+/// A workspace has one workflow at a time. That is looked at while the write
+/// lock is held, so of two starts at once the second finds the first.
 pub fn start_workflow_run(
     db: &Database,
     run: &NewRun<'_>,
     origin: &WorkflowOrigin,
 ) -> Stored<String> {
-    start(db, run, Some(origin))
+    start_workflow_run_with(db, run, origin, |_| Ok(()))
 }
 
-fn start(db: &Database, run: &NewRun<'_>, origin: Option<&WorkflowOrigin>) -> Stored<String> {
-    // Held on `db`'s own connection, so `insert_run` writes inside it.
+/// [`start_workflow_run`], and `also` in the same transaction.
+pub(super) fn start_workflow_run_with(
+    db: &Database,
+    run: &NewRun<'_>,
+    origin: &WorkflowOrigin,
+    also: impl FnOnce(&Database) -> Stored,
+) -> Stored<String> {
+    start(db, run, Some(origin), also)
+}
+
+fn start(
+    db: &Database,
+    run: &NewRun<'_>,
+    origin: Option<&WorkflowOrigin>,
+    also: impl FnOnce(&Database) -> Stored,
+) -> Stored<String> {
+    // Held on `db`'s own connection, so `insert_run` and `also` write inside it.
     let tx = db.workflow_tx()?;
+    if origin.is_some()
+        && let Some(run) = tx.active_workflow_in(run.workspace_id)?
+    {
+        return Err(StoreError::RunActive { run });
+    }
     let id = insert_run(db, run, origin)?;
     let stored = tx.stored_run(&id)?.ok_or_else(|| no_such_run(&id))?;
     if let Applied::Ignored(why) = advance(&tx, &id, &stored, &Event::Start, None)? {
@@ -246,6 +284,7 @@ fn start(db: &Database, run: &NewRun<'_>, origin: Option<&WorkflowOrigin>) -> St
             message: format!("a new run did not start: {why:?}"),
         });
     }
+    also(db)?;
     tx.commit()?;
     Ok(id)
 }

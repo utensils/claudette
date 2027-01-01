@@ -27,9 +27,9 @@
 //!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
 //! up: runs that never started, claims, agents out of time, `cancel` actions,
-//! and runs whose chat or workspace was archived or put to sleep. The one thing nobody cleans
-//! up is an empty chat tab, when the app dies between creating it and
-//! recording it.
+//! and runs whose chat or workspace was archived or put to sleep ([`sleep`] says
+//! which). The one thing nobody cleans up is an empty chat tab, when the app dies
+//! between creating it and recording it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -42,7 +42,7 @@ pub(super) use self::bot::BotCopy;
 use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
 use super::state::Position;
 use super::store::{self, Applied, ClaimOwner, OpenAction, StoreError};
-use super::workspace_turn::{Blocked, Editor, Taking, WorkspaceTurns};
+use super::workspace_turn::{Blocked, Editor, EditorKind, Taking, WorkspaceTurns};
 use crate::agent_host::deadline::{DeadlineState, deadline_after, deadline_state};
 use crate::agent_host::turn::{self, RunPhase, TurnAction, TurnEnd};
 use crate::agent_host::{AgentHost, SendSpec};
@@ -60,14 +60,18 @@ mod answer;
 mod bot;
 mod brief;
 mod choose;
+mod command;
 mod commit;
 mod context;
-mod detail;
+pub mod detail;
 mod output;
+pub mod preflight;
 mod report;
 mod runtime;
 mod session;
+mod sleep;
 mod start;
+mod start_workflow;
 mod step;
 mod task;
 #[cfg(test)]
@@ -80,6 +84,7 @@ use runtime::Busy;
 pub use runtime::WorkflowRuntime;
 pub(super) use start::has_text_of;
 pub use start::{StartBots, StartError};
+pub use start_workflow::StartWorkflowError;
 
 /// Why an agent gave no result. The `error` of its row.
 pub mod reason {
@@ -100,9 +105,16 @@ pub mod reason {
     /// The bot is done, and git could not commit. Followed by what git said.
     pub const COMMIT_FAILED: &str = "commit_failed";
     /// A command or source control action that somebody began and did not end.
+    /// For a command that may still run, followed by [`MAY_STILL_RUN`].
     pub const INTERRUPTED: &str = "interrupted";
+    pub const MAY_STILL_RUN: &str = "may_still_run";
     /// What the agent's row keeps of its work cannot be read. Followed by why.
     pub const DAMAGED_NOTES: &str = "damaged_notes";
+    /// A command that is not the one of its step any more.
+    pub const COMMAND_CHANGED: &str = "command_changed";
+    /// A command ended without a result. Followed by the code of the
+    /// `NoResult` in its `CommandResult`, which says more.
+    pub const NO_RESULT: &str = "no_result";
     /// This version cannot carry the action out.
     pub const NOT_SUPPORTED: &str = "not_supported";
 }
@@ -360,7 +372,7 @@ impl Executor {
         if let Err(e) = self.forget_deleted().await {
             warn("all", "could not forget what was deleted", &e);
         }
-        Ok(())
+        self.end_left_commands().await
     }
 
     /// The agents this process answers for whose time is up.
@@ -473,6 +485,17 @@ impl Executor {
         let Some(busy) = self.runtime.begin(&open.run_id, &open.action_id) else {
             return Ok(());
         };
+        // Another pass may have settled it or given it back since it was
+        // listed. Then it did not begin, or is done.
+        if open.claimed
+            && !self.open()?.holds_workflow_action(
+                &open.run_id,
+                &open.action_id,
+                &me.to_string(),
+            )?
+        {
+            return Ok(());
+        }
         if !open.claimed
             && store::claim_action(&self.open()?, &open.run_id, &open.action_id, me)?.is_none()
         {
@@ -498,10 +521,14 @@ impl Executor {
                 }
                 self.runtime.until_committed(&open.run_id, target).await;
                 self.end_leftover_commit(&open.run_id, target).await;
+                self.end_command(&open.run_id, target).await?;
                 store::finish_cancel(&self.open()?, &open.run_id, &open.action_id, me)?;
                 Ok(())
             }
-            _ => self.run_action(&open.run_id, &action, !open.claimed).await,
+            _ => {
+                let anew = !open.claimed;
+                self.run_action(&open.run_id, &action, anew, &busy).await
+            }
         }
     }
 
@@ -786,6 +813,7 @@ impl Executor {
                     action_id: turn.action_id.clone(),
                     session_id: session.into(),
                     bot: turn.bot.clone(),
+                    kind: EditorKind::Bot,
                 };
                 match taking.record(&self.open()?, editor, may_send)? {
                     Ok(taken) => taken,
@@ -1147,8 +1175,8 @@ impl Executor {
         }
     }
 
-    /// Stop every run of a workspace that is being archived or put to sleep,
-    /// also those that wait.
+    /// Stop every run of a workspace that is being archived, also those that
+    /// wait. For sleep, see [`Self::sleep_workspace_runs`].
     pub async fn stop_workspace_runs(&self, workspace_id: &str) {
         self.stop_all(|db| db.active_workflow_runs_of_workspace(workspace_id))
             .await;

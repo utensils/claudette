@@ -55,5 +55,6 @@
   },
   "unhandled_asks": "{{results}}: あなたに確認",
   "unhandled_goes": "{{results}}: {{target}} へ",
-  "and_more": "ほか {{number}} 件"
+  "and_more": "ほか {{number}} 件",
+  "taken": "通過"
 }

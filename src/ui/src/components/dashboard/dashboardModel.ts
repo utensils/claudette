@@ -7,6 +7,10 @@ import type { SessionAttentionKind } from "../../types/chat";
 import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
 import { subagentSessionKey } from "../../types/subagent";
 import { workspaceRowBadge } from "../sidebar/workspaceRowState";
+import { runAsks } from "../workflows/run/askingRuns";
+import type { ActiveWorkflowRun } from "../../types/workflowRuns";
+import { readableName } from "../../utils/readableName";
+import { revealHidden } from "../../utils/revealInvisible";
 import { parseChatTimestamp } from "../../utils/parseChatTimestamp";
 
 /** Status filter chips, left to right. `review` = done + plan. */
@@ -103,6 +107,8 @@ export interface NeedsYouInput {
   planApprovals: Record<string, { planContent?: string | null } | undefined>;
   /** Pending sub-agent approvals, keyed by `subagentSessionKey`. */
   subagentControls?: Record<string, readonly unknown[] | undefined>;
+  /** Workflows at work: one that asks the owner is a question in its chat. */
+  workflowRuns?: readonly ActiveWorkflowRun[];
 }
 
 /** First meaningful line of a markdown plan, without heading or list marks. */
@@ -150,6 +156,13 @@ export function deriveNeedsYou(input: NeedsYouInput): NeedsYouItem[] {
         });
       }
     }
+    for (const run of input.workflowRuns ?? []) {
+      const sessionId = run.chat_session_id;
+      if (run.workspace_id !== ws.id || run.status !== "needs_owner" || !sessionId) continue;
+      if (items.some((i) => i.kind === "question" && i.sessionId === sessionId)) continue;
+      const summary = revealHidden(run.title ?? readableName(run.workflow_id));
+      items.push({ kind: "question", workspaceId: ws.id, sessionId, summary });
+    }
   }
   return items;
 }
@@ -171,7 +184,8 @@ export function attentionFlagsByWorkspace(input: NeedsYouInput): Map<string, Wor
       attention_kind: s.attention_kind ?? null,
     }));
     // Unread completions and busy state are the card's own concern.
-    const badge = workspaceRowBadge(sessions, false, undefined);
+    const asks = runAsks(input.workflowRuns, ws.id);
+    const badge = workspaceRowBadge(sessions, false, undefined, false, asks);
     if (badge === "ask") flags.set(ws.id, { question: true, plan: false });
     else if (badge === "plan") flags.set(ws.id, { question: false, plan: true });
   }

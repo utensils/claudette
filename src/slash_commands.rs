@@ -303,6 +303,14 @@ pub fn native_command_registry() -> Vec<SlashCommand> {
         argument_hint: Some("[goal | status]".to_string()),
         kind: Some(NativeKind::LocalAction),
     });
+    commands.push(SlashCommand {
+        name: "workflow".to_string(),
+        description: "Run a workflow in this workspace".to_string(),
+        source: "builtin".to_string(),
+        aliases: Vec::new(),
+        argument_hint: Some("[what it should do]".to_string()),
+        kind: Some(NativeKind::LocalAction),
+    });
     commands
 }
 

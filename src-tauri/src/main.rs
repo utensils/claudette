@@ -1285,8 +1285,13 @@ fn main() {
             commands::bots::revoke_repository_bot_approval,
             commands::workflow::start_bot_run,
             commands::workflow::stop_workflow_run,
+            commands::workflow::workflows::preflight_workflow_run,
+            commands::workflow::workflows::start_workflow_run,
+            commands::workflow::workflows::list_active_workflow_runs,
+            commands::workflow::workflows::list_workflow_runs_ended_by,
             commands::workflow::answer_workflow_run,
             commands::workflow::get_workflow_run,
+            commands::workflow::get_workflow_command_output,
             commands::workflow::list_workflow_runs,
             commands::workflow::turn::get_workspace_turn,
             commands::workflow_definitions::list_workflow_definitions,
@@ -1295,6 +1300,9 @@ fn main() {
             commands::workflow_definitions::create_workflow_definition,
             commands::workflow_definitions::update_workflow_definition,
             commands::workflow_definitions::delete_workflow_definition,
+            commands::workflow_definitions::get_workflow_commands,
+            commands::workflow_definitions::approve_workflow_commands,
+            commands::workflow_definitions::revoke_workflow_commands_approval,
             commands::bundle::export_claudette_bundle,
             commands::bundle::preview_claudette_bundle_import,
             commands::bundle::apply_claudette_bundle_import,
@@ -1770,6 +1778,8 @@ fn shutdown_runtime_handler(_app: &tauri::AppHandle, _event: tauri::RunEvent) {
             // (e.g. cargo-watch's nxv serve) that a plain PG signal —
             // or a bare TerminateProcess on Windows — would miss.
             cleanup_subprocesses_on_exit(&app_state);
+            // The commands of workflows were told to end by `shut_down` above.
+            commands::workflow::end_commands(_app);
 
             // try_write avoids blocking if another thread holds the lock
             // during shutdown — in that case Drop will still fire.

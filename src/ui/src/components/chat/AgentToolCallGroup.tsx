@@ -22,9 +22,9 @@ import {
   agentResultText,
   agentTaskState,
   isAgentRunningState,
-  withHostAgentStatus,
+  withHostAgentRun,
 } from "./agentActivityDisplay";
-import { useHostAgentStatuses } from "../../hooks/useHostAgentStatus";
+import { useHostAgentRuns } from "../../hooks/useHostAgentStatus";
 import { SubagentModelChip } from "./SubagentModelChip";
 import { StopAgentsButton } from "./StopAgentButton";
 import { AgentRecencyLabel, ToolCallSparkline } from "./SubagentRowParts";
@@ -74,10 +74,10 @@ export const AgentToolCallGroup = memo(function AgentToolCallGroup({
   live?: boolean;
 }) {
   const { t } = useTranslation("chat");
-  const [hostStatus] = useHostAgentStatuses([savedActivity.toolUseId], sessionId);
+  const [hostRun] = useHostAgentRuns([savedActivity], sessionId);
   const activity = useMemo(
-    () => withHostAgentStatus(savedActivity, hostStatus),
-    [savedActivity, hostStatus],
+    () => withHostAgentRun(savedActivity, hostRun),
+    [savedActivity, hostRun],
   );
   const [showAllCalls, setShowAllCalls] = useState(false);
   const [showFullResult, setShowFullResult] = useState(false);

@@ -2,8 +2,9 @@ import { useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { Repository } from "../../../types/repository";
-import type { WorkflowList as Listing, WorkflowSource } from "../../../types/workflowDefinitions";
-import { Icon, Surface } from "../../ui";
+import type { ListedWorkflow, WorkflowList as Listing, WorkflowSource } from "../../../types/workflowDefinitions";
+import { Button, Icon, Surface } from "../../ui";
+import { startable } from "../start/startModel";
 import { readWorkflow } from "../map";
 import { revealHidden } from "../../../utils/revealInvisible";
 import { IconStrip } from "./IconStrip";
@@ -30,11 +31,12 @@ interface WorkflowListProps {
   repositories: Repository[];
   repository: Repository | null;
   onOpen: (key: string) => void;
+  onRun: (listed: ListedWorkflow) => void;
   onCopied: () => void;
 }
 
 /** Yours, From this repository, Built in. */
-export function WorkflowList({ rows, list, bots, repositories, repository, onOpen, onCopied }: WorkflowListProps) {
+export function WorkflowList({ rows, list, bots, repositories, repository, onOpen, onRun, onCopied }: WorkflowListProps) {
   const { t } = useTranslation("workflows");
   const id = useId();
   const setRepository = useAppStore((s) => s.setWorkflowsRepositoryId);
@@ -45,7 +47,13 @@ export function WorkflowList({ rows, list, bots, repositories, repository, onOpe
     return (
       <Surface as="ul" className={styles.list}>
         {mine.map((row) => (
-          <WorkflowRow key={row.key} row={row} bots={bots} onOpen={onOpen} />
+          <WorkflowRow
+            key={row.key}
+            row={row}
+            bots={bots}
+            onOpen={onOpen}
+            onRun={repository ? onRun : undefined}
+          />
         ))}
       </Surface>
     );
@@ -103,7 +111,17 @@ export function WorkflowList({ rows, list, bots, repositories, repository, onOpe
   );
 }
 
-function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: BotView | null; onOpen: (key: string) => void }) {
+function WorkflowRow({
+  row,
+  bots,
+  onOpen,
+  onRun,
+}: {
+  row: Row;
+  bots: BotView | null;
+  onOpen: (key: string) => void;
+  onRun?: (listed: ListedWorkflow) => void;
+}) {
   const { t } = useTranslation("workflows");
   const { t: tMap } = useTranslation("workflowMap");
   const about = useId();
@@ -174,6 +192,17 @@ function WorkflowRow({ row, bots, onOpen }: { row: Row; bots: BotView | null; on
         </div>
       </div>
       <IconStrip steps={strip} />
+      {onRun && startable(listed) && (
+        <Button
+          size="sm"
+          data-run={`${row.listed.source}:${listed.id}`}
+          aria-label={t("run_named", { title: revealHidden(titleOf(definition, listed)) || t("untitled") })}
+          icon={<Icon name="play" size={14} />}
+          onClick={() => onRun(listed)}
+        >
+          {t("start.run")}
+        </Button>
+      )}
     </li>
   );
 }

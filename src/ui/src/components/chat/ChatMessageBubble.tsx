@@ -7,6 +7,8 @@ import {
   type DownloadableAttachment,
   openAttachmentWithDefaultApp,
 } from "../../utils/attachmentDownload";
+import { withDocumentLinks } from "../../utils/documentLinks";
+import { DocumentLink } from "./documents/DocumentLink";
 import { detectFileReferences } from "../../utils/filePathLinks";
 import { ChatAuthFailureCallout } from "../auth/ChatAuthFailureCallout";
 import { MessageDocRefPills, useUserMessageDocRefs } from "./documents/MessageDocRefPills";
@@ -84,7 +86,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     () =>
       shouldRenderAsMarkdown(msg.role)
         ? null
-        : renderFileLinkedPlainText(userText, {
+        : renderLinkedPlainText(userText, {
             animated: false,
             styles: {
               ultrathinkChar: styles.ultrathinkChar,
@@ -261,7 +263,7 @@ function MessageAttachmentGallery({
   );
 }
 
-function renderFileLinkedPlainText(
+function renderLinkedPlainText(
   text: string,
   options: {
     animated: boolean;
@@ -270,10 +272,11 @@ function renderFileLinkedPlainText(
     openFile: (path: string) => boolean;
   },
 ): React.ReactNode {
-  const matches = detectFileReferences(text).flatMap((match) => {
+  const files = detectFileReferences(text).flatMap((match) => {
     const resolvedPath = options.resolveFilePath(match.path);
     return resolvedPath ? [{ ...match, resolvedPath }] : [];
   });
+  const matches = withDocumentLinks(text, files);
   if (matches.length === 0) {
     return renderUltrathinkText(text, options);
   }
@@ -288,8 +291,16 @@ function renderFileLinkedPlainText(
         </React.Fragment>,
       );
     }
-    const label = match.text ?? match.path;
-    nodes.push(
+    nodes.push("href" in match ? (
+      <DocumentLink
+        key={match.start}
+        className="cc-file-path-link"
+        documentId={match.documentId}
+        version={match.version}
+      >
+        {match.href}
+      </DocumentLink>
+    ) : (
       <button
         type="button"
         className="cc-file-path-link"
@@ -297,9 +308,9 @@ function renderFileLinkedPlainText(
         key={`file-${match.start}-${match.end}`}
         onClick={() => options.openFile(match.resolvedPath)}
       >
-        {label}
-      </button>,
-    );
+        {match.text ?? match.path}
+      </button>
+    ));
     cursor = match.end;
   }
   if (cursor < text.length) {

@@ -1,0 +1,127 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge-highlight);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.card p {
+  margin: 0;
+}
+
+.header,
+.actions,
+.strip {
+  display: flex;
+  align-items: center;
+}
+
+.header {
+  gap: var(--space-2);
+}
+
+.title {
+  min-width: 0;
+  font-weight: var(--type-body-strong-weight);
+  overflow-wrap: anywhere;
+}
+
+.state {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.actions {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.strip {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.tile[data-status="done"] {
+  border-color: var(--badge-done);
+}
+
+.tile[data-status="running"] {
+  border: 2px solid var(--accent-primary);
+}
+
+.tile[data-status="needs_owner"] {
+  border: 2px solid var(--badge-ask);
+}
+
+.tile[data-status="problem"] {
+  border: 2px dashed var(--status-stopped);
+}
+
+.tile[data-status="not_reached"] {
+  opacity: 0.5;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.plan {
+  max-height: 320px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  background: var(--chat-input-bg);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.comment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.comment textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--chat-input-bg);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font: inherit;
+  resize: vertical;
+}
+
+.comment textarea:focus-visible,
+.plan:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.error {
+  color: var(--status-stopped);
+}

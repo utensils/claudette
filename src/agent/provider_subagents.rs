@@ -9,6 +9,9 @@ use super::{AgentEvent, ControlRequestInner, StreamEvent, SubagentRunUpdate};
 pub(super) struct ChildApprovals {
     // Server request IDs are unique across this connection, including children.
     pending: Arc<Mutex<HashMap<String, PendingChildRequest>>>,
+    // Codex and ACP can report active children before the process observer
+    // subscribes or while its broadcast receiver is lagging.
+    live: Arc<Mutex<HashMap<String, SubagentRunUpdate>>>,
 }
 
 struct PendingChildRequest {
@@ -66,6 +69,14 @@ impl ChildControlReplay {
             });
             false
         });
+        if after_lag {
+            let live = self
+                .approvals
+                .live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            events.extend(live.values().cloned().map(AgentEvent::SubagentRun));
+        }
         let mut waiting = HashSet::new();
         for request in pending.values() {
             if after_lag
@@ -98,6 +109,47 @@ impl ChildControlReplay {
 }
 
 impl ChildApprovals {
+    /// Remember only live provider observations. Completed history is owned
+    /// by the database and must never be replayed as a new assignment.
+    pub(super) fn emit_run(&self, tx: &broadcast::Sender<AgentEvent>, update: SubagentRunUpdate) {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        match update.status.as_deref() {
+            Some("completed" | "failed" | "stopped" | "disconnected") => {
+                live.remove(&update.run_id);
+            }
+            _ => {
+                if let Some(run) = live.get_mut(&update.run_id) {
+                    // Keep proof of a new attempt through ordinary progress
+                    // so a late subscriber can reopen the previous terminal row.
+                    if update.status.is_some()
+                        && !(run.status.as_deref() == Some("resumed")
+                            && matches!(update.status.as_deref(), Some("running" | "delegated")))
+                    {
+                        run.status.clone_from(&update.status);
+                    }
+                    if update.assignment.is_some() {
+                        run.assignment.clone_from(&update.assignment);
+                    }
+                    if update.tool_use_id.is_some() {
+                        run.tool_use_id.clone_from(&update.tool_use_id);
+                    }
+                    if update.model.is_some() {
+                        run.model.clone_from(&update.model);
+                    }
+                    if update.summary.is_some() {
+                        run.summary.clone_from(&update.summary);
+                    }
+                    if update.parent_run_id.is_some() {
+                        run.parent_run_id.clone_from(&update.parent_run_id);
+                    }
+                } else if update.status.is_some() {
+                    live.insert(update.run_id.clone(), update.clone());
+                }
+            }
+        }
+        let _ = tx.send(AgentEvent::SubagentRun(update));
+    }
+
     pub(super) fn replay(&self, harness: &'static str) -> ChildControlReplay {
         ChildControlReplay {
             approvals: self.clone(),
@@ -226,6 +278,7 @@ impl ChildApprovals {
     /// including requests made after the launching parent turn ended.
     pub(super) fn closed(&self, tx: &broadcast::Sender<AgentEvent>) {
         let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).clear();
         for (_, request) in pending.drain() {
             let _ = tx.send(AgentEvent::SubagentControlResolved {
                 tool_use_id: request.host_id,
@@ -257,6 +310,34 @@ mod tests {
             panic!("expected child control")
         };
         tool_use_id
+    }
+
+    #[test]
+    fn restores_only_live_workers_with_their_latest_details_after_startup_or_lag() {
+        let approvals = ChildApprovals::default();
+        let (tx, _) = broadcast::channel(1);
+        let mut run = SubagentRunUpdate {
+            harness: "codex".into(),
+            run_id: "a".into(),
+            assignment: Some("Review".into()),
+            status: Some("delegated".into()),
+            ..Default::default()
+        };
+        approvals.emit_run(&tx, run.clone());
+        let mut replay = approvals.replay("codex");
+        assert!(matches!(&replay.reconcile(true)[..],[AgentEvent::SubagentRun(u)] if u == &run));
+        run.assignment = None;
+        run.status = Some("resumed".into());
+        approvals.emit_run(&tx, run.clone());
+        run.status = Some("running".into());
+        approvals.emit_run(&tx, run.clone());
+        assert!(replay.reconcile(false).is_empty());
+        assert!(
+            matches!(&replay.reconcile(true)[..],[AgentEvent::SubagentRun(u)] if u.status.as_deref()==Some("resumed") && u.assignment.as_deref()==Some("Review"))
+        );
+        run.status = Some("completed".into());
+        approvals.emit_run(&tx, run);
+        assert!(replay.reconcile(true).is_empty());
     }
 
     #[test]

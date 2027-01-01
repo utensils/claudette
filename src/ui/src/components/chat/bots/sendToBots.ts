@@ -95,6 +95,12 @@ function startedRun(
     question: null,
     combined: null,
     choice: null,
+    answers: [],
+    workflow: null,
+    current_step: null,
+    asks_before_push: null,
+    steps: [],
+    history: [],
   };
 }
 

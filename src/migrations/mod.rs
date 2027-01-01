@@ -524,4 +524,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261230193418_workspace_kept_worktree.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20270101024821_subagent_resume",
+        sql: include_str!("20270101024821_subagent_resume.sql"),
+        legacy_version: None,
+    },
 ];

@@ -10,7 +10,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{WorkspaceTurn, WorkspaceTurns, lock};
+use super::{WorkspaceTurn, WorkspaceTurns, lock, recorded_editor};
 use crate::db::Database;
 
 /// Why a workspace was not closed.
@@ -96,6 +96,11 @@ impl WorkspaceTurns {
         };
         working.await?;
         unfinished_run(db_path, workspace_id)?;
-        Ok(closing)
+        // What a run that is over left running.
+        let left = Database::open(db_path).and_then(|db| recorded_editor(&db, workspace_id));
+        match left.map_err(|e| InUse::Unknown(e.to_string()))? {
+            Some(left) => Err(InUse::Run(left.run_id)),
+            None => Ok(closing),
+        }
     }
 }

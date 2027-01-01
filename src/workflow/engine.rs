@@ -25,6 +25,7 @@ use super::event::{Action, ActionKind, Event, Ignored};
 use super::format::{
     APPROVE, ASK_OWNER, AgentsStep, Definition, FailurePolicy, GateStep, RETRY, STOP, Step,
 };
+use super::graph::is_commit_gate;
 use super::state::{Decision, Evidence, Position, Problem, RunState, Why, Work, WorkStatus};
 use super::validate::{Workflow, check_roster};
 
@@ -72,6 +73,42 @@ type Handled<T = ()> = Result<T, Ignored>;
 enum By {
     Engine,
     Person,
+}
+
+/// Whether `step` may begin as the run stands, or a person has to answer about
+/// the commit first.
+fn may_begin(step: &Step, state: &RunState) -> bool {
+    !step.needs_approval() || state.decision.as_ref().is_some_and(|d| state.stands(d))
+}
+
+/// Whether a person is certain to be asked about the commit before the run
+/// gets to a source control step from where it is. `None` if it cannot get to
+/// one, or is over.
+///
+/// `false` says that it may get there without a question, not that it will.
+pub(super) fn asks_before_push(def: &Definition, state: &RunState) -> Option<bool> {
+    let now = match &state.position {
+        Position::NotStarted => def.start.as_str(),
+        _ if state.is_over() => return None,
+        _ => state.step()?,
+    };
+    let pushes = |name: &&str| matches!(def.steps.get(*name), Some(Step::Scm(_)));
+    if !def.can_follow(now).iter().any(pushes) {
+        return None;
+    }
+    // It began what it misses too often already, so now it only waits.
+    let at_gate = matches!(state.position, Position::Gate { .. });
+    if at_gate && def.steps.get(now).is_some_and(is_commit_gate) && state.rechecks >= MAX_RECHECKS {
+        return Some(true);
+    }
+    // At `AskOwner` the step has yet to begin again.
+    let begun = matches!(
+        state.position,
+        Position::Choosing { .. } | Position::Working { .. }
+    );
+    let approved = state.decision.as_ref().is_some_and(|d| state.stands(d));
+    let unasked = def.can_begin_unasked(now, begun, approved);
+    Some(!unasked.iter().any(pushes))
 }
 
 struct Run<'a> {
@@ -201,10 +238,10 @@ impl<'a> Run<'a> {
     /// begins while it stands is one that answer led to, and there are no
     /// exceptions: not for a retry, nor for another way to the step.
     fn undecided(&self, name: &str) -> Handled<Option<String>> {
-        let latest = self.state.decision.as_ref();
-        if !self.step(name)?.needs_approval() || latest.is_some_and(|d| self.state.stands(d)) {
+        if may_begin(self.step(name)?, &self.state) {
             return Ok(None);
         }
+        let latest = self.state.decision.as_ref();
         // Ask where an answer can start it, the latest answered first.
         let latest = latest.map(|d| d.gate.as_str());
         let gates: Vec<&str> = latest.into_iter().chain(self.def.commit_gates()).collect();

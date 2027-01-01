@@ -183,3 +183,21 @@ describe("workspaceRowBadge", () => {
     expect(workspaceRowBadge([], true, "Idle")).toBe("done");
   });
 });
+
+it("rejects a stale completion before it can clear a newer live task", () => {
+  const store = useAppStore.getState();
+  store.mergeSubagentRuns(null, [run("running")]);
+  store.setAgentTaskLive(SID, "toolu_1", true);
+  store.mergeSubagentRuns(null, [{ ...run("completed"), revision: 1 }]);
+  expect(live()).toBe(true);
+});
+
+it("counts a confirmed Claude resume from a snapshot without a new launch", async () => {
+  const resumed = { ...run("running"), resume_tool_use_id: "send" };
+  getSubagentRuns.mockResolvedValueOnce([resumed]);
+  await useAppStore.getState().reloadSubagentRuns(null, SID);
+  pruneForegroundAgentTasks(useAppStore.getState(), SID);
+  expect(live()).toBe(true);
+  useAppStore.getState().mergeSubagentRuns(null, [{ ...resumed, status: "completed", revision: 3 }]);
+  expect(live()).toBe(false);
+});

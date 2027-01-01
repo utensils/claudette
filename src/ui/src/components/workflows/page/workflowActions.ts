@@ -8,17 +8,18 @@ import { copyTitle, uniqueWorkflowId } from "../edit/create";
 import type { WorkflowEditing } from "../edit/WorkflowEditor";
 import { rawDefinition, titleOf } from "./pageModel";
 
-/** A new workflow that starts as `definition`. */
+/** A new workflow that starts as `definition`, which the owner has not got from anywhere. */
 export function newEditing(definition: WorkflowDefinition): WorkflowEditing {
-  return { originalId: null, revision: null, definition };
+  return { originalId: null, revision: null, definition, startedFrom: { kind: "blank" } };
 }
 
 /**
- * A copy of `definition` under an id and a title that none of `rows` has.
- * `title` is what the original is called on screen, and `say` words the copy's.
+ * A copy of `listed`, as `definition`, under an id and a title that none of
+ * `rows` has. `title` is what the original is called on screen, and `say` words the copy's.
  */
 export function duplicateEditing(
   rows: readonly ListedWorkflow[],
+  listed: ListedWorkflow,
   definition: WorkflowDefinition,
   title: string,
   say: (title: string, n: number) => string,
@@ -27,7 +28,15 @@ export function duplicateEditing(
   copy.id = uniqueWorkflowId(definition.id, rows.map((w) => w.id));
   const taken = rows.map((w) => titleOf(rawDefinition(w), w));
   copy.title = copyTitle(title, taken, say);
-  return newEditing(copy);
+  return {
+    ...newEditing(copy),
+    startedFrom: {
+      kind: "copy",
+      source: listed.source,
+      id: listed.id,
+      shown_revision: listed.shown_revision ?? null,
+    },
+  };
 }
 
 /** `chosen` are rows of `all`, the list as it was read. */

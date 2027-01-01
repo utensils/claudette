@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use tokio::sync::OnceCell;
 
+use super::super::command::StartedCommand;
 use super::super::store::ClaimOwner;
 use super::super::workspace_turn::WorkspaceTurns;
 use crate::bots::BotPermission;
@@ -23,7 +24,15 @@ pub struct WorkflowRuntime {
     begun: Mutex<HashMap<Key, Begun>>,
     /// The agents whose changes are being committed right now.
     commits: Mutex<HashSet<Key>>,
+    commands: Mutex<HashMap<Key, RunningHere>>,
     pub turns: WorkspaceTurns,
+}
+
+/// A command this process runs, from before it starts until nothing of it is
+/// left, or cannot be stopped.
+struct RunningHere {
+    workspace_id: String,
+    started: Option<StartedCommand>,
 }
 
 /// The turns of an agent.
@@ -233,6 +242,68 @@ impl WorkflowRuntime {
         self.turns.no_longer_waits(run);
         lock(&self.changes).remove(run);
         lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
+    }
+}
+
+/// This process runs a command until this is dropped. Then its action can be
+/// taken again, if it is still open.
+pub(super) struct Commanding {
+    runtime: Arc<WorkflowRuntime>,
+    key: Key,
+}
+
+impl WorkflowRuntime {
+    pub(super) fn commanding(
+        self: &Arc<Self>,
+        (run, action): (&str, &str),
+        workspace: &str,
+    ) -> Commanding {
+        let key = (run.to_string(), action.to_string());
+        let here = RunningHere {
+            workspace_id: workspace.into(),
+            started: None,
+        };
+        lock(&self.commands).insert(key.clone(), here);
+        let runtime = self.clone();
+        Commanding { runtime, key }
+    }
+
+    pub(super) fn runs_command(&self, run: &str, action: &str) -> bool {
+        lock(&self.commands).contains_key(&(run.to_string(), action.to_string()))
+    }
+
+    /// The processes of the commands that run here, in `workspace` or in all.
+    /// `None` for one that has none yet.
+    pub(super) fn commands_in(&self, workspace: Option<&str>) -> Vec<Option<StartedCommand>> {
+        let commands = lock(&self.commands);
+        let here = commands.values();
+        let here = here.filter(|c| workspace.is_none_or(|w| w == c.workspace_id));
+        here.map(|c| c.started.clone()).collect()
+    }
+}
+
+impl Commanding {
+    pub fn started(&self, process: &StartedCommand) {
+        if let Some(here) = lock(&self.runtime.commands).get_mut(&self.key) {
+            here.started = Some(process.clone());
+        }
+    }
+}
+
+impl Commanding {
+    /// The last process that was started.
+    pub fn process(&self) -> Option<StartedCommand> {
+        let commands = lock(&self.runtime.commands);
+        commands
+            .get(&self.key)
+            .and_then(|here| here.started.clone())
+    }
+}
+
+impl Drop for Commanding {
+    fn drop(&mut self) {
+        lock(&self.runtime.commands).remove(&self.key);
+        self.runtime.not_sent(&self.key.0, &self.key.1);
     }
 }
 

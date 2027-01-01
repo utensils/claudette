@@ -376,6 +376,22 @@ describe("executeCloseTab", () => {
     expect(useAppStore.getState().sessionsByWorkspace[WS]?.length).toBe(2);
   });
 
+  it("chat context: keeps the chat whose workflow the owner will not stop", async () => {
+    useAppStore.setState({
+      sessionsByWorkspace: { [WS]: [makeSession("a", { turn_count: 3 }), makeSession("b")] },
+      selectedSessionIdByWorkspaceId: { [WS]: "a" },
+    });
+    const confirmEndsRuns = vi.fn().mockResolvedValue(false);
+    const archiveChatSession = vi.fn();
+
+    executeCloseTab({ confirm: vi.fn().mockResolvedValue(true), confirmEndsRuns, archiveChatSession });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(confirmEndsRuns).toHaveBeenCalledWith({ kind: "close_chat", chat_session_id: "a" });
+    expect(archiveChatSession).not.toHaveBeenCalled();
+  });
+
   it("chat context: prompts and archives a Running session", async () => {
     // Regression for the user-reported "Cmd+W kills running sessions
     // without prompting" — previously synchronous `window.confirm()`

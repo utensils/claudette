@@ -10,6 +10,7 @@ use crate::agent::{AgentEvent, SubagentRunUpdate, provider_subagents::ChildAppro
 #[derive(Default)]
 pub(super) struct ChildThreads {
     known: HashSet<String>,
+    starts: HashSet<(String, String)>,
     approvals: ChildApprovals,
 }
 
@@ -52,7 +53,13 @@ impl ChildThreads {
                     {
                         match item["type"].as_str() {
                             Some("subAgentActivity") => {
-                                self.known.extend(string(&item["agentThreadId"]))
+                                self.known.extend(string(&item["agentThreadId"]));
+                                if item["kind"] == "started"
+                                    && let (Some(child), Some(key)) =
+                                        (string(&item["agentThreadId"]), string(&item["id"]))
+                                {
+                                    self.starts.insert((child, key));
+                                }
                             }
                             Some("collabAgentToolCall") => {
                                 if let Some(ids) = item["receiverThreadIds"].as_array() {
@@ -81,7 +88,7 @@ impl ChildThreads {
             let mut update = child_update(child);
             update.parent_run_id = (parent != root).then(|| parent.to_owned());
             update.assignment = string(&p["thread"]["agentNickname"]);
-            emit(tx, update);
+            self.approvals.emit_run(tx, update);
             return true;
         }
         let Some(thread) = p["threadId"].as_str() else {
@@ -152,7 +159,7 @@ impl ChildThreads {
                         if approval {
                             "needs_approval"
                         } else {
-                            "running"
+                            "resumed"
                         }
                         .into(),
                     );
@@ -160,7 +167,7 @@ impl ChildThreads {
                 _ => {}
             }
             if update.status.is_some() || update.summary.is_some() {
-                emit(tx, update);
+                self.approvals.emit_run(tx, update);
             }
         }
         true
@@ -185,7 +192,23 @@ impl ChildThreads {
         update.parent_run_id = (parent != root).then(|| parent.to_owned());
         match item["kind"].as_str() {
             Some("started") => {
-                update.status = Some("delegated".into());
+                // Both item notifications carry the same id. Only a new
+                // activity on a known thread is evidence of another attempt.
+                let key = string(&item["id"]);
+                if let Some(key) = &key
+                    && !self.starts.insert((id.to_owned(), key.clone()))
+                {
+                    return;
+                }
+                let fresh = key.is_some();
+                update.status = Some(
+                    if fresh && self.known.contains(id) {
+                        "resumed"
+                    } else {
+                        "delegated"
+                    }
+                    .into(),
+                );
                 update.assignment = string(&item["agentPath"]);
                 update.tool_use_id = string(&item["id"]);
                 // The model Codex resolved when it created the worker.
@@ -196,7 +219,7 @@ impl ChildThreads {
             _ => return,
         }
         self.known.insert(id.to_owned());
-        emit(tx, update);
+        self.approvals.emit_run(tx, update);
     }
 
     fn collaboration(
@@ -251,7 +274,7 @@ impl ChildThreads {
             .map(str::to_owned);
             update.summary = string(&state["message"]);
             if spawn || update.status.is_some() || update.summary.is_some() {
-                emit(tx, update);
+                self.approvals.emit_run(tx, update);
             }
         }
     }
@@ -269,10 +292,6 @@ fn child_update(id: &str) -> SubagentRunUpdate {
     }
 }
 
-fn emit(tx: &broadcast::Sender<AgentEvent>, update: SubagentRunUpdate) {
-    let _ = tx.send(AgentEvent::SubagentRun(update));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +300,53 @@ mod tests {
 
     fn message(method: &str, params: Value) -> JsonRpcMessage {
         serde_json::from_value(json!({"method":method, "params":params})).unwrap()
+    }
+
+    #[test]
+    fn fresh_activity_reopens_a_worker_but_replayed_starts_do_not() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let mut children = ChildThreads::default();
+        for (id, kind, expected) in [
+            ("launch", "started", "delegated"),
+            ("end", "completed", "completed"),
+            ("launch", "started", "ignored"),
+            ("new", "started", "resumed"),
+        ] {
+            let item =
+                json!({"type":"subAgentActivity","id":id,"agentThreadId":"worker","kind":kind});
+            children.route(
+                "parent",
+                &message("item/started", json!({"threadId":"parent","item":item})),
+                &tx,
+            );
+            if expected == "ignored" {
+                assert!(rx.try_recv().is_err());
+                assert!(
+                    children
+                        .approvals
+                        .replay("codex")
+                        .reconcile(true)
+                        .is_empty()
+                );
+                continue;
+            }
+            let AgentEvent::SubagentRun(run) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(run.status.as_deref(), Some(expected));
+        }
+        children.route(
+            "parent",
+            &message(
+                "thread/status/changed",
+                json!({"threadId":"worker","status":{"type":"active"}}),
+            ),
+            &tx,
+        );
+        let AgentEvent::SubagentRun(run) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(run.status.as_deref(), Some("resumed"));
     }
 
     #[test]

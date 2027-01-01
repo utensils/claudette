@@ -29,3 +29,17 @@ pub fn of_workspace(db: &Database, workspace_id: &str) -> WorkspaceTrust {
     }
     WorkspaceTrust::Trusted
 }
+
+/// Whether the owner can let the code of `workspace_id` run with
+/// [`crate::ops::code_trust::allow`]. The app offers that only where the
+/// database says untrusted. That also needs a commit to show the owner, which
+/// the caller looks for.
+pub fn owner_can_allow(db: &Database, workspace_id: &str) -> bool {
+    match db.workspace_code_trust(workspace_id) {
+        Ok(Some((trust, Some(worktree)))) => {
+            trust.is_untrusted()
+                && matches!(Path::new(&worktree).join(".git").try_exists(), Ok(true))
+        }
+        _ => false,
+    }
+}

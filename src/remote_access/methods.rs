@@ -264,10 +264,11 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "documents_decisions",
     "read_workspace_code_excerpt",
     // Bots and their workflow runs (#1404): a run prompts agents in a
-    // workspace. The commands that approve a bot, start one or answer for a
-    // run have no row at all, so default-deny refuses them: tests in
-    // `src/bots/tests.rs` and `src/workflow/executor/tests.rs` let no file
-    // outside the app window's commands name them.
+    // workspace. The commands that approve a bot or a workflow's commands,
+    // start a bot or a workflow, or answer for a run have no row at all, so
+    // default-deny refuses them: tests in `src/bots/tests.rs`,
+    // `src/workflow/approval/tests.rs` and `src/workflow/executor/tests.rs`
+    // let no file outside the app window's commands name them.
     "list_bots",
     "get_bot",
     "create_bot",
@@ -276,7 +277,12 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "revoke_repository_bot_approval",
     "stop_workflow_run",
     "get_workflow_run",
+    "get_workflow_command_output",
     "list_workflow_runs",
+    "list_active_workflow_runs",
+    "list_workflow_runs_ended_by",
+    "preflight_workflow_run",
+    "get_workflow_commands",
     // The user's answer when a program asks to run untrusted code (#1352).
     "answer_allow_code_request",
     // Which tab this app's window shows (#1457): cleanup spares that tab.

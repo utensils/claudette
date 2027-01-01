@@ -39,9 +39,9 @@ use mlua::{ChunkMode, Function, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Val
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 
-use super::PluginRegistry;
 use super::host_api::WorkspaceInfo;
 use super::manifest::PluginKind;
+use super::{LoadedPlugin, PluginRegistry};
 use crate::model::diff::{DiffFile, FileStatus};
 
 /// Time for one decision, both runs included. Not a plugin setting: a step
@@ -289,14 +289,13 @@ impl PluginRegistry {
             .await
     }
 
-    async fn decide_agents_within(
-        &self,
-        plugin_name: &str,
-        question: AgentsQuestion,
-        known_bots: &BTreeSet<String>,
-        repo_id: Option<&str>,
-        limit: Duration,
-    ) -> Result<AgentsAnswer, DecisionError> {
+    /// Whether the plugin exists, is on and answers this question, as far as
+    /// that is known without asking.
+    pub fn can_decide_agents(&self, plugin_name: &str) -> Result<(), DecisionError> {
+        self.agents_plugin(plugin_name).map(drop)
+    }
+
+    fn agents_plugin(&self, plugin_name: &str) -> Result<&LoadedPlugin, DecisionError> {
         let plugin = self
             .plugins
             .get(plugin_name)
@@ -319,7 +318,18 @@ impl PluginRegistry {
         {
             return Err(DecisionError::QuestionNotSupported(AGENTS_QUESTION.into()));
         }
+        Ok(plugin)
+    }
 
+    async fn decide_agents_within(
+        &self,
+        plugin_name: &str,
+        question: AgentsQuestion,
+        known_bots: &BTreeSet<String>,
+        repo_id: Option<&str>,
+        limit: Duration,
+    ) -> Result<AgentsAnswer, DecisionError> {
+        let plugin = self.agents_plugin(plugin_name)?;
         let script = read_script(&plugin.dir.join("init.lua")).await?;
         let config = self.effective_config_for_invocation(
             plugin_name,

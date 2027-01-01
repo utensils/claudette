@@ -1,8 +1,9 @@
 //! Workflow runs in the app: the commands the window calls, and the hooks the
 //! chat calls. Everything that decides is in `claudette::workflow::executor`.
 //!
-//! Only the window starts bots. No agent tool, IPC method or paired client
-//! reaches [`start_bot_run`]; a test in the core crate checks that.
+//! Only the window starts bots and workflows. No agent tool, IPC method or
+//! paired client reaches [`start_bot_run`] or
+//! [`workflows::start_workflow_run`]; a test in the core crate checks that.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -19,7 +20,9 @@ use claudette::model::workflow::WorkflowRun;
 use claudette::model::{RecipeAgent, Workspace};
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::workflow::bot_tools::{self, REPORT_TOOL};
+use claudette::workflow::command::CommandOutput;
 use claudette::workflow::event::Ignored;
+use claudette::workflow::executor::detail::command_output;
 use claudette::workflow::executor::{
     Executor, ReportError, RunDetail, StartBots, WorkflowEnv, WorkflowRuntime, run_detail,
 };
@@ -36,6 +39,7 @@ use crate::commands::workspace::resolve_env_for_workspace;
 use crate::state::{APP_SHUTTING_DOWN, AppState, AttentionKind};
 
 pub(crate) mod turn;
+pub mod workflows;
 
 /// Emitted with [`WorkflowRunUpdated`] whenever a run or one of its agents
 /// changes.
@@ -161,6 +165,13 @@ pub(crate) fn shut_down() {
     RUNTIME.turns.close();
 }
 
+/// Wait until the commands that [`shut_down`] stops are gone. Takes a few
+/// seconds at most.
+pub(crate) fn end_commands(app: &AppHandle) {
+    let executor = executor(app);
+    tauri::async_runtime::block_on(executor.end_commands_to_quit());
+}
+
 /// Pick up what the last run of the app left, then look every 30 s, until the
 /// app shuts down. Call once from app setup.
 pub(crate) fn start_supervisor(app: &AppHandle) {
@@ -258,7 +269,7 @@ pub async fn stop_workflow_run(
 
 /// The owner answers a run's question, and may write why or what to change
 /// (`comment`, at most 10,000 characters). One that is no longer open changes
-/// nothing, and the run comes back as it is now.
+/// nothing, and the run comes back as it is now. Wakes a sleeping workspace.
 #[tauri::command]
 pub async fn answer_workflow_run(
     run_id: String,
@@ -269,9 +280,11 @@ pub async fn answer_workflow_run(
     state: State<'_, AppState>,
 ) -> CmdResult<RunDetail> {
     let executor = executor(&app);
-    let answered =
-        executor.answer_run_question_with(&run_id, &action_id, &answer, comment.as_deref());
-    let answered = answered.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    let comment = comment.as_deref();
+    let answered = executor.answer_and_wake(&run_id, &action_id, &answer, comment);
+    let answered = answered
+        .await
+        .map_err(|e| CommandError::new(e.code(), e.to_string()))?;
     if let Applied::Ignored(why @ Ignored::UnknownOutcome { .. }) = answered {
         return Err(CommandError::new("invalid", why.to_string()));
     }
@@ -283,6 +296,20 @@ pub async fn answer_workflow_run(
 #[tauri::command]
 pub async fn get_workflow_run(run_id: String, state: State<'_, AppState>) -> CmdResult<RunDetail> {
     read_run(&state, &run_id)
+}
+
+/// Everything kept of what the command of a step printed, for a `command` in
+/// the run's `history` with `more_output`. At most 256 KB.
+#[tauri::command]
+pub async fn get_workflow_command_output(
+    run_id: String,
+    action_id: String,
+    state: State<'_, AppState>,
+) -> CmdResult<CommandOutput> {
+    let db = Database::open(&state.db_path).map_err(internal)?;
+    let output = command_output(&db, &run_id, &action_id)
+        .map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    output.ok_or_else(|| CommandError::new("not_found", "no output of this command is kept"))
 }
 
 #[tauri::command]
@@ -333,10 +360,16 @@ pub(crate) async fn on_session_closed(app: &AppHandle, chat_session_id: &str) {
     }
 }
 
-/// A workspace is about to be archived, or was just put to sleep. Call it
-/// before its agents are stopped, or the runs count as failed.
+/// A workspace is about to be archived. Call it before its agents are stopped,
+/// or the runs count as failed.
 pub(crate) async fn stop_workspace_runs(app: &AppHandle, workspace_id: &str) {
     executor(app).stop_workspace_runs(workspace_id).await;
+}
+
+/// A workspace was just put to sleep: stop its runs, except a workflow that
+/// only waits for the owner. Call it before its agents are stopped, as above.
+pub(crate) async fn sleep_workspace_runs(app: &AppHandle, workspace_id: &str) {
+    executor(app).sleep_workspace_runs(workspace_id).await;
 }
 
 /// A workspace is about to be deleted. Only writes to the database; the caller
@@ -352,6 +385,12 @@ pub(crate) async fn wait_for_sends(app: &AppHandle, sessions: &[String]) {
     let host = TauriHost::for_app(app);
     let locks = host.session_locks();
     futures::future::join_all(sessions.iter().map(|s| locks.wait_for_send(s))).await;
+}
+
+/// A workspace is being deleted, and its runs were settled: wait until no
+/// command of them runs in it.
+pub(crate) async fn wait_for_commands(app: &AppHandle, workspace_id: &str) {
+    executor(app).wait_for_commands(workspace_id).await;
 }
 
 /// Whether a send into the session is on its way, and may be starting its
@@ -656,7 +695,9 @@ mod tests {
         );
 
         let sleep = include_str!("../workspace_sleep.rs");
-        let steps = ["set_sleeping(", runs, bots, "stop_workspace_agents(id"];
+        // A workflow that only waits for the owner is kept.
+        let some = "workflow::sleep_workspace_runs(";
+        let steps = ["set_sleeping(", some, bots, "stop_workspace_agents(id"];
         in_order(sleep, "async fn sleep_workspace_inner(", &steps);
         let workspace = include_str!("../workspace.rs");
         let steps = [runs, bots, "agents.remove(", "ops_workspace::archive("];
@@ -685,6 +726,7 @@ mod tests {
             all,
             "wait_for_sends(",
             all,
+            "wait_for_commands(",
             "forget_deleted(",
             "remove_worktree_and",
         ];

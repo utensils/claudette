@@ -30,6 +30,24 @@ pub struct CommandOutput {
     pub dropped_bytes: u64,
 }
 
+impl CommandOutput {
+    /// The last `limit` bytes of it. The rest counts as dropped.
+    pub fn end(mut self, limit: usize) -> Self {
+        self.dropped_bytes += keep_end(&mut self.text, limit);
+        self
+    }
+}
+
+/// Cut `text` to its last `limit` bytes, and say how many that took away.
+fn keep_end(text: &mut String, limit: usize) -> u64 {
+    let mut from = text.len().saturating_sub(limit);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    text.drain(..from);
+    from as u64
+}
+
 impl std::fmt::Debug for CommandOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CommandOutput")
@@ -162,12 +180,7 @@ impl Cleaner {
     }
 
     fn cut(&mut self) {
-        let mut from = self.kept.len().saturating_sub(MAX_OUTPUT_BYTES);
-        while !self.kept.is_char_boundary(from) {
-            from += 1;
-        }
-        self.kept.drain(..from);
-        self.dropped += from as u64;
+        self.dropped += keep_end(&mut self.kept, MAX_OUTPUT_BYTES);
     }
 
     fn char(&mut self, c: char) {

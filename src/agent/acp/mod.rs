@@ -1018,10 +1018,14 @@ impl AcpSession {
                 {
                     obj.insert("_meta".to_string(), meta);
                 }
+                let id = AcpRpcId::Integer(self.next_id());
+                if method == "session/load" {
+                    self.delegations.begin_load(id.clone());
+                }
                 let response = self
                     .send_request(
                         AcpRpcRequest {
-                            id: AcpRpcId::Integer(self.next_id()),
+                            id,
                             method: method.to_string(),
                             params: Some(params),
                         },

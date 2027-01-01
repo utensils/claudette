@@ -210,6 +210,11 @@ pub mod commit;
 mod created_branch;
 pub use created_branch::delete_created_branch;
 
+mod tracked;
+mod uncommitted;
+pub use tracked::{TrackedChanges, checked_out_branch, tracked_changes};
+pub use uncommitted::has_uncommitted_changes;
+
 mod worktree_delete;
 pub use worktree_delete::{
     WORKTREE_TRASH_DIR_NAME, remove_worktree_and_branch_fast, sweep_worktree_trash,

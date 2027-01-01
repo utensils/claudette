@@ -24,8 +24,13 @@ export function StepButton({ step, decoration, selected, onSelect, starts, showL
   const sentences = [
     starts ? t("starts_here") : null,
     step.kind,
-    ...step.leads.map((lead) =>
-      t(lead.missing ? "missing_target" : "leads_to", { result: lead.result, target: lead.target }),
+    ...step.leads.map((lead, i) =>
+      [
+        t(lead.missing ? "missing_target" : "leads_to", { result: lead.result, target: lead.target }),
+        decoration?.takenLeads?.includes(i) ? t("taken") : null,
+      ]
+        .filter(Boolean)
+        .join(", "),
     ),
     step.moreLeads > 0 ? t("and_more", { number: step.moreLeads }) : null,
     step.unhandled,
@@ -59,6 +64,7 @@ export function StepButton({ step, decoration, selected, onSelect, starts, showL
               <span className={styles.leadResult}>{lead.result}</span>
               <span aria-hidden="true">→</span>
               <span>{lead.target}</span>
+              {decoration?.takenLeads?.includes(i) && <span className={styles.leadResult}>✓ {t("taken")}</span>}
             </li>
           ))}
           {step.moreLeads > 0 && <li>{t("and_more", { number: step.moreLeads })}</li>}

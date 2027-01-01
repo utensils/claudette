@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn only(step: Value) -> Workflow {
+pub(super) fn only(step: Value) -> Workflow {
     let mut step = step;
     step["stage"] = json!("in_flight");
     step["needs_approval"] = json!(false);
@@ -19,7 +19,7 @@ fn kinds() -> [Workflow; 2] {
     ]
 }
 
-fn failed(reason: &str) -> Why {
+pub(super) fn failed(reason: &str) -> Why {
     Why::ActionFailed {
         reason: reason.into(),
     }
@@ -27,13 +27,12 @@ fn failed(reason: &str) -> Why {
 
 #[tokio::test]
 async fn what_this_version_cannot_do_asks_the_owner() {
-    for workflow in kinds() {
-        let f = Fixture::with_git();
-        let run = f.start(&workflow, &Bots::new()).await;
-        f.executor.drive(Some(&run)).await;
-        assert_eq!(f.why(&run), failed("not_supported"));
-        assert_eq!(*f.env.asked.lock().unwrap(), [run]);
-    }
+    let [_, scm] = kinds();
+    let f = Fixture::with_git();
+    let run = f.start(&scm, &Bots::new()).await;
+    f.executor.drive(Some(&run)).await;
+    assert_eq!(f.why(&run), failed("not_supported"));
+    assert_eq!(*f.env.asked.lock().unwrap(), [run]);
 }
 
 /// Somebody began it and did not say how it ended. It may have done anything.
