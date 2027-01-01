@@ -201,8 +201,13 @@ async fn assert_refused(f: &Fixture, start: StartWorkflow, code: &'static str) {
 
 #[tokio::test]
 async fn preflight_and_start_agree_on_every_problem() {
-    // Those two need a run, and have tests of their own.
-    let mut met = BTreeSet::from([code::RUN_ACTIVE, code::CHAT_OF_BOT]);
+    // Two need a run and one a preflight without a workspace. They have tests
+    // of their own.
+    let mut met = BTreeSet::from([
+        code::RUN_ACTIVE,
+        code::CHAT_OF_BOT,
+        code::REPOSITORY_NOT_FOUND,
+    ]);
     for (code, setup) in refusals() {
         let f = Fixture::ready();
         let mut start = f.typed("plan", agents_only());
@@ -281,7 +286,8 @@ async fn all_problems_come_in_one_list() {
     });
     catalog::save(&f.db(), "ship", Expected::Anything, &changed).unwrap();
     f.write_file("new", "x");
-    let found = f.executor.preflight(&f.to_start("ship")).await.unwrap();
+    let asked = PreflightWorkflow::from(&f.to_start("ship"));
+    let found = f.executor.preflight(&asked).await.unwrap();
     let about: Vec<_> = (found.problems.iter())
         .map(|p| (p.code, p.step.as_deref(), p.bot.as_deref()))
         .collect();
@@ -310,4 +316,79 @@ async fn a_workflow_that_only_reads_may_start_beside_changes() {
     f.write_file("new", "x");
     one_bot(&f, &mut start, "talker");
     assert_eq!(f.checked(&start).await, []);
+}
+
+/// What the owner asks before the workspace is made.
+fn in_new_workspace(start: &StartWorkflow) -> PreflightWorkflow {
+    PreflightWorkflow {
+        workspace_id: None,
+        repository_id: Some("r1".into()),
+        chat_session_id: None,
+        ..start.into()
+    }
+}
+
+async fn checked_new(f: &Fixture, asked: &PreflightWorkflow) -> BTreeSet<&'static str> {
+    codes(&f.executor.preflight(asked).await.unwrap().problems)
+}
+
+/// Each problem either depends on the workspace and is left out, or is found
+/// without one too. None is forgotten.
+#[tokio::test]
+async fn a_preflight_for_a_new_workspace_leaves_out_only_what_needs_one() {
+    let needs_one = BTreeSet::from([
+        code::WORKSPACE_NOT_FOUND,
+        code::WORKSPACE_UNAVAILABLE,
+        code::WORKSPACE_NOT_TRUSTED,
+        code::REVIEW_WORKSPACE,
+        code::UNCOMMITTED_CHANGES,
+        code::CHANGES_UNKNOWN,
+        code::CHAT_NOT_FOUND,
+        code::CHAT_CLOSED,
+    ]);
+    for (code, setup) in refusals() {
+        let f = Fixture::ready();
+        let mut start = f.typed("plan", agents_only());
+        setup(&f, &mut start);
+        let found = checked_new(&f, &in_new_workspace(&start)).await;
+        match needs_one.contains(code) {
+            true => assert_eq!(found, BTreeSet::new(), "{code}"),
+            false => assert!(found.contains(code), "{code}: {found:?}"),
+        }
+    }
+}
+
+/// Another run or an untrusted workspace of the repository is no obstacle, and
+/// a start in that workspace still is refused.
+#[tokio::test]
+async fn a_preflight_for_a_new_workspace_ignores_the_others() {
+    let f = Fixture::ready();
+    let start = f.typed("plan", agents_only());
+    f.started(start.clone()).await;
+    let asked = in_new_workspace(&start);
+    assert_eq!(checked_new(&f, &asked).await, BTreeSet::new());
+    assert_refused(&f, start.clone(), code::RUN_ACTIVE).await;
+    // With a workspace, the repository does not count.
+    let both = PreflightWorkflow {
+        workspace_id: Some("w1".into()),
+        ..asked
+    };
+    assert_eq!(
+        checked_new(&f, &both).await,
+        BTreeSet::from([code::RUN_ACTIVE])
+    );
+}
+
+#[tokio::test]
+async fn a_preflight_needs_a_repository_that_exists() {
+    let f = Fixture::ready();
+    let asked = in_new_workspace(&f.typed("plan", agents_only()));
+    for repository_id in [None, Some("other".to_string())] {
+        let asked = PreflightWorkflow {
+            repository_id,
+            ..asked.clone()
+        };
+        let found = checked_new(&f, &asked).await;
+        assert_eq!(found, BTreeSet::from([code::REPOSITORY_NOT_FOUND]));
+    }
 }

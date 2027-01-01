@@ -81,14 +81,15 @@ impl Fixture {
             let w1 = db.list_workspaces().unwrap().remove(0);
             let trust = of_workspace(&db, "w1");
             let list = bots::effective::list(&db, Some("r1")).unwrap();
-            let check =
-                |bot: bots::ListedBot| bots::check_run(&db, &w1, &bot.entry.handle, trust).ok();
+            let check = |bot: bots::ListedBot| {
+                bots::check_run(&db, &w1.repository_id, &bot.entry.handle, trust).ok()
+            };
             list.bots.into_iter().filter_map(check).collect()
         };
         let place = self.executor.place_of("w1");
         let mut copies = Bots::new();
         for bot in &runnable {
-            let copy = self.executor.copy_bot(&place, bot).await.unwrap();
+            let copy = self.executor.copy_bot(&place.repo_path, bot).await.unwrap();
             copies.insert(
                 bot.bot().handle.clone(),
                 serde_json::to_value(copy).unwrap(),

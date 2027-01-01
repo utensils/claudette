@@ -103,6 +103,8 @@ Claudette checks everything before it starts a workflow, and names every problem
 - the plugin a step chooses its bots with is missing or turned off
 - it has a kind of step this version cannot run
 
+For a workspace that does not exist yet, Claudette can check everything that does not depend on it. It checks the rest when it starts the workflow there.
+
 When you start one, you can give your own command for each step with `needs_approval: false`, for example `bun test` instead of `make check`. It is used for that run only. Claudette offers your last one for the same step and repository the next time.
 
 A run works with its own copies of the workflow and its bots. What you edit or delete later changes nothing in it.

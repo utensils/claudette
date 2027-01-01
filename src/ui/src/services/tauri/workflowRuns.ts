@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActiveWorkflowRun,
+  PreflightWorkflowInput,
   StartBotRunInput,
   StartedWorkflow,
   StartWorkflowInput,
@@ -29,11 +30,11 @@ export function stopWorkflowRun(runId: string): Promise<WorkflowRunDetail> {
 }
 
 /** Everything that speaks against the start. Changes nothing. */
-export function preflightWorkflowRun(input: StartWorkflowInput): Promise<WorkflowPreflight> {
+export function preflightWorkflowRun(input: PreflightWorkflowInput): Promise<WorkflowPreflight> {
   return invoke("preflight_workflow_run", { input });
 }
 
-/** Start a workflow, after the same checks as `preflightWorkflowRun`. */
+/** Start a workflow in a workspace, after every check of `preflightWorkflowRun`. */
 export function startWorkflowRun(input: StartWorkflowInput): Promise<StartedWorkflow> {
   return invoke("start_workflow_run", { input });
 }

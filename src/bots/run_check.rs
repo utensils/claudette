@@ -9,7 +9,6 @@ use super::effective::{self, BotSource, Unavailable};
 use super::instructions::InstructionFile;
 use super::model::{self, Bot, BotIssue, BotPermission, DEFAULT_TIMEOUT_MINUTES};
 use crate::db::Database;
-use crate::model::Workspace;
 
 /// Whether the owner lets the workspace's files run code, as
 /// [`super::trust::of_workspace`] reads it. [`Unknown`](Self::Unknown) counts
@@ -145,20 +144,18 @@ pub(crate) fn refused_in_review(
     Ok(access.edits_files() && db.review_link_row(workspace_id)?.is_some())
 }
 
-/// Whether the bot `handle` names may run in `workspace`, and with what
-/// access. Only repository bots depend on `trust` and on approval. `trust` comes
+/// Whether the bot `handle` names may run in a workspace of the repository,
+/// and with what access. Only repository bots depend on `trust` and on approval. `trust` comes
 /// from [`super::trust::of_workspace`]; only this crate can ask, so the app
 /// cannot claim it.
 pub(crate) fn check_run(
     db: &Database,
-    workspace: &Workspace,
+    repository_id: &str,
     handle: &str,
     trust: WorkspaceTrust,
 ) -> Result<RunnableBot, BotRefusal> {
-    let list = effective::list(db, Some(&workspace.repository_id)).map_err(|e| {
-        BotRefusal::Unreadable {
-            message: e.to_string(),
-        }
+    let list = effective::list(db, Some(repository_id)).map_err(|e| BotRefusal::Unreadable {
+        message: e.to_string(),
     })?;
     let Some(listed) = list.find(handle) else {
         return Err(match list.repository_problem {

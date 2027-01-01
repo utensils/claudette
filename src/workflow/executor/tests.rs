@@ -625,7 +625,11 @@ async fn a_run_saved_without_its_start_event_begins_at_the_present_commit() {
     let run = {
         // What `start_bots` does up to its first write.
         let (place, runnable) = f.executor.check_start(&f.request(&["talker"])).unwrap();
-        let copy = f.executor.copy_bot(&place, &runnable[0]).await.unwrap();
+        let copy = f
+            .executor
+            .copy_bot(&place.repo_path, &runnable[0])
+            .await
+            .unwrap();
         let workflow = start::one_step(std::slice::from_ref(&copy)).unwrap();
         let bots = [("talker".to_string(), serde_json::to_value(&copy).unwrap())];
         let new = store::NewRun {

@@ -18,6 +18,7 @@ use super::start::StartError;
 use super::{Done, Executor, Place};
 use crate::bots::model::handle_key;
 use crate::bots::{self, BotRefusal, RunnableBot, WorkspaceTrust, effective};
+use crate::db::Database;
 use crate::git::has_uncommitted_changes;
 use crate::model::SessionStatus;
 use crate::plugin_runtime::PluginRegistry;
@@ -26,8 +27,7 @@ use crate::plugin_runtime::PluginRegistry;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StartWorkflow {
     pub workspace_id: String,
-    /// The chat the run belongs to. A preflight may leave it out, for a chat
-    /// that is yet to be made.
+    /// The chat the run belongs to. Without one nothing starts.
     pub chat_session_id: Option<String>,
     pub chat_message_id: Option<String>,
     pub source: WorkflowSource,
@@ -40,6 +40,37 @@ pub struct StartWorkflow {
     /// The owner's own commands for steps that do not ask first.
     #[serde(default)]
     pub commands: Replacements,
+}
+
+/// What [`Executor::preflight`] looks at.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PreflightWorkflow {
+    /// Where it would run. `None` for a workspace that is yet to be made.
+    pub workspace_id: Option<String>,
+    /// The repository a new workspace would be made in. Does not count beside
+    /// a `workspace_id`.
+    pub repository_id: Option<String>,
+    /// `None` for a chat that is yet to be made.
+    pub chat_session_id: Option<String>,
+    pub source: WorkflowSource,
+    pub workflow_id: String,
+    pub shown_revision: String,
+    #[serde(default)]
+    pub commands: Replacements,
+}
+
+impl From<&StartWorkflow> for PreflightWorkflow {
+    fn from(start: &StartWorkflow) -> Self {
+        Self {
+            workspace_id: Some(start.workspace_id.clone()),
+            repository_id: None,
+            chat_session_id: start.chat_session_id.clone(),
+            source: start.source,
+            workflow_id: start.workflow_id.clone(),
+            shown_revision: start.shown_revision.clone(),
+            commands: start.commands.clone(),
+        }
+    }
 }
 
 /// One reason not to start, with the step or bot it is about.
@@ -57,6 +88,8 @@ pub struct StartProblem {
 /// its fix.
 pub mod code {
     pub const WORKSPACE_NOT_FOUND: &str = "workspace_not_found";
+    /// Only from a preflight for a new workspace.
+    pub const REPOSITORY_NOT_FOUND: &str = "repository_not_found";
     /// It is archived or has no files.
     pub const WORKSPACE_UNAVAILABLE: &str = "workspace_unavailable";
     pub const WORKSPACE_NOT_TRUSTED: &str = "workspace_not_trusted";
@@ -96,8 +129,9 @@ pub mod code {
     /// None of the bots here could work at a step whose plugin chooses them.
     pub const NO_BOT_TO_CHOOSE: &str = "no_bot_to_choose";
 
-    pub const ALL: [&str; 28] = [
+    pub const ALL: [&str; 29] = [
         WORKSPACE_NOT_FOUND,
+        REPOSITORY_NOT_FOUND,
         WORKSPACE_UNAVAILABLE,
         WORKSPACE_NOT_TRUSTED,
         REVIEW_WORKSPACE,
@@ -161,6 +195,15 @@ impl Preflight {
     }
 }
 
+/// Where the workflow would run.
+struct Target {
+    repository_id: String,
+    repo_path: String,
+    trust: WorkspaceTrust,
+    /// `None` for a workspace that is yet to be made.
+    place: Option<Place>,
+}
+
 /// What a run is made of: its own copies, which later edits do not reach.
 pub(super) struct Ready {
     pub place: Place,
@@ -179,28 +222,35 @@ fn supported(step: &Step) -> bool {
 }
 
 impl Executor {
-    /// Every reason a start would be refused now. Writes nothing.
-    pub async fn preflight(&self, start: &StartWorkflow) -> Done<Preflight> {
-        Ok(self.check_workflow(start).await?.0)
+    /// Every reason a start would be refused now. Writes nothing. For a
+    /// workspace that is yet to be made it leaves out what depends on one; the
+    /// start then looks at that too.
+    pub async fn preflight(&self, asked: &PreflightWorkflow) -> Done<Preflight> {
+        Ok(self.check(asked).await?.0)
     }
 
     /// What speaks against the start, and what the run would be made of as far
-    /// as that is known. Without the workspace or a valid workflow nothing is.
+    /// as that is known.
     pub(super) async fn check_workflow(
         &self,
         start: &StartWorkflow,
     ) -> Done<(Preflight, Option<Ready>)> {
+        self.check(&start.into()).await
+    }
+
+    /// Nothing is ready without a workspace and a valid workflow.
+    async fn check(&self, asked: &PreflightWorkflow) -> Done<(Preflight, Option<Ready>)> {
         let mut found = Preflight::default();
-        let (place, trust) = self.check_place(start, &mut found)?;
-        let repository = place.as_ref().map(|p| p.workspace.repository_id.as_str());
-        let definition = self.check_definition(start, repository, &mut found)?;
-        let (Some(place), Some(definition)) = (place, definition) else {
+        let target = self.check_target(asked, &mut found)?;
+        let repository = target.as_ref().map(|t| t.repository_id.as_str());
+        let definition = self.check_definition(asked, repository, &mut found)?;
+        let (Some(target), Some(definition)) = (target, definition) else {
             return Ok((found, None));
         };
 
         let writes = definition.steps.iter().find(|(_, step)| step.writes());
-        if let Some((step, _)) = writes {
-            if self.open()?.review_link_row(&start.workspace_id)?.is_some() {
+        if let (Some((step, _)), Some(place)) = (writes, &target.place) {
+            if self.open()?.review_link_row(&place.workspace.id)?.is_some() {
                 found.about(
                     code::REVIEW_WORKSPACE,
                     Some(step),
@@ -233,12 +283,11 @@ impl Executor {
                 );
             }
         }
-        let mut bots = self
-            .check_bots(&place, &definition, trust, &mut found)
+        let mut bots = self.check_bots(&target, &definition, &mut found).await?;
+        self.check_choosers(&target, &definition, &mut bots, &mut found)
             .await?;
-        self.check_choosers(&place, &definition, trust, &mut bots, &mut found)
-            .await?;
-        let ready = Workflow::new(definition).ok().map(|workflow| Ready {
+        let workflow = Workflow::new(definition).ok();
+        let ready = target.place.zip(workflow).map(|(place, workflow)| Ready {
             place,
             workflow,
             bots,
@@ -246,22 +295,25 @@ impl Executor {
         Ok((found, ready))
     }
 
-    /// The workspace and the chat.
-    fn check_place(
+    /// The workspace and the chat, or the repository of a new workspace.
+    fn check_target(
         &self,
-        start: &StartWorkflow,
+        asked: &PreflightWorkflow,
         found: &mut Preflight,
-    ) -> Done<(Option<Place>, WorkspaceTrust)> {
+    ) -> Done<Option<Target>> {
         let db = self.open()?;
+        let Some(workspace_id) = asked.workspace_id.as_deref() else {
+            return check_repository(&db, asked, found);
+        };
         let workspaces = db.list_workspaces()?;
-        let workspace = workspaces.into_iter().find(|w| w.id == start.workspace_id);
+        let workspace = workspaces.into_iter().find(|w| w.id == workspace_id);
         let Some(workspace) = workspace else {
             found.add(code::WORKSPACE_NOT_FOUND, "the workspace does not exist");
-            return Ok((None, WorkspaceTrust::Unknown));
+            return Ok(None);
         };
         let place = Place::awake_or_not(&db, workspace)?;
         // Read here, so that no caller can claim it.
-        let trust = bots::trust::of_workspace(&db, &start.workspace_id);
+        let trust = bots::trust::of_workspace(&db, workspace_id);
         if place.is_none() {
             found.add(
                 code::WORKSPACE_UNAVAILABLE,
@@ -273,15 +325,15 @@ impl Executor {
                 "the workspace is not trusted to run its code",
             );
         }
-        if db.active_workflow_in(&start.workspace_id)?.is_some() {
+        if db.active_workflow_in(workspace_id)?.is_some() {
             found.add(
                 code::RUN_ACTIVE,
                 "another workflow is running in this workspace",
             );
         }
-        if let Some(chat) = &start.chat_session_id {
+        if let Some(chat) = &asked.chat_session_id {
             let chat = db.get_chat_session(chat)?;
-            match chat.filter(|c| c.workspace_id == start.workspace_id) {
+            match chat.filter(|c| c.workspace_id == workspace_id) {
                 None => found.add(code::CHAT_NOT_FOUND, "the workspace has no such chat"),
                 Some(chat) if chat.status != SessionStatus::Active => {
                     found.add(code::CHAT_CLOSED, "the chat is closed");
@@ -292,13 +344,18 @@ impl Executor {
                 Some(_) => {}
             }
         }
-        Ok((place, trust))
+        Ok(place.map(|place| Target {
+            repository_id: place.workspace.repository_id.clone(),
+            repo_path: place.repo_path.clone(),
+            trust,
+            place: Some(place),
+        }))
     }
 
     /// The workflow and its commands. Returns the run's copy of it.
     fn check_definition(
         &self,
-        start: &StartWorkflow,
+        asked: &PreflightWorkflow,
         repository: Option<&str>,
         found: &mut Preflight,
     ) -> Done<Option<Definition>> {
@@ -312,17 +369,17 @@ impl Executor {
                 return Ok(None);
             }
         };
-        let wanted = id_key(&start.workflow_id);
+        let wanted = id_key(&asked.workflow_id);
         let mut named = listed
             .into_iter()
-            .filter(|w| w.source == start.source && id_key(&w.id) == wanted)
+            .filter(|w| w.source == asked.source && id_key(&w.id) == wanted)
             .peekable();
         if named.peek().is_none() {
             found.add(code::WORKFLOW_NOT_FOUND, "there is no such workflow");
             return Ok(None);
         }
         let seen = |w: &catalog::ListedWorkflow| {
-            w.shown_revision.as_deref() == Some(start.shown_revision.as_str())
+            w.shown_revision.as_deref() == Some(asked.shown_revision.as_str())
         };
         // Two files of a repository can have one id.
         let Some(listed) = named.find(seen) else {
@@ -337,7 +394,7 @@ impl Executor {
             found.add(code::WORKFLOW_INVALID, issues.join("; "));
             return Ok(None);
         };
-        match approval::of(&db, start.source, repository, definition) {
+        match approval::of(&db, asked.source, repository, definition) {
             Ok(approval) => {
                 if !approval.status.may_run() {
                     found.add(
@@ -350,10 +407,10 @@ impl Executor {
             Err(e) => found.add(code::COMMANDS_NEED_APPROVAL, e.to_string()),
         }
         if let Some(repository) = repository {
-            found.check_commands = check_commands::list(&db, repository, start.source, definition)?;
+            found.check_commands = check_commands::list(&db, repository, asked.source, definition)?;
         }
         let mut copy = definition.clone();
-        for (step, why) in check_commands::replace(&mut copy, &start.commands) {
+        for (step, why) in check_commands::replace(&mut copy, &asked.commands) {
             let (code, message) = match why {
                 BadReplacement::NotReplaceable => (
                     code::COMMAND_NOT_REPLACEABLE,
@@ -375,9 +432,8 @@ impl Executor {
     /// names it. Returns their copies.
     async fn check_bots(
         &self,
-        place: &Place,
+        target: &Target,
         definition: &Definition,
-        trust: WorkspaceTrust,
         found: &mut Preflight,
     ) -> Done<Bots> {
         let mut named: BTreeMap<String, (&str, &str)> = BTreeMap::new();
@@ -392,7 +448,7 @@ impl Executor {
         {
             let db = self.open()?;
             for (key, (step, bot)) in &named {
-                match bots::check_run(&db, &place.workspace, bot, trust) {
+                match bots::check_run(&db, &target.repository_id, bot, target.trust) {
                     Ok(bot) => {
                         runnable.insert(key.clone(), bot);
                     }
@@ -416,7 +472,7 @@ impl Executor {
         let mut copies = Bots::new();
         for (key, runnable) in &runnable {
             let (step, bot) = named[key];
-            match self.copy_bot(place, runnable).await {
+            match self.copy_bot(&target.repo_path, runnable).await {
                 Ok(copy) => {
                     copies.insert(copy.bot.handle.clone(), copy.to_value()?);
                 }
@@ -439,9 +495,8 @@ impl Executor {
     /// could not is no problem: nothing says that it would be chosen.
     async fn check_choosers(
         &self,
-        place: &Place,
+        target: &Target,
         definition: &Definition,
-        trust: WorkspaceTrust,
         copies: &mut Bots,
         found: &mut Preflight,
     ) -> Done {
@@ -462,9 +517,9 @@ impl Executor {
                 found.about(code::PLUGIN_MISSING, Some(name), None, why);
             }
         }
-        let others = self.runnable_bots(place, trust, copies)?;
+        let others = self.runnable_bots(target, copies)?;
         for runnable in &others {
-            if let Ok(copy) = self.copy_bot(place, runnable).await {
+            if let Ok(copy) = self.copy_bot(&target.repo_path, runnable).await {
                 copies.insert(copy.bot.handle.clone(), copy.to_value()?);
             }
         }
@@ -472,8 +527,15 @@ impl Executor {
         for (name, step, _) in &choosing {
             let could = copies.keys().any(|bot| {
                 let only = std::slice::from_ref(bot);
-                routing::check_in_workflow(&db, &place.workspace, (name, step), copies, only)
-                    .is_ok()
+                let step = (name.as_str(), *step);
+                let repository = &target.repository_id;
+                let fits = match &target.place {
+                    Some(place) => {
+                        routing::check_in_workflow(&db, &place.workspace, step, copies, only)
+                    }
+                    None => routing::check_in_new_workspace(&db, repository, step, copies, only),
+                };
+                fits.is_ok()
             });
             if !could {
                 found.about(
@@ -488,27 +550,45 @@ impl Executor {
     }
 
     /// The bots that may run here and have no copy yet.
-    fn runnable_bots(
-        &self,
-        place: &Place,
-        trust: WorkspaceTrust,
-        copies: &Bots,
-    ) -> Done<Vec<RunnableBot>> {
+    fn runnable_bots(&self, target: &Target, copies: &Bots) -> Done<Vec<RunnableBot>> {
         let db = self.open()?;
-        let Ok(listed) = effective::list(&db, Some(&place.workspace.repository_id)) else {
+        let Ok(listed) = effective::list(&db, Some(&target.repository_id)) else {
             return Ok(Vec::new());
         };
         let mut found: BTreeMap<String, RunnableBot> = BTreeMap::new();
         for listed in listed.bots {
             let handle = &listed.entry.handle;
             if copy_of(copies, handle).is_none()
-                && let Ok(bot) = bots::check_run(&db, &place.workspace, handle, trust)
+                && let Ok(bot) = bots::check_run(&db, &target.repository_id, handle, target.trust)
             {
                 found.insert(handle_key(handle), bot);
             }
         }
         Ok(found.into_values().collect())
     }
+}
+
+/// A new workspace holds the repository's own code, so it counts as trusted,
+/// as it will once it is made.
+fn check_repository(
+    db: &Database,
+    asked: &PreflightWorkflow,
+    found: &mut Preflight,
+) -> Done<Option<Target>> {
+    let repository = match &asked.repository_id {
+        Some(id) => db.get_repository(id)?,
+        None => None,
+    };
+    let Some(repository) = repository else {
+        found.add(code::REPOSITORY_NOT_FOUND, "the repository does not exist");
+        return Ok(None);
+    };
+    Ok(Some(Target {
+        repository_id: repository.id,
+        repo_path: repository.path,
+        trust: WorkspaceTrust::Trusted,
+        place: None,
+    }))
 }
 
 fn can_choose(registry: &PluginRegistry, choose: &str) -> Result<(), String> {

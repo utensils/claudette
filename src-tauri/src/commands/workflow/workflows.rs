@@ -5,7 +5,7 @@
 use claudette::db::Database;
 use claudette::workflow::executor::StartWorkflowError;
 use claudette::workflow::executor::detail::active::{self, ActiveRun, Ending};
-use claudette::workflow::executor::preflight::{Preflight, StartWorkflow};
+use claudette::workflow::executor::preflight::{Preflight, PreflightWorkflow, StartWorkflow};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -28,9 +28,13 @@ pub enum StartedWorkflow {
 }
 
 /// Everything that speaks against the start, and the commands to approve or
-/// replace. Changes nothing.
+/// replace. Changes nothing. Takes a workspace, or the repository of one that is
+/// yet to be made.
 #[tauri::command]
-pub async fn preflight_workflow_run(input: StartWorkflow, app: AppHandle) -> CmdResult<Preflight> {
+pub async fn preflight_workflow_run(
+    input: PreflightWorkflow,
+    app: AppHandle,
+) -> CmdResult<Preflight> {
     let found = executor(&app).preflight(&input).await;
     found.map_err(|e| CommandError::new(e.code(), e.to_string()))
 }
@@ -91,6 +95,14 @@ mod tests {
         }))
         .unwrap();
         assert!(input.commands.is_empty() && input.chat_session_id.is_none());
+
+        let input: PreflightWorkflow = serde_json::from_value(json!({
+            "repository_id": "r1", "source": "builtin",
+            "workflow_id": "quick-review", "shown_revision": "r",
+        }))
+        .unwrap();
+        assert_eq!(input.repository_id.as_deref(), Some("r1"));
+        assert!(input.workspace_id.is_none() && input.chat_session_id.is_none());
 
         let run_id = "run".to_string();
         assert_eq!(

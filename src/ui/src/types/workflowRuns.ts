@@ -264,8 +264,8 @@ export interface StartBotRunInput {
  *  `src/workflow/executor/preflight.rs`. */
 export interface StartWorkflowInput {
   workspace_id: string;
-  /** The chat the run belongs to. Only a preflight may leave it out. */
-  chat_session_id: string | null;
+  /** The chat the run belongs to. */
+  chat_session_id: string;
   chat_message_id: string | null;
   source: WorkflowSource;
   workflow_id: string;
@@ -279,9 +279,21 @@ export interface StartWorkflowInput {
   commands?: Record<string, string[]>;
 }
 
+/** What a preflight looks at: a start, or one in a workspace that is yet to be
+ *  made in `repository_id`. That leaves out the checks of the workspace. */
+export type PreflightWorkflowInput = Pick<
+  StartWorkflowInput,
+  "source" | "workflow_id" | "shown_revision" | "commands"
+> &
+  (
+    | { workspace_id: string; chat_session_id?: string | null }
+    | { workspace_id?: null; repository_id: string }
+  );
+
 /** Mirrors `code` in `src/workflow/executor/preflight.rs`. */
 export type WorkflowStartProblemCode =
   | "workspace_not_found"
+  | "repository_not_found"
   | "workspace_unavailable"
   | "workspace_not_trusted"
   | "review_workspace"

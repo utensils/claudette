@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use super::super::super::preflight::{Preflight, StartProblem, StartWorkflow, code};
+use super::super::super::preflight::{
+    Preflight, PreflightWorkflow, StartProblem, StartWorkflow, code,
+};
 use super::super::super::start_workflow::StartWorkflowError;
 use super::*;
 use crate::bots::test_support::approve;
@@ -95,7 +97,11 @@ impl Fixture {
     }
 
     async fn checked(&self, start: &StartWorkflow) -> Vec<StartProblem> {
-        self.executor.preflight(start).await.unwrap().problems
+        self.executor
+            .preflight(&start.into())
+            .await
+            .unwrap()
+            .problems
     }
 
     pub(super) async fn started(&self, start: StartWorkflow) -> String {
