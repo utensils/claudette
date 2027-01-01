@@ -612,11 +612,15 @@ fn scripted() -> (RelayState, Arc<Scripted>, Arc<MemoryStore>) {
         }))],
     );
     let store = Arc::new(MemoryStore::new());
-    let (h, st) = (Arc::clone(&http), Arc::clone(&store));
+    let relay = relay_over(Arc::clone(&http), store.clone());
+    (relay, http, store)
+}
+
+fn relay_over(http: Arc<Scripted>, store: Arc<dyn SecretStore>) -> RelayState {
     let deps: DepsFactory = Arc::new(move |db_path: PathBuf| {
         Ok(RelayDeps {
-            http: h.clone(),
-            store: st.clone(),
+            http: http.clone(),
+            store: store.clone(),
             identity_account: install_account(&install_id(&db_path)?),
             db_path,
             app_version: "test".into(),
@@ -624,7 +628,12 @@ fn scripted() -> (RelayState, Arc<Scripted>, Arc<MemoryStore>) {
             clock: None,
         })
     });
-    (RelayState::new(deps), http, store)
+    RelayState::new(deps)
+}
+
+/// A relay whose secret store opens, and whose network does not answer.
+pub(crate) fn relay_with_store(store: Arc<dyn SecretStore>) -> RelayState {
+    relay_over(Arc::default(), store)
 }
 
 fn sign_in_routes(http: &Scripted, account: Uuid) {
