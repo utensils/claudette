@@ -41,6 +41,18 @@ Open a row to see its map. A step with a bot problem is marked on it. Select a s
 
 If a bot is missing, **Create** opens [Settings → Bots](/claudette/features/settings/#bots) with a new bot of that name, set to edit files if the step writes. Save or cancel a bot you are already editing first. A repository's bot also needs a trusted workspace. **Use another bot** puts a different one in the step and opens the editor, so nothing changes until you save. For a built-in or repository workflow you save a copy.
 
+## A run's page
+
+A workflow that was started has a page of its own. It shows:
+
+- **The request**, **Open chat** to go to the chat the run belongs to, and **Stop**, which asks first.
+- **One line on what happens now**: the step at work, the round, and whether you will be asked again before anything is pushed. The time so far stands beside it. When the run waits for its turn in the workspace, it says what it waits for.
+- **Your answer**, when the run needs you: the plan or the results to judge, and the answers. An answer that sends the work back opens a text field for what should change. A run is answered once: if it was answered somewhere else, the page says what the answer was, and keeps what you had typed. Answering wakes a sleeping workspace.
+- **The map**, with each step marked as done, did not pass, working, waiting for you or not reached, in words and with a mark. Lines the run took are solid and the others dashed. In the list, the results that were taken say so. Select a step to see each of its rounds.
+- **What's happened**, newest first, with how long each part took. From here you can read the plan, the problems a review found, a command's output, a bot's answer or its chat, and open a commit's changes.
+
+A run that has ended stays readable and says why it ended. It keeps its own copy of the workflow, so editing or deleting the workflow later does not change it. The page updates by itself. **Back** returns to where you opened it from.
+
 ## Actions
 
 | Action | What it does |

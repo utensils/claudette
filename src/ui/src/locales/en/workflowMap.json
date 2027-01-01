@@ -55,5 +55,6 @@
   },
   "unhandled_asks": "{{results}}: asks you",
   "unhandled_goes": "{{results}}: goes to {{target}}",
-  "and_more": "And {{number}} more"
+  "and_more": "And {{number}} more",
+  "taken": "taken"
 }

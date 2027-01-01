@@ -307,5 +307,16 @@
     "json_field": "„{{field}}“ hat die falsche Art von Wert.",
     "json_field_line": "Zeile {{line}}: „{{field}}“ hat die falsche Art von Wert.",
     "in_json": "Die ID des Workflows, die IDs der Schritte und das Zeitlimit eines Befehls werden in der JSON-Ansicht geändert."
+  },
+  "answers": {
+    "approve": "Genehmigen",
+    "approve_and_open_pr": "Genehmigen und PR öffnen",
+    "run_missing": "Fehlende Prüfungen ausführen",
+    "revise": "Plan ändern",
+    "request_changes": "Änderungen anfordern",
+    "one_more": "Noch eine Runde",
+    "accept": "So übernehmen",
+    "stop": "Stoppen",
+    "retry": "Erneut versuchen"
   }
 }

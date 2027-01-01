@@ -307,5 +307,16 @@
     "json_field": "“{{field}}” holds the wrong kind of value.",
     "json_field_line": "Line {{line}}: “{{field}}” holds the wrong kind of value.",
     "in_json": "The workflow’s id, step ids and a command’s time limit are changed in the JSON view."
+  },
+  "answers": {
+    "approve": "Approve",
+    "approve_and_open_pr": "Approve and open PR",
+    "run_missing": "Run the missing checks",
+    "revise": "Change the plan",
+    "request_changes": "Ask for changes",
+    "one_more": "One more round",
+    "accept": "Accept as it is",
+    "stop": "Stop",
+    "retry": "Try again"
   }
 }

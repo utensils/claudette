@@ -55,5 +55,6 @@
   },
   "unhandled_asks": "{{results}}：询问你",
   "unhandled_goes": "{{results}}：前往 {{target}}",
-  "and_more": "还有 {{number}} 项"
+  "and_more": "还有 {{number}} 项",
+  "taken": "已走"
 }

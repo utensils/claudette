@@ -307,5 +307,16 @@
     "json_field": "« {{field}} » contient un type de valeur incorrect.",
     "json_field_line": "Ligne {{line}} : « {{field}} » contient un type de valeur incorrect.",
     "in_json": "L’identifiant du workflow, ceux des étapes et la limite de temps d’une commande se modifient dans la vue JSON."
+  },
+  "answers": {
+    "approve": "Approuver",
+    "approve_and_open_pr": "Approuver et ouvrir la PR",
+    "run_missing": "Lancer les vérifications manquantes",
+    "revise": "Modifier le plan",
+    "request_changes": "Demander des modifications",
+    "one_more": "Encore un tour",
+    "accept": "Accepter en l’état",
+    "stop": "Arrêter",
+    "retry": "Réessayer"
   }
 }

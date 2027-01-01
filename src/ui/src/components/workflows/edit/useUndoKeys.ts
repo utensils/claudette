@@ -17,7 +17,7 @@ export function useUndoKeys(root: RefObject<HTMLElement | null>, undo: () => voi
       if (key !== "z" && key !== "y") return;
       const s = useAppStore.getState();
       // The editor stays mounted while another view is shown over it.
-      if (!s.workflowsOpen || s.settingsOpen || s.commandPaletteOpen || s.fuzzyFinderOpen || s.activeModal) return;
+      if (!s.workflowsOpen || s.workflowsRunId !== null || s.settingsOpen || s.commandPaletteOpen || s.fuzzyFinderOpen || s.activeModal) return;
       // Where the keys were typed: the focused element, or the page.
       const at = e.target instanceof Element ? e.target : null;
       if (at && at !== document.body && !root.current?.contains(at)) return;

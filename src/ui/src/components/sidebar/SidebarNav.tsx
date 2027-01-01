@@ -118,6 +118,7 @@ export function WorkflowsNavRow() {
   const { t } = useTranslation("sidebar");
   const open = useAppStore((s) => s.workflowsOpen);
   const selected = useAppStore((s) => s.workflowsSelected);
+  const runId = useAppStore((s) => s.workflowsRunId);
   const openWorkflows = useAppStore((s) => s.openWorkflows);
   const closeWorkflows = useAppStore((s) => s.closeWorkflows);
   return (
@@ -125,8 +126,8 @@ export function WorkflowsNavRow() {
       icon="workflow"
       label={t("nav_workflows")}
       current={open}
-      // From one workflow's page the row goes back to the list.
-      onClick={() => (open && selected === null ? closeWorkflows() : openWorkflows())}
+      // From one workflow's or run's page the row goes back to the list.
+      onClick={() => (open && selected === null && runId === null ? closeWorkflows() : openWorkflows())}
     />
   );
 }

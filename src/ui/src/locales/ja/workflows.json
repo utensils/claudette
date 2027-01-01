@@ -307,5 +307,16 @@
     "json_field": "「{{field}}」の値の型が正しくありません。",
     "json_field_line": "{{line}}行目: 「{{field}}」の値の型が正しくありません。",
     "in_json": "ワークフローの ID、ステップの ID、コマンドの時間制限は JSON ビューで変更します。"
+  },
+  "answers": {
+    "approve": "承認",
+    "approve_and_open_pr": "承認して PR を開く",
+    "run_missing": "未実施のチェックを実行",
+    "revise": "計画を変更する",
+    "request_changes": "変更を依頼",
+    "one_more": "もう 1 回試す",
+    "accept": "このまま受け入れる",
+    "stop": "停止",
+    "retry": "もう一度試す"
   }
 }

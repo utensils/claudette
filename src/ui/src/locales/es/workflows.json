@@ -307,5 +307,16 @@
     "json_field": "«{{field}}» tiene un tipo de valor incorrecto.",
     "json_field_line": "Línea {{line}}: «{{field}}» tiene un tipo de valor incorrecto.",
     "in_json": "El id del flujo de trabajo, los ids de los pasos y el límite de tiempo de un comando se cambian en la vista JSON."
+  },
+  "answers": {
+    "approve": "Aprobar",
+    "approve_and_open_pr": "Aprobar y abrir PR",
+    "run_missing": "Ejecutar las comprobaciones que faltan",
+    "revise": "Cambiar el plan",
+    "request_changes": "Pedir cambios",
+    "one_more": "Una ronda más",
+    "accept": "Aceptar tal como está",
+    "stop": "Detener",
+    "retry": "Reintentar"
   }
 }

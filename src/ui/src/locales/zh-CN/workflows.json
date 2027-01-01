@@ -307,5 +307,16 @@
     "json_field": "“{{field}}”的值类型不正确。",
     "json_field_line": "第 {{line}} 行：“{{field}}”的值类型不正确。",
     "in_json": "工作流 ID、步骤 ID 和命令的时间限制需在 JSON 视图中修改。"
+  },
+  "answers": {
+    "approve": "批准",
+    "approve_and_open_pr": "批准并创建 PR",
+    "run_missing": "运行缺失的检查",
+    "revise": "修改计划",
+    "request_changes": "要求修改",
+    "one_more": "再来一轮",
+    "accept": "按现状接受",
+    "stop": "停止",
+    "retry": "重试"
   }
 }
