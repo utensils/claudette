@@ -131,10 +131,11 @@ export function SecretStorageNotice({ problem, onReset, onRetry }: Props) {
         <h2 className={styles.sheetTitle}>{t("storage_confirm_title")}</h2>
         <p className={styles.hint}>{t(lost ? "storage_confirm_body" : "storage_confirm_recoverable_body")}</p>
         <PillRow>
-          <PillButton label={t("storage_cancel")} variant="ghost" onPress={() => setConfirm(false)} />
+          {/* What may still be recoverable should not go by a reflex. */}
+          <PillButton label={t("storage_cancel")} variant={lost ? "ghost" : "primary"} onPress={() => setConfirm(false)} />
           <PillButton
             label={t("storage_confirm")}
-            variant="primary"
+            variant={lost ? "primary" : "ghost"}
             disabled={busy}
             onPress={() => void run(() => onReset(!lost))}
           />

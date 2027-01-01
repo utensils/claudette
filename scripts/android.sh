@@ -714,6 +714,36 @@ wait_for_ui() { # page title, label, [tap]
   die "the app's screen did not show \"$2\""
 }
 
+# Clears the app's data and plants a secrets file without a key. Sets `smoke_planted`, which has
+# `smoke_unplant` clean up however the test ends.
+smoke_planted=""
+smoke_plant_store() { # application id
+  local prefs="/data/data/$1/shared_prefs" owner
+  smoke_planted="$1"
+  trap smoke_unplant EXIT
+  adb shell pm clear "$1" >/dev/null
+  owner="$(adb shell stat -c %U "/data/data/$1" | tr -d '\r')"
+  # What the store crate writes: its configuration, and one item whose name
+  # has the crate's divider (an @ between two U+FEFF) and whose value here is
+  # not a secret, or anything that decrypts.
+  adb shell "mkdir -p $prefs && cat > $prefs/keyring-claudette.xml" <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="vaultConfig">{&quot;name&quot;:&quot;claudette&quot;,&quot;filename&quot;:&quot;keyring-claudette&quot;,&quot;divider&quot;:&quot;\ufeff@\ufeff&quot;}</string>
+    <string name="paired-connection:planted&#65279;@&#65279;planted">AAAA</string>
+</map>
+XML
+  adb shell "chown -R $owner:$owner $prefs && chmod 771 $prefs && chmod 660 $prefs/keyring-claudette.xml && restorecon -R $prefs"
+}
+smoke_unplant() {
+  [ -n "$smoke_planted" ] || return 0
+  adb shell am force-stop "$smoke_planted" >/dev/null 2>&1 || true
+  # A test may have left the file unreadable.
+  adb shell chmod 660 "/data/data/$smoke_planted/shared_prefs/keyring-claudette.xml" >/dev/null 2>&1 || true
+  adb shell pm clear "$smoke_planted" >/dev/null 2>&1 || true
+  smoke_planted=""
+}
+
 # The app when the Keystore key behind its saved secrets is gone (#1502): it
 # must say so and, once the user clears them, be able to pair again. No unit
 # test reaches that code (src-mobile/src/android.rs calls Android).
@@ -723,7 +753,7 @@ wait_for_ui() { # page title, label, [tap]
 # needs root, which emulator images other than Google Play's have, and it
 # deletes the app's pairings: for CI and throwaway emulators.
 cmd_smoke_lost_key() {
-  local id apk="${1:-debug}" title prefs owner before after
+  local id apk="${1:-debug}" title prefs before after
   require_device
   id="$(conf_get identifier)" || exit 1
   case "$apk" in
@@ -741,20 +771,8 @@ cmd_smoke_lost_key() {
   adb root >/dev/null
   adb wait-for-device
   adb install -r "$apk" >/dev/null
-  adb shell pm clear "$id" >/dev/null
   prefs="/data/data/$id/shared_prefs"
-  owner="$(adb shell stat -c %U "/data/data/$id" | tr -d '\r')"
-  # What the store crate writes: its configuration, and one item whose name
-  # has the crate's divider (an @ between two U+FEFF) and whose value here is
-  # not a secret, or anything that decrypts.
-  adb shell "mkdir -p $prefs && cat > $prefs/keyring-claudette.xml" <<'XML'
-<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map>
-    <string name="vaultConfig">{&quot;name&quot;:&quot;claudette&quot;,&quot;filename&quot;:&quot;keyring-claudette&quot;,&quot;divider&quot;:&quot;\ufeff@\ufeff&quot;}</string>
-    <string name="paired-connection:planted&#65279;@&#65279;planted">AAAA</string>
-</map>
-XML
-  adb shell "chown -R $owner:$owner $prefs && chmod 771 $prefs && chmod 660 $prefs/keyring-claudette.xml && restorecon -R $prefs"
+  smoke_plant_store "$id"
 
   adb shell am start -W -n "$id/.MainActivity" >/dev/null
   wait_for_ui "$title" "$(label storage_reset)" tap
@@ -783,7 +801,22 @@ XML
   adb shell am start -W -n "$id/.MainActivity" >/dev/null
   wait_for_ui "$title" "$(label scan)"
   adb shell am force-stop "$id"
-  note "lost key test passed: an intact store that could not be read once was kept"
+  note "an intact store that could not be read once was kept"
+
+  # Without a key only the app's own check (`refuse_unread`) keeps the store
+  # crate from taking the unreadable file for an empty one and writing a new
+  # store over it. Android 7 to 11 report a Keystore that is down like this.
+  smoke_plant_store "$id"
+  before="$(adb shell sha256sum "$prefs/keyring-claudette.xml" | cut -d' ' -f1)"
+  adb shell chmod 000 "$prefs/keyring-claudette.xml"
+  adb shell am start -W -n "$id/.MainActivity" >/dev/null
+  wait_for_ui "$title" "$(label storage_reset)"
+  adb shell am force-stop "$id"
+  after="$(adb shell sha256sum "$prefs/keyring-claudette.xml" | cut -d' ' -f1)"
+  [[ "$before" =~ ^[0-9a-f]{64}$ ]] && [ "$before" = "$after" ] \
+    || die "the app wrote over a store it could not read and had no key for"
+  smoke_unplant
+  note "lost key test passed: an unreadable store without a key was not written over"
 }
 
 # --- Signed release -------------------------------------------------------------
