@@ -127,6 +127,16 @@ impl SessionRole {
             SessionRole::Unrecognized(role) => role,
         }
     }
+
+    /// The one that allows less. A role this build doesn't know allows
+    /// nothing here.
+    fn lesser(&self, other: &Self) -> Self {
+        match (self, other) {
+            (SessionRole::Known(a), SessionRole::Known(b)) => SessionRole::Known(*a.min(b)),
+            (SessionRole::Unrecognized(_), _) => self.clone(),
+            (_, SessionRole::Unrecognized(_)) => other.clone(),
+        }
+    }
 }
 
 impl SessionEntry {
@@ -329,6 +339,41 @@ impl ServerConfig {
             }
         }
         found
+    }
+
+    /// Whether `other` has the same sessions, roles and pairing token: the
+    /// usual case, told without hashing every pair of tokens. Both are this
+    /// server's own files, so the comparison need not be constant-time.
+    fn gives_same_access(&self, other: &ServerConfig) -> bool {
+        self.auth.pairing_token == other.auth.pairing_token
+            && self.auth.pairing_role == other.auth.pairing_role
+            && self.sessions.len() == other.sessions.len()
+            && self
+                .sessions
+                .iter()
+                .zip(&other.sessions)
+                .all(|(a, b)| a.token == b.token && a.role == b.role)
+    }
+
+    /// Take away all access that `other` does not give too: sessions it
+    /// doesn't hold, and the higher of two roles. A pairing token that
+    /// `other` replaced pairs nobody; neither does `other`'s, since either
+    /// may be the newer one.
+    pub(crate) fn limit_to(&mut self, other: &ServerConfig) {
+        if self.gives_same_access(other) {
+            return;
+        }
+        self.sessions.retain_mut(|session| {
+            let Some(i) = other.session_index(&session.token) else {
+                return false;
+            };
+            session.role = session.role.lesser(&other.sessions[i].role);
+            true
+        });
+        self.auth.pairing_role = self.auth.pairing_role.lesser(&other.auth.pairing_role);
+        if !tokens_match(&self.auth.pairing_token, &other.auth.pairing_token) {
+            self.rotate_pairing_token();
+        }
     }
 
     /// Forget a session token. Returns whether it existed.
@@ -771,5 +816,101 @@ last_seen = "2026-01-02T00:00:00Z"
         assert_eq!(caller.session_id.len(), 16);
         assert_eq!(caller.role, Role::Owner);
         assert!(config.session_caller("not-a-session").is_none());
+    }
+
+    /// What a repair may give is the least that any file gave.
+    #[test]
+    fn limiting_keeps_only_the_access_both_give() {
+        let role = |text: &str| -> SessionRole {
+            Role::ALL
+                .into_iter()
+                .find(|r| r.as_str() == text)
+                .map_or(SessionRole::Unrecognized(text.into()), SessionRole::Known)
+        };
+        let config = |sessions: &[(&str, &str)], pairing: &str| -> ServerConfig {
+            let mut config = ServerConfig {
+                server: ServerSection {
+                    name: "s".into(),
+                    port: 1,
+                    bind: "b".into(),
+                },
+                auth: AuthSection {
+                    pairing_token: "same".into(),
+                    pairing_role: role(pairing),
+                },
+                sessions: Vec::new(),
+            };
+            for (token, held) in sessions {
+                config.sessions.push(SessionEntry {
+                    token: token.to_string(),
+                    name: token.to_string(),
+                    created_at: String::new(),
+                    last_seen: String::new(),
+                    role: role(held),
+                });
+            }
+            config
+        };
+        let mut memory = config(
+            &[
+                ("a", "owner"),
+                ("b", "viewer"),
+                ("c", "owner"),
+                ("d", "newer"),
+                ("e", "owner"),
+            ],
+            "owner",
+        );
+        let file = config(
+            &[
+                ("a", "viewer"),
+                ("b", "owner"),
+                ("c", "newer"),
+                ("d", "owner"),
+                ("new", "owner"),
+            ],
+            "viewer",
+        );
+        memory.limit_to(&file);
+        let left: Vec<_> = memory
+            .sessions
+            .iter()
+            .map(|s| (s.token.as_str(), s.role.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                ("a", "viewer"),
+                ("b", "viewer"),
+                ("c", "newer"),
+                ("d", "newer")
+            ]
+        );
+        assert_eq!(memory.auth.pairing_role.as_str(), "viewer");
+        assert_eq!(memory.auth.pairing_token, "same");
+
+        let mut replaced = file.clone();
+        replaced.auth.pairing_token = "other".into();
+        memory.limit_to(&replaced);
+        let token = memory.auth.pairing_token;
+        assert!(token != "same" && token != "other");
+
+        // One difference is enough, whatever else is the same.
+        let base = config(&[("a", "owner")], "owner");
+        for other in [
+            config(&[("b", "owner")], "owner"),
+            config(&[("a", "viewer")], "owner"),
+            config(&[("a", "owner")], "viewer"),
+            config(&[], "owner"),
+        ] {
+            let mut limited = base.clone();
+            limited.limit_to(&other);
+            assert!(!limited.gives_same_access(&base), "{other:?}");
+        }
+        let mut other = base.clone();
+        other.auth.pairing_token = "other".into();
+        let mut limited = base.clone();
+        limited.limit_to(&other);
+        assert_ne!(limited.auth.pairing_token, "same");
     }
 }

@@ -8,6 +8,7 @@ mod queued;
 pub mod relay;
 pub mod relay_direct;
 pub mod remote_work;
+mod seen;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
@@ -181,6 +182,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     };
     let accept_shutdown = shutdown_rx;
     let sync_pairing = Arc::clone(&pairing);
+    let stopped_pairing = Arc::clone(&pairing);
     let task = tokio::spawn(async move {
         // Picks up edits the `claudette-server` subcommands make to
         // `server.toml` while this server runs. Its own task, so a slow
@@ -190,14 +192,18 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
             let mut tick = tokio::time::interval(pairing::SYNC_INTERVAL);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
+                // Stop first: with a stuck lock the next tick is always due.
                 tokio::select! {
-                    _ = tick.tick() => sync_pairing.sync().await,
+                    biased;
                     _ = async { sync_shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
+                    _ = tick.tick() => sync_pairing.sync().await,
                 }
             }
         });
         accept_loop(listener, acceptor, ctx, accept_shutdown).await;
         let _ = sync.await;
+        // A connection that was stopped may have left one that can save.
+        stopped_pairing.finish().await;
         if let Some(daemon) = mdns {
             let _ = daemon.shutdown();
         }

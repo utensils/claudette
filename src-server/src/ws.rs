@@ -359,8 +359,10 @@ struct Established {
 
 /// Handshake and authenticate. `None` means the connection was dropped.
 ///
-/// Cancellation-safe at every await: config mutations and their `save`
-/// happen together under the lock, with no await in between.
+/// Can be cancelled at every await. A config change that has begun by then
+/// still runs to its end on its blocking thread, holding the pairing lock:
+/// it is saved whole or not at all, and the server takes it over at its next
+/// sync. A pairing saved that way leaves a device whose token nobody got.
 async fn establish(
     ctx: &ConnectionContext,
     acceptor: tokio_rustls::TlsAcceptor,
