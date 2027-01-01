@@ -130,6 +130,8 @@ Each bot works in its own tab in the same workspace. These stop a bot that is st
 
 Putting a workspace to sleep also stops the bots that wait for their turn. The card then says **Stopped**, and they do not go on when the workspace wakes, so call them again. A bot never wakes a workspace by itself. Calling one does, as sending a chat message does. After a delete, the card is gone with the chat.
 
+A run of a [workflow](/claudette/features/workflow-files/#running-a-workflow) that only waits for you is kept while the workspace sleeps.
+
 A bot that edits files ends together with every command it started, also those in the background, before anybody else can work in the workspace.
 
 ## Which bots you can mention

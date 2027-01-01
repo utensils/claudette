@@ -67,6 +67,47 @@ Every step has a `type`, a `stage` and, if you like, a `title` of up to 80 chara
 
 `timeout_minutes` is checked and saved, but has no effect yet, because Claudette does not run command steps yet.
 
+## Commands need your approval
+
+A command can change anything your account can, so a workflow with `command` steps runs only after you approved exactly these commands.
+
+| Where the workflow comes from | Its commands |
+|-------------------------------|--------------|
+| Built in | Approved |
+| You wrote it in the editor, or duplicated an approved one | Approved when you save |
+| You imported it | Need your approval |
+| A file in a repository, or a duplicate of one | Need your approval |
+| Claudette Chat saved it | Need your approval |
+| Saved before Claudette asked for approval | Need your approval |
+
+- The approval covers every command, the step it is in and its `needs_approval`. If one of them changes, or a command step is added or removed, Claudette asks again. Another title, or a change to the other steps, does not matter.
+- If you edit your own approved workflow, or one without commands, what you typed is approved when you save. Editing a workflow that is not approved does not approve it, and neither does overwriting a version you have not seen.
+- An approval of a repository's workflow is for that repository only.
+- Only you can approve, in the app. Agents, the CLI and paired devices cannot.
+
+`needs_approval` in a step is something else: with `true`, the run asks you before the command every time. A workflow whose commands all have `false` still needs the approval above.
+
+## Running a workflow
+
+The Workflows page cannot start a workflow yet. These rules apply once it can.
+
+Claudette checks everything before it starts a workflow, and names every problem at once. It does not start one when:
+
+- the workspace is [not trusted](/claudette/features/untrusted-code/), or Claudette cannot tell
+- another workflow is running in the workspace, also one that waits for you
+- a step writes and the workspace has changes that are not committed, or is for [reviewing a pull request](/claudette/features/project-view-issues-prs/#review-workspaces)
+- the workflow is not valid, or changed since you opened it
+- its commands need your approval
+- a bot does not exist, needs your approval, cannot run its agent, or may only read in a step that writes
+- the plugin a step chooses its bots with is missing or turned off
+- it has a kind of step this version cannot run
+
+When you start one, you can give your own command for each step with `needs_approval: false`, for example `bun test` instead of `make check`. It is used for that run only. Claudette offers your last one for the same step and repository the next time.
+
+A run works with its own copies of the workflow and its bots. What you edit or delete later changes nothing in it.
+
+If you put the workspace to sleep while the run waits for you, the run stays, and your answer wakes the workspace. If something is at work, sleep stops the run. Archiving the workspace or closing the run's chat always stops it. Quitting Claudette does not.
+
 ## Titles and descriptions
 
 A title or description is one line of plain text. Line breaks, control characters, invisible characters and characters that override the text's direction are refused. To have none, leave the field out: an empty one is refused too.
