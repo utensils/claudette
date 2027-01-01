@@ -12,6 +12,8 @@
 //!   randomness or I/O.
 //! - [`combine`] joins the reports of a step's reviewers. The engine does not
 //!   call it.
+//! - [`approval`] keeps the owner's approval of a workflow's commands.
+//! - [`check_commands`] are those the owner may replace at a start.
 //! - [`command`] runs one command to its end. It knows nothing of runs.
 //! - `factory_pipeline` is today's factory pipeline as a definition, and
 //!   [`shadow`] compares it with what factories do, which changes nothing.
@@ -27,8 +29,10 @@
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows.
 
+pub mod approval;
 pub mod bot_tools;
 pub mod catalog;
+pub mod check_commands;
 pub mod combine;
 pub mod command;
 pub mod engine;

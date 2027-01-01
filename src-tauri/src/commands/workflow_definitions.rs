@@ -7,8 +7,10 @@
 use tauri::State;
 
 use claudette::db::Database;
+use claudette::workflow::approval::{self, CommandApproval};
+use claudette::workflow::catalog::owner::{self, StartedFrom};
 use claudette::workflow::catalog::{
-    self, Expected, ListedWorkflow, WorkflowCatalogError, WorkflowList,
+    self, Expected, ListedWorkflow, WorkflowCatalogError, WorkflowList, WorkflowSource,
 };
 use claudette::workflow::error::DefinitionError;
 use claudette::workflow::format::Definition;
@@ -49,14 +51,20 @@ pub async fn validate_workflow_definition(
     Ok(catalog::validate_definition(&definition))
 }
 
+/// Save what the owner typed in the editor as a new workflow. `started_from`
+/// says what it began as; its commands are approved only if that allows it
+/// (`owner::create_typed`).
 #[tauri::command]
 pub async fn create_workflow_definition(
     definition: Definition,
+    started_from: Option<StartedFrom>,
     state: State<'_, AppState>,
 ) -> CmdResult<Definition> {
-    catalog::create(&open_db(&state)?, definition).map_err(command_error)
+    owner::create_typed(&open_db(&state)?, definition, started_from.as_ref()).map_err(command_error)
 }
 
+/// Save what the owner typed in the editor over a workflow.
+///
 /// `base_revision` is the `revision` listed with the version that was edited.
 /// Unless it is still the one stored, only `overwrite` saves.
 #[tauri::command]
@@ -72,7 +80,8 @@ pub async fn update_workflow_definition(
         // An empty revision is no stored one's, so it is refused.
         _ => Expected::Revision(base_revision.as_deref().unwrap_or_default()),
     };
-    catalog::save(&open_db(&state)?, &original_id, expected, &definition).map_err(command_error)?;
+    owner::save_typed(&open_db(&state)?, &original_id, expected, &definition)
+        .map_err(command_error)?;
     Ok(definition)
 }
 
@@ -86,4 +95,30 @@ pub async fn delete_workflow_definition(
 ) -> CmdResult<()> {
     let read = Expected::Revision(base_revision.as_deref().unwrap_or_default());
     catalog::delete(&open_db(&state)?, &id, read).map_err(command_error)
+}
+
+/// The commands a workflow runs, as they are now, and whether they may run.
+#[tauri::command]
+pub async fn get_workflow_commands(
+    source: WorkflowSource,
+    id: String,
+    repository_id: Option<String>,
+    state: State<'_, AppState>,
+) -> CmdResult<CommandApproval> {
+    approval::shown(&open_db(&state)?, source, repository_id.as_deref(), &id).map_err(command_error)
+}
+
+/// Approve a workflow's commands. `fingerprint` is the one they were shown
+/// with; refused with `commands_changed` if they are others now.
+#[tauri::command]
+pub async fn approve_workflow_commands(
+    source: WorkflowSource,
+    id: String,
+    repository_id: Option<String>,
+    fingerprint: String,
+    state: State<'_, AppState>,
+) -> CmdResult<CommandApproval> {
+    let db = open_db(&state)?;
+    approval::approve(&db, source, repository_id.as_deref(), &id, &fingerprint)
+        .map_err(command_error)
 }

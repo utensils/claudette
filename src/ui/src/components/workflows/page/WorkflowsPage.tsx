@@ -98,6 +98,7 @@ export function WorkflowsPage() {
     const shown = listed.definition ? localized(t, listed.source, listed.definition) : definition;
     return duplicateEditing(
       list?.workflows ?? [],
+      listed,
       definition,
       shown.title || readableName(listed.id) || listed.id,
       (title, n) => (n === 1 ? t("copy_title", { title }) : t("copy_title_numbered", { title, number: n })),

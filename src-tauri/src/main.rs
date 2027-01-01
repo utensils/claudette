@@ -1299,6 +1299,8 @@ fn main() {
             commands::workflow_definitions::create_workflow_definition,
             commands::workflow_definitions::update_workflow_definition,
             commands::workflow_definitions::delete_workflow_definition,
+            commands::workflow_definitions::get_workflow_commands,
+            commands::workflow_definitions::approve_workflow_commands,
             commands::bundle::export_claudette_bundle,
             commands::bundle::preview_claudette_bundle_import,
             commands::bundle::apply_claudette_bundle_import,

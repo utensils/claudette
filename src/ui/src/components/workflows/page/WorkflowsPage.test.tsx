@@ -13,7 +13,7 @@ import { starterWorkflow } from "../edit/create";
 const mocks = vi.hoisted(() => ({
   listWorkflowDefinitions: vi.fn<(repositoryId: string | null) => Promise<WorkflowList>>(),
   validateWorkflowDefinition: vi.fn(async () => []),
-  createWorkflowDefinition: vi.fn(async (def: unknown) => def),
+  createWorkflowDefinition: vi.fn(async (def: unknown, _from: unknown) => def),
   updateWorkflowDefinition: vi.fn(async (_id: string, def: unknown, _over: unknown) => def),
   getWorkflowDefinition: vi.fn(),
   deleteWorkflowDefinition: vi.fn(async (_id: string, _revision: string | null) => undefined),
@@ -29,6 +29,7 @@ vi.mock("../../../services/tauri", () => mocks);
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(async () => null), open: vi.fn(async () => null) }));
 
+import { newEditing } from "./workflowActions";
 import { WorkflowsPage } from "./WorkflowsPage";
 
 function definition(id: string, bot = "reviewer"): WorkflowDefinition {
@@ -494,5 +495,16 @@ describe("WorkflowsPage", () => {
     // Told apart from the built-in in the list.
     expect(saved.title).toBe("Quick review copy");
     expect(saved.steps.review).toMatchObject({ use: ["other"] });
+    // So that commands nobody approved are not approved by copying them.
+    expect(mocks.createWorkflowDefinition.mock.calls[0][1]).toEqual({
+      kind: "copy",
+      source: "builtin",
+      id: "quick-review",
+      shown_revision: null,
+    });
+  });
+
+  it("says that a new workflow came from nowhere else", () => {
+    expect(newEditing(starterWorkflow([])).startedFrom).toEqual({ kind: "blank" });
   });
 });

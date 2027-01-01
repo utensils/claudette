@@ -10,6 +10,7 @@ import type {
   ListedWorkflow,
   WorkflowDefinition,
   WorkflowDefinitionError,
+  WorkflowStartedFrom,
 } from "../../../types/workflowDefinitions";
 import { useUnsavedEditor } from "../../../hooks/useUnsavedEditor";
 import { factoryErrorCode, factoryErrorMessage } from "../../../utils/factoryError";
@@ -49,6 +50,8 @@ export interface WorkflowEditing {
   /** The stored version this edit started from; `null` when creating. */
   revision: string | null;
   definition: WorkflowDefinition;
+  /** What a new workflow began as. Left out, its commands need an approval. */
+  startedFrom?: WorkflowStartedFrom;
   /** It already holds a change that was made before the editor opened. */
   changed?: boolean;
 }
@@ -225,7 +228,7 @@ export function WorkflowEditor({ editing, bots, onSaved, onCancel }: WorkflowEdi
     try {
       const saved =
         editing.originalId === null
-          ? await createWorkflowDefinition(definition)
+          ? await createWorkflowDefinition(definition, editing.startedFrom ?? null)
           : await updateWorkflowDefinition(
               editing.originalId,
               definition,
