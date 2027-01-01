@@ -152,7 +152,7 @@ claudette workspace archive <ws-id> --delete-branch       # force on
 claudette workspace archive <ws-id> --no-delete-branch    # force off
 ```
 
-A worktree with uncommitted or untracked files is kept on disk (`kept_worktree_path` in the output; only git-ignored files are deleted from it), and the workspace is then archived rather than deleted even with `--delete-branch`. Restoring it reopens that worktree.
+A worktree with work found nowhere else (uncommitted or untracked files, commits on no branch, a nested worktree or clone) is kept on disk (`kept_worktree_path` in the output; only git-ignored files are deleted from it), and the workspace is then archived rather than deleted even with `--delete-branch`. Restoring it reopens that worktree. `worktree_left` says why it is still there. A workspace that is already archived is refused.
 
 `--delete-branch` is tri-state: omit both halves to defer to the GUI's `git_delete_branch_on_archive` setting; pass either half to override per-call. The `--no-*` halves of tri-state flags are hidden from `--help` but accepted.
 
@@ -163,7 +163,7 @@ claudette workspace purge --repo <repo-id> --dry-run              # list what wo
 claudette workspace purge --repo <repo-id> --older-than-days 30   # hard-delete
 ```
 
-Hard-deletes archived workspaces in one repository: worktrees, branches and chat history (lifetime metrics are kept). Active workspaces are never touched. Worktrees kept because of uncommitted files stay on disk and are listed in `kept_worktrees`. This is irreversible, so run `--dry-run` first and confirm with the user before the real purge. `workspace list` shows only active workspaces; `rpc list_workspaces` includes archived ones.
+Hard-deletes archived workspaces in one repository: worktrees, branches and chat history (lifetime metrics are kept). Active workspaces are never touched. Worktrees kept because of unsaved work stay on disk with their branches and are listed in `kept_worktrees`. This is irreversible, so run `--dry-run` first and confirm with the user before the real purge. `workspace list` shows only active workspaces; `rpc list_workspaces` includes archived ones.
 
 ### Fan out N workspaces from a YAML manifest
 

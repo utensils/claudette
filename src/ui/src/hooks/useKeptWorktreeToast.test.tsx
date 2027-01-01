@@ -26,8 +26,9 @@ it("says where the files are when an archive kept a worktree", async () => {
   const root = createRoot(document.createElement("div"));
   await act(async () => root.render(<Probe />));
 
-  const payload = { workspace_id: "w1", workspace_name: "feature", path: "/wt/feature" };
-  act(() => events.handlers.get("workspace-worktree-kept")?.({ payload }));
+  const left = { path: "/wt/feature", why: "uncommitted_files", detail: null, restorable: true };
+  const payload = { workspace_id: "w1", workspace_name: "feature", left };
+  act(() => events.handlers.get("workspace-worktree-left")?.({ payload }));
 
   const [toast] = useAppStore.getState().toasts;
   expect(toast.message).toContain("feature");

@@ -72,3 +72,4 @@ pub mod workspace;
 pub mod workspace_code_trust;
 pub(crate) mod workspace_delete;
 pub mod workspace_sleep;
+pub(crate) mod worktree_claims;

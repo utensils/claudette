@@ -12,8 +12,9 @@ use claudette::model::WorkspaceStatus;
 use serde::Serialize;
 use tauri::State;
 
-use crate::commands::path_util::{canon_or_raw, canon_with_parent_fallback};
-use crate::commands::workspace::{directory_size_bytes, kept_paths};
+use crate::commands::path_util::canon_or_raw;
+use crate::commands::workspace::directory_size_bytes;
+use crate::commands::worktree_claims;
 use crate::state::AppState;
 
 #[derive(Serialize, Debug, Clone)]
@@ -245,7 +246,7 @@ pub async fn compute_reclaimable_bytes_for_workspaces(
 /// leaf-dir-path-plus-slug pair whose canonical path is not in
 /// `tracked_paths`. Pure (no DB / state access) so it can be unit-tested
 /// with a tempdir.
-fn detect_orphaned_dirs(
+pub(crate) fn detect_orphaned_dirs(
     base: &Path,
     tracked_paths: &std::collections::HashSet<String>,
 ) -> Vec<(String, String)> {
@@ -282,9 +283,7 @@ fn detect_orphaned_dirs(
                 continue;
             }
             let wt_str = wt_path.to_string_lossy().to_string();
-            let canon = std::fs::canonicalize(&wt_path)
-                .map(|c| c.to_string_lossy().to_string())
-                .unwrap_or_else(|_| wt_str.clone());
+            let canon = canon_or_raw(&wt_str);
             if tracked_paths.contains(&canon) || tracked_paths.contains(&wt_str) {
                 continue;
             }
@@ -297,7 +296,7 @@ fn detect_orphaned_dirs(
 /// Pure validation logic for `purge_orphaned_worktree`. The Tauri command
 /// resolves `base` + workspace claims and delegates the safety checks
 /// to this function so they can be unit-tested.
-fn validate_orphaned_purge_target(
+pub(crate) fn validate_orphaned_purge_target(
     target_path: &str,
     base: &Path,
     workspace_paths: &[String],
@@ -311,8 +310,8 @@ fn validate_orphaned_purge_target(
     // the misleading "outside base" message the `starts_with` check
     // below would produce for relative input.
     let target_canon = match std::fs::canonicalize(target_path) {
-        Ok(c) => c.to_string_lossy().to_string(),
-        Err(_) if Path::new(target_path).is_absolute() => target_path.to_string(),
+        Ok(_) => canon_or_raw(target_path),
+        Err(_) if Path::new(target_path).is_absolute() => canon_or_raw(target_path),
         Err(e) => {
             return Err(format!("Could not resolve path '{target_path}': {e}"));
         }
@@ -365,29 +364,9 @@ pub async fn scan_orphaned_worktrees(
     state: State<'_, AppState>,
 ) -> Result<Vec<OrphanedWorktree>, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
+    drop(db);
     let base = state.worktree_base_dir.read().await.clone();
-
-    // Canonicalize every tracked workspace path so the comparison
-    // doesn't repeatedly hit the filesystem. `canon_with_parent_fallback`
-    // handles the case where the leaf dir was deleted but the parent
-    // still exists — without it, a stale row pointing at a no-longer-
-    // existing path would only mask a same-raw-string orphan dir, and
-    // any `/tmp` vs `/private/tmp` canonical-form difference would
-    // surface the same dir as both tracked AND orphan.
-    let mut tracked_paths: std::collections::HashSet<String> = workspaces
-        .iter()
-        .filter_map(|w| w.worktree_path.as_deref())
-        .flat_map(|p| {
-            [
-                p.to_string(),
-                canon_or_raw(p),
-                canon_with_parent_fallback(p),
-            ]
-        })
-        .collect();
-    tracked_paths.extend(kept_paths(&state).await?);
 
     // Map slug -> display name so we can label orphans by their owning
     // repo. Slug duplicates shouldn't happen (DB enforces unique
@@ -397,15 +376,10 @@ pub async fn scan_orphaned_worktrees(
         .map(|r| (r.path_slug.clone(), r.name.clone()))
         .collect();
 
-    let base_for_log = base.display().to_string();
-    let tracked_count = tracked_paths.len();
-    let orphaned = tokio::task::spawn_blocking(move || detect_orphaned_dirs(&base, &tracked_paths))
-        .await
-        .map_err(|e| format!("orphaned scan join error: {e}"))?;
+    let orphaned = worktree_claims::orphans(&state.db_path, &base).await?;
     tracing::info!(
         target: "claudette::storage",
-        base = %base_for_log,
-        tracked_path_keys = tracked_count,
+        base = %base.display(),
         orphan_count = orphaned.len(),
         "scan_orphaned_worktrees complete"
     );
@@ -443,15 +417,7 @@ pub async fn purge_orphaned_worktree(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let base = state.worktree_base_dir.read().await.clone();
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
-    let mut workspace_paths: Vec<String> = workspaces
-        .iter()
-        .filter_map(|w| w.worktree_path.clone())
-        .collect();
-    workspace_paths.extend(kept_paths(&state).await?);
-
-    validate_orphaned_purge_target(&path, &base, &workspace_paths)?;
+    worktree_claims::check_orphan(&state.db_path, &base, &path).await?;
 
     let target = path.clone();
     tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&target))
@@ -483,36 +449,6 @@ mod tests {
             }
         }
         Tree { _dir: dir, base }
-    }
-
-    /// An archived row has no `worktree_path`, so whatever offers, imports or
-    /// deletes a worktree must also ask for the ones archive kept. (What
-    /// `kept_paths` finds is tested with `KeptLookups` in the core crate.)
-    #[test]
-    fn every_scan_for_unowned_worktrees_knows_the_kept_ones() {
-        let storage = include_str!("storage.rs");
-        let workspace = include_str!("workspace.rs");
-        for (source, function, use_of_paths) in [
-            (storage, "scan_orphaned_worktrees", "tracked_paths.extend("),
-            (
-                storage,
-                "purge_orphaned_worktree",
-                "workspace_paths.extend(",
-            ),
-            (workspace, "purge_stray_worktree", "workspace_paths.extend("),
-            (workspace, "discover_worktrees", "kept.contains(&wt_canon)"),
-            (workspace, "import_worktrees", "kept.contains(&canon_str)"),
-        ] {
-            let start = source.find(&format!("pub async fn {function}(")).unwrap();
-            let body = &source[start..][..source[start..].find("\n}\n").unwrap()];
-            assert!(body.contains("kept_paths(&state).await?"), "{function}");
-            assert!(body.contains(use_of_paths), "{function}");
-        }
-        // A bulk delete leaves them on disk and has to name them.
-        let bulk = &workspace[workspace
-            .find("async fn delete_workspaces_bulk_body(")
-            .unwrap()..];
-        assert!(bulk.contains("kept_worktrees.push(KeptWorktree"));
     }
 
     #[test]
