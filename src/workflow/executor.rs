@@ -388,8 +388,11 @@ impl Executor {
     }
 
     async fn time_out(&self, agent: &WorkflowRunAgent) -> Done {
+        // After a restart it may still wait to go on, and a turn in its chat is
+        // a person's. Asked first, because a run that is over is forgotten.
+        let begun = self.runtime.has_begun(&agent.run_id, &agent.action_id);
         self.fail(&agent.run_id, &agent.action_id, reason::TIME_LIMIT)?;
-        if let Some(session) = &agent.chat_session_id {
+        if let Some(session) = agent.chat_session_id.as_ref().filter(|_| begun) {
             self.stop_session(session).await;
         }
         Ok(())
@@ -737,8 +740,8 @@ impl Executor {
     /// either comes first and is seen, or waits and finds the agent.
     ///
     /// A bot that goes on in the chat of an earlier step waits until no turn
-    /// runs there, whoever began it. A bot that edits files also needs the workspace's turn. `may_send`
-    /// is only asked after that.
+    /// runs there, whoever began it. A bot that edits files also needs the
+    /// workspace's turn. `may_send` is only asked after that.
     ///
     /// The trust a repository's bot needs is read last, so that the wait for
     /// the lock or the turn cannot make it stale.
@@ -773,14 +776,7 @@ impl Executor {
             may_send(db)
         };
         let may_send = match copy.edits_files() {
-            false => {
-                let db = self.open()?;
-                let may_send = may_send(&db)?;
-                if may_send {
-                    db.set_workflow_run_waiting(&turn.run_id, None)?;
-                }
-                may_send
-            }
+            false => may_send(&self.open()?)?,
             true => {
                 let taking = match self.take_turn(turn).await? {
                     Ok(taking) => taking,
@@ -807,10 +803,27 @@ impl Executor {
         let spec = copy.send_spec();
         self.env.bind_selection(session, &spec);
         self.runtime.begins(&turn.run_id, &turn.action_id, session);
+        // After that, so that the last of several that begin at once does it.
+        if !copy.edits_files()
+            && let Err(e) = self.nobody_waits(&turn.run_id)
+        {
+            warn(&turn.run_id, "could not clear what a run waits for", &e);
+        }
         Ok(match self.host.send_prompt(session, prompt, &spec).await {
             Ok(()) => Sent::Yes,
             Err(e) => Sent::Failed(e),
         })
+    }
+
+    /// The run no longer waits, unless another agent of it has yet to begin.
+    fn nobody_waits(&self, run_id: &str) -> Done {
+        let db = self.open()?;
+        let agents = db.list_workflow_run_agents(run_id)?;
+        let mut open = agents.iter().filter(|a| a.finished_at.is_none());
+        if open.all(|a| self.runtime.has_begun(run_id, &a.action_id)) {
+            db.set_workflow_run_waiting(run_id, None)?;
+        }
+        Ok(())
     }
 
     /// Settle a try as failed, unless the app is quitting: then the failure is
