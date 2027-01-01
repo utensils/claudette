@@ -1,5 +1,4 @@
 import i18n from "../i18n";
-import { revealSetupTerminal } from "../components/terminal/terminalTabActions";
 import { useCallback, useRef, useState } from "react";
 import { useAppStore } from "../stores/useAppStore";
 import {
@@ -293,7 +292,6 @@ async function runCreateWorkspaceOrchestrated(
               addChatMessage: store.addChatMessage,
               setRunningSetupScript: store.setRunningSetupScript,
               addToast: store.addToast,
-              revealSetupTerminal: (ws, session) => void revealSetupTerminal(ws, session),
               workspaceName: result.workspace.name,
             },
           });

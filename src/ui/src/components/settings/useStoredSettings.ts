@@ -79,7 +79,6 @@ export function buildResetEffects(): ResetEffects {
       if (next.effort !== current.effort) await setAppSetting("default_effort", next.effort);
       if (next.fastMode !== current.fastMode) await setAppSetting("default_fast_mode", String(next.fastMode));
     },
-    setClaudetteTerminalEnabled: s.setClaudetteTerminalEnabled,
     setUiFontSize: (size) => {
       const state = useAppStore.getState();
       state.setUiFontSize(size);

@@ -60,21 +60,13 @@ pub(crate) async fn stop_agent_background_task(
     };
     ps.send_task_stop(task_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let _ = db.update_agent_task_terminal_tab_status(
-        chat_session_id,
-        task_id,
-        "stopped",
-        Some("Stopped by user"),
-        None,
-    );
-    if let Ok(Some(tab)) = db.get_terminal_tab_by_agent_task(chat_session_id, task_id) {
-        let event = claudette::agent::background::AgentBackgroundTaskEvent {
-            kind: claudette::agent::background::AgentBackgroundTaskEventKind::Status,
-            workspace_id: tab.workspace_id.clone(),
-            chat_session_id: chat_session_id.to_string(),
-            tab,
-        };
-        state.emit(json!({"event": "agent-background-task", "payload": event}));
+    if let Ok(Some(session)) = db.get_chat_session(chat_session_id) {
+        let event = claudette::agent::background::AgentBackgroundTaskEvent::stopped(
+            &session.workspace_id,
+            chat_session_id,
+            task_id,
+        );
+        state.emit(json!({"event": "agent-background-task-status", "payload": event}));
     }
     Ok(Value::Null)
 }

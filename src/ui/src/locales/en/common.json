@@ -240,7 +240,6 @@
   "palette_effort_max_desc": "Full budget",
   "palette_cmd_toggle_sidebar": "Toggle Sidebar",
   "palette_cmd_toggle_terminal": "Toggle Terminal",
-  "palette_cmd_show_claudette_terminal": "Show Claudette terminal",
   "palette_cmd_toggle_changes": "Toggle Changes Panel",
   "palette_cmd_zoom_in": "Zoom In",
   "palette_cmd_zoom_in_desc": "Increase UI font size",

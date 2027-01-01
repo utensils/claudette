@@ -88,17 +88,6 @@ export function interruptPtyForeground(ptyId: number): Promise<void> {
   return invoke("interrupt_pty_foreground", { ptyId });
 }
 
-export function startAgentTaskTail(
-  tabId: number,
-  outputPath: string,
-): Promise<void> {
-  return invoke("start_agent_task_tail", { tabId, outputPath });
-}
-
-export function stopAgentTaskTail(tabId: number): Promise<void> {
-  return invoke("stop_agent_task_tail", { tabId });
-}
-
 export function stopAgentBackgroundTask(
   chatSessionId: string,
   taskId: string,

@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useAppStore } from "../../stores/useAppStore";
 import type { ChatSession } from "../../types/chat";
-import type { TerminalTab } from "../../types/terminal";
+import type { BackgroundTask } from "../../types/backgroundTaskStatus";
 import type { Workspace } from "../../types/workspace";
 import {
   isRunningBackgroundTask,
@@ -49,18 +49,16 @@ function makeSession(overrides: Partial<ChatSession> = {}): ChatSession {
   };
 }
 
-function makeBackgroundTask(overrides: Partial<TerminalTab> = {}): TerminalTab {
+function makeBackgroundTask(overrides: Partial<BackgroundTask> = {}): BackgroundTask {
   return {
-    id: 10,
     workspace_id: "ws-1",
-    title: "Task",
-    kind: "agent_task",
-    is_script_output: false,
-    sort_order: 0,
+    command: "Task",
+    tool_use_id: null,
+    summary: null,
     created_at: "2026-05-21T00:00:00Z",
-    agent_chat_session_id: "session-1",
-    agent_task_id: "task-10",
-    task_status: "running",
+    chat_session_id: "session-1",
+    task_id: "task-10",
+    status: "running",
     ...overrides,
   };
 }
@@ -147,14 +145,25 @@ describe("chat turn lifecycle", () => {
 describe("isRunningBackgroundTask", () => {
   it("counts a bound task that is starting or running", () => {
     expect(isRunningBackgroundTask(makeBackgroundTask())).toBe(true);
-    expect(isRunningBackgroundTask(makeBackgroundTask({ task_status: "Starting" }))).toBe(true);
-    expect(isRunningBackgroundTask(makeBackgroundTask({ task_status: "completed" }))).toBe(false);
+    expect(isRunningBackgroundTask(makeBackgroundTask({ status: "Starting" }))).toBe(true);
+    expect(isRunningBackgroundTask(makeBackgroundTask({ status: "completed" }))).toBe(false);
   });
+});
 
-  it("ignores a foreground command reported through the unbound shared terminal", () => {
-    expect(isRunningBackgroundTask(makeBackgroundTask({ agent_task_id: null }))).toBe(false);
-    expect(
-      isRunningBackgroundTask(makeBackgroundTask({ agent_task_id: undefined, task_status: "starting" })),
-    ).toBe(false);
+describe("background task updates", () => {
+  beforeEach(() => useAppStore.setState({ agentBackgroundTasksBySessionId: {} }));
+
+  it("keeps concurrent tasks separate and drops process state on exit", () => {
+    const { updateBackgroundTask, clearLiveAgentTasks } = useAppStore.getState();
+    const tasks = () => useAppStore.getState().agentBackgroundTasksBySessionId;
+    updateBackgroundTask(makeBackgroundTask());
+    updateBackgroundTask(makeBackgroundTask({ task_id: "other" }));
+    updateBackgroundTask(makeBackgroundTask({ chat_session_id: "other-session" }));
+    updateBackgroundTask(makeBackgroundTask({ status: "completed", command: null }));
+    expect(tasks()["session-1"].filter(isRunningBackgroundTask).map((task) => task.task_id))
+      .toEqual(["other"]);
+    clearLiveAgentTasks("session-1");
+    expect(tasks()["session-1"]).toBeUndefined();
+    expect(tasks()["other-session"]).toHaveLength(1);
   });
 });

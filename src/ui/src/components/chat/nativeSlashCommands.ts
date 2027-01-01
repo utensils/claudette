@@ -1,5 +1,4 @@
 import i18n from "../../i18n";
-import type { PluginSettingsIntent } from "../../types/plugins";
 import {
   type NativeSlashKind,
   type SlashCommand,
@@ -11,7 +10,6 @@ import {
   clearSessionAdditionalDirs,
 } from "../../services/tauri";
 import type { PermissionLevel } from "../../stores/useAppStore";
-import { parsePluginSlashCommand } from "./pluginSlashCommand";
 import { buildModelRegistry, resolveModelSelection } from "./modelRegistry";
 import { useAppStore } from "../../stores/useAppStore";
 import { ADD_DIR_COMMAND_NAME, executeAddDirCommand } from "./addDirCommand";
@@ -37,8 +35,6 @@ export const CONFIG_SECTIONS = [
 export type ConfigSection = (typeof CONFIG_SECTIONS)[number];
 
 export interface NativeCommandContext {
-  repoId: string | null;
-  openPluginSettings: (intent: Partial<PluginSettingsIntent>) => void;
   /** Repository metadata for the current workspace — used by review-workflow handlers. */
   repository: { name: string; path: string } | null;
   /** Workspace branch + worktree path for the current workspace. */
@@ -200,26 +196,6 @@ export function describeSlashQueryAtCursor(
     token: tokenMatch[1],
     start: lineStart,
     end: tokenEnd,
-  };
-}
-
-function pluginHandler(root: "plugin" | "marketplace"): NativeHandler {
-  return {
-    name: root,
-    aliases: root === "plugin" ? ["plugins"] : [],
-    kind: "settings_route",
-    execute: (ctx, args) => {
-      const reconstructed = args.length > 0 ? `/${root} ${args}` : `/${root}`;
-      const parsed = parsePluginSlashCommand(
-        reconstructed,
-        ctx.repoId,
-      );
-      if (!parsed) {
-        return { kind: "handled", canonicalName: root };
-      }
-      ctx.openPluginSettings(parsed.intent);
-      return { kind: "handled", canonicalName: parsed.usageCommandName };
-    },
   };
 }
 
@@ -1185,8 +1161,6 @@ const factoryHandler: NativeHandler = {
 };
 
 export const NATIVE_HANDLERS: NativeHandler[] = [
-  pluginHandler("plugin"),
-  pluginHandler("marketplace"),
   reviewHandler("review", REVIEW_PROMPT),
   reviewHandler("security-review", SECURITY_REVIEW_PROMPT),
   reviewHandler("pr-comments", PR_COMMENTS_PROMPT),

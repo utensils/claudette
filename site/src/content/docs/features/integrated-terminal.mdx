@@ -11,7 +11,7 @@ Terminals are tabs in the workspace tab strip, beside your chats, diffs and open
 
 `` ⌘/Ctrl + ` `` switches the main pane between the chat and the workspace's terminal tabs. If the workspace has no terminal yet, it opens one.
 
-A workspace starts with no terminal tab. The exception is a workspace with a [setup script](/claudette/features/per-repo-settings/): when the script starts, its **Claudette Terminal** tab joins the strip so you can watch the output live. The chat stays selected.
+A new workspace starts without a terminal tab. You can follow [setup scripts](/claudette/features/per-repo-settings/#setup-script) in chat.
 
 Terminal tabs you open stay in the strip across restarts. Terminal tabs from earlier versions, which opened a **Terminal 1** in every workspace, stay hidden. Open a new terminal from **+** when you want one.
 
@@ -19,7 +19,7 @@ Terminal tabs you open stay in the strip across restarts. Terminal tabs from ear
 
 You can open as many terminal tabs as you like in each workspace. Each tab runs its own shell session in the workspace's worktree. Terminal tabs behave like the strip's other tabs: click to select, drag to reorder, close with the tab's close button or its right-click menu, and move between tabs with the arrow keys or `⌘⇧[` / `⌘⇧]`.
 
-Closing a shell tab ends its shell. Closing the read-only Claudette Terminal tab only hides it; its transcript is kept, and it returns the next time a setup script runs, you open a background process from the Agents panel, or you run **Show Claudette terminal** from the command palette.
+Closing a shell tab ends its shell.
 
 Bulk closes from a tab's right-click menu stay within their kind, so a shell is never closed by accident: **Close others** and **Close all** on a chat, diff or file tab leave terminals open, and on a terminal tab they close only terminals. `⌘W` closes the selected terminal tab when focus is outside the shell; inside a shell it closes the focused pane, as before.
 

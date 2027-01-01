@@ -60,14 +60,7 @@ function terminalSelectionPatch(
   };
 }
 
-/**
- * After `goneTabId` leaves the strip (closed, or a Claudette terminal hidden
- * again): if it was the active tab, activate the strip tab to its left (or
- * the new first one); if the strip is now empty, fall back to the chat.
- * Only strip tabs count, so a hidden Claudette terminal never becomes the
- * terminal view's tab, and closing the last shell never leaves an empty
- * terminal view behind.
- */
+/** Select the previous open shell or fall back to chat after a close. */
 function stripFallbackPatch(
   s: AppState,
   wsId: string,
@@ -76,9 +69,8 @@ function stripFallbackPatch(
   revealedAfter: readonly number[] | undefined,
   goneTabId: number,
 ): Partial<AppState> {
-  const enabled = s.claudetteTerminalEnabled;
-  const stripBefore = stripTerminalTabs(tabsBefore, s.revealedTerminalTabIds[wsId], enabled);
-  const stripAfter = stripTerminalTabs(tabsAfter, revealedAfter, enabled);
+  const stripBefore = stripTerminalTabs(tabsBefore, s.revealedTerminalTabIds[wsId]);
+  const stripAfter = stripTerminalTabs(tabsAfter, revealedAfter);
   const patch: Partial<AppState> = {};
   if (s.activeTerminalTabId[wsId] === goneTabId) {
     const idx = stripBefore.findIndex((t) => t.id === goneTabId);
@@ -110,7 +102,6 @@ export function leaveTerminalViewPatch(
 
 export interface TerminalSlice {
   terminalTabs: Record<string, TerminalTab[]>;
-  agentBackgroundTasksBySessionId: Record<string, TerminalTab[]>;
   pendingTerminalCommands: Array<{
     id: string;
     workspaceId: string;
@@ -125,11 +116,7 @@ export interface TerminalSlice {
   /// selected" bit. Selecting a chat, diff or file tab clears it.
   /// Ephemeral: after a restart every workspace opens on its chat.
   terminalViewByWorkspace: Record<string, boolean>;
-  /// Per workspace: the terminal tab ids the strip shows (see
-  /// `stripTerminalTabs`). A tab joins when the user opens or selects it, or
-  /// a setup script starts, so rows nobody opened (the backend's Claudette
-  /// terminal, the old bottom panel's auto-created "Terminal 1") stay out of
-  /// the strip. Persisted in view state, so opened tabs survive a restart.
+  /** Opened shell tabs, persisted across restarts. */
   revealedTerminalTabIds: Record<string, number[]>;
   /// Currently-running foreground commands, keyed by `wsId` then by `ptyId`.
   /// An entry exists only while that PTY's foreground command is running —
@@ -140,11 +127,6 @@ export interface TerminalSlice {
   setTerminalTabs: (wsId: string, tabs: TerminalTab[]) => void;
   addTerminalTab: (wsId: string, tab: TerminalTab) => void;
   removeTerminalTab: (wsId: string, tabId: number) => void;
-  upsertAgentTaskTerminalTab: (
-    wsId: string,
-    sessionId: string,
-    tab: TerminalTab,
-  ) => void;
   setActiveTerminalTab: (wsId: string, id: number | null) => void;
   /** Make a terminal tab the workspace's main pane: reveal it in the strip,
    *  activate it, and release any file or diff selection that would
@@ -153,11 +135,6 @@ export interface TerminalSlice {
   /** Show (or leave) the terminal view for one workspace. Turning it on
    *  releases the file and diff selection so the terminal is what shows. */
   setTerminalViewActive: (wsId: string, active: boolean) => void;
-  /** Add a Claudette terminal tab to the strip without selecting it. */
-  revealTerminalTab: (wsId: string, tabId: number) => void;
-  /** Take a Claudette terminal tab back out of the strip (its row and
-   *  transcript stay). */
-  concealTerminalTab: (wsId: string, tabId: number) => void;
   /** Toggle the selected workspace's terminal view. */
   toggleTerminalPanel: () => void;
   /** Set the selected workspace's terminal view. */
@@ -225,7 +202,6 @@ export const createTerminalSlice: StateCreator<
   TerminalSlice
 > = (set, get) => ({
   terminalTabs: {},
-  agentBackgroundTasksBySessionId: {},
   pendingTerminalCommands: [],
   activeTerminalTabId: {},
   terminalViewByWorkspace: {},
@@ -257,21 +233,12 @@ export const createTerminalSlice: StateCreator<
       delete nextTrees[tabId];
       const nextActivePane = { ...s.activeTerminalPaneId };
       delete nextActivePane[tabId];
-      const nextTasks = Object.fromEntries(
-        Object.entries(s.agentBackgroundTasksBySessionId)
-          .map(([sessionId, sessionTabs]) => [
-            sessionId,
-            sessionTabs.filter((t) => t.id !== tabId),
-          ])
-          .filter(([, sessionTabs]) => sessionTabs.length > 0),
-      );
       const revealed = s.revealedTerminalTabIds[wsId];
       const nextRevealed = revealed?.includes(tabId)
         ? revealed.filter((id) => id !== tabId)
         : revealed;
       return {
         terminalTabs: { ...s.terminalTabs, [wsId]: tabs },
-        agentBackgroundTasksBySessionId: nextTasks,
         ...stripFallbackPatch(s, wsId, allTabs, tabs, nextRevealed, tabId),
         terminalPaneTrees: nextTrees,
         activeTerminalPaneId: nextActivePane,
@@ -279,30 +246,6 @@ export const createTerminalSlice: StateCreator<
           nextRevealed === revealed
             ? s.revealedTerminalTabIds
             : { ...s.revealedTerminalTabIds, [wsId]: nextRevealed ?? [] },
-      };
-    }),
-  upsertAgentTaskTerminalTab: (wsId, sessionId, tab) =>
-    set((s) => {
-      const existingTabs = s.terminalTabs[wsId] ?? [];
-      const sessionTabsPruned = existingTabs.filter(
-        (t) =>
-          !(
-            t.kind === "agent_task" &&
-            t.agent_chat_session_id === sessionId &&
-            t.id !== tab.id
-          ),
-      );
-      const existingIndex = sessionTabsPruned.findIndex((t) => t.id === tab.id);
-      const tabs =
-        existingIndex >= 0
-          ? sessionTabsPruned.map((t) => (t.id === tab.id ? tab : t))
-          : [...sessionTabsPruned, tab];
-      return {
-        terminalTabs: { ...s.terminalTabs, [wsId]: orderTerminalTabs(tabs) },
-        agentBackgroundTasksBySessionId: {
-          ...s.agentBackgroundTasksBySessionId,
-          [sessionId]: [tab],
-        },
       };
     }),
   setActiveTerminalTab: (wsId, id) =>
@@ -320,31 +263,6 @@ export const createTerminalSlice: StateCreator<
         };
       }
       return leaveTerminalViewPatch(s, wsId);
-    }),
-  revealTerminalTab: (wsId, tabId) =>
-    set((s) => {
-      const revealed = s.revealedTerminalTabIds[wsId] ?? [];
-      if (revealed.includes(tabId)) return {};
-      return {
-        revealedTerminalTabIds: {
-          ...s.revealedTerminalTabIds,
-          [wsId]: [...revealed, tabId],
-        },
-      };
-    }),
-  concealTerminalTab: (wsId, tabId) =>
-    set((s) => {
-      const revealed = s.revealedTerminalTabIds[wsId] ?? [];
-      if (!revealed.includes(tabId)) return {};
-      const nextRevealed = revealed.filter((id) => id !== tabId);
-      const tabs = s.terminalTabs[wsId] ?? [];
-      return {
-        ...stripFallbackPatch(s, wsId, tabs, tabs, nextRevealed, tabId),
-        revealedTerminalTabIds: {
-          ...s.revealedTerminalTabIds,
-          [wsId]: nextRevealed,
-        },
-      };
     }),
   toggleTerminalPanel: () => {
     const wsId = get().selectedWorkspaceId;

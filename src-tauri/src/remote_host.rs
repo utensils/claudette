@@ -40,8 +40,7 @@ const FORWARDED_EVENTS: &[&str] = &[
     // command reduced to its program, log_path dropped, in `outbound_envelope`.
     crate::commands::chat::child_runs::CHILD_RUN_UPDATED_EVENT,
     "agent-permission-prompt",
-    "agent-background-task",
-    "agent-task-output",
+    "agent-background-task-status",
     "agent-attachment-created",
     "agent-conclusion-created",
     "checkpoint-created",

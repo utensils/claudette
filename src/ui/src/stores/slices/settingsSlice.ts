@@ -68,9 +68,6 @@ export interface SettingsSlice {
   factorySubagentNotifications: boolean;
   setFactorySubagentNotifications: (enabled: boolean) => void;
 
-  // Claudette Terminal (read-only mirror of agent shell + workspace provisioning output)
-  claudetteTerminalEnabled: boolean;
-  setClaudetteTerminalEnabled: (enabled: boolean) => void;
 
   // Git / SCM
   /// List open issues on the project page via the resolved SCM provider
@@ -207,9 +204,6 @@ export const createSettingsSlice: StateCreator<
   setFactorySubagentNotifications: (enabled) =>
     set({ factorySubagentNotifications: enabled }),
 
-  claudetteTerminalEnabled: true,
-  setClaudetteTerminalEnabled: (enabled) =>
-    set({ claudetteTerminalEnabled: enabled }),
   projectViewIssuesPrsEnabled: false,
   setProjectViewIssuesPrsEnabled: (enabled) =>
     set({ projectViewIssuesPrsEnabled: enabled }),

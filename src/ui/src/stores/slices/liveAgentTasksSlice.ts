@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import type { AppState } from "../useAppStore";
-import { isTerminalBackgroundTaskStatus } from "../../types/backgroundTaskStatus";
+import { isTerminalBackgroundTaskStatus, type BackgroundTask, type BackgroundTaskEvent } from "../../types/backgroundTaskStatus";
 import type { SubagentRun } from "../../types/subagent";
 
 /** Whether the host has ended a run: a final status, or `disconnected`
@@ -27,6 +27,8 @@ export function withHostEndedRuns(
 }
 
 export interface LiveAgentTasksSlice {
+  agentBackgroundTasksBySessionId: Record<string, BackgroundTask[]>;
+  updateBackgroundTask: (event: BackgroundTaskEvent) => void;
   /** Agent and Workflow tasks that reported a start and no end while this
    *  app has been running, by the launching `tool_use_id`, keyed by chat
    *  session id. Never persisted: a restart ends the CLI process and every
@@ -52,15 +54,40 @@ export function withAgentTaskLive(
 }
 
 export const createLiveAgentTasksSlice: StateCreator<AppState, [], [], LiveAgentTasksSlice> = (set) => ({
+  agentBackgroundTasksBySessionId: {},
+  updateBackgroundTask: (event) => set((state) => {
+    const id = event.chat_session_id;
+    const bySession = state.agentBackgroundTasksBySessionId;
+    const tasks = bySession[id] ?? [];
+    // Bash announces a tool-use id first, then binds it to the CLI task id.
+    const matches = (task: BackgroundTask) =>
+      task.task_id === event.task_id || task.task_id === event.tool_use_id;
+    const previous = tasks.find(matches);
+    if (!previous && isTerminalBackgroundTaskStatus(event.status)) return state;
+    const task = {
+      ...event,
+      command: event.command ?? previous?.command ?? null,
+      summary: event.summary ?? previous?.summary ?? null,
+      created_at: previous?.created_at ?? new Date().toISOString(),
+    };
+    return {
+      agentBackgroundTasksBySessionId: {
+        ...bySession,
+        [id]: [...tasks.filter((t) => !matches(t)), task],
+      },
+    };
+  }),
   liveAgentTasks: {},
   setAgentTaskLive: (sessionId, toolUseId, live) => set((state) => {
     const next = withAgentTaskLive(state.liveAgentTasks, sessionId, toolUseId, live);
     return next === state.liveAgentTasks ? state : { liveAgentTasks: next };
   }),
   clearLiveAgentTasks: (sessionId) => set((state) => {
-    if (!(sessionId in state.liveAgentTasks)) return state;
+    if (!(sessionId in state.liveAgentTasks) && !(sessionId in state.agentBackgroundTasksBySessionId)) return state;
+    const background = { ...state.agentBackgroundTasksBySessionId };
+    delete background[sessionId];
     const rest = { ...state.liveAgentTasks };
     delete rest[sessionId];
-    return { liveAgentTasks: rest };
+    return { liveAgentTasks: rest, agentBackgroundTasksBySessionId: background };
   }),
 });

@@ -738,7 +738,7 @@ pub(crate) mod tests {
     fn apply_migration_forgets_the_killed_process_background_tasks() {
         // The migration kills the old process, so its background tasks never
         // report back; a leftover entry would pin the session
-        // `IdleWithBackground` and hold the shared Claudette terminal tab.
+        // `IdleWithBackground` until the next turn.
         let mut session = fresh_session("sess-bg", 2, Some(77));
         session.running_background_tasks.insert("task-1".into());
         session

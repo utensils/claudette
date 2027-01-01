@@ -26,23 +26,8 @@ impl OutputStream {
     }
 }
 
-/// Callback for streaming subprocess output during a `host.exec_streaming`
-/// call. The Tauri-side implementation is [`WorkspaceTerminalFileSink`]
-/// (in `src-tauri/src/commands/env.rs`), which appends each line to the
-/// workspace-scoped output file at
-/// `$TMPDIR/claudette-workspace-terminal/<workspace_id>/terminal.output`.
-/// The Claudette Terminal tab tails that file, so xterm.js renders
-/// the live nix/direnv/mise output directly. The previous
-/// per-line `workspace_env_output` Tauri event and the
-/// `EnvProvisioningConsole` React component are gone — see the
-/// "promote Claudette Terminal" change.
-///
-/// Implementations should be cheap and non-blocking — the line is
-/// produced from the spawn task's reader loop, which is on the hot path
-/// of a 100k-line `nix print-dev-env -L`. Heavy work (rate-limit
-/// batching, file rotation) belongs in the implementor, not on the
-/// reader task. The bundled file sink caches an append-mode handle in a
-/// `Mutex<Option<File>>` so per-line cost is one `write_all` syscall.
+/// Optional output observer for `host.exec_streaming` and `host.console`.
+/// Keep callbacks cheap, as they run on the subprocess reader task.
 pub trait StreamingSink: Send + Sync {
     fn line(&self, plugin: &str, stream: OutputStream, line: String);
 }
@@ -196,11 +181,6 @@ fn register_host_api(lua: &Lua, ctx: HostContext) -> LuaResult<()> {
     // present) while ALSO accumulating into the returned `stdout` /
     // `stderr` strings so existing plugin logic (`result.stdout`,
     // `result.code`) is unchanged.
-    //
-    // Plugins switch to this variant for long-running invocations
-    // (`nix print-dev-env -L`, `direnv export json` chasing a Nix
-    // flake) so the EnvProvisioningConsole shows live feedback instead
-    // of a frozen elapsed counter.
     let exec_stream_ctx = ctx.clone();
     host.set(
         "exec_streaming",
@@ -611,12 +591,6 @@ async fn host_exec_streaming(
     // `nix print-dev-env --json` whose stdout contains the FULL
     // machine-readable environment payload — every variable including
     // secrets (AWS_SECRET_ACCESS_KEY, GH_TOKEN, ANTHROPIC_API_KEY, …).
-    // Streaming that into the workspace terminal file leaks tokens to
-    // disk in temp_dir AND renders them on-screen in the read-only
-    // Claudette Terminal tab. The progress information users actually
-    // want lives on stderr (`direnv: loading .envrc`, nix's `-L`
-    // per-derivation build log, mise's tool-install chatter), which
-    // the sink continues to receive.
     //
     // Plugin kinds OTHER than env-provider (SCM in particular) don't
     // produce secret JSON on stdout and benefit from seeing both
@@ -1619,9 +1593,7 @@ mod tests {
         // commands like `direnv export json`, `mise env --json`, and
         // `nix print-dev-env --json` whose stdout contains the FULL
         // machine-readable environment payload — every variable
-        // including secrets. The runtime must drop env-provider stdout
-        // from the streaming sink so it never lands in the workspace
-        // terminal file or the Claudette Terminal tab. The captured
+        // including secrets. Only stderr may reach the sink. The captured
         // `result.stdout` returned to Lua is unaffected (the plugin
         // still needs it for json_decode); only the live sink view
         // is filtered.
@@ -1652,7 +1624,7 @@ mod tests {
         assert!(
             stdout_lines.is_empty(),
             "env-provider stdout must not reach the sink (would leak \
-             secrets to the workspace terminal), got: {stdout_lines:?}",
+             secrets to output observers), got: {stdout_lines:?}",
         );
     }
 

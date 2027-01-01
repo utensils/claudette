@@ -651,7 +651,6 @@
 
   "rail_tab_agents": "Agents",
   "rail_processes_title": "Processus",
-  "rail_process_open": "Ouvrir dans le terminal",
 
   "rail_changes_vs": "vs {{base}}",
   "rail_changes_commit": "Committer…",

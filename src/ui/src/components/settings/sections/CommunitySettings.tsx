@@ -22,8 +22,7 @@ import own from "./CommunitySettings.module.css";
 
 /// Tauri's webview blocks raw <a href> navigation to external origins.
 /// Intercept the click and round-trip through the `open_url` Tauri
-/// command, which opens the link in the user's default browser. Same
-/// pattern other settings sections (ClaudeCodePluginsSettings) use.
+/// command, which opens the link in the user's default browser.
 function handleExternalLink(href: string) {
   return (e: MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();

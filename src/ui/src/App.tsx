@@ -77,7 +77,6 @@ function App() {
   const setProjectViewIssuesPrsEnabled = useAppStore(
     (s) => s.setProjectViewIssuesPrsEnabled,
   );
-  const setClaudetteTerminalEnabled = useAppStore((s) => s.setClaudetteTerminalEnabled);
   const setShowSidebarRunningCommands = useAppStore((s) => s.setShowSidebarRunningCommands);
   const setToolDisplayMode = useAppStore((s) => s.setToolDisplayMode);
   const setExtendedToolCallOutput = useAppStore((s) => s.setExtendedToolCallOutput);
@@ -392,13 +391,6 @@ function App() {
       .catch(() => {});
     getAppSetting("project_view_issues_prs_enabled")
       .then((val) => { if (val === "true") setProjectViewIssuesPrsEnabled(true); })
-      .catch(() => {});
-    getAppSetting("claudette_terminal_enabled")
-      .then((val) => {
-        // Default ON: only an explicit "false" disables. Absent / any other
-        // value leaves the store at its `true` initial value.
-        if (val === "false") setClaudetteTerminalEnabled(false);
-      })
       .catch(() => {});
     getAppSetting("show_sidebar_running_commands")
       .then((val) => { if (val === "true") setShowSidebarRunningCommands(true); })
@@ -885,13 +877,7 @@ function App() {
       const stamped = { ...workspace, remote_connection_id: null };
 
       // Untangle the optimistic-create / optimistic-fork placeholder
-      // before adding the real row. Without this swap the user can sit
-      // on a `pending-create-*` / `pending-fork-*` id while the backend
-      // is already writing to terminal tabs and workspace_terminal_output
-      // files under the real id — TerminalPanel queries by selection,
-      // finds nothing for the placeholder, and the env-provider output
-      // is invisible during the long resolve window the placeholder
-      // exists to cover.
+      // before adding the real row so progress events target the selection.
       if (kind === "created") {
         const match = findPendingPlaceholderForCreatedWorkspace({
           workspaces: store.workspaces,
@@ -1021,7 +1007,7 @@ function App() {
       unlistenMissingWorktree.then((fn) => fn());
       unlistenScheduledTasks.then((fn) => fn());
     };
-  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setRichBlocksEnabled, setFactorySubagentNotifications, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
+  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setRichBlocksEnabled, setFactorySubagentNotifications, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
 
   // Listen for OS light/dark changes and switch theme when mode is "system".
   useEffect(() => {

@@ -159,13 +159,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: ["remote", "my machines", "devices", "enrol", "fingerprint", "sign in", "oidc", "invite"],
   },
   { id: "plugins", group: "system", labelKey: "nav_plugins", keywords: ["lua", "scm", "env provider", "extensions"] },
-  {
-    id: "claude-code-plugins",
-    group: "system",
-    labelKey: "nav_claude_code_plugins_sentence",
-    legacyLabelKey: "nav_claude_code_plugins",
-    keywords: ["marketplace", "skills", "claude code plugins"],
-  },
   { id: "community", group: "system", labelKey: "nav_community", keywords: ["registry", "share", "install plugins", "themes"] },
   { id: "diagnostics", group: "system", labelKey: "nav_diagnostics", keywords: ["logs", "debug", "report", "health"] },
   { id: "help", group: "system", labelKey: "nav_help", keywords: ["shortcuts", "changelog", "docs", "about", "support"] },
@@ -243,7 +236,6 @@ export interface ResetEffects {
   setDefaultAgentBackendId(id: string): void;
   /** Keep default effort and fast mode valid after the default model changed. */
   normalizeDefaultsForModel(model: string, backendId: string): Promise<void>;
-  setClaudetteTerminalEnabled(enabled: boolean): void;
   setUiFontSize(size: number): void;
   setTerminalFontSize(size: number): void;
   setToolDisplayMode(mode: "grouped" | "inline"): void;
@@ -455,16 +447,6 @@ export const SETTINGS: readonly SettingDef[] = [
     keywords: ["pull request", "merged"],
     kind: "bool",
     keys: bool("archive_on_merge", "false"),
-  },
-  {
-    id: "claudette-terminal",
-    section: "general",
-    labelKey: "general_claudette_terminal",
-    descKey: "general_claudette_terminal_desc",
-    keywords: ["provisioning", "background tasks"],
-    kind: "bool",
-    keys: bool("claudette_terminal_enabled", "true"),
-    afterReset: (fx) => fx.setClaudetteTerminalEnabled(true),
   },
   {
     id: "system-tray",

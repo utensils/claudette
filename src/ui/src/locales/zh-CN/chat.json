@@ -292,7 +292,6 @@
 
   "rail_tab_agents": "代理",
   "rail_processes_title": "进程",
-  "rail_process_open": "在终端中打开",
 
   "rail_changes_vs": "对比 {{base}}",
   "rail_changes_commit": "提交…",

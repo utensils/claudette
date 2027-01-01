@@ -474,36 +474,6 @@ async fn kill_script_subtree(pid: u32) {
         .await;
 }
 
-/// Which subprocess pipe a streamed line came from. Mirrors
-/// [`crate::plugin_runtime::host_api::OutputStream`] so the two can be
-/// unified at the Tauri-event layer without converting between types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupOutputStream {
-    Stdout,
-    Stderr,
-}
-
-impl SetupOutputStream {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            SetupOutputStream::Stdout => "stdout",
-            SetupOutputStream::Stderr => "stderr",
-        }
-    }
-}
-
-/// Callback receiver for streamed setup-script output. The Tauri-side
-/// implementor is [`WorkspaceTerminalFileSink`] in
-/// `src-tauri/src/commands/env.rs`, which appends each line to the
-/// workspace-scoped output file under a `── setup-script ──` header
-/// so xterm.js (tailing the file in the Claudette Terminal tab) shows
-/// the setup output inline with the env-provider transcript. The
-/// previous `workspace_setup_output` Tauri event and the
-/// `EnvProvisioningConsole` React component are gone.
-pub trait SetupOutputSink: Send + Sync {
-    fn line(&self, stream: SetupOutputStream, line: String);
-}
-
 /// Whether a setup or archive script may run. The script itself is the
 /// user's, but it runs in the worktree and calls the worktree's files
 /// (`bun install`, `make`), so untrusted code blocks it.
@@ -520,37 +490,6 @@ fn script_may_run(ws: &Workspace, worktree_path: &Path, phase: &str) -> bool {
     trusted
 }
 
-/// Resolve the setup script (preferring `.claudette.json`, falling back to
-/// the per-repo settings script) and execute it. Returns `None` when no
-/// script is configured — the common case for newly-added repositories.
-///
-/// `WorkspaceEnv` is built lazily — `git::default_branch()` is only called
-/// once we know a script will actually run.
-///
-/// See [`resolve_and_run_setup_streaming`] for the variant that
-/// forwards each output line through a [`SetupOutputSink`].
-pub async fn resolve_and_run_setup(
-    ws: &Workspace,
-    repo_path: &Path,
-    worktree_path: &Path,
-    settings_script: Option<&str>,
-    base_branch: Option<&str>,
-    default_remote: Option<&str>,
-    resolved_env: Option<&ResolvedEnv>,
-) -> Option<SetupResult> {
-    resolve_and_run_setup_streaming(
-        ws,
-        repo_path,
-        worktree_path,
-        settings_script,
-        base_branch,
-        default_remote,
-        resolved_env,
-        None,
-    )
-    .await
-}
-
 /// Whether [`resolve_and_run_setup`] would have a script to run.
 pub fn has_setup_script(repo_path: &Path, settings_script: Option<&str>) -> bool {
     let in_repo = config::load_config(repo_path)
@@ -561,14 +500,13 @@ pub fn has_setup_script(repo_path: &Path, settings_script: Option<&str>) -> bool
     in_repo || settings_script.is_some()
 }
 
-/// Variant of [`resolve_and_run_setup`] that forwards each line of
-/// the script's stdout/stderr through `output` as it's read. The
-/// returned [`SetupResult::output`] still accumulates the full combined
-/// output for the chat-transcript banner, so the streaming callback is
-/// purely additive — existing callers passing `None` get the original
-/// behavior.
-#[allow(clippy::too_many_arguments)]
-pub async fn resolve_and_run_setup_streaming(
+/// Resolve the setup script (preferring `.claudette.json`, falling back to
+/// the per-repo settings script) and execute it. Returns `None` when no
+/// script is configured — the common case for newly-added repositories.
+///
+/// `WorkspaceEnv` is built lazily — `git::default_branch()` is only called
+/// once we know a script will actually run.
+pub async fn resolve_and_run_setup(
     ws: &Workspace,
     repo_path: &Path,
     worktree_path: &Path,
@@ -576,7 +514,6 @@ pub async fn resolve_and_run_setup_streaming(
     base_branch: Option<&str>,
     default_remote: Option<&str>,
     resolved_env: Option<&ResolvedEnv>,
-    output: Option<Arc<dyn SetupOutputSink>>,
 ) -> Option<SetupResult> {
     if !script_may_run(ws, worktree_path, "setup") {
         return None;
@@ -644,24 +581,12 @@ pub async fn resolve_and_run_setup_streaming(
 
     let stdout_handle = child.stdout.take();
     let stderr_handle = child.stderr.take();
-    let stdout_sink = output.clone();
-    let stderr_sink = output.clone();
-
-    // Read both pipes line-by-line so the streaming sink sees output
-    // as it's produced (instead of one big blob at process exit) while
-    // still accumulating the combined buffer for the chat-transcript
-    // banner. Each line is re-terminated with `\n` so the buffered
-    // string matches what `read_to_end` would have produced for tests
-    // that compare against literal expected output.
     let stdout_task = tokio::spawn(async move {
         let mut buf = String::new();
         if let Some(out) = stdout_handle {
             let reader = tokio::io::BufReader::new(out);
             let mut lines = reader.lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(sink) = &stdout_sink {
-                    sink.line(SetupOutputStream::Stdout, line.clone());
-                }
                 buf.push_str(&line);
                 buf.push('\n');
             }
@@ -674,9 +599,6 @@ pub async fn resolve_and_run_setup_streaming(
             let reader = tokio::io::BufReader::new(err);
             let mut lines = reader.lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(sink) = &stderr_sink {
-                    sink.line(SetupOutputStream::Stderr, line.clone());
-                }
                 buf.push_str(&line);
                 buf.push('\n');
             }

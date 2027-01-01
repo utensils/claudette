@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PluginSettingsIntent } from "../../types/plugins";
 import type { SlashCommand } from "../../services/tauri";
 
 // /loop and /schedule call these two services on the happy path; stub them so
@@ -35,8 +34,6 @@ import {
 
 function makeCtx(overrides: Partial<NativeCommandContext> = {}): NativeCommandContext {
   return {
-    repoId: "repo-1",
-    openPluginSettings: vi.fn<(intent: Partial<PluginSettingsIntent>) => void>(),
     repository: { name: "claudette", path: "/tmp/repos/claudette" },
     workspace: { branch: "feat/review-cmds", worktreePath: "/tmp/wt/review-cmds" },
     repoDefaultBranch: "origin/main",
@@ -111,77 +108,24 @@ describe("parseSlashInput", () => {
 
 describe("resolveNativeHandler", () => {
   it("matches canonical names", async () => {
-    expect(resolveNativeHandler("plugin")?.name).toBe("plugin");
-    expect(resolveNativeHandler("marketplace")?.name).toBe("marketplace");
+    expect(resolveNativeHandler("config")?.name).toBe("config");
+    expect(resolveNativeHandler("usage")?.name).toBe("usage");
   });
 
   it("matches aliases", async () => {
-    expect(resolveNativeHandler("plugins")?.name).toBe("plugin");
+    expect(resolveNativeHandler("configure")?.name).toBe("config");
   });
 
   it("is case-insensitive", async () => {
-    expect(resolveNativeHandler("PLUGIN")?.name).toBe("plugin");
-    expect(resolveNativeHandler("Plugins")?.name).toBe("plugin");
-    expect(resolveNativeHandler("MarketPlace")?.name).toBe("marketplace");
+    expect(resolveNativeHandler("CONFIG")?.name).toBe("config");
+    expect(resolveNativeHandler("Configure")?.name).toBe("config");
+    expect(resolveNativeHandler("Usage")?.name).toBe("usage");
   });
 
   it("returns null for unknown tokens", async () => {
     expect(resolveNativeHandler("totally-unknown")).toBeNull();
     expect(resolveNativeHandler("")).toBeNull();
   });
-});
-
-describe("plugin native handler", () => {
-  it("routes /plugin to the plugin settings intent with canonical 'plugin'", async () => {
-    const ctx = makeCtx();
-    const handler = resolveNativeHandler("plugin")!;
-    const result = await handler.execute(ctx, "");
-    expect(result).toEqual({ kind: "handled", canonicalName: "plugin" });
-    expect(ctx.openPluginSettings).toHaveBeenCalledWith(
-      expect.objectContaining({ tab: "available", action: null }),
-    );
-  });
-
-  it("routes alias /plugins through the plugin handler", async () => {
-    const ctx = makeCtx();
-    const handler = resolveNativeHandler("plugins")!;
-    expect(handler.name).toBe("plugin");
-    const result = await handler.execute(ctx, "manage");
-    expect(result).toEqual({ kind: "handled", canonicalName: "plugin" });
-    expect(ctx.openPluginSettings).toHaveBeenCalledWith(
-      expect.objectContaining({ tab: "installed" }),
-    );
-  });
-
-  it("parses /plugin install <target> --scope project", async () => {
-    const ctx = makeCtx();
-    const handler = resolveNativeHandler("plugin")!;
-    await handler.execute(ctx, "install demo@market --scope project");
-    expect(ctx.openPluginSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "install",
-        source: "demo@market",
-        scope: "project",
-        tab: "available",
-      }),
-    );
-  });
-
-  it("routes /marketplace add to canonical 'marketplace'", async () => {
-    const ctx = makeCtx();
-    const handler = resolveNativeHandler("marketplace")!;
-    const result = await handler.execute(ctx, "add github:owner/repo --scope local");
-    expect(result).toEqual({ kind: "handled", canonicalName: "marketplace" });
-    expect(ctx.openPluginSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: "marketplace-add",
-        source: "github:owner/repo",
-        scope: "local",
-        tab: "marketplaces",
-      }),
-    );
-  });
-
 });
 
 describe("dispatcher across native kinds", () => {
@@ -324,10 +268,10 @@ describe("describeSlashQueryAtCursor", () => {
 });
 
 describe("native handler table", () => {
-  it("exposes plugin and marketplace canonical entries", async () => {
+  it("omits plugin management commands", async () => {
     const names = NATIVE_HANDLERS.map((h) => h.name);
-    expect(names).toContain("plugin");
-    expect(names).toContain("marketplace");
+    expect(names).not.toContain("plugin");
+    expect(names).not.toContain("marketplace");
   });
 
   it("exposes review, security-review, and pr-comments as prompt_expansion handlers", async () => {
@@ -1288,11 +1232,11 @@ describe("formatHelpMessage", () => {
     // disappears from the rendered /help output.
     const withAngles: SlashCommand[] = [
       {
-        name: "marketplace",
-        description: "Manage Claude Code plugin marketplaces in settings",
+        name: "add-dir",
+        description: "Add a directory",
         source: "builtin",
         aliases: [],
-        argument_hint: "[add|remove|update] <source>",
+        argument_hint: "<directory>",
         kind: "settings_route",
       },
       {
@@ -1305,7 +1249,7 @@ describe("formatHelpMessage", () => {
       },
     ];
     const out = formatHelpMessage(withAngles);
-    expect(out).toContain("`/marketplace [add|remove|update] <source>`");
+    expect(out).toContain("`/add-dir <directory>`");
     expect(out).toContain("`/model [<model>]`");
   });
 
