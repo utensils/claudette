@@ -97,6 +97,8 @@ export interface CommandContext {
   openModal: (name: string, data?: Record<string, unknown>) => void;
   openSettings: (section?: string) => void;
   openWorkflows: () => void;
+  openBotHome: () => void;
+  botHomeOpen: boolean;
   zoomIn: () => void;
   zoomOut: () => void;
   resetZoom: () => void;
@@ -284,24 +286,27 @@ export function buildCommands(ctx: CommandContext): Command[] {
     keywords: ["panel", "left", "hide", "show"],
     execute: () => { ctx.toggleSidebar(); ctx.close(); },
   });
-  cmds.push({
-    id: "toggle-terminal",
-    name: i18n.t("palette_cmd_toggle_terminal"),
-    category: "ui",
-    icon: "terminal",
-    shortcut: shortcut("global.toggle-terminal-panel"),
-    keywords: ["shell", "console", "pty"],
-    execute: () => { ctx.toggleTerminalPanel(); ctx.close(); },
-  });
-  cmds.push({
-    id: "toggle-changes",
-    name: i18n.t("palette_cmd_toggle_changes"),
-    category: "ui",
-    icon: "compare",
-    shortcut: shortcut("global.toggle-right-sidebar"),
-    keywords: ["diff", "files", "right sidebar"],
-    execute: () => { ctx.toggleRightSidebar(); ctx.close(); },
-  });
+  // Bot Home keeps the previous workspace selected, but its panels and agent are hidden.
+  if (!ctx.botHomeOpen) {
+    cmds.push({
+      id: "toggle-terminal",
+      name: i18n.t("palette_cmd_toggle_terminal"),
+      category: "ui",
+      icon: "terminal",
+      shortcut: shortcut("global.toggle-terminal-panel"),
+      keywords: ["shell", "console", "pty"],
+      execute: () => { ctx.toggleTerminalPanel(); ctx.close(); },
+    });
+    cmds.push({
+      id: "toggle-changes",
+      name: i18n.t("palette_cmd_toggle_changes"),
+      category: "ui",
+      icon: "compare",
+      shortcut: shortcut("global.toggle-right-sidebar"),
+      keywords: ["diff", "files", "right sidebar"],
+      execute: () => { ctx.toggleRightSidebar(); ctx.close(); },
+    });
+  }
   if (ctx.toggleClaudetteChatDrawer) {
     const toggleDrawer = ctx.toggleClaudetteChatDrawer;
     cmds.push({
@@ -374,7 +379,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   });
 
   // -- Agent (only when a session is active) --
-  const wsId = ctx.selectedWorkspaceId;
+  const wsId = ctx.botHomeOpen ? null : ctx.selectedWorkspaceId;
   const sessId = ctx.selectedSessionId;
   if (wsId && sessId) {
     if (
@@ -515,7 +520,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   });
 
   // -- Navigation --
-  if (ctx.selectedWorkspaceId) {
+  if (wsId) {
     cmds.push({
       id: "open-file",
       name: i18n.t("palette_cmd_open_file"),
@@ -549,6 +554,16 @@ export function buildCommands(ctx: CommandContext): Command[] {
       execute: () => { openChat(); ctx.close(); },
     });
   }
+
+  cmds.push({
+    id: "open-bot-home",
+    name: i18n.t("palette_cmd_open_bot_home"),
+    description: i18n.t("palette_cmd_open_bot_home_desc"),
+    category: "navigation",
+    icon: "sub-agent",
+    keywords: ["bot", "bots", "home", "activity", "results"],
+    execute: () => { ctx.openBotHome(); ctx.close(); },
+  });
 
   // -- Settings --
   cmds.push({

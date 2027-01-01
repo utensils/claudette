@@ -145,7 +145,18 @@ describe("useKeyboardShortcuts command palette quick-open toggle", () => {
       commandPaletteOpen: false,
       commandPaletteInitialMode: null,
       selectedWorkspaceId: null,
+      botHomeOpen: false,
+      diffSelectedFile: null,
     });
+  });
+
+  it("keeps Escape and file search away from the workspace behind Bot Home", async () => {
+    useAppStore.setState({ commandPaletteOpen: false, botHomeOpen: true, diffSelectedFile: "a.ts" });
+    await renderHarness();
+    await pressEscape();
+    await pressQuickOpenHotkey();
+    expect(useAppStore.getState().diffSelectedFile).toBe("a.ts");
+    expect(useAppStore.getState().commandPaletteOpen).toBe(false);
   });
 
   it("dismisses the command palette when the quick-open hotkey is pressed again", async () => {

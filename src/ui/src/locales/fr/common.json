@@ -517,6 +517,8 @@
   "palette_cmd_open_claudette_chat_desc": "Ouvrir l’assistant éphémère en pleine page",
   "palette_cmd_toggle_claudette_chat_drawer": "Afficher ou masquer le tiroir Claudette Chat",
   "palette_cmd_toggle_claudette_chat_drawer_desc": "Afficher ou masquer le tiroir latéral à côté de votre workspace",
+  "palette_cmd_open_bot_home": "Ouvrir les bots",
+  "palette_cmd_open_bot_home_desc": "Consulter l’activité et les résultats des bots",
   "palette_cmd_open_workflows": "Ouvrir les workflows",
   "palette_cmd_open_workflows_desc": "Voir, modifier et partager des workflows à plusieurs étapes et des politiques Lua",
   "palette_cmd_export_bundle": "Export Bots, Workflows & Factories",

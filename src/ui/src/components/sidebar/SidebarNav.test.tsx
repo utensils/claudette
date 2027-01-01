@@ -51,6 +51,7 @@ const onDashboard = {
   schedulerOpen: false,
   documentsOpen: false,
   workflowsOpen: false,
+  botHomeOpen: false,
   claudetteChatOpen: false,
   appChat: { ...INITIAL_APP_CHAT_STATE },
 };
@@ -88,13 +89,14 @@ describe("SidebarNav", () => {
     await cleanupUi();
   });
 
-  it("renders the five rows in order inside a labelled nav", async () => {
+  it("renders the six rows in order inside a labelled nav", async () => {
     await mount();
     const nav = container.querySelector("nav")!;
     expect(nav.getAttribute("aria-label")).toBe("Pages");
     expect(Array.from(nav.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
       "Dashboard",
       "Claudette Chat",
+      "Bots",
       "Documents",
       "Workflows",
       "Scheduled",
@@ -107,6 +109,7 @@ describe("SidebarNav", () => {
       ["a project page", { selectedRepositoryId: "r1" }, []],
       ["a workspace", { selectedWorkspaceId: "w1" }, []],
       ["Claudette Chat", { claudetteChatOpen: true }, ["Claudette Chat"]],
+      ["Bots", { botHomeOpen: true }, ["Bots"]],
       ["Documents", { documentsOpen: true }, ["Documents"]],
       ["Workflows", { workflowsOpen: true }, ["Workflows"]],
       ["Scheduled", { schedulerOpen: true }, ["Scheduled"]],
@@ -127,6 +130,17 @@ describe("SidebarNav", () => {
       expect(s.selectedRepositoryId).toBeNull();
       expect(s.schedulerOpen).toBe(false);
       expect(currentRows()).toEqual(["Dashboard"]);
+    });
+
+    it("opens Bots, then returns to the selected workspace", async () => {
+      useAppStore.setState({ selectedWorkspaceId: "w1" });
+      await mount();
+      await actUi(() => row("Bots")!.click());
+      expect(currentRows()).toEqual(["Bots"]);
+      await actUi(() => row("Bots")!.click());
+      expect(currentRows()).toEqual([]);
+      expect(useAppStore.getState().botHomeOpen).toBe(false);
+      expect(useAppStore.getState().selectedWorkspaceId).toBe("w1");
     });
 
     it("Scheduled opens its page, then closes it", async () => {

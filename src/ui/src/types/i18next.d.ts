@@ -17,6 +17,7 @@ import type factoryLoopEn from "../locales/en/factoryLoop.json";
 import type factorySettingsEn from "../locales/en/factorySettings.json";
 import type workflowMapEn from "../locales/en/workflowMap.json";
 import type workflowsEn from "../locales/en/workflows.json";
+import type botHomeEn from "../locales/en/botHome.json";
 
 declare module "i18next" {
   interface CustomTypeOptions {
@@ -41,6 +42,7 @@ declare module "i18next" {
       factorySettings: typeof factorySettingsEn;
       workflowMap: typeof workflowMapEn;
       workflows: typeof workflowsEn;
+      botHome: typeof botHomeEn;
     };
   }
 }

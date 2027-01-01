@@ -23,6 +23,7 @@ import { SchedulerPage } from "../scheduler/SchedulerPage";
 import { DocumentsLibrary } from "../documents/library/DocumentsLibrary";
 import { DocumentPane } from "../documents/pane/DocumentPane";
 import { ClaudetteChatView } from "../app-chat/ClaudetteChatView";
+import { BotHomePage } from "../bot-home/BotHomePage";
 import { WorkflowsView } from "../workflows/page/WorkflowsView";
 import { ClaudetteChatDrawer } from "../app-chat/ClaudetteChatDrawer";
 import { renderDocumentSelectionBar } from "../chat/documents/DocumentSelectionBar";
@@ -64,6 +65,7 @@ export function AppLayout() {
   const schedulerOpen = useAppStore((s) => s.schedulerOpen);
   const documentsOpen = useAppStore((s) => s.documentsOpen);
   const claudetteChatOpen = useAppStore((s) => s.claudetteChatOpen);
+  const botHomeOpen = useAppStore((s) => s.botHomeOpen);
   const workflowsOpen = useAppStore((s) => s.workflowsOpen);
   const workflowsEditing = useAppStore((s) => s.workflowsEditing);
   const claudetteChatDrawerOpen = useAppStore((s) => s.claudetteChatDrawerOpen);
@@ -97,7 +99,10 @@ export function AppLayout() {
   const showDiff = !showFileViewer && diffSelectedFile !== null;
   const showTerminal =
     !showFileViewer && !showDiff && terminalViewActive && activeTerminalTabId !== null;
-  const terminalVisible = !schedulerOpen && !documentsOpen && !workflowsOpen && !claudetteChatOpen && selectedWorkspaceId !== null && showTerminal;
+  const workspaceVisible =
+    !schedulerOpen && !documentsOpen && !workflowsOpen && !botHomeOpen && !claudetteChatOpen &&
+    selectedWorkspaceId !== null;
+  const terminalVisible = workspaceVisible && showTerminal;
 
   // Ref for the .main flex container — CSS variables are set here.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -176,6 +181,8 @@ export function AppLayout() {
                 <DocumentsLibrary />
               ) : claudetteChatOpen ? (
                 <ClaudetteChatView />
+              ) : botHomeOpen ? (
+                <BotHomePage />
               ) : workflowsOpen ? (
                 null
               ) : selectedWorkspaceId ? (
@@ -230,18 +237,18 @@ export function AppLayout() {
                 <TerminalView workspaceId={schedulerOpen || claudetteChatOpen ? null : selectedWorkspaceId} />
               </div>
             </div>
-            {!schedulerOpen && !documentsOpen && !workflowsOpen && !claudetteChatOpen && selectedWorkspaceId && (
+            {workspaceVisible && (
               <UntrustedCodeBanner key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} />
             )}
           </div>
-          {!schedulerOpen && !documentsOpen && !workflowsOpen && !claudetteChatOpen && selectedWorkspaceId && documentPane && (
+          {workspaceVisible && documentPane && (
             <DocumentPane
               pane={documentPane}
               renderSelectionActions={renderDocumentSelectionBar}
               onChoice={handleDocumentChoice}
             />
           )}
-          {!schedulerOpen && !documentsOpen && !workflowsOpen && !claudetteChatOpen && selectedWorkspaceId && (
+          {workspaceVisible && (
             <>
               {rightSidebarVisible && (
                 <ResizeHandle

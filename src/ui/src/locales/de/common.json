@@ -191,6 +191,8 @@
   "palette_cmd_open_claudette_chat_desc": "Den flüchtigen Assistenten in Vollansicht öffnen",
   "palette_cmd_toggle_claudette_chat_drawer": "Claudette-Chat-Seitenleiste umschalten",
   "palette_cmd_toggle_claudette_chat_drawer_desc": "Begleit-Seitenleiste neben dem Workspace ein- oder ausblenden",
+  "palette_cmd_open_bot_home": "Bots öffnen",
+  "palette_cmd_open_bot_home_desc": "Aktivitäten und Ergebnisse der Bots prüfen",
   "palette_cmd_open_workflows": "Workflows öffnen",
   "palette_cmd_open_workflows_desc": "Mehrstufige Workflows und Lua-Richtlinien ansehen, bearbeiten und teilen",
   "palette_cmd_export_bundle": "Export Bots, Workflows & Factories",

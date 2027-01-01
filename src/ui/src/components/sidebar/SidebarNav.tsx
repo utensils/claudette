@@ -14,13 +14,14 @@ import { SidebarNavRow } from "./SidebarNavRow";
 import styles from "./Sidebar.module.css";
 
 /** The labelled page rows at the top of the sidebar: Dashboard, Claudette Chat,
- *  Documents, Workflows, and Scheduled. They stay put while the workspace list scrolls. */
+ *  Bots, Documents, Workflows, and Scheduled. They stay put while the workspace list scrolls. */
 export function SidebarNav() {
   const { t } = useTranslation("sidebar");
   return (
     <nav className={styles.nav} aria-label={t("nav_aria")}>
       <DashboardNavRow />
       <ClaudetteChatNavRow />
+      <BotHomeNavRow />
       <DocumentsNavRow />
       <WorkflowsNavRow />
       <ScheduledNavRow />
@@ -81,6 +82,21 @@ export function DashboardNavRow() {
       label={t("nav_dashboard")}
       current={current}
       onClick={goToDashboard}
+    />
+  );
+}
+
+function BotHomeNavRow() {
+  const { t } = useTranslation("sidebar");
+  const open = useAppStore((s) => s.botHomeOpen);
+  const openBotHome = useAppStore((s) => s.openBotHome);
+  const closeBotHome = useAppStore((s) => s.closeBotHome);
+  return (
+    <SidebarNavRow
+      icon="sub-agent"
+      label={t("nav_bots")}
+      current={open}
+      onClick={open ? closeBotHome : openBotHome}
     />
   );
 }

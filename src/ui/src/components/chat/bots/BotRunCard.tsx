@@ -100,10 +100,12 @@ export function BotRunCard({
   run,
   openFile,
   resolveFilePath,
+  onOpenSession,
 }: {
   run: WorkflowRunDetail;
   openFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const { t } = useTranslation("chat");
   const [stopping, setStopping] = useState(false);
@@ -195,6 +197,7 @@ export function BotRunCard({
           nameOf={nameOf}
           stopButton={single && stopButton}
           openFile={openFile}
+          onOpenSession={onOpenSession}
           resolveFilePath={resolveFilePath}
         />
       ))}
@@ -237,7 +240,7 @@ export function BotRunCard({
           {error}
         </p>
       )}
-      {answered && run.ended_at !== null && (
+      {!onOpenSession && answered && run.ended_at !== null && (
         <footer className={styles.footer}>
           <Button size="sm" onClick={() => void sendToChat()} disabled={used}>
             {t(used ? "bot_sent_to_chat" : "bot_send_to_chat")}
@@ -270,6 +273,7 @@ function BotResult({
   stopButton,
   openFile,
   resolveFilePath,
+  onOpenSession,
 }: {
   agent: WorkflowRunAgent;
   state: BotRunState;
@@ -281,6 +285,7 @@ function BotResult({
   stopButton: ReactNode;
   openFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const { t } = useTranslation("chat");
   const session = agent.chat_session_id;
@@ -291,7 +296,9 @@ function BotResult({
       (s.sessionsByWorkspace[workspaceId] ?? []).some((x) => x.id === session && x.status === "Active"),
   );
   const open = () => {
-    if (session) useAppStore.getState().selectSession(workspaceId, session);
+    if (!session) return;
+    if (onOpenSession) onOpenSession(session);
+    else useAppStore.getState().selectSession(workspaceId, session);
   };
   return (
     <div className={styles.bot} data-bot={agent.bot} data-state={state}>

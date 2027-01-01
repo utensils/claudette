@@ -1,3 +1,4 @@
+import { closedCenterPages } from "../navigation";
 import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
 import type { StateCreator } from "zustand";
 import type { AttachmentInput } from "../../types";
@@ -134,6 +135,10 @@ export interface UiSlice {
   closeSettings: () => void;
   setSettingsSection: (section: string) => void;
   clearSettingsFocus: () => void;
+
+  botHomeOpen: boolean;
+  openBotHome: () => void;
+  closeBotHome: () => void;
 
   // Scheduler page ("Loops and Schedules" — main's `agent_scheduled_tasks`).
   schedulerOpen: boolean;
@@ -418,18 +423,23 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     const nextSection = focus === "claude-auth" && section === "general" ? "models" : section;
     const open = () =>
       set({
+        ...closedCenterPages,
         settingsOpen: true,
-        schedulerOpen: false,
-        documentsOpen: false,
-        workflowsOpen: false,
-        claudetteChatOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
       });
     if (nextSection === get().settingsSection) open();
     // Settings may be mounted but hidden: show it, so the section's question can be seen.
-    else if (leaveSettingsSection(open)) set({ settingsOpen: true, schedulerOpen: false, documentsOpen: false, claudetteChatOpen: false, workflowsOpen: false });
+    else if (leaveSettingsSection(open)) set({ ...closedCenterPages, settingsOpen: true });
   },
+
+  botHomeOpen: false,
+  openBotHome: () => {
+    const open = () => set({ ...closedCenterPages, botHomeOpen: true, settingsOpen: false });
+    if (get().settingsOpen) leaveSettingsSection(open);
+    else open();
+  },
+  closeBotHome: () => set({ botHomeOpen: false }),
 
   // Scheduler page
   schedulerOpen: false,
@@ -438,11 +448,9 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     // request to open the create-task dialog. The sidebar clock button passes
     // nothing, opening just the page.
     set({
+      ...closedCenterPages,
       schedulerOpen: true,
       settingsOpen: false,
-      documentsOpen: false,
-      workflowsOpen: false,
-      claudetteChatOpen: false,
       ...(prefill !== undefined
         ? { activeModal: "createScheduledTask", modalData: { ...prefill } }
         : {}),
@@ -454,11 +462,9 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   documentsOpen: false,
   openDocuments: () =>
     set({
+      ...closedCenterPages,
       documentsOpen: true,
-      workflowsOpen: false,
       settingsOpen: false,
-      schedulerOpen: false,
-      claudetteChatOpen: false,
     }),
   closeDocuments: () => set({ documentsOpen: false }),
 
@@ -466,12 +472,10 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   claudetteChatOpen: false,
   openClaudetteChat: () =>
     set({
+      ...closedCenterPages,
       claudetteChatOpen: true,
       claudetteChatDrawerOpen: false,
       settingsOpen: false,
-      schedulerOpen: false,
-      documentsOpen: false,
-      workflowsOpen: false,
     }),
   closeClaudetteChat: () => set({ claudetteChatOpen: false }),
   toggleClaudetteChat: () =>
@@ -479,12 +483,10 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       s.claudetteChatOpen
         ? { claudetteChatOpen: false }
         : {
+            ...closedCenterPages,
             claudetteChatOpen: true,
             claudetteChatDrawerOpen: false,
             settingsOpen: false,
-            schedulerOpen: false,
-            documentsOpen: false,
-            workflowsOpen: false,
           },
     ),
   claudetteChatDrawerOpen: false,

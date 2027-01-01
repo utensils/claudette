@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
+import { closedCenterPages } from "../navigation";
 import type { AppState } from "../useAppStore";
 
 /** The Workflows page. UI state only, never persisted. */
@@ -27,12 +28,10 @@ export const createWorkflowsSlice: StateCreator<AppState, [], [], WorkflowsSlice
   workflowsOpen: false,
   openWorkflows: () =>
     set({
+      ...closedCenterPages,
       workflowsOpen: true,
       workflowsSelected: null,
       settingsOpen: false,
-      schedulerOpen: false,
-      documentsOpen: false,
-      claudetteChatOpen: false,
     }),
   closeWorkflows: () => set({ workflowsOpen: false }),
   workflowsRepositoryId: null,
@@ -43,13 +42,7 @@ export const createWorkflowsSlice: StateCreator<AppState, [], [], WorkflowsSlice
   setWorkflowsEditing: (editing) => set({ workflowsEditing: editing }),
   newBotRequest: null,
   requestNewBot: (handle, edits) => {
-    const show = {
-      settingsOpen: true,
-      schedulerOpen: false,
-      documentsOpen: false,
-      workflowsOpen: false,
-      claudetteChatOpen: false,
-    };
+    const show = { ...closedCenterPages, settingsOpen: true };
     // Set only as Bots comes on screen: a request the open section's guard
     // turns down must not open a form later.
     const go = () =>

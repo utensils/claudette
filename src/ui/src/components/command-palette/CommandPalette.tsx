@@ -95,6 +95,7 @@ export function CommandPalette() {
   const toggleRightSidebar = useAppStore((s) => s.toggleRightSidebar);
   const toggleFuzzyFinder = useAppStore((s) => s.toggleFuzzyFinder);
   const openModal = useAppStore((s) => s.openModal);
+  const botHomeOpen = useAppStore((s) => s.botHomeOpen);
   const selectedWorkspaceId = useAppStore((s) => s.selectedWorkspaceId);
   const selectedWorkspaceFilesRefreshNonce = useAppStore((s) =>
     s.selectedWorkspaceId
@@ -395,6 +396,8 @@ export function CommandPalette() {
         openModal,
         openSettings: useAppStore.getState().openSettings,
         openWorkflows: useAppStore.getState().openWorkflows,
+        openBotHome: useAppStore.getState().openBotHome,
+        botHomeOpen,
         zoomIn: () => adjustUiFontSize(+1),
         zoomOut: () => adjustUiFontSize(-1),
         resetZoom: () => resetUiFontSize(),
@@ -439,7 +442,7 @@ export function CommandPalette() {
         updateWorkspace: (id: string, updates: Record<string, unknown>) => updateWorkspace(id, updates),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [themes, selectedWorkspaceId, selectedSessionId, currentRepoId, thinkingEnabled, planMode, fastMode, effortLevel, selectedModel, selectedModelProvider, keybindings, enterThemeMode, enterFileMode, applyThemeById, handleCreateWorkspace, clearAgentApproval, t],
+    [themes, botHomeOpen, selectedWorkspaceId, selectedSessionId, currentRepoId, thinkingEnabled, planMode, fastMode, effortLevel, selectedModel, selectedModelProvider, keybindings, enterThemeMode, enterFileMode, applyThemeById, handleCreateWorkspace, clearAgentApproval, t],
   );
 
   // Build sub-menu command lists

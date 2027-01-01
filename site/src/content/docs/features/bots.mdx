@@ -1,6 +1,6 @@
 ---
 title: Bots
-description: Mention a bot in a chat to get a second agent's answer without leaving the conversation.
+description: Assign tasks and review results in Bot home, or mention a bot in a chat.
 ---
 
 A bot is one agent you set up once, with its own instructions, model and access. Mention it in a chat and it answers in a card, while the chat's own agent carries on.
@@ -16,6 +16,25 @@ Claudette comes with five bots. Add your own, or change how one works, in [Setti
 | **Implementer** | Makes a change, within an hour. It is told to leave everything uncommitted for you to check: no commit, push or pull request. It [takes turns](#bots-that-edit-files) with the other agents in the workspace. | Edit files |
 
 If a repository defines its own `implementer`, that bot is used instead of the built-in one, and it needs your approval like [any repository bot](#which-bots-you-can-mention). Until you approve it, neither can be mentioned there. If a bot you approved is later gone, for example on another branch, the built-in one does not take its place until you choose **Withdraw approval** on it in Settings. The other built-in bots are never replaced by a repository's.
+
+## Bot home
+
+Choose **Bots** in the sidebar or **Open Bots** in the command palette. The overview covers active workspaces on this machine. A request counts as one task, even if several bots answer or a bot retries.
+
+- **Needs you** lists questions and decisions. Open a task to retry a failed review or go to the bot's session to answer a question.
+- **Up next** shows editing bots waiting for the workspace to become available. Open the task to see what it is waiting for.
+- **Working now** shows running tasks and the time since each request started.
+- **Finished** includes completed, failed and stopped tasks. **Finished today** uses your local day. The small chart shows the last six hours in half-hour intervals.
+
+Select a bot and a project to narrow the overview. Bots with the same handle share a filter across projects. Choose **All tasks** to search by request, bot, project, workspace or branch and filter by status. A task opens in a side panel with the request, any quoted context, answers and available actions. **Open original chat** returns to the chat that holds the card while its tab is still open.
+
+**Bot session cost** adds the known costs of distinct bot sessions for tasks started today, including retries. It excludes the original chat. An approximate amount includes estimates, **Partial** means some costs were unavailable, and a dash means no price is available. Use **Refresh** to update the totals.
+
+### Assign a task
+
+Choose **New task**, pick a local workspace with a worktree, then select an existing chat or create one. Choose a bot, check its access, enter instructions and choose **Start task**. The selected chat holds the result card. Its own agent receives no message. Starting work can wake a sleeping workspace.
+
+For a handoff, open a task and choose **Assign follow-up**. This starts a separate task in the same workspace. To pass along the previous request and completed answers, turn on **Include the previous request and completed answers**. Review or edit the quoted text before starting the task. Leaving the switch off sends only your new instructions.
 
 ## Create a bot
 

@@ -20,6 +20,19 @@ import {
 import type { HotkeyActionId } from "../hotkeys/actions";
 import { resolveJumpTarget } from "../components/sidebar/sidebarTree";
 
+// Bot Home keeps the previous workspace selected for the return trip.
+const workspaceShortcuts = new Set<HotkeyActionId>([
+  "global.toggle-plan-mode",
+  "global.cycle-tab-prev",
+  "global.cycle-tab-next",
+  "global.focus-toggle",
+  "global.open-chat-search",
+  "global.toggle-right-sidebar",
+  "global.toggle-terminal-panel",
+  "global.new-tab",
+  "global.close-tab",
+]);
+
 export function useKeyboardShortcuts() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const toggleRightSidebar = useAppStore((s) => s.toggleRightSidebar);
@@ -86,6 +99,9 @@ export function useKeyboardShortcuts() {
         } else if (useAppStore.getState().claudetteChatDrawerOpen) {
           useAppStore.getState().closeClaudetteChatDrawer();
           return;
+        } else if (state.botHomeOpen) {
+          // Never stop a hidden workspace's agent or dismiss its diff.
+          return;
         } else if (chatSearchOpen && selectedWorkspaceId) {
           // Close the search bar and put focus back in the composer so
           // Esc lands the user where they were before Cmd+F.
@@ -145,6 +161,10 @@ export function useKeyboardShortcuts() {
         action !== "global.show-keyboard-shortcuts" &&
         !(state.commandPaletteOpen && filePaletteAction)
       ) return;
+      if (state.botHomeOpen && workspaceShortcuts.has(action)) {
+        e.preventDefault();
+        return;
+      }
       if (action === "global.toggle-plan-mode" && (!activeSessionId || isInteractive)) return;
 
       const jumpMatch = action.match(/^global\.jump-to-project-(\d)$/);
@@ -228,7 +248,7 @@ export function useKeyboardShortcuts() {
               toggleCommandPalette();
               return;
             }
-            if (selectedWorkspaceId) openCommandPaletteFileMode();
+            if (!state.botHomeOpen && selectedWorkspaceId) openCommandPaletteFileMode();
             return;
           case "global.toggle-right-sidebar":
             toggleRightSidebar();

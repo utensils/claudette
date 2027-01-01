@@ -187,6 +187,8 @@
   "palette_cmd_open_claudette_chat_desc": "一時アシスタントを全画面ビューで開く",
   "palette_cmd_toggle_claudette_chat_drawer": "Claudette Chat ドロワーを切り替え",
   "palette_cmd_toggle_claudette_chat_drawer_desc": "ワークスペース横のドロワーを表示または非表示にする",
+  "palette_cmd_open_bot_home": "ボットを開く",
+  "palette_cmd_open_bot_home_desc": "ボットのアクティビティと結果を確認",
   "palette_cmd_open_workflows": "ワークフローを開く",
   "palette_cmd_open_workflows_desc": "複数ステップのワークフローと Lua ポリシーを表示・編集・共有",
   "palette_cmd_export_bundle": "Export Bots, Workflows & Factories",
