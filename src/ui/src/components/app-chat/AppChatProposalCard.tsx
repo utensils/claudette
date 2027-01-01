@@ -6,15 +6,25 @@ import {
   type AppChatFactoryProposal,
 } from "../../services/tauri/appChat";
 import { useAppStore } from "../../stores/useAppStore";
-import { Button, Icon, LoadingLabel, Surface } from "../ui";
+import proposalStyles from "../chat/FactoryProposalCard.module.css";
+import { Button, Icon, LoadingLabel } from "../ui";
 import styles from "./ClaudetteChat.module.css";
 
+const SHOWN_TASKS = 4;
+
+/**
+ * Inline factory proposal emitted by Claudette Chat's `claudette_propose_factory`.
+ * Uses the same `FactoryProposalCard` layout and styling as workspace chats while
+ * preserving Claudette Chat's ephemeral accept/draft/dismiss flow and Lua preview.
+ */
 export function AppChatProposalCard({
   proposal,
 }: {
   proposal: AppChatFactoryProposal;
 }) {
   const { t } = useTranslation("appChat");
+  const { t: tFactory } = useTranslation("factoryStart");
+  const [tasksExpanded, setTasksExpanded] = useState(false);
   const [luaExpanded, setLuaExpanded] = useState(false);
   const [busyAction, setBusyAction] = useState<"start" | "draft" | "dismiss" | null>(null);
   const [acceptedWorkspaceId, setAcceptedWorkspaceId] = useState<string | null>(null);
@@ -71,85 +81,106 @@ export function AppChatProposalCard({
         : null),
   );
 
+  const shownTasks = tasksExpanded ? proposal.tasks : proposal.tasks.slice(0, SHOWN_TASKS);
+  const statusLabel =
+    proposal.status === "accepted"
+      ? t("proposal_status_accepted")
+      : proposal.status === "dismissed"
+        ? t("proposal_status_dismissed")
+        : t("proposal_status_open");
+
   return (
-    <Surface level={2} className={styles.proposalCard} data-testid="app-chat-proposal-card">
-      <div className={styles.proposalHeader}>
-        <div className={styles.proposalTitleRow}>
-          <Icon name="workflow" size={16} />
-          <h3 className={styles.proposalTitle}>
-            {proposal.name?.trim() || t("proposal_untitled")}
-          </h3>
-        </div>
-        <span
-          className={`${styles.statusPill} ${
-            proposal.status === "accepted"
-              ? styles.statusPillAccepted
-              : proposal.status === "dismissed"
-                ? styles.statusPillDismissed
-                : ""
-          }`}
-        >
-          {proposal.status === "accepted"
-            ? t("proposal_status_accepted")
-            : proposal.status === "dismissed"
-              ? t("proposal_status_dismissed")
-              : t("proposal_status_open")}
+    <section
+      className={`${proposalStyles.card} ${
+        proposal.status === "dismissed" ? proposalStyles.muted : ""
+      }`}
+      aria-label={proposal.name?.trim() || t("proposal_untitled")}
+      data-status={proposal.status}
+      data-testid="app-chat-proposal-card"
+    >
+      <header className={proposalStyles.header}>
+        <Icon name="fork" size={14} />
+        <span className={proposalStyles.title}>
+          {proposal.name?.trim() || t("proposal_untitled")}
         </span>
-      </div>
+        <span className={proposalStyles.muted}>{statusLabel}</span>
+      </header>
 
-      <div className={styles.proposalMeta}>
-        <span>{proposal.repository_name}</span>
-        {proposal.tasks.length > 0 && (
-          <span>{t("proposal_task_count", { count: proposal.tasks.length })}</span>
-        )}
-        {proposal.max_workers !== null && (
-          <span>{t("proposal_max_workers", { count: proposal.max_workers })}</span>
-        )}
-        {proposal.recipe_template && <span>{proposal.recipe_template}</span>}
-      </div>
-
-      <p className={styles.proposalGoal}>{proposal.goal}</p>
-      {proposal.reason && <p className={styles.proposalReason}>{proposal.reason}</p>}
-
-      {proposal.tasks.length > 0 && (
-        <ol className={styles.taskList}>
-          {proposal.tasks.map((task, idx) => (
-            <li key={`${idx}-${task.title}`} className={styles.taskItem}>
-              <span className={styles.taskIndex}>{idx + 1}.</span>
-              <span className={styles.taskTitle}>{task.title}</span>
-              {task.risk === "risky" && (
-                <span className={styles.riskTag}>{t("proposal_risk_risky")}</span>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-
-      {proposal.workflow_lua && (
+      <div className={proposalStyles.body}>
         <div>
-          <button
-            type="button"
-            className={styles.collapsibleToggle}
-            aria-expanded={luaExpanded}
-            onClick={() => setLuaExpanded((v) => !v)}
-          >
-            <Icon name="code" size={14} />
-            <span>{t("proposal_lua_workflow")}</span>
-            <Icon name={luaExpanded ? "chevron-down" : "chevron-right"} size={14} />
-          </button>
-          {luaExpanded && <pre className={styles.codePre}>{proposal.workflow_lua}</pre>}
+          <span className={proposalStyles.label}>{tFactory("proposal.goal")}</span>
+          {proposal.goal}
         </div>
-      )}
+
+        {proposal.tasks.length > 0 && (
+          <div>
+            <span className={proposalStyles.label}>
+              {t("proposal_task_count", { count: proposal.tasks.length })}
+            </span>
+            <ul className={proposalStyles.tasks}>
+              {shownTasks.map((task, idx) => (
+                <li key={`${idx}-${task.title}`} className={proposalStyles.task}>
+                  <Icon name="check" size={14} />
+                  <span>{task.title}</span>
+                  {task.risk === "risky" && (
+                    <span className={proposalStyles.riskTag}>
+                      <Icon name="warning" size={14} />
+                      {t("proposal_risk_risky")}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {proposal.tasks.length > SHOWN_TASKS && (
+              <button
+                type="button"
+                className={proposalStyles.more}
+                aria-expanded={tasksExpanded}
+                onClick={() => setTasksExpanded((v) => !v)}
+              >
+                {tasksExpanded
+                  ? tFactory("proposal.show_fewer")
+                  : `${tFactory("proposal.more", { count: proposal.tasks.length - SHOWN_TASKS })} · ${tFactory("proposal.see_all")}`}
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className={proposalStyles.facts}>
+          <span>{proposal.repository_name}</span>
+          {proposal.max_workers !== null && (
+            <span>{t("proposal_max_workers", { count: proposal.max_workers })}</span>
+          )}
+          {proposal.recipe_template && <span>{proposal.recipe_template}</span>}
+        </div>
+
+        {proposal.reason && <div className={proposalStyles.why}>{proposal.reason}</div>}
+
+        {proposal.workflow_lua && (
+          <div>
+            <button
+              type="button"
+              className={styles.luaToggle}
+              aria-expanded={luaExpanded}
+              onClick={() => setLuaExpanded((v) => !v)}
+            >
+              <Icon name="code" size={14} />
+              <span>{t("proposal_lua_workflow")}</span>
+              <Icon name={luaExpanded ? "chevron-down" : "chevron-right"} size={14} />
+            </button>
+            {luaExpanded && <pre className={styles.luaCodePre}>{proposal.workflow_lua}</pre>}
+          </div>
+        )}
+      </div>
 
       {error && (
-        <div className={styles.errorBanner} role="alert">
-          <Icon name="warning" size={14} />
-          <span>{error}</span>
+        <div className={proposalStyles.error} role="alert">
+          {error}
         </div>
       )}
 
       {proposal.status === "open" && (
-        <div className={styles.proposalActions}>
+        <footer className={proposalStyles.footer}>
           <Button
             variant="primary"
             size="sm"
@@ -182,11 +213,11 @@ export function AppChatProposalCard({
           >
             {t("proposal_dismiss")}
           </Button>
-        </div>
+        </footer>
       )}
 
       {proposal.status === "accepted" && canOpenFactory && (
-        <div className={styles.proposalActions}>
+        <footer className={proposalStyles.footer}>
           <Button
             variant="secondary"
             size="sm"
@@ -195,8 +226,8 @@ export function AppChatProposalCard({
           >
             {t("proposal_open_factory")}
           </Button>
-        </div>
+        </footer>
       )}
-    </Surface>
+    </section>
   );
 }

@@ -33,7 +33,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  position: relative;
 }
 
 .drawerHeader {
@@ -101,20 +101,8 @@
   flex-shrink: 0;
 }
 
-.scrollArea {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-5) var(--space-4);
-}
-
-.thread {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  width: 100%;
-  max-width: 780px;
-  margin: 0 auto;
+.drawerMessages {
+  padding: var(--space-4);
 }
 
 .emptyState {
@@ -208,62 +196,8 @@
   color: var(--text-dim);
 }
 
-.message {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-lh);
-  color: var(--text-primary);
-}
-
-.messageUser {
-  background: var(--chat-user-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  padding: var(--space-3) var(--space-4);
-  align-self: flex-end;
-  max-width: 88%;
-}
-
-.messageAssistant {
-  padding: var(--space-1) 0;
-}
-
-.messageSystem {
-  background: var(--chat-system-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-}
-
-.messageHeader {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  font-weight: var(--type-caption-weight);
-  color: var(--text-dim);
-}
-
-.userContent {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.thinkingBlock {
-  border-left: 2px solid var(--divider);
-  padding-left: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.collapsibleToggle {
+/* Optional Lua workflow preview inside AppChatProposalCard */
+.luaToggle {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -275,123 +209,20 @@
   line-height: var(--type-caption-lh);
   font-weight: var(--type-caption-weight);
   cursor: pointer;
-  align-self: flex-start;
 }
 
-.collapsibleToggle:hover {
+.luaToggle:hover {
   color: var(--text-primary);
 }
 
-.collapsibleToggle:focus-visible {
+.luaToggle:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 
-.thinkingContent {
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  color: var(--text-muted);
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 0;
-}
-
-.toolList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.toolChip {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--hover-bg-subtle);
-  overflow: hidden;
-}
-
-.toolChipError {
-  border-color: var(--accent-error-border);
-  background: var(--accent-error-bg);
-}
-
-.toolChipHeader {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  cursor: pointer;
-  text-align: left;
-}
-
-.toolChipHeader:hover {
-  background: var(--hover-bg);
-  color: var(--text-primary);
-}
-
-.toolChipHeader:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
-.toolName {
-  font-family: var(--font-mono);
-  font-size: var(--type-meta-size);
-  line-height: var(--type-meta-lh);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.toolStatusIcon {
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-
-.toolStatusDone {
-  color: var(--accent-success-fg);
-}
-
-.toolStatusError {
-  color: var(--accent-error-fg);
-}
-
-.toolChevron {
-  margin-left: auto;
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
-.toolDetails {
-  border-top: 1px solid var(--border-subtle);
-  padding: var(--space-2) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.toolDetailSection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.toolDetailLabel {
-  font-size: var(--type-micro-size);
-  line-height: var(--type-micro-lh);
-  font-weight: var(--type-micro-weight);
-  color: var(--text-dim);
-}
-
-.codePre {
-  margin: 0;
+.luaCodePre {
+  margin: var(--space-1) 0 0;
   padding: var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--chat-input-bg);
@@ -407,318 +238,12 @@
   word-break: break-word;
 }
 
-/* Proposal Card */
-.proposalCard {
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.proposalHeader {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.proposalTitleRow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.proposalTitle {
-  font-size: var(--type-title-size);
-  line-height: var(--type-title-lh);
-  font-weight: var(--type-title-weight);
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.proposalMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--type-meta-size);
-  line-height: var(--type-meta-lh);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.statusPill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  font-size: var(--type-micro-size);
-  line-height: var(--type-micro-lh);
-  font-weight: var(--type-micro-weight);
-  border: 1px solid var(--border-subtle);
-  background: var(--hover-bg);
-  color: var(--text-muted);
+.composerRegion {
   flex-shrink: 0;
-}
-
-.statusPillAccepted {
-  background: var(--accent-success-bg);
-  border-color: var(--accent-success-border);
-  color: var(--accent-success-fg);
-}
-
-.statusPillDismissed {
-  color: var(--text-dim);
-}
-
-.proposalGoal {
-  margin: 0;
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-lh);
-  color: var(--text-primary);
-}
-
-.proposalReason {
-  margin: 0;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  color: var(--text-muted);
-}
-
-.taskList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  border-top: 1px solid var(--divider);
-  padding-top: var(--space-2);
-}
-
-.taskItem {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--hover-bg-subtle);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-lh);
-}
-
-.taskIndex {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--type-meta-size);
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
-.taskTitle {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-primary);
-}
-
-.riskTag {
-  font-size: var(--type-micro-size);
-  line-height: var(--type-micro-lh);
-  font-weight: var(--type-micro-weight);
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-warning-bg);
-  border: 1px solid var(--accent-warning-border);
-  color: var(--accent-warning-fg);
-  flex-shrink: 0;
-}
-
-.proposalActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding-top: var(--space-1);
-}
-
-/* Question Card */
-.questionCard {
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.questionItem {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.questionHeader {
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  font-weight: var(--type-caption-weight);
-  color: var(--text-dim);
-}
-
-.questionPrompt {
-  margin: 0;
-  font-size: var(--type-body-strong-size);
-  line-height: var(--type-body-strong-lh);
-  font-weight: var(--type-body-strong-weight);
-  color: var(--text-primary);
-}
-
-.questionOptions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.optionBtn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--hover-bg-subtle);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
-}
-
-.optionBtn:hover {
-  background: var(--hover-bg);
-  border-color: var(--divider);
-}
-
-.optionBtnSelected {
-  background: var(--selected-bg);
-  border-color: var(--accent-primary);
-}
-
-.optionBtn:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.optionLabel {
-  font-size: var(--type-body-strong-size);
-  line-height: var(--type-body-strong-lh);
-  font-weight: var(--type-body-strong-weight);
-}
-
-.optionDesc {
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  color: var(--text-dim);
-}
-
-.customAnswerInput {
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--chat-input-bg);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-lh);
-}
-
-.customAnswerInput:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-/* Error Banner */
-.errorBanner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  margin: 0 var(--space-4) var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--error-bg);
-  border: 1px solid var(--error-border);
-  color: var(--accent-error-fg);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-}
-
-/* Composer */
-.composerWrap {
-  flex-shrink: 0;
-  padding: var(--space-3) var(--space-4);
-}
-
-.composerBox {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  max-width: 780px;
-  margin: 0 auto;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-xl);
-  background: var(--chat-input-bg);
-  box-shadow: var(--edge-highlight);
-}
-
-/* The field owns the outer ring. Tab to the button for its own focus indicator. */
-.composerBox:focus-within:not(:has(.composerAction:focus)) {
-  border-color: transparent;
-  box-shadow: none;
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.composerInput {
-  flex: 1;
-  min-width: 0;
-  min-height: 32px;
-  max-height: min(172px, 30vh);
-  overflow-y: auto;
-  resize: none;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--type-body-size);
-  line-height: var(--type-body-lh);
-  padding: 6px 0;
-}
-
-.composerInput::placeholder {
-  color: var(--text-muted);
-}
-
-.composerInput:focus {
-  outline: none;
-  box-shadow: none;
-}
-
-.composerBox .composerAction {
-  flex: 0 0 32px;
-  padding: 0;
-  border-radius: var(--radius-lg);
-}
-
-.composerAction:disabled {
-  background: var(--hover-bg);
 }
 
 .composerHint {
-  max-width: 780px;
-  margin: var(--space-2) auto 0;
-  padding-inline: var(--space-4);
+  padding: 0 var(--space-4) var(--space-2);
   font-size: var(--type-micro-size);
   line-height: var(--type-micro-lh);
   color: var(--text-dim);

@@ -1,18 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStickyScroll } from "../../hooks/useStickyScroll";
 import {
   appChatReset,
   appChatStop,
+  appChatSubmitAnswer,
   type AppChatContext,
 } from "../../services/tauri/appChat";
 import { useAppStore } from "../../stores/useAppStore";
-import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { AgentQuestionCard } from "../chat/AgentQuestionCard";
+import { ChatErrorBanner } from "../chat/ChatErrorBanner";
+import { ChatMessageBubble } from "../chat/ChatMessageBubble";
+import chatStyles from "../chat/ChatPanel.module.css";
+import { OverlayScrollbar } from "../chat/OverlayScrollbar";
+import { ProcessingIndicator } from "../chat/ProcessingIndicator";
+import { ScrollContext } from "../chat/ScrollContext";
+import { ScrollToBottomPill } from "../chat/ScrollToBottomPill";
+import { ThinkingBlock } from "../chat/ThinkingBlock";
+import { ToolActivitiesSection } from "../chat/ToolActivitiesSection";
+import { TurnFooter } from "../chat/TurnFooter";
 import { PanelHeader } from "../shared/PanelHeader";
-import { AgentStatus, Button, Icon, Mascot, type AgentStatusState, type IconName } from "../ui";
+import {
+  AgentStatus,
+  Button,
+  Icon,
+  Mascot,
+  type AgentStatusState,
+  type IconName,
+} from "../ui";
+import {
+  APP_CHAT_SESSION_ID,
+  toAgentQuestion,
+  toChatMessage,
+  toToolActivity,
+} from "./appChatAdapter";
+import { AppChatCompletedTurnTools } from "./AppChatCompletedTurnTools";
 import { AppChatComposer } from "./AppChatComposer";
 import { AppChatProposalCard } from "./AppChatProposalCard";
-import { AppChatQuestionCard } from "./AppChatQuestionCard";
-import { AppChatToolCallChip } from "./AppChatToolCallChip";
+import { AppChatStreamingMessage } from "./AppChatStreamingMessage";
 import styles from "./ClaudetteChat.module.css";
 
 export interface ClaudetteChatBodyProps {
@@ -72,102 +97,136 @@ const STARTER_PROMPTS: readonly StarterPrompt[] = [
   },
 ];
 
-function statusToGlyphState(status: "idle" | "running" | "needs_attention"): AgentStatusState {
+const NO_FILE_PATH = () => null;
+const NO_OPEN_FILE = () => false;
+
+function statusToGlyphState(
+  status: "idle" | "running" | "needs_attention",
+): AgentStatusState {
   if (status === "running") return "running";
   if (status === "needs_attention") return "needs-you";
   return "idle";
 }
 
-function ThinkingSection({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
-  const { t } = useTranslation("appChat");
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className={styles.thinkingBlock}>
-      <button
-        type="button"
-        className={styles.collapsibleToggle}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Icon name="thinking" size={14} />
-        <span>{t("thinking_label")}</span>
-        <Icon name={open ? "chevron-down" : "chevron-right"} size={14} />
-      </button>
-      {open && <p className={styles.thinkingContent}>{text}</p>}
-    </div>
-  );
-}
-
 export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
   const { t } = useTranslation("appChat");
   const appChat = useAppStore((s) => s.appChat);
+  const sendAppChatPrompt = useAppStore((s) => s.sendAppChatPrompt);
   const resetAppChatLocal = useAppStore((s) => s.resetAppChatLocal);
+  const clearPromptStartTime = useAppStore((s) => s.clearPromptStartTime);
   const selectedWorkspaceId = useAppStore((s) => s.selectedWorkspaceId);
   const selectedRepositoryId = useAppStore((s) => s.selectedRepositoryId);
   const workspaces = useAppStore((s) => s.workspaces);
   const repositories = useAppStore((s) => s.repositories);
   const openClaudetteChat = useAppStore((s) => s.openClaudetteChat);
   const openClaudetteChatDrawer = useAppStore((s) => s.openClaudetteChatDrawer);
-  const closeClaudetteChatDrawer = useAppStore((s) => s.closeClaudetteChatDrawer);
+  const closeClaudetteChatDrawer = useAppStore(
+    (s) => s.closeClaudetteChatDrawer,
+  );
+  const toolDisplayMode = useAppStore((s) => s.toolDisplayMode);
+  const showThinkingBlocks = useAppStore(
+    (s) => s.showThinkingBlocks[APP_CHAT_SESSION_ID] === true,
+  );
 
-  const sendAppChatPrompt = useAppStore((s) => s.sendAppChatPrompt);
   const [localError, setLocalError] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const processingRef = useRef<HTMLDivElement>(null);
 
-  const activeContext = useMemo<AppChatContext>(() => {
+  const {
+    isAtBottom,
+    scrollToBottom,
+    handleContentChanged,
+    markUserScrollIntent,
+    suppressNextAutoScrollRef,
+  } = useStickyScroll(messagesContainerRef);
+
+  const scrollContextValue = useMemo(
+    () => ({ handleContentChanged, suppressNextAutoScrollRef }),
+    [handleContentChanged, suppressNextAutoScrollRef],
+  );
+
+  const { activeContext, activeRepoPath } = useMemo<{
+    activeContext: AppChatContext;
+    activeRepoPath: string | null;
+  }>(() => {
     const ws = selectedWorkspaceId
-      ? workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
+      ? (workspaces.find((w) => w.id === selectedWorkspaceId) ?? null)
       : null;
     const repoId = ws?.repository_id ?? selectedRepositoryId ?? null;
-    const repo = repoId ? repositories.find((r) => r.id === repoId) ?? null : null;
+    const repo = repoId
+      ? (repositories.find((r) => r.id === repoId) ?? null)
+      : null;
     return {
-      active_repository_id: repo?.id ?? repoId,
-      active_workspace_id: ws?.id ?? null,
-      active_repository_name: repo?.name ?? null,
-      active_workspace_name: ws?.name ?? null,
+      activeContext: {
+        active_repository_id: repo?.id ?? repoId,
+        active_workspace_id: ws?.id ?? null,
+        active_repository_name: repo?.name ?? null,
+        active_workspace_name: ws?.name ?? null,
+      },
+      activeRepoPath: ws?.worktree_path ?? repo?.path ?? null,
     };
   }, [selectedWorkspaceId, selectedRepositoryId, workspaces, repositories]);
 
   const contextLabel = useMemo(() => {
-    if (activeContext.active_repository_name && activeContext.active_workspace_name) {
+    if (
+      activeContext.active_repository_name &&
+      activeContext.active_workspace_name
+    ) {
       return `${activeContext.active_repository_name} / ${activeContext.active_workspace_name}`;
     }
-    return activeContext.active_repository_name ?? activeContext.active_workspace_name ?? null;
+    return (
+      activeContext.active_repository_name ??
+      activeContext.active_workspace_name ??
+      null
+    );
   }, [activeContext]);
 
   const isRunning = appChat.status === "running";
+  const liveToolActivities = useMemo(
+    () => appChat.active_tool_calls.map(toToolActivity),
+    [appChat.active_tool_calls],
+  );
+  const adaptedMessages = useMemo(
+    () => appChat.messages.map((msg) => ({ raw: msg, chat: toChatMessage(msg) })),
+    [appChat.messages],
+  );
+  const adaptedQuestion = useMemo(
+    () =>
+      appChat.pending_question
+        ? toAgentQuestion(appChat.pending_question)
+        : null,
+    [appChat.pending_question],
+  );
+
   const hasStreamingContent =
     isRunning ||
     appChat.streaming_text.length > 0 ||
     appChat.streaming_thinking.length > 0 ||
-    appChat.active_tool_calls.length > 0;
+    liveToolActivities.length > 0;
   const isEmpty =
     appChat.messages.length === 0 &&
     appChat.proposals.length === 0 &&
     !appChat.pending_question &&
     !hasStreamingContent;
 
+  // Reset the elapsed timer whenever a turn finishes so the next turn starts at 0s.
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [
-    appChat.messages.length,
-    appChat.streaming_text,
-    appChat.streaming_thinking,
-    appChat.active_tool_calls.length,
-    appChat.proposals.length,
-    appChat.pending_question,
-  ]);
-
-  const sendPrompt = async (starter?: string) => {
-    setLocalError(null);
-    try {
-      await sendAppChatPrompt(activeContext, starter);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : String(err));
+    if (!isRunning) {
+      clearPromptStartTime(APP_CHAT_SESSION_ID);
     }
-  };
+  }, [isRunning, clearPromptStartTime]);
+
+  const sendPrompt = useCallback(
+    async (starter?: string) => {
+      setLocalError(null);
+      try {
+        await sendAppChatPrompt(activeContext, starter);
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activeContext, sendAppChatPrompt],
+  );
 
   const handleStop = useCallback(async () => {
     setLocalError(null);
@@ -183,10 +242,27 @@ export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
     try {
       await appChatReset();
       resetAppChatLocal();
+      clearPromptStartTime(APP_CHAT_SESSION_ID);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     }
-  }, [resetAppChatLocal]);
+  }, [clearPromptStartTime, resetAppChatLocal]);
+
+  const handleAnswerQuestion = useCallback(
+    async (answers: Record<string, string>, optionId?: string) => {
+      const pending = appChat.pending_question;
+      if (!pending) return;
+      setLocalError(null);
+      try {
+        await (optionId === undefined
+          ? appChatSubmitAnswer(pending.tool_use_id, answers)
+          : appChatSubmitAnswer(pending.tool_use_id, answers, optionId));
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [appChat.pending_question],
+  );
 
   const headerLeft = (
     <div className={styles.headerTitleGroup}>
@@ -256,110 +332,181 @@ export function ClaudetteChatBody({ mode }: ClaudetteChatBodyProps) {
         </header>
       )}
 
-      <div className={styles.scrollArea} ref={scrollRef}>
-        {isEmpty ? (
-          <div className={styles.emptyState} data-testid="app-chat-empty-state">
-            <Mascot pose="idle" size={48} />
-            <h3 className={styles.emptyTitle}>{t("empty_title")}</h3>
-            <p className={styles.emptySubtitle}>{t("empty_subtitle")}</p>
-            <div className={styles.starterGrid}>
-              {STARTER_PROMPTS.map((starter) => (
-                <button
-                  key={starter.id}
-                  type="button"
-                  className={styles.starterChip}
-                  onClick={() => void sendPrompt(t(starter.promptKey))}
-                >
-                  <Icon name={starter.icon} size={16} className={styles.starterIcon} />
-                  <span className={styles.starterText}>
-                    <span className={styles.starterLabel}>{t(starter.labelKey)}</span>
-                    <span className={styles.starterDesc}>{t(starter.descKey)}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className={styles.thread}>
-            {appChat.messages.map((msg) => {
-              if (msg.role === "user") {
-                return (
-                  <div key={msg.id} className={`${styles.message} ${styles.messageUser}`}>
-                    <div className={styles.userContent}>{msg.content}</div>
-                  </div>
-                );
-              }
-              if (msg.role === "system") {
-                return (
-                  <div key={msg.id} className={`${styles.message} ${styles.messageSystem}`}>
-                    <MessageMarkdown content={msg.content} />
-                  </div>
-                );
-              }
-              return (
-                <div key={msg.id} className={`${styles.message} ${styles.messageAssistant}`}>
-                  <div className={styles.messageHeader}>
-                    <span>{t("role_assistant")}</span>
-                  </div>
-                  {msg.thinking && <ThinkingSection text={msg.thinking} />}
-                  {msg.tool_calls.length > 0 && (
-                    <div className={styles.toolList}>
-                      {msg.tool_calls.map((tc) => (
-                        <AppChatToolCallChip key={tc.tool_use_id} tool={tc} />
-                      ))}
-                    </div>
-                  )}
-                  {msg.content && <MessageMarkdown content={msg.content} />}
-                </div>
-              );
-            })}
-
-            {hasStreamingContent && (
+      <div className={chatStyles.messagesWrapper}>
+        <ScrollContext.Provider value={scrollContextValue}>
+          <OverlayScrollbar
+            targetRef={messagesContainerRef}
+            onUserScrollIntent={markUserScrollIntent}
+          />
+          <div
+            className={`${chatStyles.messages} ${
+              mode === "drawer" ? styles.drawerMessages : ""
+            }`}
+            ref={messagesContainerRef}
+          >
+            {isEmpty ? (
               <div
-                className={`${styles.message} ${styles.messageAssistant}`}
-                data-testid="app-chat-streaming"
+                className={styles.emptyState}
+                data-testid="app-chat-empty-state"
               >
-                <div className={styles.messageHeader}>
-                  <AgentStatus state="running" size="1x" decorative />
-                  <span>{t("status_thinking")}</span>
+                <Mascot pose="idle" size={48} />
+                <h3 className={styles.emptyTitle}>{t("empty_title")}</h3>
+                <p className={styles.emptySubtitle}>{t("empty_subtitle")}</p>
+                <div className={styles.starterGrid}>
+                  {STARTER_PROMPTS.map((starter) => (
+                    <button
+                      key={starter.id}
+                      type="button"
+                      className={styles.starterChip}
+                      onClick={() => void sendPrompt(t(starter.promptKey))}
+                    >
+                      <Icon
+                        name={starter.icon}
+                        size={16}
+                        className={styles.starterIcon}
+                      />
+                      <span className={styles.starterText}>
+                        <span className={styles.starterLabel}>
+                          {t(starter.labelKey)}
+                        </span>
+                        <span className={styles.starterDesc}>
+                          {t(starter.descKey)}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
                 </div>
-                {appChat.streaming_thinking && (
-                  <ThinkingSection text={appChat.streaming_thinking} defaultOpen />
+              </div>
+            ) : (
+              <>
+                {adaptedMessages.map(({ raw, chat }, idx) => {
+                  if (raw.role !== "assistant") {
+                    return (
+                      <ChatMessageBubble
+                        key={raw.id}
+                        msg={chat}
+                        showThinkingBlocks={showThinkingBlocks}
+                        toolDisplayMode={toolDisplayMode}
+                        searchQuery=""
+                        isLatestAuthFailure={false}
+                        isResolvedAuthFailure={false}
+                        resolveFilePath={NO_FILE_PATH}
+                        openFile={NO_OPEN_FILE}
+                      />
+                    );
+                  }
+
+                  const hasBubbleBody =
+                    raw.content.length > 0 ||
+                    Boolean(raw.thinking && showThinkingBlocks);
+
+                  return (
+                    <React.Fragment key={raw.id}>
+                      {raw.tool_calls.length > 0 && (
+                        <AppChatCompletedTurnTools
+                          msg={raw}
+                          messageIndex={idx}
+                          toolDisplayMode={toolDisplayMode}
+                          worktreePath={activeRepoPath}
+                        />
+                      )}
+                      {hasBubbleBody && (
+                        <ChatMessageBubble
+                          msg={chat}
+                          showThinkingBlocks={showThinkingBlocks}
+                          toolDisplayMode={toolDisplayMode}
+                          searchQuery=""
+                          isLatestAuthFailure={false}
+                          isResolvedAuthFailure={false}
+                          resolveFilePath={NO_FILE_PATH}
+                          openFile={NO_OPEN_FILE}
+                        />
+                      )}
+                      {raw.content.length > 0 && (
+                        <TurnFooter
+                          assistantText={raw.content}
+                          className={chatStyles.messageTurnFooter}
+                        />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+
+                {liveToolActivities.length > 0 && (
+                  <ToolActivitiesSection
+                    sessionId={APP_CHAT_SESSION_ID}
+                    toolDisplayMode={toolDisplayMode}
+                    searchQuery=""
+                    worktreePath={activeRepoPath}
+                    activities={liveToolActivities}
+                  />
                 )}
-                {appChat.active_tool_calls.length > 0 && (
-                  <div className={styles.toolList}>
-                    {appChat.active_tool_calls.map((tc) => (
-                      <AppChatToolCallChip key={tc.tool_use_id} tool={tc} />
-                    ))}
+
+                {appChat.streaming_thinking && showThinkingBlocks && (
+                  <ThinkingBlock
+                    content={appChat.streaming_thinking}
+                    isStreaming={isRunning}
+                    enableTypewriter
+                    inline={toolDisplayMode === "inline"}
+                  />
+                )}
+
+                {appChat.streaming_text && (
+                  <AppChatStreamingMessage
+                    content={appChat.streaming_text}
+                    isStreaming={isRunning}
+                  />
+                )}
+
+                {appChat.proposals.map((proposal) => (
+                  <AppChatProposalCard key={proposal.id} proposal={proposal} />
+                ))}
+
+                {adaptedQuestion && (
+                  <div data-testid="app-chat-question-card">
+                    <AgentQuestionCard
+                      key={adaptedQuestion.toolUseId}
+                      question={adaptedQuestion}
+                      onRespond={handleAnswerQuestion}
+                    />
                   </div>
                 )}
-                {appChat.streaming_text && <MessageMarkdown content={appChat.streaming_text} />}
+
+                {isRunning && !adaptedQuestion && (
+                  <ProcessingIndicator
+                    workspaceId={APP_CHAT_SESSION_ID}
+                    isRunning={isRunning}
+                    isCompacting={false}
+                    processingRef={processingRef}
+                  />
+                )}
+              </>
+            )}
+
+            {displayedError && (
+              <div role="alert" data-testid="app-chat-error">
+                <ChatErrorBanner
+                  message={displayedError}
+                  workspaceId={null}
+                  sessionId={null}
+                  onRecovered={() => setLocalError(null)}
+                />
               </div>
             )}
-
-            {appChat.proposals.map((proposal) => (
-              <AppChatProposalCard key={proposal.id} proposal={proposal} />
-            ))}
-
-            {appChat.pending_question && (
-              <AppChatQuestionCard pendingQuestion={appChat.pending_question} />
-            )}
           </div>
-        )}
+        </ScrollContext.Provider>
       </div>
 
-      {displayedError && (
-        <div className={styles.errorBanner} role="alert" data-testid="app-chat-error">
-          <Icon name="warning" size={14} />
-          <span>{displayedError}</span>
-        </div>
-      )}
+      <ScrollToBottomPill
+        visible={!isAtBottom && !isEmpty}
+        onClick={scrollToBottom}
+      />
 
       <AppChatComposer
         running={isRunning}
         autoFocus={!appChat.pending_question}
         onSend={() => void sendPrompt()}
-        onStop={() => void handleStop()}
+        onStop={handleStop}
       />
     </div>
   );

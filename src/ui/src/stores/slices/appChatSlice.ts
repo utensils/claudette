@@ -1,4 +1,6 @@
 import type { StateCreator } from "zustand";
+import { APP_CHAT_SESSION_ID } from "../../components/app-chat/appChatAdapter";
+import { resolveUltrathinkEffort } from "../../components/chat/ultrathink";
 import {
   appChatSendMessage,
   type AppChatContext,
@@ -40,13 +42,30 @@ export const createAppChatSlice: StateCreator<
   appChatSending: false,
   setAppChatDraft: (appChatDraft) => set({ appChatDraft }),
   sendAppChatPrompt: async (context, starter) => {
-    const { appChat, appChatDraft, appChatSending } = get();
+    const state = get();
+    const { appChat, appChatDraft, appChatSending } = state;
     const content = (starter ?? appChatDraft).trim();
     if (!content || appChatSending || appChat.status === "running") return;
 
+    const model = state.selectedModel[APP_CHAT_SESSION_ID] ?? null;
+    const backendId = state.selectedModelProvider[APP_CHAT_SESSION_ID] ?? null;
+    const thinkingEnabled = state.thinkingEnabled[APP_CHAT_SESSION_ID] ?? false;
+    const rawEffort = resolveUltrathinkEffort(
+      content,
+      state.effortLevel[APP_CHAT_SESSION_ID],
+    );
+    const effort = rawEffort && rawEffort !== "auto" ? rawEffort : null;
+
     set({ appChatSending: true });
     try {
-      await appChatSendMessage({ content, context });
+      await appChatSendMessage({
+        content,
+        context,
+        backendId,
+        model,
+        thinkingEnabled,
+        effort,
+      });
       // A starter or a slow send must never consume a different draft.
       if (starter === undefined && get().appChatDraft === appChatDraft) {
         set({ appChatDraft: "" });
