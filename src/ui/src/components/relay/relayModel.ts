@@ -61,6 +61,8 @@ const ERROR_KEYS = {
   fingerprint_bound: "relay_error_fingerprint_bound",
   team_check_pending: "relay_error_team_check_pending",
   team_invite_not_open: "relay_error_team_invite_not_open",
+  team_unconfirmed: "relay_error_team_unconfirmed",
+  team_not_waiting: "relay_error_team_not_waiting",
   scoped_role_too_high: "relay_error_scoped_role_too_high",
   // Person grants (issues 1126 and 1268): `GrantError` in src/relay/grants.rs.
   not_pinned: "relay_error_not_pinned",

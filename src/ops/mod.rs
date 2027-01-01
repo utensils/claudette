@@ -120,9 +120,15 @@ pub enum NotificationEvent {
 pub trait OpsHooks: Send + Sync {
     fn workspace_changed(&self, _workspace_id: &str, _kind: WorkspaceChangeKind) {}
     fn notification(&self, _event: NotificationEvent) {}
-    /// Archive left this worktree on disk because it holds files that are
-    /// not committed. The user has to be told.
-    fn worktree_kept(&self, _workspace_id: &str, _workspace_name: &str, _path: &str) {}
+    /// Archive left this workspace's worktree, or a part of it, on disk. The
+    /// user has to be told.
+    fn worktree_left(
+        &self,
+        _workspace_id: &str,
+        _workspace_name: &str,
+        _left: &kept_worktree::LeftWorktree,
+    ) {
+    }
 
     /// Bulk variant for callers that perform many workspace changes in a
     /// single op (e.g. `delete_workspaces_bulk`). The default impl loops

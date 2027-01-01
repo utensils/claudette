@@ -2043,7 +2043,7 @@ pub async fn handle_archive_workspace(
 ) -> Result<serde_json::Value, String> {
     use claudette::ops::{NoopHooks, workspace as ops_workspace};
 
-    ops_workspace::check_removable(&open_db(state)?, workspace_id).map_err(|e| e.to_string())?;
+    ops_workspace::check_archivable(&open_db(state)?, workspace_id).map_err(|e| e.to_string())?;
 
     // Stop any running agents for sessions in this workspace. Collect the
     // PIDs to stop under the lock, then drop the lock before awaiting any
@@ -2095,6 +2095,7 @@ pub async fn handle_archive_workspace(
         "branch_deleted": out.branch_deleted,
         "workspace_deleted": out.workspace_deleted,
         "kept_worktree_path": out.kept_worktree_path,
+        "worktree_left": out.worktree_left,
     }))
 }
 

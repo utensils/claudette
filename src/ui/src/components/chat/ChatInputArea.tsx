@@ -228,7 +228,6 @@ export function ChatInputArea({
   const inputAreaRef = useRef<HTMLDivElement>(null);
   const { composerMaxBound, appliedComposerHeight, handleComposerResizeEnd } =
     useComposerResize(inputAreaRef);
-  const pluginRefreshToken = useAppStore((s) => s.pluginRefreshToken);
   const openSettings = useAppStore((s) => s.openSettings);
 
   useEffect(() => {
@@ -338,7 +337,7 @@ export function ChatInputArea({
     listSlashCommands(projectPath, selectedWorkspaceId, sessionId)
       .then(setSlashCommands)
       .catch((e) => console.error("Failed to load slash commands:", e));
-  }, [pluginRefreshToken, projectPath, selectedWorkspaceId, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectPath, selectedWorkspaceId, sessionId, setSlashCommands]);
 
   useEffect(() => {
     let cancelled = false;
@@ -350,7 +349,7 @@ export function ChatInputArea({
     return () => {
       cancelled = true;
     };
-  }, [projectPath, selectedWorkspaceId, sessionId, selectedModelProvider]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectPath, selectedWorkspaceId, sessionId, selectedModelProvider, setSlashCommands]);
 
   useEffect(() => {
     const onAcpCommands = (event: Event) => {
@@ -367,7 +366,7 @@ export function ChatInputArea({
 
   // The picker filters by the command-name token (text before the first
   // whitespace) so it stays open while the user types arguments — this
-  // keeps the argument hint visible for native commands like `/plugin install …`.
+  // keeps the argument hint visible for native commands like `/review …`.
   const handleSlashSelect = useCallback(
     (cmd: SlashCommand, send: string) => {
       clearPastedText();

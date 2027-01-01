@@ -554,14 +554,12 @@ async fn resolve_codex_login_workspace_env(
     };
 
     let registry = state.plugins_snapshot().await;
-    let resolved = claudette::env_provider::resolve_with_registry_streaming(
+    let resolved = claudette::env_provider::resolve_with_registry(
         &registry,
         &state.env_cache,
         &worktree,
         &ws_info,
         &disabled,
-        None,
-        None,
     )
     .await;
     Ok(Some(CodexLoginWorkspaceEnv { worktree, resolved }))

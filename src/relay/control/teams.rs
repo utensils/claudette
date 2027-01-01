@@ -85,6 +85,15 @@ impl RelayControl {
         client.leave_team(team).await.map_err(|e| self.fail(e))
     }
 
+    /// Confirm teams this device did not recognise (D105), by the ids the
+    /// user was shown.
+    pub fn team_confirm(&self, team_ids: &[String]) -> Result<(), RelayUiError> {
+        let client = self.team_client()?;
+        let teams = team_ids.iter().map(|t| id("team_id", t));
+        let teams = teams.collect::<Result<Vec<_>, _>>()?;
+        client.confirm_teams(&teams).map_err(|e| self.fail(e))
+    }
+
     pub async fn team_remove_member(
         &self,
         team_id: &str,

@@ -42,8 +42,9 @@
   "question_custom_placeholder": "Oder eigene Antwort eingeben…",
   "question_submit": "Antwort senden",
   "question_submitting": "Antwort wird gesendet",
-  "composer_placeholder": "Bitte Claudette, Einstellungen zu ändern, Workspaces zu erstellen, Routinen zu planen oder einen Lua-Workflow zu entwerfen…",
-  "composer_hint": "Enter zum Senden, Shift+Enter für neue Zeile",
+  "composer_placeholder": "Frag Claudette…",
+  "composer_hint": "Enter zum Senden · Shift+Enter für eine neue Zeile",
+  "composer_running_hint": "Du kannst schon schreiben, während Claudette arbeitet.",
   "send": "Senden",
   "stop": "Stopp"
 }

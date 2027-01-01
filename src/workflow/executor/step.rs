@@ -141,21 +141,27 @@ impl Executor {
     }
 
     /// A bot that begins anew is new work: whatever its earlier tries still do
-    /// ends first. That is every try of this visit, and one of an earlier visit
-    /// that gave no result and whose own turn never ended. Any other turn in the
-    /// chat of an earlier step is a person's, or the last words of a bot that
-    /// is done. False when one of them could not be stopped.
+    /// ends first. That is a turn of its own that never ended, unless it gave its
+    /// result at an earlier visit, and what a try of this visit left in the
+    /// background. Any other turn in their chats is a person's, or the last words
+    /// of a bot that is done. False when one of them could not be stopped.
     async fn stop_earlier_tries(&self, row: &WorkflowRunAgent) -> Done<bool> {
         let tries = self.open()?.list_workflow_run_agents(&row.run_id)?;
-        let earlier = tries.into_iter().filter(|t| {
-            let unsettled = t.status != WorkflowAgentStatus::Finished
+        let earlier = tries
+            .into_iter()
+            .filter(|t| handle_key(&t.bot) == handle_key(&row.bot) && t.action_id != row.action_id);
+        for t in earlier {
+            let Some(session) = t.chat_session_id else {
+                continue;
+            };
+            let here = t.visit == row.visit;
+            let own = (here || t.status != WorkflowAgentStatus::Finished)
                 && self.runtime.never_ended(&t.run_id, &t.action_id);
-            handle_key(&t.bot) == handle_key(&row.bot)
-                && t.action_id != row.action_id
-                && (t.visit == row.visit || unsettled)
-        });
-        for session in earlier.filter_map(|t| t.chat_session_id) {
-            self.stop_session(&session).await;
+            let live = self.host.session(&session).await.unwrap_or_default();
+            if !own && (!here || live.busy || live.needs_attention) {
+                continue;
+            }
+            self.stop_bot(&t.run_id, &t.action_id, &session).await;
             let live = self.host.session(&session).await.unwrap_or_default();
             if live.busy || live.needs_attention {
                 return Ok(false);

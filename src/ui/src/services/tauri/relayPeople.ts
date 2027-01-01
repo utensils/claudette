@@ -66,6 +66,16 @@ export function relayCreateTeam(name: string): Promise<string> {
   return invoke("relay_team_create", { name });
 }
 
+/** Leave a team: on the relay, so on all of this account's devices. */
+export function relayLeaveTeam(teamId: string): Promise<void> {
+  return invoke("relay_team_leave", { teamId });
+}
+
+/** Confirm teams this device did not recognise, by the ids shown (D105). */
+export function relayConfirmTeams(teamIds: string[]): Promise<void> {
+  return invoke("relay_team_confirm", { teamIds });
+}
+
 export function relayShareDevice(teamId: string, shared: boolean): Promise<void> {
   return invoke("relay_team_share_device", { teamId, shared });
 }

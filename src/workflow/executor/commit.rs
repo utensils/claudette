@@ -99,7 +99,7 @@ impl Executor {
         };
         self.settle_failed(run_id, &event)?;
         if let Some(session) = &row.chat_session_id {
-            self.stop_session(session).await;
+            self.stop_bot(run_id, &row.action_id, session).await;
         }
         Ok(true)
     }
@@ -271,7 +271,7 @@ impl Executor {
         {
             return false;
         }
-        self.stop_session(session).await;
+        self.stop_bot(&row.run_id, &row.action_id, session).await;
         let live = self.host.session(session).await;
         live.is_none_or(|live| live.idle())
     }

@@ -87,7 +87,7 @@ MCP servers run with the merged environment from the workspace's [env-provider p
 
 ## Troubleshooting
 
-**Server stays in Pending forever.** The validation step couldn't finish — usually a missing CLI (`npx`, `python`, etc.) or a network endpoint that doesn't respond. Open the agent's terminal tab to see the stderr from the spawned command.
+**Server stays in Pending forever.** The validation step couldn't finish — usually a missing CLI (`npx`, `python`, etc.) or a network endpoint that doesn't respond. Run the server command in a workspace shell to check for startup errors.
 
 **Server flips to Failed mid-turn.** The agent reported one of the terminal error patterns. Check the server's logs; if the connection is intermittent, the supervisor will mark it Failed only after the configured retry budget is exhausted.
 

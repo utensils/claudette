@@ -409,3 +409,185 @@ async fn a_chat_that_closes_right_before_the_send_gets_nothing() {
     assert_ne!(f.last_send().0, chat);
     assert_eq!(f.sends().len(), 2);
 }
+
+// ----- a person's turn while a bot waits -----
+
+/// The first try failed in a chat with Remote Control on, so the second waits.
+#[tokio::test]
+async fn the_owners_turn_in_the_chat_of_a_failed_try_is_not_stopped() {
+    let f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let chat = session(&f.latest(&run, "builder")).to_string();
+    let remote = SessionLiveness {
+        remote_control: true,
+        ..Default::default()
+    };
+    f.host.set_live(&chat, remote);
+    f.executor.on_turn_end(&chat, FAILED).await;
+    let second = f.latest(&run, "builder");
+    assert_eq!((second.attempt, second.chat_session_id), (2, None));
+    let waits = Some(format!("remote_control:{chat}"));
+    assert_eq!(f.waiting_for(&run), waits);
+
+    let theirs = SessionLiveness {
+        busy: true,
+        ..remote
+    };
+    f.host.set_live(&chat, theirs);
+    f.step_on(&run).await;
+    assert_eq!(f.stops(), [""; 0]);
+    assert!(f.host.session(&chat).await.unwrap().busy);
+    assert_eq!(f.waiting_for(&run), Some(format!("chat:{chat}")));
+    assert_eq!(f.sends().len(), 1);
+    f.host.set_idle(&chat);
+    f.step_on(&run).await;
+    assert_eq!((f.sends().len(), f.waiting_for(&run)), (2, None));
+}
+
+/// The app crashed with a bot at work, and the owner writes in its chat before
+/// it goes on. Its time is up, and theirs is not.
+#[tokio::test]
+async fn a_time_limit_does_not_stop_the_owners_turn() {
+    let mut f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let chat = session(&f.latest(&run, "builder")).to_string();
+    f.restart();
+    f.executor.startup().await.unwrap();
+    f.host.set_live(&chat, BUSY);
+    f.executor.tick(Utc::now()).await.unwrap();
+    f.step_on(&run).await;
+    assert_eq!(f.waiting_for(&run), Some(format!("chat:{chat}")));
+    let late = Utc::now() + chrono::Duration::days(2);
+    f.executor.tick(late).await.unwrap();
+    let first = &f.agents(&run)[0];
+    assert_eq!(first.error.as_deref(), Some(reason::TIME_LIMIT));
+    f.step_on(&run).await;
+    assert_eq!(f.stops(), [""; 0]);
+    assert!(f.host.session(&chat).await.unwrap().busy);
+}
+
+/// Its first turn ended without a report, and it still works on the reminder.
+#[tokio::test]
+async fn a_bot_that_was_reminded_is_stopped_as_well() {
+    let f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let chat = session(&f.latest(&run, "builder")).to_string();
+    f.turn_ends(&chat).await;
+    assert_eq!(f.sends().len(), 2, "the reminder");
+    let late = Utc::now() + chrono::Duration::days(2);
+    f.executor.tick(late).await.unwrap();
+    assert_eq!(f.stops(), [chat.as_str()]);
+    // That stop did not help, so the next try repeats it.
+    f.host.set_live(&chat, BUSY);
+    f.step_on(&run).await;
+    assert_eq!(f.stops(), [chat.clone(), chat]);
+    assert_eq!(f.sends().len(), 3);
+}
+
+/// One reader begins, and the other still waits for its chat.
+#[tokio::test]
+async fn a_run_waits_for_as_long_as_one_of_its_readers_does() {
+    let f = Fixture::with_git();
+    let mut raw = serde_json::to_value(reading(true).definition()).unwrap();
+    for step in ["look", "again"] {
+        raw["steps"][step]["use"] = json!(["planner", "second"]);
+    }
+    let mut bots = cast();
+    let second = copy("second", AnswerFormat::Plan, BotPermission::Readonly);
+    bots.insert("second".into(), second);
+    let run = f.start(&Workflow::from_value(raw).unwrap(), &bots).await;
+    let chat = session(&f.latest(&run, "planner")).to_string();
+    for bot in ["planner", "second"] {
+        f.reports(&run, bot, &json!({"plan": "1."})).await;
+    }
+    f.host.set_live(&chat, BUSY);
+    f.command_ends(&run, "passed", &ended(0, "")).await;
+    assert_eq!(f.sends().len(), 3, "the second goes on");
+    assert_eq!(f.waiting_for(&run), Some(format!("chat:{chat}")));
+    f.host.set_idle(&chat);
+    f.step_on(&run).await;
+    assert_eq!((f.sends().len(), f.waiting_for(&run)), (4, None));
+}
+
+/// A builder at work that did `before`. Then, if `restarted`, the app is gone,
+/// and who works in the chat now is the owner.
+async fn in_the_builders_chat(
+    restarted: bool,
+    before: impl AsyncFnOnce(&Fixture, &str),
+) -> (Fixture, String, String) {
+    let mut f = Fixture::with_git();
+    let run = f.start(&only_build(), &cast()).await;
+    let chat = session(&f.latest(&run, "builder")).to_string();
+    f.write_file("app.txt", "two\n");
+    before(&f, &chat).await;
+    if restarted {
+        f.restart();
+        f.executor.startup().await.unwrap();
+        f.host.set_live(&chat, BUSY);
+        f.executor.tick(Utc::now()).await.unwrap();
+    }
+    (f, run, chat)
+}
+
+impl Fixture {
+    /// Only the bot's own turn is stopped.
+    async fn stopped_unless(&self, theirs: bool, chat: &str) {
+        let stops = if theirs {
+            vec![]
+        } else {
+            vec![chat.to_string()]
+        };
+        assert_eq!(self.stops(), stops, "theirs: {theirs}");
+        assert_eq!(self.host.session(chat).await.unwrap().busy, theirs);
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_run_does_not_stop_the_owners_turn() {
+    for theirs in [false, true] {
+        let (f, run, chat) = in_the_builders_chat(theirs, async |_, _| {}).await;
+        f.executor.stop_run(&run).await.unwrap();
+        assert_eq!(f.status(&run), R::Stopped);
+        f.stopped_unless(theirs, &chat).await;
+    }
+}
+
+#[tokio::test]
+async fn a_commit_past_the_time_limit_waits_for_the_owners_turn() {
+    for theirs in [false, true] {
+        let (f, run, chat) = in_the_builders_chat(theirs, async |f, chat| {
+            let report = worked("completed");
+            f.executor.submit_report(chat, &report).await.unwrap();
+            f.db()
+                .execute_batch(
+                    "UPDATE workflow_run_agents SET deadline = '2020-01-01T00:00:00+00:00'",
+                )
+                .unwrap();
+        })
+        .await;
+        let base = f.head_sha();
+        f.executor.drive(Some(&run)).await;
+        f.stopped_unless(theirs, &chat).await;
+        if theirs {
+            assert_eq!((f.status(&run), f.head_sha()), (R::Running, base.clone()));
+            f.turn_ends(&chat).await;
+        }
+        assert_eq!(f.status(&run), R::Done);
+        assert_ne!(f.head_sha(), base);
+    }
+}
+
+#[tokio::test]
+async fn damaged_notes_do_not_stop_the_owners_turn() {
+    for theirs in [false, true] {
+        let (f, run, chat) = in_the_builders_chat(theirs, async |f, _| {
+            f.db()
+                .execute_batch("UPDATE workflow_run_agents SET extra_json = '{'")
+                .unwrap();
+        })
+        .await;
+        f.executor.drive(Some(&run)).await;
+        assert!(matches!(f.why(&run), Why::CommitFailed { .. }));
+        f.stopped_unless(theirs, &chat).await;
+    }
+}

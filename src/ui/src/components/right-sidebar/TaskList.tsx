@@ -307,7 +307,7 @@ export const TaskList = memo(function TaskList({
           ))}
 
         {workspaceId && processes.length > 0 && (
-          <AgentProcessesSection workspaceId={workspaceId} processes={processes} />
+          <AgentProcessesSection processes={processes} />
         )}
         <ChildProcessList />
 

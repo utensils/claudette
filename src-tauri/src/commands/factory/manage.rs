@@ -834,7 +834,7 @@ pub(super) fn record_failed_brief<H: FactoryHost>(
 }
 
 /// The owner action opened when the lead workspace's setup script failed.
-pub const SETUP_FAILED_ACTION: &str = "The lead workspace's setup script failed. Check its Claudette Terminal before relying on the lead.";
+pub const SETUP_FAILED_ACTION: &str = "The lead workspace's setup script failed. Check the setup script and rerun it before relying on the lead.";
 
 /// Run a follow-up write whose failure must not fail the command; log it.
 pub(super) fn best_effort(factory_id: &str, what: &str, f: impl FnOnce() -> CmdResult<()>) {
@@ -1087,6 +1087,8 @@ impl FactoryHost for TauriHost<'_> {
                 .into_iter()
                 .find(|w| w.id == workspace_id)
             {
+                // Somebody archived it since the caller looked: done.
+                Some(w) if w.status == WorkspaceStatus::Archived => return Ok(()),
                 Some(w) => db
                     .get_repository(&w.repository_id)
                     .map_err(|e| e.to_string())?,

@@ -2199,7 +2199,7 @@ async fn auto_create_ci_fix_session(
 /// Whether PR auto-archive may remove `workspace_id`: never the lead or a
 /// worker workspace of an active or paused factory (D27, D29).
 fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
-    if let Err(e) = claudette::ops::workspace::check_removable(db, workspace_id) {
+    if let Err(e) = claudette::ops::workspace::check_archivable(db, workspace_id) {
         tracing::info!(target: "claudette::scm", workspace_id, error = %e, "declining auto-archive");
         return false;
     }
@@ -2386,8 +2386,8 @@ async fn remove_merged_workspace(
         }
         None => format!("Workspace \u{2018}{ws_name}\u{2019} {verb} \u{2014} PR merged"),
     };
-    let body = match &out.kept_worktree_path {
-        Some(path) => format!("{body}. Uncommitted files kept at {path}"),
+    let body = match &out.worktree_left {
+        Some(left) => format!("{body}. {}", left.describe()),
         None => body,
     };
     crate::tray::send_notification(

@@ -21,13 +21,26 @@ When you archive a workspace, the worktree and its directory are cleaned up auto
 
 ## Uncommitted Work
 
-Archiving never deletes changes you haven't committed. If the worktree has modified or untracked files, Claudette keeps its directory, tells you where it is, and deletes only the files git ignores, such as build output and `.env`. This holds for every way a workspace is archived: the sidebar, the phone, the CLI, a remote client, a factory and [archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge).
+Archiving never deletes work that is nowhere else. Claudette keeps the worktree's directory, and tells you where it is and why, if the worktree has:
+
+- modified or untracked files, including edits to files you marked with `git update-index --skip-worktree` or `--assume-unchanged`,
+- commits made on a detached HEAD that no branch, tag or remote has,
+- a submodule with uncommitted files, a stash, or commits that didn't come from its remote and aren't on it,
+- files in the directory of a submodule that isn't checked out, or anything there that can't be checked,
+- another worktree inside it, for example under `.claude/worktrees/`,
+- a separate clone in a directory git ignores, if that clone has uncommitted files, a stash, or commits that aren't on its remote.
+
+**Files git ignores are deleted all the same**, such as build output and `.env`. So is a bare repository in an ignored directory. Only a worktree that couldn't be checked, that is locked (`git worktree lock`), or that the repository no longer lists as a worktree is left as it is.
+
+This holds for every way a workspace is archived: the sidebar, the phone, the CLI, a remote client, a factory and [archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge).
 
 - **Restore** reopens that directory with your changes in it, also if you renamed the workspace or imported the worktree from elsewhere.
-- If the directory no longer holds a worktree on the workspace's branch (say, you checked out another branch in it), Restore says so and changes nothing. Check the branch out again and retry. If you deleted the directory, Restore makes a new worktree from the branch.
+- If the workspace's branch isn't checked out in the directory (it is on another branch, on a detached HEAD, or in the middle of a rebase), Restore says so and changes nothing. Check the branch out there, or finish or abort the rebase, and retry. If you deleted the directory, Restore makes a new worktree from the branch.
 - With **Delete branch on archive** on, a workspace whose worktree was kept is archived with its branch instead of being removed, so you can still restore it.
 - While the archived workspace exists, its directory isn't listed as an orphan under **Settings › Storage** or as a worktree to import.
 - **Deleting** the archived workspace, alone or in a bulk cleanup, leaves the directory and its branch in place. No workspace leads to it afterwards. If it is under Claudette's worktree base path, **Settings › Storage** then lists it as an orphan you can delete.
+- If the repository didn't list the directory as a worktree (say, it was pruned while its disk was unplugged), Claudette can't tell what is in it. It stays, with the workspace and its branch, and you have to move it before you restore.
+- If a clean worktree can only be removed in part, for example because another program has a file open, Claudette says what is left. That can't be restored, and **Settings › Storage** lists it as an orphan. Delete it before you restore the workspace.
 
 ## Discovering Existing Worktrees
 

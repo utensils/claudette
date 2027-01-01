@@ -1,24 +1,35 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { stopAgentBackgroundTask } from "../../services/tauri/pty";
 import { useAppStore } from "../../stores/useAppStore";
-import { AgentStatus } from "../ui";
-import { openAgentProcess, processElapsed, type AgentProcessRow } from "./agentsPanelModel";
+import { AgentStatus, Button, Icon } from "../ui";
+import { processElapsed, type AgentProcessRow } from "./agentsPanelModel";
 import styles from "./AgentsPanel.module.css";
 
-/** "Processes": background processes the agent started in this workspace,
- *  newest first. Clicking a row opens its terminal tab. */
 export function AgentProcessesSection({
-  workspaceId,
   processes,
 }: {
-  workspaceId: string;
   processes: readonly AgentProcessRow[];
 }) {
   const { t } = useTranslation("chat");
+  const { t: common } = useTranslation("common");
   const now = useNow(processes.some((p) => p.status === "running"));
 
-  const openProcess = (tabId: number) =>
-    openAgentProcess(useAppStore.getState(), workspaceId, tabId);
+  async function stop(process: AgentProcessRow) {
+    const ok = await ask(common("terminal_stop_task_confirm", { label: process.command }), {
+      title: common("terminal_stop_task_title"),
+      kind: "warning",
+      okLabel: common("terminal_stop"),
+      cancelLabel: common("cancel"),
+    });
+    if (!ok) return;
+    try {
+      await stopAgentBackgroundTask(process.sessionId, process.taskId);
+    } catch (error) {
+      useAppStore.getState().addToast(t("agents_stop_all_failed", { count: 1, error: String(error) }));
+    }
+  }
 
   return (
     <section className={styles.section} aria-label={t("rail_processes_title")}>
@@ -30,24 +41,27 @@ export function AgentProcessesSection({
         {processes.map((p) => {
           const elapsed = processElapsed(p, now);
           return (
-            <li key={p.tabId}>
-              <button
-                type="button"
-                className={styles.row}
-                onClick={() => openProcess(p.tabId)}
-                title={t("rail_process_open")}
-              >
-                <AgentStatus
-                  state={p.status}
-                  decorative={false}
-                  label={p.statusText ?? undefined}
+            <li key={`${p.sessionId}:${p.taskId}`} className={`${styles.row} ${styles.rowStatic}`}>
+              <AgentStatus
+                state={p.status}
+                decorative={false}
+                label={p.statusText ?? undefined}
+              />
+              <span className={styles.rowBody}>
+                <span className={styles.command} title={p.command}>{p.command}</span>
+                {p.summary && <span className={styles.summary}>{p.summary}</span>}
+              </span>
+              {elapsed && <span className={styles.meta}>{elapsed}</span>}
+              {p.status === "running" && p.statusText !== "starting" && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Icon name="stop" size={14} />}
+                  aria-label={common("terminal_stop_background_task")}
+                  title={common("terminal_stop_background_task")}
+                  onClick={() => void stop(p)}
                 />
-                <span className={styles.rowBody}>
-                  <span className={styles.command}>{p.command}</span>
-                  {p.summary && <span className={styles.summary}>{p.summary}</span>}
-                </span>
-                {elapsed && <span className={styles.meta}>{elapsed}</span>}
-              </button>
+              )}
             </li>
           );
         })}

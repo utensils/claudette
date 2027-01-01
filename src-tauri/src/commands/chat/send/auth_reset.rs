@@ -99,7 +99,7 @@ mod tests {
 
     use super::*;
     use crate::commands::chat::background_stop::tests::{
-        agent_with_command, alive, bot_at_work, busy_is_over, gone, tab_status,
+        agent_with_command, alive, bot_at_work, busy_is_over, gone,
     };
 
     #[tokio::test]
@@ -123,10 +123,12 @@ mod tests {
         assert!(tokio::time::timeout(brief, &mut end).await.is_err());
         // The workspace is not free yet.
         assert!(alive(command) && !busy_is_over(&state, &bot).await);
-        assert_eq!(end.await.unwrap().len(), 1);
+        let events = end.await.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].status, "stopped");
+        assert_eq!(events[0].task_id, "task");
         assert!(gone(&mut agent, command).await);
         assert!(busy_is_over(&state, &bot).await);
-        assert_eq!(tab_status(&state, &bot).as_deref(), Some("stopped"));
         // The next turn signs in again, in a new conversation.
         let agents = state.agents.read().await;
         let session = &agents[&bot];

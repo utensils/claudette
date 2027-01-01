@@ -93,6 +93,31 @@ impl Health {
     }
 }
 
+/// The webview knows these words too (see [`NOT_ON_DISK`]).
+const UNREAD: &str = "the store's file could not be read";
+
+/// Refuse to open a store whose file is there but reads as empty.
+///
+/// `SharedPreferences` turns a failed read into an empty file, and the store
+/// crate starts a new store in an empty one. Only the old key stops it from
+/// writing over the good file, and on Android 7 to 11 a Keystore that is
+/// down looks like no key. Empty, not "without the crate's configuration":
+/// a file with only an entry of ours in it holds nothing to protect, and
+/// refusing it would block the store for good.
+///
+/// `file_exists` is asked first: Android fills its memory before the disk, so
+/// a first write by another thread in between cannot look like a failed read.
+pub fn refuse_unread(
+    file_exists: impl FnOnce() -> Result<bool, String>,
+    reads_empty: impl FnOnce() -> Result<bool, String>,
+) -> Result<(), keyring_core::Error> {
+    let failed = |e: String| keyring_core::Error::PlatformFailure(e.into());
+    if file_exists().map_err(failed)? && reads_empty().map_err(failed)? {
+        return Err(keyring_core::Error::BadStoreFormat(UNREAD.into()));
+    }
+    Ok(())
+}
+
 /// The Keystore calls [`key_exists`] needs.
 pub trait Keys {
     /// Whether the Keystore returns this key. `false` can also mean that it
@@ -263,6 +288,11 @@ fn failed(code: ResetError, what: &str, error: String) -> ResetError {
 ///
 /// The store goes first, and a marker file then says that the rest is still
 /// to do, so a try that fails or dies after that is finished by the next.
+/// If the app dies between the two, or the marker cannot be written, the
+/// next start does not notice: the machines ask to be paired again and the
+/// relay has to be removed on its own screen. Writing the marker first would
+/// not help. A store that opens could then be a new one or one that was
+/// never wiped, and that one must not be cleared.
 pub async fn reset(
     platform: Arc<dyn Platform>,
     records: Storage,
@@ -316,6 +346,17 @@ pub async fn reset(
     // One that was still opening while the relay went.
     crate::relay_commands::close_relayed(manager).await;
     done.map_err(unfinished)?;
+    // The relay deletes its items through a store that may still be open
+    // from before the wipe. Android then writes the file again, with nothing
+    // in it but without a key, which would count as lost secrets.
+    let wiper = Arc::clone(&platform);
+    blocking(move || match wiper.health() {
+        Health::Lost => wiper.wipe(),
+        Health::Ready | Health::Unavailable(_) => Ok(()),
+    })
+    .await
+    .and_then(|r| r)
+    .map_err(unfinished)?;
     if let Err(e) = std::fs::remove_file(&marker)
         && e.kind() != std::io::ErrorKind::NotFound
     {

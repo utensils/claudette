@@ -193,10 +193,7 @@ export interface WorkspacesSlice {
    *  real workspace, and move selection from the placeholder id to
    *  the real workspace id (only if the placeholder is still
    *  selected — if the user navigated away mid-create, leave their
-   *  selection alone). Any provisioning output already written into
-   *  the workspace's Claudette Terminal file stays on disk under the
-   *  placeholder path — the real workspace's tab starts a fresh tail
-   *  against its own file once env/setup writes there. */
+   *  selection alone). */
   commitPendingCreate: (placeholderId: string, real: Workspace) => void;
   /** Tear down a pending create that failed. Drops the placeholder
    *  row and restores selection to the supplied workspace id

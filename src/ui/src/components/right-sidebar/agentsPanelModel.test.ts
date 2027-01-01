@@ -1,31 +1,27 @@
-import { describe, expect, it, vi } from "vitest";
-import type { TerminalTab } from "../../types/terminal";
+import { describe, expect, it } from "vitest";
+import type { BackgroundTask } from "../../types/backgroundTaskStatus";
 import enCommon from "../../locales/en/common.json";
 import {
   agentsTabIsEmpty,
   agentsTabStatusLine,
   deriveAgentProcesses,
   formatElapsedSince,
-  openAgentProcess,
   processElapsed,
   subagentStatusState,
   taskListIsEmpty,
   type TaskListContents,
 } from "./agentsPanelModel";
 
-function tab(id: number, overrides: Partial<TerminalTab> = {}): TerminalTab {
+function task(id: number, overrides: Partial<BackgroundTask> = {}): BackgroundTask {
   return {
-    id,
     workspace_id: "ws-1",
-    title: `cmd ${id}`,
-    kind: "agent_task",
-    is_script_output: false,
-    sort_order: id,
+    tool_use_id: null,
+    command: `cmd ${id}`,
     created_at: `2026-12-05T10:0${id}:00Z`,
-    agent_chat_session_id: "s-1",
-    agent_task_id: `task-${id}`,
-    task_status: "running",
-    task_summary: null,
+    chat_session_id: "s-1",
+    task_id: `task-${id}`,
+    status: "running",
+    summary: null,
     ...overrides,
   };
 }
@@ -34,12 +30,12 @@ describe("deriveAgentProcesses", () => {
   it("flattens every session's tasks for the workspace, newest first", () => {
     const rows = deriveAgentProcesses(
       {
-        "s-1": [tab(1), tab(3, { workspace_id: "ws-2" })],
-        "s-2": [tab(2, { task_status: "completed", task_summary: "built" })],
+        "s-1": [task(1), task(3, { workspace_id: "ws-2" })],
+        "s-2": [task(2, { status: "completed", summary: "built" })],
       },
       "ws-1",
     );
-    expect(rows.map((r) => r.tabId)).toEqual([2, 1]);
+    expect(rows.map((r) => r.taskId)).toEqual(["task-2", "task-1"]);
     expect(rows[0]).toMatchObject({
       command: "cmd 2",
       status: "done",
@@ -49,27 +45,27 @@ describe("deriveAgentProcesses", () => {
     expect(rows[1].status).toBe("running");
   });
 
-  it("maps ended statuses to stopped and a missing status to running", () => {
+  it("maps ended statuses to stopped and an unknown status to running", () => {
     const rows = deriveAgentProcesses(
-      { s: [tab(1, { task_status: "failed" }), tab(2, { task_status: null })] },
+      { s: [task(1, { status: "failed" }), task(2, { status: "pending" })] },
       "ws-1",
     );
-    expect(rows.find((r) => r.tabId === 1)?.status).toBe("stopped");
-    expect(rows.find((r) => r.tabId === 2)?.status).toBe("running");
+    expect(rows.find((r) => r.taskId === "task-1")?.status).toBe("stopped");
+    expect(rows.find((r) => r.taskId === "task-2")?.status).toBe("running");
   });
 
-  it("skips foreground commands that aren't bound to a background task", () => {
+  it("skips notifications for non-shell tasks", () => {
     const rows = deriveAgentProcesses(
       {
         s: [
-          tab(1, { agent_task_id: null, task_status: "completed", task_summary: "Command completed" }),
-          tab(2, { agent_task_id: undefined, task_status: "starting" }),
+          task(1, { command: null, status: "completed", summary: "Command completed" }),
+          task(2, { command: null, status: "starting" }),
         ],
-        t: [tab(3)],
+        t: [task(3)],
       },
       "ws-1",
     );
-    expect(rows.map((r) => r.tabId)).toEqual([3]);
+    expect(rows.map((r) => r.taskId)).toEqual(["task-3"]);
   });
 
   it("is empty when the workspace has no processes", () => {
@@ -107,7 +103,8 @@ describe("formatElapsedSince", () => {
 describe("processElapsed", () => {
   const now = Date.parse("2026-12-05T10:10:00Z");
   const row = (status: "running" | "done" | "stopped") => ({
-    tabId: 1,
+    sessionId: "s-1",
+    taskId: "task-1",
     command: "cmd",
     status,
     statusText: null,
@@ -125,13 +122,6 @@ describe("processElapsed", () => {
   });
 });
 
-describe("openAgentProcess", () => {
-  it("selects the process's terminal tab in the tab strip", () => {
-    const store = { selectTerminalTab: vi.fn() };
-    openAgentProcess(store, "ws-1", 7);
-    expect(store.selectTerminalTab).toHaveBeenCalledWith("ws-1", 7);
-  });
-});
 
 describe("agentsTabIsEmpty", () => {
   function history(overrides: Partial<TaskListContents> = {}): TaskListContents {

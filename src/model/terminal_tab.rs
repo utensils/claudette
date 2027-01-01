@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 pub enum TerminalTabKind {
     #[default]
     Pty,
-    AgentTask,
 }
 
 /// Metadata for a terminal tab. The actual PTY process state is
@@ -21,10 +20,4 @@ pub struct TerminalTab {
     pub is_script_output: bool,
     pub sort_order: i32,
     pub created_at: String,
-    pub agent_chat_session_id: Option<String>,
-    pub agent_tool_use_id: Option<String>,
-    pub agent_task_id: Option<String>,
-    pub output_path: Option<String>,
-    pub task_status: Option<String>,
-    pub task_summary: Option<String>,
 }

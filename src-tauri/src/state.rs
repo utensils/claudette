@@ -351,9 +351,8 @@ impl AgentSessionState {
     ///
     /// Their terminal notifications can never arrive once the process that
     /// owned them dies, so every path that drops or kills the process calls
-    /// this. A task left behind keeps the session `IdleWithBackground`, keeps
-    /// the wake loop waiting, and keeps holding the shared Claudette terminal
-    /// tab (`commands::terminal::live_agent_shell_task_id`).
+    /// this. A task left behind keeps the session `IdleWithBackground`, and
+    /// keeps the wake loop waiting.
     pub fn forget_background_tasks(&mut self) {
         self.running_background_tasks.clear();
         self.background_task_output_paths.clear();
@@ -423,10 +422,6 @@ pub struct PtyHandle {
     /// drops its duplicated master FD and exits before this handle is freed.
     /// `None` on platforms where the tracker is not spawned (Windows).
     pub tracker_cancel: Option<Arc<tokio::sync::Notify>>,
-}
-
-pub struct AgentTaskTailHandle {
-    pub cancel: Arc<tokio::sync::Notify>,
 }
 
 /// The in-process share server ("Share this machine").
@@ -559,8 +554,6 @@ pub struct AppState {
     pub(crate) session_startup: SessionStartup,
     /// Active PTY processes keyed by pty_id.
     pub ptys: RwLock<HashMap<u64, PtyHandle>>,
-    /// Active file-tail streams for agent-owned background task terminal tabs.
-    pub agent_task_tailers: RwLock<HashMap<i64, AgentTaskTailHandle>>,
     /// Counter for generating unique PTY IDs.
     pub next_pty_id: AtomicU64,
     /// mDNS-discovered servers on the local network.
@@ -779,7 +772,6 @@ impl AppState {
             agents: Agents::new(crate::commands::workflow::turn::may_be_free),
             session_startup: SessionStartup::default(),
             ptys: RwLock::new(HashMap::new()),
-            agent_task_tailers: RwLock::new(HashMap::new()),
             next_pty_id: AtomicU64::new(1),
             discovered_servers: RwLock::new(Vec::new()),
             local_server: RwLock::new(None),

@@ -380,8 +380,7 @@ export function PluginsSettings() {
     <div>
       <h2 className={styles.sectionTitle}>{t("plugins_title")}</h2>
       <div className={styles.settingDescription}>
-        {t("plugins_desc")}{" "}
-        <em>{t("plugins_desc_note")}</em>
+        {t("plugins_desc")}
       </div>
       {error && (
         <div className={styles.mcpError} role="alert">

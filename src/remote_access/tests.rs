@@ -1012,9 +1012,7 @@ mod scoping {
         assert!(!sees(
             json!({"event": "something-new", "payload": {"workspace_id": "wa"}})
         ));
-        assert!(!sees(
-            json!({"event": "agent-task-output", "payload": {"tab_id": 1}})
-        ));
+        assert!(!sees(json!({"event": "factory-updated", "payload": {}})));
     }
 
     /// A chat's plan mode and model (`chat-turn-settings`, and

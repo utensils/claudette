@@ -21,7 +21,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
 // The sections a move ends on are not under test.
 vi.mock("../sections/GeneralSettings", () => ({ GeneralSettings: () => null }));
 vi.mock("../sections/EditorSettings", () => ({ EditorSettings: () => null }));
-vi.mock("../sections/ClaudeCodePluginsSettings", () => ({ ClaudeCodePluginsSettings: () => null }));
+vi.mock("../sections/PluginsSettings", () => ({ PluginsSettings: () => null }));
 
 import { useAppStore } from "../../../stores/useAppStore";
 import { hasUnsavedWork } from "../../../utils/unsavedWork";
@@ -95,8 +95,8 @@ const MOVES: [string, () => Promise<void>, ReturnType<typeof place>][] = [
   ],
   [
     "a command that opens the plugins",
-    () => act(async () => store().openPluginSettings()),
-    { ...HERE, section: "claude-code-plugins" },
+    () => act(async () => store().openSettings("plugins")),
+    { ...HERE, section: "plugins" },
   ],
 ];
 

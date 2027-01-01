@@ -26,12 +26,6 @@ export function GeneralSettings() {
   const setWorktreeBaseDir = useAppStore((s) => s.setWorktreeBaseDir);
   const fileDialogAvailable = useAppStore((s) => s.fileDialogAvailable);
   const browseAvailable = fileDialogAvailable !== false;
-  const claudetteTerminalEnabled = useAppStore(
-    (s) => s.claudetteTerminalEnabled,
-  );
-  const setClaudetteTerminalEnabled = useAppStore(
-    (s) => s.setClaudetteTerminalEnabled,
-  );
   const updateAvailable = useAppStore((s) => s.updateAvailable);
   const updateVersion = useAppStore((s) => s.updateVersion);
   const updateChannel = useAppStore((s) => s.updateChannel);
@@ -139,21 +133,6 @@ export function GeneralSettings() {
       await setAppSetting("tray_enabled", next ? "true" : "false");
     } catch (e) {
       setTrayEnabled(!next);
-      setError(String(e));
-    }
-  };
-
-  const handleClaudetteTerminalToggle = async () => {
-    const next = !claudetteTerminalEnabled;
-    setClaudetteTerminalEnabled(next);
-    try {
-      setError(null);
-      await setAppSetting(
-        "claudette_terminal_enabled",
-        next ? "true" : "false",
-      );
-    } catch (e) {
-      setClaudetteTerminalEnabled(!next);
       setError(String(e));
     }
   };
@@ -337,24 +316,6 @@ export function GeneralSettings() {
             checked={archiveOnMerge}
             label={t("general_archive_on_merge")}
             onChange={() => void handleArchiveOnMergeToggle()}
-          />
-        </SettingRow>
-
-        <SettingRow
-          id="claudette-terminal"
-          label={t("general_claudette_terminal")}
-          description={t("general_claudette_terminal_desc")}
-          modified={isKeyModified("claudette_terminal_enabled", String(claudetteTerminalEnabled))}
-          onReset={() => {
-            if (claudetteTerminalEnabled !== defaultBool("claudette_terminal_enabled")) {
-              void handleClaudetteTerminalToggle();
-            }
-          }}
-        >
-          <SettingToggle
-            checked={claudetteTerminalEnabled}
-            label={t("general_claudette_terminal")}
-            onChange={() => void handleClaudetteTerminalToggle()}
           />
         </SettingRow>
 

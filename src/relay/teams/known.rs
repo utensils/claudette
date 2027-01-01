@@ -1,12 +1,10 @@
 //! An in-memory copy of this account's known teams (`relay_known_teams`,
-//! #1268), kept in the teams state so that a sync, which remembers the
-//! teams it listed under the state lock, touches the database only when
-//! one of them is new. Every sync reads the copy anew, outside the lock,
-//! since another process may share the database (#1374).
+//! #1268), kept in the teams state for a sync, which shows only these
+//! (D105) and commits under the state lock. Every sync reads the copy anew,
+//! outside the lock, since another process may share the database (#1374).
 //!
-//! The copy never holds a team the table does not: a team wrongly thought
-//! remembered would never be written, and a relay could then make it look
-//! new to a failing redeem. So every removal from the table (a leave, a
+//! The copy never holds a team the table does not: one the user left would
+//! be shown again without being confirmed. So every removal from the table (a leave, a
 //! quarantine) is followed by [`KnownTeams::forget`], and a copy read
 //! before such a removal is dropped ([`KnownTeams::loaded`]). The table
 //! stays the truth: a redeem's baseline is read from it.
@@ -42,6 +40,15 @@ impl KnownTeams {
     /// while the table has not been read.
     pub fn covers(&self, listed: &HashSet<Uuid>) -> bool {
         self.teams.as_ref().is_some_and(|k| listed.is_subset(k))
+    }
+
+    pub fn all(&self) -> Option<&HashSet<Uuid>> {
+        self.teams.as_ref()
+    }
+
+    /// Whether the table was read and holds no team.
+    pub fn is_empty(&self) -> bool {
+        self.teams.as_ref().is_some_and(HashSet::is_empty)
     }
 
     /// `listed` was written to the table.

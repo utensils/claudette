@@ -242,8 +242,16 @@ async fn archive_replies_where_it_kept_a_worktree_with_uncommitted_files() {
         .unwrap();
 
     assert_eq!(reply["kept_worktree_path"], created.worktree_path.as_str());
+    assert_eq!(reply["worktree_left"]["why"], "uncommitted_files");
+    assert_eq!(reply["worktree_left"]["restorable"], true);
     assert_eq!(reply["workspace_deleted"], false);
     assert_eq!(reply["branch_deleted"], false);
+
+    // A client with a stale list may ask again.
+    let again = handle_archive_workspace(&state, id, Some(true)).await;
+    let error = again.expect_err("archiving twice");
+    assert!(error.contains("already archived"), "{error}");
+    assert!(notes.is_file());
 
     let restored = handle_restore_workspace(&state, id).await.unwrap();
     assert_eq!(restored["worktree_path"], created.worktree_path.as_str());
@@ -254,4 +262,5 @@ async fn archive_replies_where_it_kept_a_worktree_with_uncommitted_files() {
         .await
         .unwrap();
     assert!(reply["kept_worktree_path"].is_null());
+    assert!(reply["worktree_left"].is_null());
 }

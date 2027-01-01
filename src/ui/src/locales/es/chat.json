@@ -298,7 +298,6 @@
 
   "rail_tab_agents": "Agentes",
   "rail_processes_title": "Procesos",
-  "rail_process_open": "Abrir en la terminal",
 
   "rail_changes_vs": "vs {{base}}",
   "rail_changes_commit": "Confirmar…",

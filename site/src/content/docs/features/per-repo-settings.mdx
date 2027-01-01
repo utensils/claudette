@@ -30,6 +30,8 @@ The script runs in the workspace's worktree directory using your platform's defa
 
 By default, Claudette shows a confirmation modal with the script contents before running it. Tick **Skip confirmation when running setup scripts** in the repo settings (or **Always run setup scripts for this repo** in the modal) to opt into auto-run for that repository.
 
+When a setup script starts, a banner appears in the workspace chat. Once the script finishes, expand the result to see its output. Avoid printing secrets in setup scripts because this output stays in chat history.
+
 ## Archive Script
 
 A shell command that runs when a workspace is archived, **before** the worktree is removed. Use this to push final commits, tear down services, or stash uncommitted work.
@@ -76,20 +78,6 @@ The decision is per-repo, not global, so trusting one project's `.envrc` doesn't
 While an env-provider is resolving, Claudette surfaces the active plugin and elapsed time in three places: the workspace's row in the sidebar (spinner + tooltip), the chat composer placeholder, and an overlay above the integrated terminal. The terminal won't open a prompt and the agent won't spawn until the env layer is ready or fails. You can still prepare the next chat turn while this runs: pick a model, toggle Plan mode, adjust Thinking/effort, attach files, or open the composer overflow menu; only sending stays blocked until the environment is ready.
 
 If the preparation IPC stalls, Claudette times out the wait, marks the workspace environment as failed, and re-enables the composer/terminal instead of leaving the workspace stranded. The chat banner includes **Retry environment setup**, which evicts the env-provider cache for that workspace and runs preparation again without requiring an app relaunch.
-
-### Live provisioning output in the Claudette Terminal
-
-For long-running provisioning (`nix print-dev-env` on a cold flake can be 30-90s; a fresh `mise install` can stretch much further), Claudette streams the env-provider plugins' **stderr** (the human-readable progress chatter) and **all** of the setup-script's stdout/stderr into the workspace's **Claudette Terminal** tab. Env-provider **stdout** is intentionally suppressed from the terminal — providers like `direnv export json` / `mise env --json` / `nix print-dev-env --json` emit the full machine-readable environment payload there, which routinely contains secrets (`AWS_SECRET_ACCESS_KEY`, `GH_TOKEN`, …) that don't belong in a transcript on disk. When a setup script starts, the Claudette Terminal tab joins the workspace tab strip beside the chat, without taking focus, so you can click over and watch it run. Env-provider resolution alone doesn't add the tab; its output still lands in the transcript, which you can open at any time with **Show Claudette terminal** in the command palette.
-
-Because the output lands in a real terminal (xterm.js), native ANSI colors from `nix -L`, `direnv`, and `mise` render directly — no parallel renderer, no stripped escape codes. A dim cyan `── plugin ──` header separates plugin transitions so the direnv → nix-devshell handoff in a wall of build chatter is easy to scan. The `.claudette.json` setup script's stdout / stderr writes into the same tab under a `setup-script` header, so a slow `bun install` is visible in real time instead of waiting for the SetupScriptBanner to appear in the chat transcript.
-
-The Claudette Terminal can be disabled in **Settings > General > Claudette Terminal** if you'd rather opt out. With it off, env-provider and setup-script output still streams to a workspace-scoped file at `$TMPDIR/claudette-workspace-terminal/<workspace-id>/terminal.output` (useful for debugging from outside Claudette), and provisioning continues normally — only the read-only mirror tab is suppressed.
-
-**Capped scrollback.** `terminal.output` is a tail-bounded ring, not an append-only log. When the file would exceed **64 MiB**, the next write rewrites it in place to keep the most recent **32 MiB** preceded by a `[claudette: terminal output truncated, keeping last 32 MiB]` banner. Older history is dropped. This stops a long-running background process (e.g. a chatty dev server) from filling the file unbounded — see [issue #937](https://github.com/utensils/claudette/issues/937) for the original incident. The xterm.js tail reader handles the in-place shrinkage transparently. If you need the full history of a long session, redirect the underlying command to a log file you own — `terminal.output` is a live tail, not an archive.
-
-**Verbose flags applied automatically.** The bundled `env-nix-devshell` plugin passes `-L` (`--print-build-logs`) to `nix print-dev-env` so per-derivation build output streams to the terminal instead of buffering inside Nix. `env-mise` and `env-direnv` rely on the providers' default stderr chatter — both are already informative.
-
-**Secrets warning.** The env-provider stdout suppression above is a defense-in-depth measure, not a complete redaction guarantee — `direnv` scripts (and noisy setup scripts) can still echo secret values through **stderr**, which the terminal does surface. Treat the terminal's contents the same way you'd treat any terminal session inside the workspace; don't share screenshots without redacting.
 
 ## Claude CLI Flag Overrides
 

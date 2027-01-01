@@ -13,6 +13,7 @@ import { RelayRemoveHere } from "./relay/RelayRemoveHere";
 import { RelayConnectionGroup } from "./relay/RelayConnectionGroup";
 import { RelaySignIn } from "./relay/RelaySignIn";
 import { RelayStatusGroup } from "./relay/RelayStatusGroup";
+import { RelayUnconfirmedTeams } from "./relay/RelayUnconfirmedTeams";
 import { useRelayAction } from "./relay/useRelayAction";
 import settingsStyles from "../Settings.module.css";
 import styles from "./relay/RelaySettings.module.css";
@@ -86,6 +87,7 @@ export function RelaySettings() {
         />
       )}
       {status.enabled && signingIn && <RelaySignIn status={status} run={run} busy={busy} />}
+      {enrolled && <RelayUnconfirmedTeams teams={status.teams} run={run} busy={busy} />}
       {enrolled && <RelayAccount status={status} run={run} busy={busy} />}
       {status.local_account && !accountShown && (
         <SettingGroup title={t("relay_this_device_group")}>

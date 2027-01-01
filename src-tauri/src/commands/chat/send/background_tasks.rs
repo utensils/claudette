@@ -1,278 +1,21 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::state::{AgentSessionState, AppState};
 use claudette::agent::background::{
-    AgentBackgroundTaskEvent, AgentBackgroundTaskEventKind, append_terminal_output_sync,
-    parse_bash_start, parse_task_notification, workspace_terminal_output_path,
+    AgentBackgroundTaskEvent, BackgroundTaskBinding, parse_background_bash_start,
+    parse_background_task_binding, parse_task_notification,
 };
 use claudette::agent::workflow_progress::WorkflowActivityStatusEvent;
 use claudette::agent::{
     AgentEvent, InnerStreamEvent, StartContentBlock, StreamEvent, WorkflowProgressEntry,
 };
-use claudette::db::{CLAUDETTE_TERMINAL_TITLE, Database};
-use claudette::model::{TerminalTab, TerminalTabKind};
-
-use crate::commands::chat::now_iso;
-use crate::state::{AgentSessionState, AppState};
-
-pub(super) fn emit_agent_background_task_event(
-    app: &AppHandle,
-    kind: AgentBackgroundTaskEventKind,
-    workspace_id: &str,
-    chat_session_id: &str,
-    tab: TerminalTab,
-) {
-    let payload = AgentBackgroundTaskEvent {
-        kind,
-        workspace_id: workspace_id.to_string(),
-        chat_session_id: chat_session_id.to_string(),
-        tab,
-    };
-    let _ = app.emit("agent-background-task", &payload);
-}
-
-pub(super) fn terminal_text(text: &str) -> String {
-    let normalized = text.replace("\r\n", "\n");
-    let mut rendered = String::with_capacity(normalized.len());
-    for ch in normalized.chars() {
-        match ch {
-            // Progress renderers such as cargo frequently redraw one terminal
-            // row with carriage returns. Clear the rest of the row so shorter
-            // redraws do not leave stale text behind in the read-only terminal.
-            '\r' => rendered.push_str("\r\x1b[K"),
-            '\n' => rendered.push_str("\r\n"),
-            _ => rendered.push(ch),
-        }
-    }
-    rendered
-}
-
-/// Async wrapper around the lib crate's [`append_terminal_output_sync`].
-/// Takes ownership of `bytes` and `path` so the call site hands a single
-/// allocation across the `spawn_blocking` boundary — no extra `to_vec()`
-/// copy of the (potentially multi-MB) tool-result text.
-pub(super) async fn append_agent_bash_output(path: PathBuf, bytes: Vec<u8>) -> std::io::Result<()> {
-    tokio::task::spawn_blocking(move || append_terminal_output_sync(&path, &bytes))
-        .await
-        .map_err(|err| {
-            std::io::Error::other(format!("terminal output writer task join failed: {err}"))
-        })?
-}
-
-/// Set of (source, destination) pairs that already have a live mirror task
-/// running. Background-bash bindings can re-fire (e.g. on `--resume` replay
-/// of the session transcript), and each spawn would restart reading the
-/// source file from offset 0 — re-appending gigabytes of historical bash
-/// output to the workspace terminal. This dedupes spawn requests so only
-/// one mirror per (source, destination) pair runs at a time.
-fn active_mirrors() -> &'static Mutex<HashSet<(PathBuf, PathBuf)>> {
-    static ACTIVE: OnceLock<Mutex<HashSet<(PathBuf, PathBuf)>>> = OnceLock::new();
-    ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-/// RAII token that removes a mirror registration on drop. The spawned
-/// mirror task owns one of these and lets it drop when the task finishes
-/// — normally, via panic, or because the JoinHandle was aborted. Without
-/// this, a panicking or aborted task would leave the entry behind and
-/// permanently dedupe all future spawns for that `(source, destination)`.
-struct MirrorRegistration {
-    key: Option<(PathBuf, PathBuf)>,
-}
-
-impl Drop for MirrorRegistration {
-    fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
-            let mut active = active_mirrors().lock().unwrap_or_else(|p| p.into_inner());
-            active.remove(&key);
-        }
-    }
-}
-
-pub(super) fn mirror_background_task_output(
-    source: std::path::PathBuf,
-    destination: std::path::PathBuf,
-) {
-    let key = (source.clone(), destination.clone());
-    let registration = {
-        let mut active = active_mirrors().lock().unwrap_or_else(|p| p.into_inner());
-        if !active.insert(key.clone()) {
-            tracing::debug!(
-                target: "claudette::chat",
-                source = %source.display(),
-                destination = %destination.display(),
-                "skipping duplicate background output mirror spawn"
-            );
-            return;
-        }
-        MirrorRegistration { key: Some(key) }
-    };
-    tokio::spawn(async move {
-        // Held in scope for the entire mirror loop. Dropped on normal
-        // completion, panic, or JoinHandle::abort — whichever happens
-        // first — so the (source, destination) registration is released.
-        let _registration = registration;
-        use tokio::io::{AsyncReadExt, AsyncSeekExt};
-
-        let mut offset = 0_u64;
-        let mut empty_reads = 0_u32;
-        let started_at = tokio::time::Instant::now();
-        let mut idle_since_output: Option<tokio::time::Instant> = None;
-        const ACTIVE_MIRROR_POLL: Duration = Duration::from_millis(100);
-        const MAX_INITIAL_IDLE: Duration = Duration::from_secs(10 * 60);
-        const MAX_IDLE_AFTER_OUTPUT: Duration = Duration::from_secs(10);
-        const MAX_IDLE_TICKS_AFTER_OUTPUT: u32 = 20;
-        let mut buf = vec![0_u8; 8192];
-        loop {
-            tokio::time::sleep(crate::tail_backoff::adaptive_tail_delay(
-                ACTIVE_MIRROR_POLL,
-                empty_reads,
-            ))
-            .await;
-            let Ok(mut file) = tokio::fs::File::open(&source).await else {
-                empty_reads = empty_reads.saturating_add(1);
-                if offset == 0 && started_at.elapsed() >= MAX_INITIAL_IDLE {
-                    tracing::debug!(target: "claudette::chat", source = %source.display(), "stopping idle background output mirror before source file appeared");
-                    break;
-                }
-                continue;
-            };
-            let len = file.metadata().await.ok().map(|m| m.len()).unwrap_or(0);
-            if len < offset {
-                offset = 0;
-            }
-            if file.seek(std::io::SeekFrom::Start(offset)).await.is_err() {
-                continue;
-            }
-            let mut wrote = false;
-            loop {
-                match file.read(&mut buf).await {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        offset += n as u64;
-                        wrote = true;
-                        let rendered = terminal_text(&String::from_utf8_lossy(&buf[..n]));
-                        if let Err(err) =
-                            append_agent_bash_output(destination.clone(), rendered.into_bytes())
-                                .await
-                        {
-                            tracing::warn!(target: "claudette::chat", error = %err, "failed to mirror background output");
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            if wrote {
-                empty_reads = 0;
-                idle_since_output = None;
-            } else {
-                empty_reads = empty_reads.saturating_add(1);
-                let idle_for = idle_since_output
-                    .get_or_insert_with(tokio::time::Instant::now)
-                    .elapsed();
-                if offset == 0 && started_at.elapsed() >= MAX_INITIAL_IDLE {
-                    tracing::debug!(target: "claudette::chat", source = %source.display(), "stopping idle background output mirror with no output");
-                    break;
-                }
-                if offset > 0
-                    && (empty_reads >= MAX_IDLE_TICKS_AFTER_OUTPUT
-                        || idle_for >= MAX_IDLE_AFTER_OUTPUT)
-                {
-                    break;
-                }
-            }
-        }
-        // `_registration` drops here, releasing the (source, destination)
-        // entry from `active_mirrors` so a fresh mirror can be spawned
-        // later if the same background bash binding re-fires.
-    });
-}
-
-/// The background task holding the workspace's shared Claudette terminal
-/// tab while it is still live; see
-/// [`crate::commands::terminal::live_agent_shell_task_id`].
-pub(super) async fn live_shell_task_id(
-    app: &AppHandle,
-    db_path: &Path,
-    workspace_id: &str,
-) -> Option<String> {
-    let tab = Database::open(db_path)
-        .ok()?
-        .get_agent_shell_terminal_tab_by_workspace(workspace_id)
-        .ok()??;
-    let app_state = app.state::<AppState>();
-    crate::commands::terminal::live_agent_shell_task_id(&app_state, &tab).await
-}
-
-/// Whether a notification for `task_id` may write the shared terminal tab
-/// while `live_task_id` holds it: only the holder's own notifications may.
-/// The holder can still be bound by its tool-use id, before the tool result
-/// reports the task id.
-fn notification_owns_shell_tab(
-    live_task_id: Option<&str>,
-    task_id: &str,
-    tool_use_id: Option<&str>,
-) -> bool {
-    live_task_id.is_none_or(|live| live == task_id || Some(live) == tool_use_id)
-}
-
-/// The task id to bind the shared terminal tab to for a task notification.
-/// A notification whose task id is its own tool-use id reports a plain
-/// command execution (Codex reports every command this way), not a
-/// background task, so it leaves the tab unbound.
-fn shell_tab_task_id<'a>(task_id: &'a str, tool_use_id: Option<&str>) -> Option<&'a str> {
-    (tool_use_id != Some(task_id)).then_some(task_id)
-}
-
-pub(super) fn get_or_create_agent_shell_terminal_tab(
-    db_path: &std::path::Path,
-    workspace_id: &str,
-    chat_session_id: &str,
-) -> Option<TerminalTab> {
-    // Workspace-scoped path: env-provider provisioning, setup-script,
-    // and agent shell all append to the same file so the Claudette
-    // Terminal tab shows one unified transcript per workspace. The
-    // chat-session id still drives `agent_chat_session_id` so
-    // background-task lookups by session find this tab.
-    let db = Database::open(db_path).ok()?;
-    let output_path = workspace_terminal_output_path(workspace_id)
-        .to_string_lossy()
-        .into_owned();
-    if let Ok(Some(mut tab)) = db.get_agent_shell_terminal_tab_by_workspace(workspace_id) {
-        let _ = db.update_agent_shell_terminal_tab_session(tab.id, chat_session_id, &output_path);
-        tab.title = CLAUDETTE_TERMINAL_TITLE.to_string();
-        tab.agent_chat_session_id = Some(chat_session_id.to_string());
-        tab.agent_tool_use_id = None;
-        tab.agent_task_id = None;
-        tab.output_path = Some(output_path);
-        tab.task_status = None;
-        tab.task_summary = None;
-        return Some(tab);
-    }
-    let max_id = db.max_terminal_tab_id().ok()?;
-    let tab = TerminalTab {
-        id: max_id + 1,
-        workspace_id: workspace_id.to_string(),
-        title: CLAUDETTE_TERMINAL_TITLE.to_string(),
-        kind: TerminalTabKind::AgentTask,
-        is_script_output: false,
-        sort_order: -1,
-        created_at: now_iso(),
-        agent_chat_session_id: Some(chat_session_id.to_string()),
-        agent_tool_use_id: None,
-        agent_task_id: None,
-        output_path: Some(output_path),
-        task_status: None,
-        task_summary: None,
-    };
-    db.insert_terminal_tab(&tab).ok()?;
-    Some(tab)
-}
+use claudette::db::Database;
 
 /// Whether a background task's status means the task has ended.
 ///
@@ -371,7 +114,6 @@ pub(super) async fn apply_stream_task_notification(
             tool_use_id.as_deref(),
             status,
             summary.as_deref(),
-            output_file.as_deref(),
         )
         .await;
         if should_arm_wake_for_status(status) {
@@ -408,7 +150,6 @@ pub(super) async fn apply_stream_task_notification(
                     notification.tool_use_id.as_deref(),
                     status,
                     notification.summary.as_deref(),
-                    notification.output_file.as_deref(),
                 )
                 .await;
             }
@@ -462,7 +203,6 @@ fn should_defer_persistent_restart_for_state(
 #[derive(Default)]
 pub(super) struct BackgroundTaskInputTracker {
     bash_inputs: HashMap<usize, BashInput>,
-    bash_tool_use_ids: HashSet<String>,
     /// Tool-use ids of `Workflow` invocations seen this turn. The Workflow tool
     /// always runs in the background, so any of its tool-results is a trusted
     /// launch announcement (`Workflow launched in background. Task ID: …`) we
@@ -474,7 +214,6 @@ pub(super) struct BackgroundTaskInputTracker {
 struct BashInput {
     tool_use_id: String,
     input_json: String,
-    start_observed: bool,
 }
 
 impl BackgroundTaskInputTracker {
@@ -488,13 +227,11 @@ impl BackgroundTaskInputTracker {
         }) = event
             && name == "Bash"
         {
-            self.bash_tool_use_ids.insert(id.clone());
             self.bash_inputs.insert(
                 *index,
                 BashInput {
                     tool_use_id: id.clone(),
                     input_json: String::new(),
-                    start_observed: false,
                 },
             );
         }
@@ -530,20 +267,6 @@ impl BackgroundTaskInputTracker {
         }
     }
 
-    pub(super) fn is_bash_tool_result(&self, tool_use_id: &str) -> bool {
-        self.bash_tool_use_ids.contains(tool_use_id)
-    }
-
-    pub(super) fn is_bash_tool_active(&self, tool_use_id: &str) -> bool {
-        self.bash_inputs
-            .values()
-            .any(|input| input.tool_use_id == tool_use_id)
-    }
-
-    pub(super) fn finish_bash_tool_result(&mut self, tool_use_id: &str) {
-        self.bash_tool_use_ids.remove(tool_use_id);
-    }
-
     /// Whether this tool-result belongs to a `Workflow` tool-use — i.e. its
     /// text is a trusted `Workflow launched in background. Task ID: …` binding.
     pub(super) fn is_workflow_tool_result(&self, tool_use_id: &str) -> bool {
@@ -554,19 +277,10 @@ impl BackgroundTaskInputTracker {
         self.workflow_tool_use_ids.remove(tool_use_id);
     }
 
-    pub(super) fn mark_bash_tool_started(&mut self, tool_use_id: &str) {
-        for input in self.bash_inputs.values_mut() {
-            if input.tool_use_id == tool_use_id {
-                input.start_observed = true;
-            }
-        }
-    }
-
     pub(super) async fn observe_bash_input_stop(
         &mut self,
         event: &AgentEvent,
         app: &AppHandle,
-        db_path: &Path,
         workspace_id: &str,
         chat_session_id: &str,
     ) {
@@ -579,72 +293,94 @@ impl BackgroundTaskInputTracker {
         let Some(input) = self.bash_inputs.remove(index) else {
             return;
         };
-        let Some(start) = parse_bash_start(&input.input_json) else {
+        let Some(start) = parse_background_bash_start(&input.input_json) else {
             return;
         };
-
-        let command = start.command.as_deref();
-        if start.run_in_background {
-            let app_state = app.state::<AppState>();
-            let mut agents = app_state.agents.write().await;
-            if let Some(session) = agents.get_mut(chat_session_id) {
-                session
-                    .running_background_tasks
-                    .insert(input.tool_use_id.clone());
-            }
-        }
-        if input.start_observed {
+        let state = app.state::<AppState>();
+        let mut agents = state.agents.write().await;
+        let Some(session) = agents.get_mut(chat_session_id) else {
             return;
-        }
-        // Workspace-scoped path: every agent shell command across every
-        // chat session appends to the same workspace transcript. The
-        // truncate-on-no-running-tasks behavior the chat-session-scoped
-        // path used to do is intentionally gone — env-provider
-        // provisioning + prior session history must survive into the
-        // new command's view, otherwise the user loses the unified
-        // Claudette Terminal transcript the moment they hit Bash again.
-        let path = workspace_terminal_output_path(workspace_id);
-        let echo = command
-            .map(|cmd| format!("\r\n$ {}\r\n", terminal_text(cmd)))
-            .unwrap_or_else(|| "\r\n$ Bash\r\n".to_string());
-        if let Err(err) = append_agent_bash_output(path, echo.into_bytes()).await {
-            tracing::warn!(target: "claudette::chat", error = %err, "failed to write agent bash output");
-        }
-        // A new background command takes the tab over (it lists one task at
-        // a time) and binds it by tool-use id until the tool result reports
-        // the task id, so the row and its command show from the start. A
-        // foreground command leaves a live background task alone.
-        if (start.run_in_background
-            || live_shell_task_id(app, db_path, workspace_id)
-                .await
-                .is_none())
-            && get_or_create_agent_shell_terminal_tab(db_path, workspace_id, chat_session_id)
-                .is_some()
-            && let Ok(db) = Database::open(db_path)
-        {
-            let _ = db.update_agent_shell_terminal_tab_status(
-                chat_session_id,
-                start
-                    .run_in_background
-                    .then_some(input.tool_use_id.as_str()),
-                if start.run_in_background {
-                    "running"
-                } else {
-                    "starting"
-                },
-                command,
-            );
-            if let Ok(Some(tab)) = db.get_agent_shell_terminal_tab(chat_session_id) {
-                emit_agent_background_task_event(
-                    app,
-                    AgentBackgroundTaskEventKind::Starting,
-                    workspace_id,
-                    chat_session_id,
-                    tab,
-                );
-            }
-        }
+        };
+        session
+            .running_background_tasks
+            .insert(input.tool_use_id.clone());
+        drop(agents);
+        let _ = app.emit(
+            "agent-background-task-status",
+            AgentBackgroundTaskEvent {
+                workspace_id: workspace_id.into(),
+                chat_session_id: chat_session_id.into(),
+                task_id: input.tool_use_id,
+                tool_use_id: None,
+                status: "starting".into(),
+                command: start.command,
+                summary: None,
+            },
+        );
     }
+}
+
+pub(super) async fn observe_bash_result(
+    app: &AppHandle,
+    chat_session_id: &str,
+    tool_use_id: &str,
+    text: &str,
+    failed: bool,
+) {
+    let binding = if failed {
+        None
+    } else {
+        let Some(binding) = parse_background_task_binding(text) else {
+            return;
+        };
+        Some(binding)
+    };
+    let state = app.state::<AppState>();
+    let mut agents = state.agents.write().await;
+    let Some(session) = agents.get_mut(chat_session_id) else {
+        return;
+    };
+    let event = finish_bash_launch(session, chat_session_id, tool_use_id, binding);
+    drop(agents);
+    if let Some(event) = event {
+        let _ = app.emit("agent-background-task-status", event);
+    }
+}
+
+/// Only accept bindings for a background launch observed on this stream.
+/// A failed launch has no CLI task id and must clear the provisional id.
+fn finish_bash_launch(
+    session: &mut AgentSessionState,
+    chat_session_id: &str,
+    tool_use_id: &str,
+    binding: Option<BackgroundTaskBinding>,
+) -> Option<AgentBackgroundTaskEvent> {
+    if !session.running_background_tasks.remove(tool_use_id) {
+        return None;
+    }
+    let (task_id, status) = if let Some(binding) = binding {
+        session
+            .running_background_tasks
+            .insert(binding.task_id.clone());
+        session
+            .background_task_output_paths
+            .insert(binding.task_id.clone(), binding.output_path.clone());
+        session
+            .background_task_output_paths
+            .insert(tool_use_id.into(), binding.output_path);
+        (binding.task_id, "running")
+    } else {
+        (tool_use_id.into(), "failed")
+    };
+    Some(AgentBackgroundTaskEvent {
+        workspace_id: session.workspace_id.clone(),
+        chat_session_id: chat_session_id.into(),
+        task_id,
+        tool_use_id: Some(tool_use_id.into()),
+        status: status.into(),
+        command: None,
+        summary: None,
+    })
 }
 
 /// Persist a backgrounded `Workflow` run's terminal outcome and tell the open
@@ -747,41 +483,8 @@ pub(super) async fn apply_task_notification_status(
     tool_use_id: Option<&str>,
     status: &str,
     summary: Option<&str>,
-    output_file: Option<&str>,
 ) {
-    // Rebinding the tab to its session resets the task fields, so skip it
-    // while a live background task holds the tab, and let only that task's
-    // own notifications write the tab. Another task's notification (a
-    // Workflow, a backgrounded Agent, a plain command) leaves it alone.
-    let shell_task_id = shell_tab_task_id(task_id, tool_use_id);
-    let live_task_id = live_shell_task_id(app, db_path, workspace_id).await;
-    let keep_shell_binding =
-        !notification_owns_shell_tab(live_task_id.as_deref(), task_id, tool_use_id);
-    if live_task_id.is_none() {
-        let _ = get_or_create_agent_shell_terminal_tab(db_path, workspace_id, chat_session_id);
-    }
-    let Ok(db) = Database::open(db_path) else {
-        return;
-    };
     let app_state = app.state::<AppState>();
-    let trusted_output_file = {
-        let agents = app_state.agents.read().await;
-        agents.get(chat_session_id).and_then(|session| {
-            let trusted = session
-                .background_task_output_paths
-                .get(task_id)
-                .or_else(|| {
-                    tool_use_id.and_then(|tool_use_id| {
-                        session.background_task_output_paths.get(tool_use_id)
-                    })
-                })
-                .cloned();
-            output_file
-                .filter(|path| trusted.as_deref() == Some(path.trim()))
-                .map(str::trim)
-                .map(ToOwned::to_owned)
-        })
-    };
     if is_terminal_task_status(status) {
         {
             let mut agents = app_state.agents.write().await;
@@ -794,47 +497,31 @@ pub(super) async fn apply_task_notification_status(
                 }
             }
         }
-        resolve_workflow_activity(
-            app,
-            &db,
-            workspace_id,
-            chat_session_id,
-            task_id,
-            tool_use_id,
-            status,
-        );
+        if let Ok(db) = Database::open(db_path) {
+            resolve_workflow_activity(
+                app,
+                &db,
+                workspace_id,
+                chat_session_id,
+                task_id,
+                tool_use_id,
+                status,
+            );
+        }
     }
-    let _ = db.update_agent_task_terminal_tab_status(
-        chat_session_id,
-        task_id,
-        status,
-        summary.filter(|s| !s.trim().is_empty()),
-        trusted_output_file.as_deref(),
-    );
-    if !keep_shell_binding {
-        let _ = db.update_agent_shell_terminal_tab_status(
-            chat_session_id,
-            shell_task_id,
-            status,
-            summary.filter(|s| !s.trim().is_empty()),
-        );
-    }
-    let tab = db
-        .get_terminal_tab_by_agent_task(chat_session_id, task_id)
-        .ok()
-        .flatten()
-        .or_else(|| {
-            db.get_agent_shell_terminal_tab(chat_session_id)
-                .ok()
-                .flatten()
-        });
-    if let Some(tab) = tab {
-        emit_agent_background_task_event(
-            app,
-            AgentBackgroundTaskEventKind::Status,
-            workspace_id,
-            chat_session_id,
-            tab,
+    // Codex also reports foreground commands using their tool-use id as the task id.
+    if Some(task_id) != tool_use_id {
+        let _ = app.emit(
+            "agent-background-task-status",
+            AgentBackgroundTaskEvent {
+                workspace_id: workspace_id.into(),
+                chat_session_id: chat_session_id.into(),
+                task_id: task_id.into(),
+                tool_use_id: tool_use_id.map(str::to_owned),
+                status: status.into(),
+                command: None,
+                summary: summary.map(str::to_owned),
+            },
         );
     }
 }
@@ -1133,7 +820,6 @@ pub(super) fn schedule_background_task_wake(
             completion.tool_use_id.as_deref(),
             &completion.status,
             completion.summary.as_deref(),
-            completion.output_file.as_deref(),
         )
         .await;
 
@@ -1308,38 +994,33 @@ mod tests {
     use super::{
         BackgroundTaskCompletion, BackgroundTaskInputTracker,
         build_background_task_completion_prompt, is_terminal_task_status, markdown_code_fence_for,
-        notification_owns_shell_tab, shell_tab_task_id, should_arm_wake_for_status,
-        should_defer_persistent_restart_for_state, terminal_text,
+        should_arm_wake_for_status, should_defer_persistent_restart_for_state,
     };
-    use claudette::agent::{
-        AgentEvent, InnerStreamEvent, StartContentBlock, StreamEvent, UserContentBlock,
-        UserEventMessage, UserMessageContent,
-    };
-    use serde_json::json;
-    #[test]
-    fn terminal_text_converts_newlines_to_terminal_newlines() {
-        assert_eq!(terminal_text("one\ntwo\r\nthree"), "one\r\ntwo\r\nthree");
-    }
+    use claudette::agent::{AgentEvent, InnerStreamEvent, StartContentBlock, StreamEvent};
 
     #[test]
-    fn terminal_text_clears_carriage_return_redraws() {
-        assert_eq!(
-            terminal_text("Building [======]\rBuilding [>]\ndone"),
-            "Building [======]\r\x1b[KBuilding [>]\r\ndone"
+    fn only_bind_observed_background_launches_and_clear_failed_starts() {
+        let mut session = super::super::tests::test_agent_session_state();
+        let binding = super::BackgroundTaskBinding {
+            task_id: "task".into(),
+            output_path: "result.log".into(),
+        };
+        assert!(
+            super::finish_bash_launch(&mut session, "chat", "tool", Some(binding.clone()))
+                .is_none()
         );
-    }
-
-    #[test]
-    fn terminal_text_preserves_ansi_sequences() {
-        assert_eq!(
-            terminal_text("\x1b[32mok\x1b[0m\n"),
-            "\x1b[32mok\x1b[0m\r\n"
-        );
-    }
-
-    #[test]
-    fn terminal_text_normalizes_crlf_without_extra_clear() {
-        assert_eq!(terminal_text("one\r\ntwo\r\n"), "one\r\ntwo\r\n");
+        assert!(session.background_task_output_paths.is_empty());
+        session.running_background_tasks.insert("tool".into());
+        let failed = super::finish_bash_launch(&mut session, "chat", "tool", None).unwrap();
+        assert_eq!(failed.status, "failed");
+        assert!(session.running_background_tasks.is_empty());
+        session.running_background_tasks.insert("tool".into());
+        let bound = super::finish_bash_launch(&mut session, "chat", "tool", Some(binding)).unwrap();
+        assert_eq!(bound.task_id, "task");
+        assert_eq!(bound.tool_use_id.as_deref(), Some("tool"));
+        assert!(!session.running_background_tasks.contains("tool"));
+        assert!(session.running_background_tasks.contains("task"));
+        assert_eq!(session.background_task_output_paths["task"], "result.log");
     }
 
     #[test]
@@ -1348,67 +1029,6 @@ mod tests {
         assert!(!should_defer_persistent_restart_for_state(true, false));
         assert!(!should_defer_persistent_restart_for_state(false, true));
         assert!(!should_defer_persistent_restart_for_state(false, false));
-    }
-
-    #[test]
-    fn tool_results_are_shell_owned_only_after_bash_tool_start() {
-        let mut tracker = BackgroundTaskInputTracker::default();
-        let non_bash_result = AgentEvent::Stream(StreamEvent::User {
-            message: UserEventMessage {
-                content: UserMessageContent::Blocks(vec![UserContentBlock::ToolResult {
-                    tool_use_id: "file-1".to_string(),
-                    content: json!({"status": "completed"}),
-                    is_error: None,
-                }]),
-            },
-            uuid: None,
-            is_replay: false,
-            is_synthetic: true,
-            parent_tool_use_id: None,
-        });
-
-        tracker.observe_bash_input_delta(&non_bash_result);
-        assert!(!tracker.is_bash_tool_result("file-1"));
-
-        tracker.observe_bash_input_delta(&AgentEvent::Stream(StreamEvent::Stream {
-            event: InnerStreamEvent::ContentBlockStart {
-                index: 7,
-                content_block: Some(StartContentBlock::ToolUse {
-                    id: "cmd-1".to_string(),
-                    name: "Bash".to_string(),
-                    input: None,
-                }),
-            },
-        }));
-
-        assert!(tracker.is_bash_tool_result("cmd-1"));
-        assert!(tracker.is_bash_tool_active("cmd-1"));
-        tracker.finish_bash_tool_result("cmd-1");
-        assert!(!tracker.is_bash_tool_result("cmd-1"));
-    }
-
-    #[test]
-    fn completed_structured_status_can_claim_bash_tool_result_before_fallback() {
-        let mut tracker = BackgroundTaskInputTracker::default();
-
-        tracker.observe_bash_input_delta(&AgentEvent::Stream(StreamEvent::Stream {
-            event: InnerStreamEvent::ContentBlockStart {
-                index: 3,
-                content_block: Some(StartContentBlock::ToolUse {
-                    id: "cmd-1".to_string(),
-                    name: "Bash".to_string(),
-                    input: None,
-                }),
-            },
-        }));
-        tracker.mark_bash_tool_started("cmd-1");
-
-        assert!(tracker.is_bash_tool_result("cmd-1"));
-        tracker.finish_bash_tool_result("cmd-1");
-        assert!(
-            !tracker.is_bash_tool_result("cmd-1"),
-            "a structured Codex terminal completion must prevent the legacy ToolResult fallback"
-        );
     }
 
     /// Regression: this module carried its own copy of the terminal-status
@@ -1569,86 +1189,5 @@ mod tests {
         assert!(text.contains("tail output"));
 
         let _ = std::fs::remove_file(trusted_path);
-    }
-
-    #[tokio::test]
-    async fn mirror_background_task_output_dedupes_duplicate_spawns() {
-        // Issue #937: on session resume the binding `ToolResult` can re-fire,
-        // and each spawn restarts the mirror at offset 0 and re-appends the
-        // entire source file. Duplicate (source, destination) pairs must be
-        // deduped so a single mirror exists per pair.
-        use super::mirror_background_task_output;
-
-        let source =
-            std::env::temp_dir().join(format!("claudette-mirror-src-{}.log", uuid::Uuid::new_v4()));
-        let destination =
-            std::env::temp_dir().join(format!("claudette-mirror-dst-{}.log", uuid::Uuid::new_v4()));
-        // Seed a tiny source so the mirror has bytes to copy on its first
-        // tick (~100 ms). We assert on the destination size, which a single
-        // mirror would write once and a second concurrent mirror would
-        // append again.
-        let payload = b"once\n";
-        std::fs::write(&source, payload).unwrap();
-
-        mirror_background_task_output(source.clone(), destination.clone());
-        // Second spawn for the same pair must be a no-op (deduped) rather
-        // than re-reading the source file from offset 0.
-        mirror_background_task_output(source.clone(), destination.clone());
-
-        // Give the (single) live mirror a tick or two to flush.
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-
-        let after = std::fs::read(&destination).unwrap();
-        // The mirror runs `terminal_text` which converts `\n` → `\r\n`.
-        // One mirror copies the source once: 5 bytes in → 6 bytes out.
-        // Two mirrors would copy it twice: 12 bytes out.
-        assert_eq!(
-            after.len(),
-            6,
-            "expected exactly one mirror to have written, got {} bytes ({:?})",
-            after.len(),
-            String::from_utf8_lossy(&after)
-        );
-
-        let _ = std::fs::remove_file(source);
-        let _ = std::fs::remove_file(destination);
-    }
-
-    #[test]
-    fn only_the_live_task_writes_the_shell_tab() {
-        // No live task: any notification may claim the tab.
-        assert!(notification_owns_shell_tab(None, "wf-1", Some("toolu_wf")));
-        // The holder's own notification, by task id or by the tool-use id it
-        // was provisionally bound with.
-        assert!(notification_owns_shell_tab(
-            Some("bg-1"),
-            "bg-1",
-            Some("toolu_1")
-        ));
-        assert!(notification_owns_shell_tab(
-            Some("toolu_1"),
-            "bg-1",
-            Some("toolu_1")
-        ));
-        // Another task (a Workflow finishing, a Codex command) leaves it alone.
-        assert!(!notification_owns_shell_tab(
-            Some("bg-1"),
-            "wf-1",
-            Some("toolu_wf")
-        ));
-        assert!(!notification_owns_shell_tab(
-            Some("bg-1"),
-            "item_7",
-            Some("item_7")
-        ));
-    }
-
-    #[test]
-    fn plain_command_notifications_do_not_bind_the_shell_tab() {
-        // Background Bash: the task id differs from the tool-use id.
-        assert_eq!(shell_tab_task_id("bg-1", Some("toolu_1")), Some("bg-1"));
-        assert_eq!(shell_tab_task_id("bg-1", None), Some("bg-1"));
-        // A command-execution item reported as its own task (Codex).
-        assert_eq!(shell_tab_task_id("item_7", Some("item_7")), None);
     }
 }

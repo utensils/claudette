@@ -12,7 +12,7 @@ use claudette::git;
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{AgentStatus, ChatMessage, ChatRole, Workspace, WorkspaceStatus};
 use claudette::names::NameGenerator;
-use claudette::ops::kept_worktree::{KeptLookup, KeptLookups};
+use claudette::ops::kept_worktree::{KeptLookup, KeptLookups, LeftWorktree};
 use claudette::ops::workspace::{self as ops_workspace, CreateParams, SetupResult};
 use claudette::ops::{NoopHooks, NotificationEvent, OpsHooks, WorkspaceChangeKind};
 // Windows fallback terminal launchers intentionally allocate a visible
@@ -243,19 +243,8 @@ pub(crate) async fn provision_created_workspace(
     // with `resolved_env = None` (no plugin registry server-side), so
     // this swap also brings the GUI closer to that contract.
 
-    // Ensure the workspace's Claudette Terminal tab exists before any
-    // env-provider or setup-script line is written — the tab points at
-    // the workspace-scoped output file the sinks below append to, and
-    // we want it visible in the bottom panel the moment provisioning
-    // starts so the user can open the panel and watch live.
-    let _ = crate::commands::terminal::ensure_workspace_provisioning_terminal_tab(
-        &state.db_path,
-        &workspace.id,
-    );
-
     // Emit `workspaces-changed` *before* env-provider + setup-script
-    // run so the frontend can hydrate the workspace row (and its
-    // pre-seeded Claudette Terminal tab) immediately. The post-
+    // run so the frontend can hydrate the workspace row immediately. The post-
     // provisioning emit at the end of this function re-stamps the row
     // — both emits are idempotent in the frontend's `addWorkspace`.
     let early_hooks = TauriHooks::new(app.clone());
@@ -296,16 +285,7 @@ pub(crate) async fn provision_created_workspace(
     let setup_result = if skip_setup {
         None
     } else {
-        // Stream setup-script output into the workspace's Claudette
-        // Terminal so the user watches `bun install` / `cargo build`
-        // chatter live in a real terminal rather than a frozen elapsed
-        // timer. The sink also feeds the chat-transcript
-        // SetupScriptBanner via the accumulated `SetupResult.output`
-        // after the script returns.
-        let sink: Option<std::sync::Arc<dyn ops_workspace::SetupOutputSink>> = Some(
-            crate::commands::env::make_workspace_terminal_sink(&workspace.id),
-        );
-        ops_workspace::resolve_and_run_setup_streaming(
+        ops_workspace::resolve_and_run_setup(
             &workspace_with_inputs,
             Path::new(&repo.path),
             Path::new(worktree_path),
@@ -313,7 +293,6 @@ pub(crate) async fn provision_created_workspace(
             base_branch_override.or(repo.base_branch.as_deref()),
             repo.default_remote.as_deref(),
             inputs_only_env.as_ref(),
-            sink,
         )
         .await
     };
@@ -564,16 +543,6 @@ pub async fn fork_workspace_at_checkpoint(
         }
     }
 
-    // Pre-create the fork's Claudette Terminal tab pointing at the
-    // workspace-scoped provisioning output file. The fork itself doesn't
-    // run an env-provider resolve here (that fires lazily on first
-    // agent / PTY spawn), but the tab needs to exist so the lazy
-    // resolve's output is visible if the user is watching the panel.
-    let _ = crate::commands::terminal::ensure_workspace_provisioning_terminal_tab(
-        &state.db_path,
-        &outcome.workspace.id,
-    );
-
     // Mirror `create_workspace_inner`: emit `workspaces-changed` so the
     // frontend's listener stamps the UI-only `remote_connection_id: null`
     // field on the new row. Without this, `result.workspace` returned by
@@ -621,17 +590,8 @@ pub async fn run_workspace_setup(
         .find(|r| r.id == ws.repository_id)
         .ok_or("Repository not found")?;
 
-    // Manual setup re-run reuses the workspace-scoped Claudette
-    // Terminal output file so the user can re-watch a failed setup
-    // without losing the prior provisioning transcript.
-    let _ = crate::commands::terminal::ensure_workspace_provisioning_terminal_tab(
-        &state.db_path,
-        &ws.id,
-    );
     let resolved_env = resolve_env_for_workspace(&state, ws, &repo.path, Some(&app)).await;
-    let sink: Option<std::sync::Arc<dyn ops_workspace::SetupOutputSink>> =
-        Some(crate::commands::env::make_workspace_terminal_sink(&ws.id));
-    let result = ops_workspace::resolve_and_run_setup_streaming(
+    let result = ops_workspace::resolve_and_run_setup(
         ws,
         Path::new(&repo.path),
         Path::new(worktree_path),
@@ -639,7 +599,6 @@ pub async fn run_workspace_setup(
         repo.base_branch.as_deref(),
         repo.default_remote.as_deref(),
         resolved_env.as_ref(),
-        sink,
     )
     .await;
 
@@ -686,12 +645,9 @@ pub(crate) async fn resolve_env_for_workspace(
     // resolve can run ~120s. Holding the outer RwLock that long
     // stalls the Plugins settings page; see `plugins_snapshot`.
     let registry = state.plugins_snapshot().await;
-    let sinks = app.map(|h| crate::commands::env::make_env_sinks(h.clone(), ws.id.clone()));
-    let (progress, output) = match sinks {
-        Some((p, o)) => (Some(p), Some(o)),
-        None => (None, None),
-    };
-    let mut resolved = claudette::env_provider::resolve_with_registry_streaming(
+    let progress =
+        app.map(|h| crate::commands::env::TauriEnvProgressSink::new(h.clone(), ws.id.clone()));
+    let mut resolved = claudette::env_provider::resolve_with_registry_and_progress(
         &registry,
         &state.env_cache,
         Path::new(worktree),
@@ -700,7 +656,6 @@ pub(crate) async fn resolve_env_for_workspace(
         progress
             .as_ref()
             .map(|p| p as &dyn claudette::env_provider::EnvProgressSink),
-        output,
     )
     .await;
     // Apply per-workspace input values on top of the env-provider stack.
@@ -775,6 +730,7 @@ pub(crate) struct ArchiveWorkspaceOutput {
     pub repository_id: String,
     pub archive_result: Option<SetupResult>,
     pub kept_worktree_path: Option<String>,
+    pub worktree_left: Option<LeftWorktree>,
     pub workspace_deleted: bool,
 }
 
@@ -800,7 +756,7 @@ pub(crate) async fn archive_workspace_inner(
     supervisor: &McpSupervisor,
 ) -> Result<ArchiveWorkspaceOutput, String> {
     let mut db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    ops_workspace::check_removable(&db, id).map_err(|e| e.to_string())?;
+    ops_workspace::check_archivable(&db, id).map_err(|e| e.to_string())?;
     // Before the archive's own steps, although some of those can still fail:
     // the next one kills every agent of the workspace, because the archive
     // script and the worktree's removal must not race them. A bot's run cannot
@@ -987,6 +943,7 @@ pub(crate) async fn archive_workspace_inner(
         repository_id: out.repository_id,
         archive_result,
         kept_worktree_path: out.kept_worktree_path,
+        worktree_left: out.worktree_left,
         workspace_deleted: out.workspace_deleted,
     })
 }
@@ -1432,29 +1389,22 @@ async fn delete_workspaces_bulk_body(
         // (orphan-blob GC + incremental vacuum) is deferred and accumulated
         // into `owed_housekeeping`, then run once after the loop — see
         // `try_delete_archived_workspace_deferring_housekeeping`.
-        let created_branch = db.workspace_created_branch(id).ok().flatten();
-        let kept_path = kept.path_of(id).await;
-        match db.try_delete_archived_workspace_deferring_housekeeping(id) {
-            Ok(Some(work)) => owed_housekeeping.merge(work), // fall through to cleanup
-            Ok(None) => {
-                let err = "workspace no longer archived".to_string();
-                failed.push(BulkDeleteFailure {
-                    id: id.clone(),
-                    error: err.clone(),
-                });
-                emit_progress(id, "failed", Some(err));
-                continue;
-            }
-            Err(e) => {
-                let err = e.to_string();
-                failed.push(BulkDeleteFailure {
-                    id: id.clone(),
-                    error: err.clone(),
-                });
-                emit_progress(id, "failed", Some(err));
-                continue;
-            }
-        }
+        let kept_worktree = kept.find(id).await;
+        let branch =
+            match crate::commands::workspace_delete::delete_archived_row(&db, id, &kept_worktree) {
+                Ok(row) => {
+                    owed_housekeeping.merge(row.housekeeping);
+                    row.branch
+                }
+                Err(err) => {
+                    failed.push(BulkDeleteFailure {
+                        id: id.clone(),
+                        error: err.clone(),
+                    });
+                    emit_progress(id, "failed", Some(err));
+                    continue;
+                }
+            };
 
         crate::commands::chat::background_stop::end_workspace_sessions(state, id).await;
 
@@ -1492,18 +1442,15 @@ async fn delete_workspaces_bulk_body(
                     let _ = git::remove_worktree(repo_path, wt_path, true).await;
                     env_cleanup_paths.push(wt_path.clone());
                 }
-                let _ = git::delete_created_branch(
-                    repo_path,
-                    created_branch.as_deref(),
-                    &meta.branch_name,
-                )
-                .await;
+                // `None` if a kept worktree needs it.
+                let _ = git::delete_created_branch(repo_path, branch.as_deref(), &meta.branch_name)
+                    .await;
             }
         }
 
         affected_repos.insert(repo_id_for_row);
         deleted.push(id.clone());
-        if let Some(path) = kept_path {
+        if let Some(path) = kept_worktree.claimed_path() {
             let id = id.clone();
             kept_worktrees.push(KeptWorktree { id, path });
         }
@@ -1739,30 +1686,10 @@ pub async fn discover_worktrees(
         .find(|r| r.id == repo_id)
         .ok_or("Repository not found")?;
 
-    let worktrees = git::list_worktrees(&repo.path)
-        .await
-        .map_err(|e| e.to_string())?;
+    let base = state.worktree_base_dir.read().await.clone();
+    let worktrees = worktree_claims::unclaimed(&state.db_path, &base, repo).await?;
 
-    let kept = kept_paths(&state).await?;
-    // Build sets of already-tracked paths and branches for filtering.
-    let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
-    let tracked_paths: std::collections::HashSet<String> = workspaces
-        .iter()
-        .filter(|w| w.repository_id == repo_id)
-        .filter_map(|w| w.worktree_path.clone())
-        .collect();
-    let tracked_branches: std::collections::HashSet<&str> = workspaces
-        .iter()
-        .filter(|w| w.repository_id == repo_id)
-        .map(|w| w.branch_name.as_str())
-        .collect();
-
-    let repo_canon = std::fs::canonicalize(&repo.path)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| repo.path.clone());
-
-    // First pass: filter the worktree list down to entries that need a
-    // size computed. Spawn all the (blocking) size walks up front so they
+    // Spawn all the (blocking) size walks up front so they
     // run in parallel on Tokio's blocking pool instead of one-at-a-time
     // (a repo with dozens of multi-GiB sandboxes would otherwise stall
     // the dialog open).
@@ -1777,33 +1704,6 @@ pub async fn discover_worktrees(
 
     let mut pending: Vec<Pending> = Vec::new();
     for wt in worktrees {
-        let wt_canon = std::fs::canonicalize(&wt.path)
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| wt.path.clone());
-        // Skip the main repo entry and bare clones — neither is importable.
-        if wt_canon == repo_canon || wt.is_bare {
-            continue;
-        }
-        // Skip detached HEAD worktrees — Claudette workspaces require a branch.
-        let branch = match &wt.branch {
-            Some(b) => b.clone(),
-            None => continue,
-        };
-        // Skip worktrees git knows about but that no longer exist on disk
-        // (these survive in `.git/worktrees/` until `git worktree prune`).
-        if !Path::new(&wt.path).is_dir() {
-            continue;
-        }
-        // Skip worktrees already claimed by a Claudette workspace row — the
-        // user already imported them once. Match by canonical path OR by
-        // branch name so a manually-checked-out duplicate is also filtered.
-        if tracked_paths.contains(&wt_canon)
-            || kept.contains(&wt_canon)
-            || tracked_branches.contains(branch.as_str())
-        {
-            continue;
-        }
-
         let suggested_name = Path::new(&wt.path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1815,7 +1715,7 @@ pub async fn discover_worktrees(
 
         pending.push(Pending {
             path: wt.path,
-            branch,
+            branch: wt.branch,
             head: wt.head,
             suggested_name,
             name_valid,
@@ -1840,19 +1740,7 @@ pub async fn discover_worktrees(
 }
 
 use crate::commands::path_util::canon_or_raw;
-
-/// The worktrees that belong to archived workspaces because they hold
-/// uncommitted files. Their rows have no `worktree_path`, so every check of
-/// what a workspace owns has to add these.
-pub(crate) async fn kept_paths(
-    state: &AppState,
-) -> Result<std::collections::HashSet<String>, String> {
-    let base = state.worktree_base_dir.read().await.clone();
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let kept = KeptLookups::load(&db, &base).map_err(|e| e.to_string())?;
-    drop(db);
-    Ok(kept.paths().await)
-}
+use crate::commands::worktree_claims;
 
 /// Pure validation logic for `purge_stray_worktree`. Extracted from the
 /// Tauri command so it can be tested with tempdir + handcrafted inputs
@@ -1861,7 +1749,7 @@ pub(crate) async fn kept_paths(
 ///
 /// Returns `Ok(())` when the target is safe to purge; an error string
 /// when any guard rejects it.
-fn validate_purge_target(
+pub(crate) fn validate_purge_target(
     target_path: &str,
     repo_path: &str,
     git_worktrees: &[git::WorktreeInfo],
@@ -1942,17 +1830,8 @@ pub async fn purge_stray_worktree(
         .find(|r| r.id == repo_id)
         .ok_or("Repository not found")?;
 
-    let worktrees = git::list_worktrees(&repo.path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
-    let mut workspace_paths: Vec<String> = workspaces
-        .iter()
-        .filter_map(|w| w.worktree_path.clone())
-        .collect();
-    workspace_paths.extend(kept_paths(&state).await?);
-
-    validate_purge_target(&path, &repo.path, &worktrees, &workspace_paths)?;
+    let base = state.worktree_base_dir.read().await.clone();
+    worktree_claims::check_stray(&state.db_path, &base, repo, &path).await?;
 
     // Phase 1: ask git to unregister + remove. Don't error out on failure;
     // git may refuse if the worktree is locked or already gone.
@@ -2013,20 +1892,8 @@ pub async fn import_worktrees(
         .ok_or("Repository not found")?;
 
     // Re-validate imports against the actual git worktree list.
-    let worktrees = git::list_worktrees(&repo.path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let valid_worktree_paths: std::collections::HashSet<String> = worktrees
-        .iter()
-        .filter(|wt| wt.branch.is_some() && !wt.is_bare)
-        .filter_map(|wt| {
-            std::fs::canonicalize(&wt.path)
-                .map(|p| p.to_string_lossy().to_string())
-                .ok()
-        })
-        .collect();
-
-    let kept = kept_paths(&state).await?;
+    let base = state.worktree_base_dir.read().await.clone();
+    let check = worktree_claims::ImportCheck::load(&state.db_path, &base, repo).await?;
     let mut created = Vec::new();
 
     for imp in &imports {
@@ -2034,22 +1901,10 @@ pub async fn import_worktrees(
             return Err(format!("Invalid workspace name: '{}'", imp.name));
         }
 
-        let canon = std::fs::canonicalize(&imp.path)
-            .map_err(|e| format!("Invalid path '{}': {e}", imp.path))?;
-        let canon_str = canon.to_string_lossy().to_string();
-
-        if !valid_worktree_paths.contains(&canon_str) {
-            return Err(format!(
-                "'{}' is not a linked worktree of this repository",
-                imp.path
-            ));
-        }
-        if kept.contains(&canon_str) {
-            return Err(format!(
-                "'{}' holds the uncommitted files of an archived workspace; restore that instead",
-                imp.path
-            ));
-        }
+        let canon_str = check.path(&imp.path)?;
+        // A review worktree whose workspace row was removed stays untrusted
+        // when it is imported again.
+        let code_trust = claudette::code_trust::trust_at(Path::new(&canon_str));
 
         let ws = Workspace {
             id: uuid::Uuid::new_v4().to_string(),
@@ -2064,9 +1919,7 @@ pub async fn import_worktrees(
             sort_order: 0,
             input_values: None,
             sleeping: false,
-            // A review worktree whose workspace row was removed stays
-            // untrusted when it is imported again.
-            code_trust: claudette::code_trust::trust_at(&canon),
+            code_trust,
         };
 
         created.push(ws);

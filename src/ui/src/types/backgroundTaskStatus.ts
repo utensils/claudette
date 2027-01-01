@@ -81,3 +81,18 @@ export const REAPED_BACKGROUND_TASK_STATUS = "stopped";
  * so it needs no special-casing at any read site.
  */
 export const FAILED_BACKGROUND_TASK_STATUS = "failed";
+
+/** Background process updates are independent of the workspace's shell tabs. */
+export interface BackgroundTaskEvent {
+  workspace_id: string;
+  chat_session_id: string;
+  task_id: string;
+  tool_use_id: string | null;
+  command: string | null;
+  status: string;
+  summary: string | null;
+}
+
+export interface BackgroundTask extends BackgroundTaskEvent {
+  created_at: string;
+}

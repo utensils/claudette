@@ -215,6 +215,7 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_team_create",
     "relay_team_rename",
     "relay_team_leave",
+    "relay_team_confirm",
     "relay_team_remove_member",
     "relay_team_share_device",
     "relay_team_invite_link",
