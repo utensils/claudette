@@ -3,13 +3,12 @@
 //! GitHub and GitLab act on what a description says: `@name` notifies a person
 //! or a whole team, `fixes #12` closes an issue once it is merged, and GitLab
 //! carries out a line such as `/merge`. A character without width breaks the
-//! first two up, and a backslash the third. Code stays as it is: nothing in it
-//! has an effect, and it is there to be copied.
+//! first two up, and a backslash the third.
 //!
-//! **In doubt it is not code.** What is taken for code without being it would
-//! keep its effect, and the other mistake only adds characters nobody sees.
-
-use std::ops::Range;
+//! The first two are broken up in code as well. There they have no effect, but
+//! what is code is for the site to say: a table, a tag or a space of another
+//! kind is enough to make it see that differently. Only the backslash, which
+//! can be seen, is left out of a fence. **In doubt it is not a fence.**
 
 /// Has no width, and ends a name or a keyword.
 const BREAK: char = '\u{200b}';
@@ -63,8 +62,6 @@ pub(super) struct Lines<'a> {
     /// a fence ended where a list did or began in a place that is not followed
     /// here, such as behind the mark of a list, or there is HTML.
     lost: bool,
-    /// A code span may go on from the line before.
-    span_open: bool,
     /// The line before is empty, or there is none.
     after_blank: bool,
     rest: std::str::Lines<'a>,
@@ -74,8 +71,6 @@ pub(super) struct Line<'a> {
     pub text: &'a str,
     /// It is in a fence, or opens or closes one.
     pub fenced: bool,
-    /// The code spans in it.
-    spans: Vec<Range<usize>>,
 }
 
 impl<'a> Lines<'a> {
@@ -83,7 +78,6 @@ impl<'a> Lines<'a> {
         Self {
             fence: None,
             lost: false,
-            span_open: false,
             after_blank: true,
             rest: text.lines(),
         }
@@ -102,14 +96,14 @@ impl<'a> Lines<'a> {
             return false;
         };
         let indent = line.len() - line.trim_start_matches(' ').len();
-        if !line.trim().is_empty() && indent < open.indent {
+        if !is_blank(line) && indent < open.indent {
             // The fence was part of a list, which is over.
             self.fence = None;
             self.lost = true;
             return false;
         }
         let closes = fence_of(line).is_some_and(|(fence, rest)| {
-            fence.mark == open.mark && fence.length >= open.length && rest.trim().is_empty()
+            fence.mark == open.mark && fence.length >= open.length && is_blank(rest)
         });
         if closes {
             // Too far in, it may be a part of the code.
@@ -128,37 +122,13 @@ impl<'a> Lines<'a> {
             return false;
         };
         self.fence = Some(fence);
-        self.span_open = false;
         true
     }
+}
 
-    /// Only those that begin and end in this line.
-    fn spans(&mut self, line: &str) -> Vec<Range<usize>> {
-        if line.trim().is_empty() {
-            self.span_open = false;
-        }
-        let mut spans = Vec::new();
-        if self.lost || self.span_open {
-            return spans;
-        }
-        // With a backslash before it, a backtick may be only a backtick.
-        if line.contains("\\`") {
-            self.span_open = true;
-            return spans;
-        }
-        let mut runs = runs(line).into_iter();
-        while let Some(open) = runs.next() {
-            let mut later = runs.clone();
-            match later.find(|run| run.len() == open.len()) {
-                Some(close) => {
-                    spans.push(open.start..close.end);
-                    runs = later;
-                }
-                None => self.span_open = true,
-            }
-        }
-        spans
-    }
+/// As the sites see it: a space of another kind is text.
+fn is_blank(text: &str) -> bool {
+    text.chars().all(|c| matches!(c, ' ' | '\t'))
 }
 
 /// Whether a line outside of a fence can change what the next ones are.
@@ -169,18 +139,6 @@ fn is_hard_to_follow(line: &str) -> bool {
     line.contains("```") || line.contains("~~~") || begins.strip_prefix('<').is_some_and(html)
 }
 
-/// Where backticks stand together.
-fn runs(line: &str) -> Vec<Range<usize>> {
-    let mut runs: Vec<Range<usize>> = Vec::new();
-    for (at, _) in line.match_indices('`') {
-        match runs.last_mut().filter(|run| run.end == at) {
-            Some(run) => run.end += 1,
-            None => runs.push(at..at + 1),
-        }
-    }
-    runs
-}
-
 impl<'a> Iterator for Lines<'a> {
     type Item = Line<'a>;
 
@@ -188,16 +146,8 @@ impl<'a> Iterator for Lines<'a> {
         let text = self.rest.next()?;
         let fenced = self.goes_on(text) || self.opens(text);
         self.lost |= !fenced && is_hard_to_follow(text);
-        self.after_blank = text.trim().is_empty();
-        let spans = match fenced {
-            true => Vec::new(),
-            false => self.spans(text),
-        };
-        Some(Line {
-            text,
-            fenced,
-            spans,
-        })
+        self.after_blank = is_blank(text);
+        Some(Line { text, fenced })
     }
 }
 
@@ -205,16 +155,13 @@ impl Line<'_> {
     /// Without what would notify somebody or close an issue. `next` is the line
     /// after it.
     pub fn defused(&self, next: &str) -> String {
-        if self.fenced {
-            return self.text.into();
-        }
         let text = self.text;
         let mut kept = String::with_capacity(text.len());
         let mut word = 0;
         for (at, c) in text.char_indices() {
             if !c.is_alphanumeric() {
                 let keyword = &text[word..at];
-                if self.closes(keyword, word, &text[at..], next) {
+                if closes(keyword, &text[at..], next) {
                     kept.push(BREAK);
                 }
                 word = at + c.len_utf8();
@@ -224,14 +171,10 @@ impl Line<'_> {
                 kept.push(BREAK);
             }
         }
-        if self.closes(&text[word..], word, "", next) {
+        if closes(&text[word..], "", next) {
             kept.push(BREAK);
         }
         kept
-    }
-
-    fn is_code(&self, at: usize) -> bool {
-        self.spans.iter().any(|span| span.contains(&at))
     }
 
     fn mentions(&self, at: usize) -> bool {
@@ -239,32 +182,32 @@ impl Line<'_> {
         let named = after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
         // An address of mail is no mention. After another letter it is one.
         let mail = before.ends_with(|c: char| c.is_ascii_alphanumeric());
-        named && !mail && !self.is_code(at) && !in_link(before)
+        named && !mail && !in_link(before)
     }
 
     /// `&#64;` and `&commat;` are an `@`, and `&#35;` and `&num;` a `#`.
     fn hides_a_sign(&self, at: usize) -> bool {
         let after = &self.text[at + 1..];
         let sign = ["#", "commat", "num"];
-        sign.iter().any(|sign| after.starts_with(sign)) && !self.is_code(at)
+        sign.iter().any(|sign| after.starts_with(sign))
     }
+}
 
-    /// Whether `word`, which is at `at`, and what follows close an issue.
-    fn closes(&self, word: &str, at: usize, after: &str, next: &str) -> bool {
-        if self.is_code(at) || !CLOSES.iter().any(|known| word.eq_ignore_ascii_case(known)) {
-            return false;
-        }
-        let mut words = after
-            .split_whitespace()
-            .chain(next.split_whitespace())
-            .filter(|word| !word.trim_matches([':', '*', '_', '~', '(', '[']).is_empty());
-        let mut issue = words.next();
-        let is = |word: &str| ["issue", "issues"].contains(&word.to_lowercase().as_str());
-        if issue.is_some_and(is) {
-            issue = words.next();
-        }
-        issue.is_some_and(names_issue)
+/// Whether `word` and what follows close an issue.
+fn closes(word: &str, after: &str, next: &str) -> bool {
+    if !CLOSES.iter().any(|known| word.eq_ignore_ascii_case(known)) {
+        return false;
     }
+    let mut words = after
+        .split_whitespace()
+        .chain(next.split_whitespace())
+        .filter(|word| !word.trim_matches([':', '*', '_', '~', '(', '[']).is_empty());
+    let mut issue = words.next();
+    let is = |word: &str| ["issue", "issues"].contains(&word.to_lowercase().as_str());
+    if issue.is_some_and(is) {
+        issue = words.next();
+    }
+    issue.is_some_and(names_issue)
 }
 
 /// `#12`, `GH-12`, `owner/repo#12`, `KEY-12` or an address.

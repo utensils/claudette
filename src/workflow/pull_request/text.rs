@@ -260,7 +260,7 @@ mod tests {
             ("https://example.com/@me/x", "https://example.com/@me/x"),
             (
                 "`@types/node` and ``fixes ` #1``",
-                "`@types/node` and ``fixes ` #1``",
+                "`@|types/node` and ``fixes ` #1``",
             ),
             // No code, or nobody can tell.
             ("a ` b\n` @me `", "a ` b\n` @|me `"),
@@ -268,7 +268,7 @@ mod tests {
             ("```x``` @me", "```x``` @|me"),
             (
                 "- a\n  ```\n  @x\n@me\n```\n@me",
-                "- a\n  ```\n  @x\n@|me\n```\n@|me",
+                "- a\n  ```\n  @|x\n@|me\n```\n@|me",
             ),
             (
                 "- ```sh\n  npm i\n  ```\n  Ask @org/team, fixes #12",
@@ -289,28 +289,55 @@ mod tests {
                 "&|#64;me, &|commat;me and fixes| &|#35;1",
             ),
             ("é@me", "é@|me"),
-            ("`&#64;me` & co", "`&#64;me` & co"),
+            ("`&#64;me` & co", "`&|#64;me` & co"),
+            ("<a title=\"`\">@me</a> `", "<a title=\"`\">@|me</a> `"),
+            ("```\nx @me\n```", "```\nx @|me\n```"),
         ] {
             let shown = shown.replace('|', "\u{200b}");
             assert_eq!(material(said, 1_000, By::Other), shown, "{said}");
             assert_eq!(material(said, 1_000, By::Request), said);
         }
+        // The cells of a table are split before code is looked for.
+        let row = material("| ` | @me fixes #12 | ` |", 1_000, By::Other);
+        assert_eq!(row, "| ` | @\u{200b}me fixes\u{200b} #12 | ` |");
     }
 
     #[test]
     fn code_in_a_fence_stays_as_it_is() {
         for code in [
-            "```sh\n/usr/bin/env @x fixes #1\n```",
-            "~~~\n/merge\n```\n@me\n~~~",
+            "```sh\n/usr/bin/env x\n```",
+            "~~~\n/merge\n```\n/close\n~~~",
             "````\n```\n/merge\n````",
             "1. Check it\n\n   ```js\n   // no validation\n   ```",
-            "1. Run\n\n     ```\n     /bin/ls @x\n     ```",
+            "1. Run\n\n     ```\n     /bin/ls x\n     ```",
         ] {
             let text = format!("{code}\n/merge @me");
             let (_, body) = compose(&text, Some(&text), &[], "");
             let plan = format!("{code}\n\\/merge @\u{200b}me");
             let request = format!("{code}\n\\/merge @me");
             assert_eq!(body, format!("{request}\n\n## Plan\n\n{plan}"));
+        }
+    }
+
+    /// The site may see a fence end earlier or later than it is seen here.
+    #[test]
+    fn a_line_is_no_command_where_a_fence_is_in_doubt() {
+        // `|` stands for the backslash.
+        for text in [
+            "- ```sh\n  npm i\n  ```\n  |/merge",
+            "> ```\n> x\n\n```\n|/merge",
+            "1. <details>\n```\n\n|/merge\n```",
+            "- a\n  ```\n  x\n|/merge\n```\n|/merge",
+            "```\n      ```\nx\n```\n|/merge",
+            "```\nx\n```\u{a0}\n```\n|/merge",
+            "a\n    ```\n    |/merge",
+            "a\n\u{a0}\n    ```\n    |/merge",
+        ] {
+            let shown = text.replace('|', "\\");
+            for by in [By::Request, By::Other] {
+                let said = material(&text.replace('|', ""), 1_000, by);
+                assert_eq!(said, shown, "{text}");
+            }
         }
     }
 
