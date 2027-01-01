@@ -13,6 +13,8 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { AnsiUp } from "ansi_up";
 import { openInEditor, openUrl } from "../services/tauri";
+import { DocumentLink } from "../components/chat/documents/DocumentLink";
+import { DOCUMENT_SCHEME, parseDocumentLink } from "./documentLinks";
 import { CodeBlock } from "../components/chat/CodeBlock";
 import { MermaidBlock } from "../components/chat/MermaidBlock";
 import { RichBlock } from "../components/chat/richBlocks/RichBlock";
@@ -102,6 +104,7 @@ export const SANITIZE_SCHEMA = {
       // The trailing colon is *not* part of the scheme name in the
       // hast-util-sanitize allow-list — strip it.
       FILE_PATH_SCHEME.replace(/:$/, ""),
+      DOCUMENT_SCHEME,
     ],
     src: [
       ...(defaultSchema.protocols?.src ?? []),
@@ -161,15 +164,15 @@ export function normalizeExternalHref(href: string): string | null {
  * each `<a>`/`<img>` is rendered. react-markdown's `defaultUrlTransform`
  * hard-codes its safe-protocol regex (`^(https?|ircs?|mailto|xmpp)$`) and
  * blanks any URL whose scheme isn't on that list — including our custom
- * `claudettepath:` autolinker scheme. This wrapper preserves the default
- * safe-list and lets our scheme through; everything else still goes
- * through the same protocol gate as upstream. */
+ * file and document links. Only canonical document URLs on anchors
+ * pass through to the in-app viewer. */
 export function safeUrlTransform(
   value: string,
   key?: string,
   node?: { tagName?: string },
 ): string {
   if (value.startsWith(FILE_PATH_SCHEME)) return value;
+  if (key === "href" && node?.tagName === "a" && parseDocumentLink(value)) return value;
   if (
     key === "src" &&
     node?.tagName === "img" &&
@@ -346,6 +349,14 @@ const MarkdownLink: NonNullable<Components["a"]> = ({
   ...props
 }) => {
   const fileOpen = useContext(MarkdownFileOpenContext);
+  const document = href && parseDocumentLink(href);
+  if (document) {
+    return createElement(
+      DocumentLink,
+      { ...props, href, ...document },
+      createElement(MarkdownFileLinkContext.Provider, { value: true }, children),
+    );
+  }
   const encodedFilePath = href ? decodeFilePathHref(href) : null;
   const localhostFilePath = href ? decodeLocalhostFileUrlTarget(href) : null;
   const hrefFilePath =

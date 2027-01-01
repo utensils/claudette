@@ -2,7 +2,8 @@
  * Rehype plugin that scans text nodes for file paths and rewrites
  * each match as an `<a href="claudettepath:…">` element. The MARKDOWN_COMPONENTS.a
  * override in `markdown.ts` recognises that scheme and routes clicks into a
- * workspace file opener when one is available.
+ * workspace file opener when one is available. The same text pass also
+ * wraps bare document URLs for the in-app viewer.
  *
  * Skipped contexts for the text scanner: anywhere already inside `<code>`,
  * `<pre>`, or `<a>`. We don't want to mangle code samples (where slashes are
@@ -18,6 +19,7 @@
 import type { Plugin } from "unified";
 import type { Element, ElementContent, Root, Text } from "hast";
 import { visitParents } from "unist-util-visit-parents";
+import { withDocumentLinks } from "./documentLinks";
 
 import {
   detectFileReferences,
@@ -94,7 +96,7 @@ export const rehypeFilePathLinks: Plugin<[], Root> = () => {
         }
       }
 
-      const matches = detectFileReferences(node.value);
+      const matches = withDocumentLinks(node.value, detectFileReferences(node.value));
       if (matches.length === 0) return;
 
       const replacement: ElementContent[] = [];
@@ -109,11 +111,10 @@ export const rehypeFilePathLinks: Plugin<[], Root> = () => {
         replacement.push({
           type: "element",
           tagName: "a",
-          properties: {
-            href: encodeFilePathHref(m.path),
-            className: ["cc-file-path-link"],
-          },
-          children: [{ type: "text", value: m.text ?? m.path }],
+          properties: "href" in m
+            ? { href: m.href }
+            : { href: encodeFilePathHref(m.path), className: ["cc-file-path-link"] },
+          children: [{ type: "text", value: "href" in m ? m.href : m.text ?? m.path }],
         });
         cursor = m.end;
       }

@@ -126,6 +126,8 @@ beforeEach(() => {
     fileTabsByWorkspace: {},
     activeFileTabByWorkspace: {},
     openDocument: null,
+    selectedWorkspaceId: WORKSPACE_ID,
+    documentPane: null,
   });
 });
 
@@ -134,6 +136,22 @@ afterEach(async () => {
 });
 
 describe("document cards on reopen", () => {
+  it("opens a document address pasted in a user message without a tool card", async () => {
+    const url = `claudette-doc://${DOC_ID}/v3`;
+    const { container } = await renderUi(
+      <MessagesWithTurns
+        messages={[message("user-1", "User", `Check ${url}.`)]}
+        workspaceId={WORKSPACE_ID}
+        sessionId={SESSION_ID}
+        isRunning={false}
+        searchQuery=""
+        toolDisplayMode="grouped"
+      />,
+    );
+    await act(async () => container.querySelector<HTMLAnchorElement>(`a[href="${url}"]`)?.click());
+    expect(useAppStore.getState().documentPane).toEqual({ documentId: DOC_ID, version: 3, compareTo: null });
+  });
+
   for (const harness of HARNESSES) {
     it(`rebuilds every card state from persisted ${harness} rows`, async () => {
       const messages = [message("user-1", "User", "Write it up"), message("assistant-1", "Assistant", "Done.")];
