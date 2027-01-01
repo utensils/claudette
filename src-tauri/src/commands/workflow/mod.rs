@@ -545,6 +545,12 @@ mod tests {
         let count = |source: &str, call: &str| source.matches(call).count();
         let turns = include_str!("../factory/orchestrator.rs");
         assert_eq!(count(turns, "commands::workflow::on_turn_end("), 1);
+        // The executor tells a late end by when its turn began.
+        let hooks = include_str!("mod.rs");
+        let end = &hooks[hooks.find("pub(crate) fn on_turn_end(").unwrap()..];
+        let end = &end[..end.find("\n}\n").unwrap()];
+        assert_eq!(count(end, "let began = turn.began();"), 1);
+        assert_eq!(count(end, ".on_end_of_turn(&session, began, end)"), 1);
         // Every send asks `factory_session` for its level; tests there check it.
         // It has the bot from `session_info`, and asks the database only once.
         let start = turns.find("fn factory_session(").unwrap();

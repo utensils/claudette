@@ -26,12 +26,14 @@ pub struct WorkflowRuntime {
     pub turns: WorkspaceTurns,
 }
 
-/// The first turn of an agent.
+/// The turns of an agent.
 struct Begun {
     session: String,
-    /// Just before its message was sent.
+    /// Just before its first message was sent.
     at: Instant,
-    /// A turn that began since has ended.
+    /// The same for its last, which may be the reminder.
+    last: Instant,
+    /// A turn that began since `last` has ended.
     over: bool,
 }
 
@@ -126,6 +128,7 @@ impl WorkflowRuntime {
         let mut sessions = lock(&self.sessions);
         sessions.bots.remove(chat_session_id);
         sessions.origins.remove(chat_session_id);
+        lock(&self.begun).retain(|_, begun| begun.session != chat_session_id);
     }
 
     /// Take an action to work on it. `None` when this process already does or
@@ -149,14 +152,24 @@ impl WorkflowRuntime {
         }
     }
 
-    /// The agent is about to get a message in `session`. Only the first counts.
+    /// The agent is about to get a message in `session`.
     pub(super) fn begins(&self, run: &str, action: &str, session: &str) {
         let key = (run.to_string(), action.to_string());
-        lock(&self.begun).entry(key).or_insert_with(|| Begun {
+        let now = Instant::now();
+        let mut begun = lock(&self.begun);
+        let begun = begun.entry(key).or_insert_with(|| Begun {
             session: session.into(),
-            at: Instant::now(),
+            at: now,
+            last: now,
             over: false,
         });
+        (begun.last, begun.over) = (now, false);
+    }
+
+    /// Whether this process sent the agent anything. If not, no turn in its
+    /// chat is the agent's.
+    pub(super) fn has_begun(&self, run: &str, action: &str) -> bool {
+        lock(&self.begun).contains_key(&(run.to_string(), action.to_string()))
     }
 
     /// Whether a turn that began at `began` is the agent's, or came after its
@@ -170,7 +183,7 @@ impl WorkflowRuntime {
     /// A turn in `session` that began at `began` ended.
     pub(super) fn turn_over(&self, session: &str, began: Instant) {
         for begun in lock(&self.begun).values_mut() {
-            begun.over |= begun.session == session && begun.at <= began;
+            begun.over |= begun.session == session && begun.last <= began;
         }
     }
 
@@ -214,11 +227,11 @@ impl WorkflowRuntime {
         }
     }
 
-    /// Forget the agents of a run that is over.
+    /// Forget the agents of a run that is over, but not what they were sent:
+    /// their sessions are stopped after this.
     pub(super) fn forget(&self, run: &str) {
         self.turns.no_longer_waits(run);
         lock(&self.changes).remove(run);
-        lock(&self.begun).retain(|(of, _), _| of != run);
         lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
     }
 }
