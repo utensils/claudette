@@ -5,7 +5,7 @@ defmodule ClaudetteRelay.MixProject do
     [
       app: :claudette_relay,
       # Managed by release-please (component "relay"); see release-please-config.json.
-      version: "0.0.0",
+      version: "0.1.0",
       elixir: "~> 1.17",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
