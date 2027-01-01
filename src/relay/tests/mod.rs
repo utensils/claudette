@@ -24,6 +24,7 @@ mod identity_change;
 mod key_known;
 mod leave_keychain;
 mod leave_other_relay;
+mod own_log;
 mod pages;
 mod per_origin;
 mod pins;

@@ -93,6 +93,8 @@ pub struct FakeState {
     /// Answer each `device_log_get` only after this delay.
     pub log_reply_delay: Option<std::time::Duration>,
     pub log_get_calls: usize,
+    /// Never answer this many of the next `device_log_get`s.
+    pub drop_log_replies: usize,
     /// Refuse every `device_log_get` with this code.
     pub log_get_error: Option<&'static str>,
     /// The `retry_after` of every error reply on the control socket.
@@ -1024,6 +1026,11 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 if let Some(delay) = slow {
                     tokio::time::sleep(delay).await;
                 }
+                let dropped = dropped
+                    || ev == "device_log_get" && {
+                        let left = &mut relay.lock().drop_log_replies;
+                        std::mem::replace(left, left.saturating_sub(1)) > 0
+                    };
                 match response {
                     _ if dropped => {}
                     Ok(v) => send(reply("ok", v)),

@@ -164,17 +164,30 @@ type Pending = Arc<Mutex<HashMap<Uuid, Accepted>>>;
 /// has not reached that head (same seq, same hash), offers from the
 /// account go unanswered and no session of it is served; once the pin
 /// reaches it, the floor is cleared. Stale data the relay sends again
-/// cannot clear it: only a pin that contains the reported entry does.
+/// cannot clear it: only a pin that contains the reported entry does, or
+/// the user's own word: a pin's root changes only when they compared the
+/// account's new fingerprint, and what its old one reported then says
+/// nothing about the new log (#1465).
 #[derive(Default)]
-pub(crate) struct Floors(Mutex<HashMap<Uuid, (u64, [u8; 32])>>);
+pub(crate) struct Floors(Mutex<HashMap<Uuid, Floor>>);
+
+struct Floor {
+    seq: u64,
+    hash: [u8; 32],
+    /// The root pinned when it was reported.
+    root: Option<[u8; 32]>,
+}
 
 impl Floors {
-    /// Record the head the relay would not serve (the highest seq wins).
-    fn record(&self, account: Uuid, seq: u64, hash: [u8; 32]) {
+    /// Record the head the relay would not serve (the highest seq under the
+    /// pinned `root` wins).
+    fn record(&self, account: Uuid, seq: u64, hash: [u8; 32], root: Option<[u8; 32]>) {
         if let Ok(mut f) = self.0.lock() {
-            let keep = f.get(&account).is_some_and(|(s, _)| *s > seq);
+            let keep = f
+                .get(&account)
+                .is_some_and(|f| f.root == root && f.seq > seq);
             if !keep {
-                f.insert(account, (seq, hash));
+                f.insert(account, Floor { seq, hash, root });
             }
         }
     }
@@ -185,15 +198,16 @@ impl Floors {
         let Ok(mut f) = self.0.lock() else {
             return true;
         };
-        let Some((seq, hash)) = f.get(&account).copied() else {
-            return false;
+        let (Some(floor), Some(pin)) = (f.get(&account), pin) else {
+            return f.contains_key(&account);
         };
-        let reached = pin.is_some_and(|p| p.check_reported_head(seq, &hash) == Ok(false));
-        if reached {
+        let replaced = floor.root.is_some_and(|root| root != pin.log().root());
+        let cleared = replaced || pin.check_reported_head(floor.seq, &floor.hash) == Ok(false);
+        if cleared {
             f.remove(&account);
-            tracing::info!(target: "claudette::relay", %account, "an account's log caught up with the head it was in rollback against");
+            tracing::info!(target: "claudette::relay", %account, replaced, "an account is no longer in rollback: its log caught up, or its new identity was verified");
         }
-        !reached
+        !cleared
     }
 }
 
@@ -320,6 +334,11 @@ async fn event_loop(
                                 account,
                             ));
                         }
+                    }
+                    // While the socket was down, a revocation or a log update
+                    // may have been missed (§11.5).
+                    RelayEvent::Joined => {
+                        recheck_all(&registry, &signaling, config.access.as_ref(), &mut tasks);
                     }
                     RelayEvent::DeviceRevoked { device_id } => {
                         // Only a verified log ends a session: re-check the
@@ -661,6 +680,9 @@ async fn establish(
         // The guest's log head (§10.5, §6.6). A refusal ends the session
         // here; serving it below then tells the guest why and closes.
         let account = session.guest.account_id;
+        // The head is of the log pinned now. The user may verify another
+        // root while the check asks the relay.
+        let root = signaling.pinned(account).map(|p| p.log().root());
         match verify_peer_head(&*signaling, account, &guest_hello).await {
             Ok(PeerHead::Current) => {}
             Ok(PeerHead::Advanced) => {
@@ -674,7 +696,7 @@ async fn establish(
             }
             Ok(refused @ (PeerHead::Rollback(_) | PeerHead::RootChanged(_))) => {
                 if let Ok((_, seq, hash)) = parse_head(&guest_hello) {
-                    floors.record(account, seq, hash);
+                    floors.record(account, seq, hash, root);
                 }
                 tracing::warn!(target: "claudette::relay", %account, ?refused, "a guest reported a log head the relay will not serve; ending the account's sessions");
                 for s in registry.sessions_of_account(&account) {
@@ -821,5 +843,36 @@ pub(crate) async fn recheck_account(
                 registry.end(&s, end_reason::ACCESS_REVOKED);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relay::device_log::{Pin, VerifiedLog};
+    use crate::relay::session::tests::account_log;
+    use crate::relay::tests::{device_a, device_b, device_mallory};
+
+    /// Of one root the highest head counts. A head reported under a new root
+    /// takes the place of the old root's, even when that was higher: else the
+    /// new pin would clear the old floor and nothing would be left.
+    #[test]
+    fn a_floor_is_replaced_by_a_higher_head_or_one_of_another_root() {
+        let account = Uuid::new_v4();
+        let pin = |root| {
+            let log = account_log(account, root, &[&device_b()]);
+            Pin::new(VerifiedLog::verify(account, &log).unwrap(), false)
+        };
+        let (old, new) = (pin(&device_a()), pin(&device_mallory()));
+        let floors = Floors::default();
+        let record = |pin: &Pin, seq| floors.record(account, seq, [7; 32], Some(pin.log().root()));
+        let seq = || floors.0.lock().unwrap()[&account].seq;
+        record(&old, 9);
+        record(&old, 5);
+        assert_eq!(seq(), 9);
+        record(&new, 5);
+        assert_eq!(seq(), 5);
+        assert!(floors.holds(account, Some(&new)));
+        assert!(!floors.holds(account, Some(&old)), "of another root");
     }
 }

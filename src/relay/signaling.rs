@@ -261,6 +261,10 @@ pub enum RelayEvent {
         topic: String,
         event: String,
     },
+    /// The client's own report, never the relay's: the control socket is up
+    /// and both topics are joined, for the first time or again. Pushes sent
+    /// while it was down were missed.
+    Joined,
     /// The client's own event task fell behind and `missed` socket events
     /// were dropped. The own log and presence were resynced; anything
     /// transient (offers, answers, pipe tickets, enrolment requests) in
